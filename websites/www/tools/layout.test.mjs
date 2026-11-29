@@ -5,6 +5,7 @@
  *   - every visible link, button, summary, input and tab is at least 24 by 24 CSS pixels, or
  *     has the 24-pixel spacing WCAG 2.5.8 allows instead (inline links in a sentence are
  *     exempt, as the same criterion allows);
+ *   - nothing lies over a footer link;
  *   - headings never skip a level going down.
  *
  *   npm test
@@ -176,6 +177,16 @@ function audit() {
     const previous = Number(headings[i - 1].tagName[1]);
     const level = Number(headings[i].tagName[1]);
     if (level > previous + 1) offenders.push(`heading ${label(headings[i])} is h${level} after h${previous}, skipping a level`);
+  }
+
+  // Nothing may lie over a footer link: a click near its top, middle or bottom has to land on it.
+  for (const a of document.querySelectorAll(".site-footer nav a")) {
+    a.scrollIntoView({ block: "center", behavior: "instant" });
+    const r = a.getBoundingClientRect();
+    const ys = [r.top + 2, r.top + r.height / 2, r.bottom - 2];
+    if (ys.some((y) => !a.contains(document.elementFromPoint(r.left + 4, y)))) {
+      offenders.push(`footer link ${label(a)} is covered by something else`);
+    }
   }
 
   return offenders;
