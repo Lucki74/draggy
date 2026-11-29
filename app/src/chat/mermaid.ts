@@ -56,7 +56,20 @@ export function themeVariables() {
   };
 }
 
+type GroupBy = <T>(items: Iterable<T>, keyOf: (item: T, index: number) => PropertyKey) => Record<PropertyKey, T[]>;
+
+/** Mermaid's parser calls Object.groupBy, which the Safari 17.0 web view on macOS 14.0 lacks. */
+export function addGroupBy(target: { groupBy?: GroupBy } = Object as unknown as { groupBy?: GroupBy }): void {
+  target.groupBy ??= <T>(items: Iterable<T>, keyOf: (item: T, index: number) => PropertyKey) => {
+    const groups: Record<PropertyKey, T[]> = Object.create(null);
+    let index = 0;
+    for (const item of items) (groups[keyOf(item, index++)] ??= []).push(item);
+    return groups;
+  };
+}
+
 function loadMermaid(): Promise<MermaidApi> {
+  addGroupBy();
   loading ??= import("mermaid").then((mod) => mod.default);
   loading.catch(() => {
     loading = null;

@@ -10,7 +10,7 @@ vi.mock("mermaid", () => ({
   },
 }));
 
-import { renderMermaid } from "../chat/mermaid";
+import { addGroupBy, renderMermaid } from "../chat/mermaid";
 
 describe("mermaid render with a stubbed library", () => {
   beforeEach(() => {
@@ -57,5 +57,15 @@ describe("mermaid render with a stubbed library", () => {
     const result = await renderMermaid("flowchart TD\nCancelA-->CancelB", () => true);
     expect(result).toEqual({ ok: false, error: "Render cancelled" });
     expect(render).not.toHaveBeenCalled();
+  });
+
+  it("fills in Object.groupBy only where the web view lacks it", () => {
+    const old: Parameters<typeof addGroupBy>[0] = {};
+    addGroupBy(old);
+    expect({ ...old?.groupBy?.([1, 2, 3], (n) => (n % 2 ? "odd" : "even")) }).toEqual({ odd: [1, 3], even: [2] });
+    const native = () => ({});
+    const current = { groupBy: native };
+    addGroupBy(current);
+    expect(current.groupBy).toBe(native);
   });
 });
