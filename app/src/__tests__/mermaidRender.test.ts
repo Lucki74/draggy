@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { render } = vi.hoisted(() => ({ render: vi.fn() }));
+const { initialize, render } = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
 
 vi.mock("mermaid", () => ({
   default: {
-    initialize: () => {},
+    initialize,
     parse: async () => {},
     render,
   },
@@ -18,6 +18,27 @@ describe("mermaid render with a stubbed library", () => {
     render.mockImplementation(async (id: string) => ({
       svg: `<svg id="${id}" viewBox="0 0 10 10"><style>#${id} text{fill:red}</style></svg>`,
     }));
+  });
+
+  let seen: ReturnType<typeof initialize> | undefined;
+  const firstConfig = () => (seen ??= initialize.mock.calls[0]?.[0]);
+
+  // Runs first: the library is configured once per theme, so only the first render calls initialize.
+  it("keeps the classic look and dagre layout, leaving mindmaps on their own", async () => {
+    await renderMermaid("flowchart TD\nLookA-->LookB");
+    const config = firstConfig();
+    expect(config.look).toBe("classic");
+    expect(config.layout).toBeUndefined();
+    for (const type of ["flowchart", "state", "class", "er", "requirement"]) {
+      expect(config[type].layout).toBe("dagre");
+    }
+  });
+
+  it("keeps flowchart and state nodes as narrow as their labels", () => {
+    const config = firstConfig();
+    for (const type of ["flowchart", "state"]) {
+      expect(config[type]).toMatchObject({ wrappingWidth: 200, minNodeWidth: 0 });
+    }
   });
 
   it("gives the same diagram a distinct SVG id on each render", async () => {
