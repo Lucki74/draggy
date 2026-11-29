@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { render } = vi.hoisted(() => ({ render: vi.fn() }));
+const { initialize, render } = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
 
 vi.mock("mermaid", () => ({
   default: {
-    initialize: () => {},
+    initialize,
     parse: async () => {},
     render,
   },
 }));
 
-import { renderMermaid } from "../chat/mermaid";
+import { addGroupBy, renderMermaid } from "../chat/mermaid";
 
 describe("mermaid render with a stubbed library", () => {
   beforeEach(() => {
@@ -18,6 +18,27 @@ describe("mermaid render with a stubbed library", () => {
     render.mockImplementation(async (id: string) => ({
       svg: `<svg id="${id}" viewBox="0 0 10 10"><style>#${id} text{fill:red}</style></svg>`,
     }));
+  });
+
+  let seen: ReturnType<typeof initialize> | undefined;
+  const firstConfig = () => (seen ??= initialize.mock.calls[0]?.[0]);
+
+  // Runs first: the library is configured once per theme, so only the first render calls initialize.
+  it("keeps the classic look and dagre layout, leaving mindmaps on their own", async () => {
+    await renderMermaid("flowchart TD\nLookA-->LookB");
+    const config = firstConfig();
+    expect(config.look).toBe("classic");
+    expect(config.layout).toBeUndefined();
+    for (const type of ["flowchart", "state", "class", "er", "requirement"]) {
+      expect(config[type].layout).toBe("dagre");
+    }
+  });
+
+  it("keeps flowchart and state nodes as narrow as their labels", () => {
+    const config = firstConfig();
+    for (const type of ["flowchart", "state"]) {
+      expect(config[type]).toMatchObject({ wrappingWidth: 200, minNodeWidth: 0 });
+    }
   });
 
   it("gives the same diagram a distinct SVG id on each render", async () => {
@@ -36,5 +57,15 @@ describe("mermaid render with a stubbed library", () => {
     const result = await renderMermaid("flowchart TD\nCancelA-->CancelB", () => true);
     expect(result).toEqual({ ok: false, error: "Render cancelled" });
     expect(render).not.toHaveBeenCalled();
+  });
+
+  it("fills in Object.groupBy only where the web view lacks it", () => {
+    const old: Parameters<typeof addGroupBy>[0] = {};
+    addGroupBy(old);
+    expect({ ...old?.groupBy?.([1, 2, 3], (n) => (n % 2 ? "odd" : "even")) }).toEqual({ odd: [1, 3], even: [2] });
+    const native = () => ({});
+    const current = { groupBy: native };
+    addGroupBy(current);
+    expect(current.groupBy).toBe(native);
   });
 });

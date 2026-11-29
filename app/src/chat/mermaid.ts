@@ -13,6 +13,7 @@ const MAX_SOURCE = 50_000;
 const MAX_CACHE_CHARS = 8_000_000;
 const MAX_CANVAS_SIDE = 8192;
 const MAX_CANVAS_AREA = 32_000_000;
+const NODE_SIZE = { wrappingWidth: 200, minNodeWidth: 0 };
 const SVG_ROOT = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/;
 
 const TOKENS = {
@@ -55,7 +56,20 @@ export function themeVariables() {
   };
 }
 
+type GroupBy = <T>(items: Iterable<T>, keyOf: (item: T, index: number) => PropertyKey) => Record<PropertyKey, T[]>;
+
+/** Mermaid's parser calls Object.groupBy, which the Safari 17.0 web view on macOS 14.0 lacks. */
+export function addGroupBy(target: { groupBy?: GroupBy } = Object as unknown as { groupBy?: GroupBy }): void {
+  target.groupBy ??= <T>(items: Iterable<T>, keyOf: (item: T, index: number) => PropertyKey) => {
+    const groups: Record<PropertyKey, T[]> = Object.create(null);
+    let index = 0;
+    for (const item of items) (groups[keyOf(item, index++)] ??= []).push(item);
+    return groups;
+  };
+}
+
 function loadMermaid(): Promise<MermaidApi> {
+  addGroupBy();
   loading ??= import("mermaid").then((mod) => mod.default);
   loading.catch(() => {
     loading = null;
@@ -130,7 +144,14 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
         securityLevel: "strict",
         theme: "base",
         themeVariables: vars,
-        flowchart: { htmlLabels: false },
+        // Mermaid 12 changed the default look, layout engine and node widths. These keep diagrams as they were,
+        // and set the layout per type so mindmaps keep their own.
+        look: "classic",
+        flowchart: { htmlLabels: false, ...NODE_SIZE, layout: "dagre" },
+        state: { ...NODE_SIZE, layout: "dagre" },
+        class: { layout: "dagre" },
+        er: { layout: "dagre" },
+        requirement: { layout: "dagre" },
         htmlLabels: false,
         suppressErrorRendering: true,
         maxTextSize: MAX_SOURCE,
