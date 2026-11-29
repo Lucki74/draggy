@@ -732,10 +732,12 @@ th {
   color: inherit;
 }
 
-/* The wordmark is decoration: big, faded, and cut off by the bottom of the block. */
+/* The wordmark is decoration: big, faded, and cut off by the bottom of the block. Its box rises into the links, so
+   it must not take their clicks. */
 .foot-end {
   text-align: center;
   user-select: none;
+  pointer-events: none;
 }
 
 .foot-word {
