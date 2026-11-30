@@ -31,3 +31,13 @@ describe("an edited file's card", () => {
     expect((screen.getByText("changeUndone") as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("a written file's row", () => {
+  it("offers Undo when the write left no diff", () => {
+    const onRevert = vi.fn();
+    const written: SearchStep = { id: "w", type: "edit_file", content: "Created **b.txt**", isComplete: true, filepath: "/p/b.txt", checkpointId: 9, change: "created" };
+    render(<WorkBlock step={written} onRevert={onRevert} t={t} />);
+    fireEvent.click(screen.getByText("undoChange"));
+    expect(onRevert).toHaveBeenCalledWith(9);
+  });
+});
