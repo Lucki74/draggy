@@ -114,7 +114,14 @@ pub fn plan_save(
         (_, Some(Value::String(pkg))) => pkg.trim().to_owned(),
         _ => String::new(),
     };
-    if !known && url.is_empty() && package.is_empty() {
+    let command = match (
+        entry.get("command"),
+        existing.and_then(|old| old.get("command")),
+    ) {
+        (Some(Value::String(cmd)), _) | (_, Some(Value::String(cmd))) => cmd.trim().to_owned(),
+        _ => String::new(),
+    };
+    if !known && url.is_empty() && package.is_empty() && command.is_empty() {
         return Err(format!("There is no server called \"{id}\"."));
     }
     if !url.is_empty() && !is_safe_remote(&url) {
@@ -135,7 +142,8 @@ pub fn plan_save(
     let secret_fields: Map<String, Value> = if url.is_empty() {
         env_in
             .iter()
-            .filter(|(field, _)| is_secret(field))
+            // A local server's variables are often keys, and nothing says which, so all go to the keystore.
+            .filter(|(field, _)| !command.is_empty() || is_secret(field))
             .map(|(field, value)| (field.clone(), value.clone()))
             .collect()
     } else {
@@ -161,6 +169,26 @@ pub fn plan_save(
     if !url.is_empty() {
         out.insert("url".into(), json!(url));
         out.insert("name".into(), json!(pick(&[entry.get("name")], id)));
+    }
+    if !known && package.is_empty() && !command.is_empty() {
+        let args: Vec<String> = match entry.get("args").or_else(|| old("args")) {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        };
+        out.insert("command".into(), json!(command));
+        out.insert("args".into(), json!(args));
+        let cwd = pick(&[entry.get("cwd"), old("cwd")], "");
+        if !cwd.trim().is_empty() {
+            out.insert("cwd".into(), json!(cwd.trim()));
+        }
+        out.insert(
+            "name".into(),
+            json!(pick(&[entry.get("name"), old("name")], id)),
+        );
     }
     if !known && !package.is_empty() {
         out.insert("package".into(), json!(package));
@@ -189,6 +217,24 @@ pub fn custom_entries(config: &Map<String, Value>, shipped: &[String]) -> Vec<Va
     config
         .iter()
         .filter_map(|(id, entry)| {
+            if shipped.contains(id) {
+                return None;
+            }
+            if let Some(command) = entry
+                .get("command")
+                .and_then(Value::as_str)
+                .filter(|cmd| !cmd.is_empty())
+                && entry.get("package").is_none()
+            {
+                return Some(json!({
+                    "id": id,
+                    "name": pick(&[entry.get("name")], id),
+                    "description": command,
+                    "command": command,
+                    "args": entry.get("args").cloned().unwrap_or_else(|| json!([])),
+                    "source": "local",
+                }));
+            }
             let package = entry.get("package").and_then(Value::as_str)?;
             if package.is_empty() || shipped.contains(id) {
                 return None;
@@ -306,6 +352,20 @@ mod tests {
     fn a_malformed_env_is_refused_rather_than_dropped() {
         let entry = json!({"enabled": true, "env": ["TOKEN=t"]});
         assert!(plan_save("github", &entry, None, true, |_| false).is_err());
+    }
+
+    #[test]
+    fn a_local_command_is_kept_with_its_env_in_the_keystore() {
+        let entry = json!({"command": " /opt/tool ", "args": ["--stdio"], "cwd": "/work", "env": {"TOKEN": "t"}, "name": "Tool"});
+        let plan = plan_save("tool", &entry, None, false, |_| false)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(plan.entry["command"], json!("/opt/tool"));
+        assert_eq!(plan.entry["args"], json!(["--stdio"]));
+        assert_eq!(plan.entry["cwd"], json!("/work"));
+        assert_eq!(plan.entry["env"], json!({}));
+        assert_eq!(plan.secrets.map(Value::Object), Some(json!({"TOKEN": "t"})));
+        let listed = custom_entries(&Map::from_iter([("tool".to_owned(), plan.entry)]), &[]);
+        assert_eq!(listed[0]["source"], json!("local"));
     }
 
     #[test]

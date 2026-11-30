@@ -1,6 +1,7 @@
 //! The servers Draggy runs: starting each one, calling its tools and stopping it. Processes and HTTP come in through
 //! traits, so tests answer with scripts. A call runs on a `LinkHandle`, outside the lock on `Servers`.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::catalogue::{Config as CatalogueConfig, Entry, command_for, missing_requirements};
 use crate::definition::{
-    Definition, RemoteCredentials, ServerConfig, api_key_headers, definition_for,
+    Definition, LocalDefinition, RemoteCredentials, ServerConfig, api_key_headers, definition_for,
 };
 use crate::http::{PROTOCOL_VERSION, Transport, TransportError};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
@@ -536,6 +537,10 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             return self.start_remote(id, &definition, config).await;
         }
 
+        if let Definition::Local(local) = &definition {
+            return self.start_local(id, local, &catalogue_config).await;
+        }
+
         self.start_stdio(id, &requirements, &catalogue_config).await
     }
 
@@ -711,13 +716,57 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             Ok(process) => process,
             Err(message) => return failed(id, message),
         };
+        let declares_env = requirements.env.as_ref().is_some_and(|env| !env.is_empty());
+        self.attach_stdio(id, process, declares_env).await
+    }
 
+    /// Starts a program the user named. Only its file name reaches the log, never its path or env.
+    async fn start_local(
+        &mut self,
+        id: &str,
+        local: &LocalDefinition,
+        config: &CatalogueConfig,
+    ) -> ServerState {
+        let program = Path::new(&local.command)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.log.line(
+            Level::Info,
+            &scope_for(id),
+            "spawning server",
+            json!({
+                "server": id,
+                "transport": "stdio",
+                "command": program,
+                "argCount": local.args.len(),
+            }),
+        );
+        let process = match self.launcher.spawn_program(
+            &local.command,
+            &local.args,
+            &config.env,
+            local.cwd.as_deref(),
+        ) {
+            Ok(process) => process,
+            Err(message) => return failed(id, message),
+        };
+        self.attach_stdio(id, process, !config.env.is_empty()).await
+    }
+
+    /// Lists a started process and runs its handshake.
+    async fn attach_stdio(
+        &mut self,
+        id: &str,
+        process: L::Process,
+        declares_env: bool,
+    ) -> ServerState {
         self.live.push(Live {
             id: id.to_owned(),
             status: "starting",
             error: None,
             tools: Vec::new(),
-            declares_env: requirements.env.as_ref().is_some_and(|env| !env.is_empty()),
+            declares_env,
             link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(Conn::spawn(
                 id,
                 process,

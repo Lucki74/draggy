@@ -1,6 +1,6 @@
 //! The production [`Launcher`]: one child per server with piped stdio. Output is read on tasks and handed out as events.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -39,43 +39,65 @@ impl Launcher for StdioLauncher {
     }
 
     fn spawn(&self, args: &[String], env: &Map<String, Value>) -> Result<ChildProcess, String> {
-        let mut child = spawn_hidden_with_input(&self.program, args, |command| {
-            for (key, value) in env {
-                let text = value
-                    .as_str()
-                    .map_or_else(|| value.to_string(), str::to_owned);
-                command.env(key, text);
-            }
-        })
-        .map_err(|error| format!("Could not start the server: {error}"))?;
-        let input = child
-            .stdin
-            .take()
-            .ok_or("Could not open the server's input.")?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("Could not open the server's output.")?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or("Could not open the server's errors.")?;
-
-        let (events, receiver) = mpsc::unbounded_channel();
-        let (line_tx, line_rx) = mpsc::unbounded_channel();
-        let (kill_tx, kill_rx) = oneshot::channel();
-        tokio::spawn(write_lines(input, line_rx));
-        let readers = vec![
-            tokio::spawn(read_output(stdout, events.clone(), Event::Stdout)),
-            tokio::spawn(read_output(stderr, events.clone(), Event::Stderr)),
-        ];
-        tokio::spawn(wait_for_exit(child, kill_rx, readers, events));
-        Ok(ChildProcess {
-            input: Mutex::new(Some(line_tx)),
-            events: tokio::sync::Mutex::new(receiver),
-            kill: Mutex::new(Some(kill_tx)),
-        })
+        start(&self.program, args, env, None)
     }
+
+    fn spawn_program(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &Map<String, Value>,
+        cwd: Option<&str>,
+    ) -> Result<ChildProcess, String> {
+        start(Path::new(program), args, env, cwd)
+    }
+}
+
+fn start(
+    program: &Path,
+    args: &[String],
+    env: &Map<String, Value>,
+    cwd: Option<&str>,
+) -> Result<ChildProcess, String> {
+    let mut child = spawn_hidden_with_input(program, args, |command| {
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        for (key, value) in env {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            command.env(key, text);
+        }
+    })
+    .map_err(|error| format!("Could not start the server: {error}"))?;
+    let input = child
+        .stdin
+        .take()
+        .ok_or("Could not open the server's input.")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("Could not open the server's output.")?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or("Could not open the server's errors.")?;
+
+    let (events, receiver) = mpsc::unbounded_channel();
+    let (line_tx, line_rx) = mpsc::unbounded_channel();
+    let (kill_tx, kill_rx) = oneshot::channel();
+    tokio::spawn(write_lines(input, line_rx));
+    let readers = vec![
+        tokio::spawn(read_output(stdout, events.clone(), Event::Stdout)),
+        tokio::spawn(read_output(stderr, events.clone(), Event::Stderr)),
+    ];
+    tokio::spawn(wait_for_exit(child, kill_rx, readers, events));
+    Ok(ChildProcess {
+        input: Mutex::new(Some(line_tx)),
+        events: tokio::sync::Mutex::new(receiver),
+        kill: Mutex::new(Some(kill_tx)),
+    })
 }
 
 /// One running child. A writer task feeds stdin, and a waiter task reports the exit.
