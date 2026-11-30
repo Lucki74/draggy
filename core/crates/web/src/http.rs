@@ -85,7 +85,8 @@ impl ReqwestClient {
                     .redirect(page_redirects()),
             )?,
             no_redirects: build(
-                crate::tls::platform_roots(reqwest::Client::builder()).redirect(reqwest::redirect::Policy::none()),
+                crate::tls::platform_roots(reqwest::Client::builder())
+                    .redirect(reqwest::redirect::Policy::none()),
             )?,
         })
     }
