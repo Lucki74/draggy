@@ -525,6 +525,8 @@ export function WorkBlock({
 
   // A written file carries no before and after, so it falls through to the row below and keeps Undo there.
   const editCard = step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !failed;
+  // A deleted file's row stays free of actions.
+  const rowUndo = !editCard && step.change !== "deleted";
   if (editCard) {
     return <EditCard step={step} verb={view?.name ?? step.content.split(/\*\*|`/)[0].trim()} active={isActive} onRevert={onRevert} isReverted={isReverted} t={t} />;
   }
@@ -554,7 +556,7 @@ export function WorkBlock({
 
   const actions = (
     <>
-      {step.checkpointId !== undefined && onRevert && !editCard && (
+      {step.checkpointId !== undefined && onRevert && rowUndo && (
         <button
           type="button"
           onClick={() => onRevert(step.checkpointId as number)}
@@ -589,7 +591,7 @@ export function WorkBlock({
     </>
   );
   const hasActions =
-    (step.checkpointId !== undefined && onRevert && !editCard) ||
+    (step.checkpointId !== undefined && onRevert && rowUndo) ||
     (failed && step.retryUrl) ||
     (isActive && step.type === "command" && step.runId);
 
