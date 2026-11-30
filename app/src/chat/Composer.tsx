@@ -1,3 +1,4 @@
+import { useProviderGroups } from "../providers/modelOptions";
 import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
@@ -344,9 +345,11 @@ export function Composer({
     };
 
     // With no model loaded there is nothing to send to, so the composer says why and where to get one.
+    // A provider with models means one only needs picking, so the load banner would mislead.
+    const cloudModels = useProviderGroups().length > 0;
     const noModel = !model && !downloading;
     const slowModel = useSlowModel(model);
-    const unavailable = downloading ?? (noModel ? t("composerNoModel") : undefined);
+    const unavailable = downloading ?? (noModel ? t(cloudModels ? "composerPickModel" : "composerNoModel") : undefined);
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
@@ -566,7 +569,7 @@ export function Composer({
                     </div>
                 )}
 
-                {noModel && (
+                {noModel && !cloudModels && (
                     <p role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
                         {t("composerNoModelHint")}{" "}
                         <button
