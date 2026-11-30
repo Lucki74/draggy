@@ -151,7 +151,21 @@ function StepTime({ step }: { step: SearchStep }) {
 }
 
 /** A file edit as a folded card: the file and counts on one line, the diff inside. */
-function EditCard({ step, verb, active, t }: { step: SearchStep; verb: string; active: boolean; t: (key: string) => string }) {
+function EditCard({
+  step,
+  verb,
+  active,
+  onRevert,
+  isReverted,
+  t,
+}: {
+  step: SearchStep;
+  verb: string;
+  active: boolean;
+  onRevert?: (checkpointId: number) => void;
+  isReverted: boolean;
+  t: (key: string) => string;
+}) {
   const verbose = useTranscriptView() === "verbose";
   const [clicked, setClicked] = useState<boolean | null>(null);
   const expanded = clicked ?? verbose;
@@ -166,13 +180,14 @@ function EditCard({ step, verb, active, t }: { step: SearchStep; verb: string; a
       className={`step-rise overflow-hidden rounded-sm border bg-surface-base transition-colors duration-300 ${active ? "border-[color-mix(in_srgb,var(--accent)_35%,var(--rule))]" : "border-rule"}`}
       data-testid="edit-card"
     >
+      <div className="flex items-center">
       <button
         type="button"
         data-testid="step-details-toggle"
         aria-expanded={expanded}
         aria-label={expanded ? t("hideStepDetails") : t("showStepDetails")}
         onClick={() => setClicked(!expanded)}
-        className="step-line flex min-h-[34px] w-full items-center gap-2 px-2.5 text-start text-[13px] text-text-secondary hover:text-text-primary"
+        className="step-line flex min-h-[34px] min-w-0 flex-1 items-center gap-2 px-2.5 text-start text-[13px] text-text-secondary hover:text-text-primary"
       >
         <Icon name="file-code" size={14} className="flex-shrink-0 text-text-tertiary" />
         {active && <span className="flex-shrink-0 live-sweep">{verb}</span>}
@@ -187,6 +202,17 @@ function EditCard({ step, verb, active, t }: { step: SearchStep; verb: string; a
           <Icon name="caret-right" size={11} mirrored className={`transition-transform duration-[250ms] ${expanded ? "rotate-90" : ""}`} />
         </span>
       </button>
+      {step.checkpointId !== undefined && onRevert && !active && (
+        <button
+          type="button"
+          disabled={isReverted}
+          onClick={() => onRevert(step.checkpointId as number)}
+          className="flex-none pe-2.5 text-[12px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline disabled:text-text-tertiary disabled:no-underline"
+        >
+          {isReverted ? t("changeUndone") : t("undoChange")}
+        </button>
+      )}
+      </div>
       {expanded && (
         <div className="border-t border-rule">
           <DiffBlock before={step.before!} after={step.after!} filePath={step.filepath} bare t={t} />
@@ -498,7 +524,7 @@ export function WorkBlock({
     ) : null;
 
   if (step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !failed) {
-    return <EditCard step={step} verb={view?.name ?? step.content.split(/\*\*|`/)[0].trim()} active={isActive} t={t} />;
+    return <EditCard step={step} verb={view?.name ?? step.content.split(/\*\*|`/)[0].trim()} active={isActive} onRevert={onRevert} isReverted={isReverted} t={t} />;
   }
 
   const target = view?.args[0]?.[1];
