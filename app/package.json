@@ -23,6 +23,7 @@
     "fetch:python": "node scripts/fetch-python.cjs",
     "stage:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-sidecars.ps1",
     "test": "vitest run",
+    "e2e": "node --test e2e/smoke.e2e.cjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "logs": "node scripts/logs.cjs",
