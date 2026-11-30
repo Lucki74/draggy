@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canContinue, nextStep, previousStep, smallModelsOnly, stepsFor, type FlowState } from "../onboarding/flow";
+import { canContinue, startModel, nextStep, previousStep, smallModelsOnly, stepsFor, type FlowState } from "../onboarding/flow";
 import { ggufLadder } from "../modelRecommendations";
 
 const blank: FlowState = { online: null, choice: null, modelOnDisk: false, engineReady: false };
@@ -73,5 +73,17 @@ describe("when a screen may be left", () => {
     expect(canContinue("ready", { ...blank, path: "provider", providerModel: "@ollama/qwen3" })).toBe(true);
     // Both keeps Draggy's own model as the default, so it waits for that one.
     expect(canContinue("ready", { ...blank, path: "both", providerModel: "@ollama/qwen3" })).toBe(false);
+  });
+});
+
+describe("the provider step's model", () => {
+  it("starts on the first listed and keeps the user's pick", () => {
+    expect(startModel([], null, false)).toBeNull();
+    expect(startModel(["@r/deepseek", "@r/qwen"], null, false)).toBe("@r/deepseek");
+    expect(startModel(["@r/deepseek", "@r/qwen"], "@r/qwen", true)).toBe("@r/qwen");
+    // A reload that has not listed the pick yet must not swap it for the first model.
+    expect(startModel(["@r/deepseek"], "@r/qwen", true)).toBe("@r/qwen");
+    expect(startModel([], "@r/qwen", true)).toBe("@r/qwen");
+    expect(startModel(["@r/deepseek"], "@r/gone", false)).toBe("@r/deepseek");
   });
 });

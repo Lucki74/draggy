@@ -89,7 +89,7 @@ export interface ModelGroup {
 
 /** Every enabled provider's ticked models, under its label; the engine's own come from `listInstalledModels`.
  * A ticked model its listing lacks still shows, knowing nothing, so an offline provider keeps its place. */
-export async function listAllModels(): Promise<ModelGroup[]> {
+export async function listAllModels(options: { listedWhenNoneTicked?: boolean } = {}): Promise<ModelGroup[]> {
   const api = typeof window === "undefined" ? undefined : window.draggy?.providers;
   if (!api) return [];
   const instances = (await api.list().catch(swallowed("ai", "no provider instances listed", []))).filter((instance) => instance.enabled);
@@ -97,6 +97,11 @@ export async function listAllModels(): Promise<ModelGroup[]> {
     instances.map(async (instance) => {
       const answer = await api.models(instance.id).catch(swallowed("ai", "the main process already logged this call", null));
       const listed = answer?.success ? answer.models : [];
+      // Setup offers a keyed provider's chat models before any is ticked, so its picker is never empty.
+      if (options.listedWhenNoneTicked && instance.pinnedModels.length === 0) {
+        const models = listed.filter((model) => !model.noise);
+        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      }
       const models = instance.pinnedModels.map(
         (id) =>
           listed.find((model) => model.id === id) ?? {

@@ -208,7 +208,7 @@ export function Select({
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
-        <span className="min-w-0 flex-1 truncate">{selected?.label || placeholder}</span>
+        <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon
           name="caret-down"
           size={14}
