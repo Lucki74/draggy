@@ -644,7 +644,7 @@ pub struct ReqwestPageSource {
 impl ReqwestPageSource {
     /// Builds the client. Fails only when the TLS backend cannot start.
     pub fn new() -> Option<Self> {
-        reqwest::Client::builder()
+        crate::tls::platform_roots(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
             .user_agent(DESKTOP_USER_AGENT)

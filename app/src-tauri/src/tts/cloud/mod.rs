@@ -146,7 +146,7 @@ pub async fn speak(
     mut on_frames: impl FnMut(Vec<i16>),
 ) -> Result<Outcome, SpeakError> {
     let built = build(target, key, speech)?;
-    let client = reqwest::Client::builder()
+    let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
         .build()
         .map_err(|_| SpeakError::Transport)?;
     let mut request = client.post(&built.url).body(built.body.to_string());

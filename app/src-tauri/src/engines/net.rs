@@ -15,7 +15,7 @@ pub struct NetDownloader {
 
 impl NetDownloader {
     pub fn new() -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
+        let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(30))
             .build()?;

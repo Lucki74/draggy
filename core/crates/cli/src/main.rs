@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use draggy_providers::adapters::common::{Connection, Stream};
 use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
@@ -461,14 +461,34 @@ fn failure(message: impl Into<String>) -> Outcome {
     }
 }
 
+/// Ends a body read once the run's single deadline passes.
+/// reqwest's blocking timeout restarts on every chunk, so a slow stream would never stop.
+struct DeadlineReader<R> {
+    inner: R,
+    deadline: Instant,
+}
+
+impl<R: Read> Read for DeadlineReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() >= self.deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "deadline passed"));
+        }
+        self.inner.read(buf)
+    }
+}
+
 /// Sends the request and reads the answer. Network and status failures come back as an outcome with an error.
 fn send(options: &RunOptions, target: &Target, on_text: OnText<'_>) -> io::Result<Outcome> {
     let request = build_request(options, target);
-    let client = match reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(options.timeout_secs))
-        .build()
-    {
+    let limit = Duration::from_secs(options.timeout_secs);
+    let deadline = Instant::now() + limit;
+    let mut builder = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(15).min(limit))
+        .timeout(limit);
+    if let Ok(config) = draggy_web::tls::platform_config() {
+        builder = builder.use_preconfigured_tls(config);
+    }
+    let client = match builder.build() {
         Ok(client) => client,
         Err(error) => return Ok(failure(format!("Could not start the HTTP client: {error}"))),
     };
@@ -513,9 +533,17 @@ fn send(options: &RunOptions, target: &Target, on_text: OnText<'_>) -> io::Resul
         });
     }
     let instance = target.connection.instance_id.clone().unwrap_or_default();
-    match read_answer(&target.protocol, &instance, &mut response, on_text) {
+    let mut body = DeadlineReader {
+        inner: response,
+        deadline,
+    };
+    match read_answer(&target.protocol, &instance, &mut body, on_text) {
         Ok(outcome) => Ok(outcome),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Err(error),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(failure(format!(
+            "The answer did not finish within {} s (--timeout).",
+            options.timeout_secs
+        ))),
         Err(error) => Ok(failure(format!("The connection broke mid-answer: {error}"))),
     }
 }
@@ -789,6 +817,55 @@ mod tests {
             read_answer("openai", "openai", &mut bad.as_bytes(), &mut |_| Ok(())).unwrap();
         assert_eq!(outcome.exit_code(), 1);
         assert!(outcome.problem().unwrap().contains("overloaded"));
+    }
+
+    #[test]
+    fn a_slow_stream_stops_at_the_timeout() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut scratch = [0u8; 4096];
+            let _ = socket.read(&mut scratch);
+            let _ = socket.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\ntransfer-encoding: chunked\r\n\r\n",
+            );
+            let line = b"{\"message\":{\"role\":\"assistant\",\"content\":\"a\"},\"done\":false}\n";
+            for _ in 0..40 {
+                let chunk = format!("{:x}\r\n", line.len());
+                if socket.write_all(chunk.as_bytes()).is_err()
+                    || socket.write_all(line).is_err()
+                    || socket.write_all(b"\r\n").is_err()
+                {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        let args = strings(&[
+            "run",
+            "-m",
+            "m",
+            "--base-url",
+            &format!("http://127.0.0.1:{port}"),
+            "--timeout",
+            "1",
+            "hi",
+        ]);
+        let Ok(Command::Run(options)) = parse_args(&args, &|_| None, &mut || Ok(String::new()))
+        else {
+            panic!("parse");
+        };
+        let target = resolve(&options, &Catalog::bundled(), &|_| None).expect("target");
+        let started = Instant::now();
+        let outcome = send(&options, &target, &mut |_| Ok(())).expect("send");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        let message = outcome.error.as_ref().and_then(|e| e.message.clone());
+        assert!(message.is_some_and(|m| m.contains("timeout") || m.contains("timed out")));
+        assert_ne!(outcome.exit_code(), 0);
     }
 
     #[test]

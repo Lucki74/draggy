@@ -14,7 +14,7 @@ pub struct ReqwestHttp {
 impl ReqwestHttp {
     /// Builds the client. The only failure is the TLS backend refusing to start.
     pub fn new() -> Result<Self, String> {
-        let client = reqwest::Client::builder()
+        let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .connect_timeout(Duration::from_secs(15))
             .user_agent(concat!("Draggy/", env!("CARGO_PKG_VERSION")))
             .build()

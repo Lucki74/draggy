@@ -144,7 +144,7 @@ pub struct ReqwestClient {
 
 impl ReqwestClient {
     pub fn new() -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
+        let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self { client })

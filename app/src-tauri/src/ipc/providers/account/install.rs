@@ -69,7 +69,7 @@ pub struct Net;
 
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::builder().build().unwrap_or_default())
+    CLIENT.get_or_init(|| draggy_web::tls::platform_roots(reqwest::Client::builder()).build().unwrap_or_default())
 }
 
 fn failed() -> TransportError {

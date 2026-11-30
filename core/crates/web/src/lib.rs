@@ -15,3 +15,4 @@ pub mod policy;
 pub mod readable;
 pub mod search;
 pub mod sources;
+pub mod tls;

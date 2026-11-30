@@ -134,7 +134,7 @@ async fn load(dir: PathBuf) -> Result<Engine, &'static str> {
 
 /// Errors carry no URL: a list address is not something to write to the log.
 async fn fetch_lists() -> Result<Vec<String>, &'static str> {
-    let client = reqwest::Client::builder()
+    let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
         .timeout(FETCH_TIMEOUT)
         .build()
         .map_err(|_| "the HTTP client failed to start")?;
