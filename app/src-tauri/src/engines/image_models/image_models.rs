@@ -1,4 +1,3 @@
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,10 +50,18 @@ mod tests {
     #[test]
     fn partial_files_are_not_resolved_and_are_listed_as_partial() {
         let temp = dir();
-        write(&temp.path().join("stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf.unverified"), 10);
+        write(
+            &temp
+                .path()
+                .join("stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf.unverified"),
+            10,
+        );
         assert!(resolve_image_model(temp.path(), "sd15-q8").is_none());
         let listed = list_image_models(temp.path());
-        let sd = listed.iter().find(|m| m["id"] == "sd15-q8").expect("listed");
+        let sd = listed
+            .iter()
+            .find(|m| m["id"] == "sd15-q8")
+            .expect("listed");
         assert_eq!(sd["installed"], false);
         assert_eq!(sd["partial"], true);
     }
@@ -65,18 +72,30 @@ mod tests {
         write(&temp.path().join("my-model.safetensors"), 4);
         write(&temp.path().join("notes.txt"), 4);
         let listed = list_image_models(temp.path());
-        assert!(listed.iter().any(|m| m["id"] == "file:my-model.safetensors"));
+        assert!(
+            listed
+                .iter()
+                .any(|m| m["id"] == "file:my-model.safetensors")
+        );
         assert!(!listed.iter().any(|m| m["id"] == "file:notes.txt"));
     }
 
     #[test]
     fn record_family_round_trips_and_forgets() {
         let temp = dir();
-        record_family(temp.path(), "abenzerps-Q4_K_M.gguf", Some("qwen-image-2.1")).expect("record");
+        record_family(temp.path(), "abenzerps-Q4_K_M.gguf", Some("qwen-image-2.1"))
+            .expect("record");
         let map = read_family_map(temp.path());
-        assert_eq!(map.get("abenzerps-Q4_K_M.gguf").and_then(Value::as_str), Some("qwen-image-2.1"));
+        assert_eq!(
+            map.get("abenzerps-Q4_K_M.gguf").and_then(Value::as_str),
+            Some("qwen-image-2.1")
+        );
         record_family(temp.path(), "abenzerps-Q4_K_M.gguf", None).expect("forget");
-        assert!(read_family_map(temp.path()).get("abenzerps-Q4_K_M.gguf").is_none());
+        assert!(
+            read_family_map(temp.path())
+                .get("abenzerps-Q4_K_M.gguf")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -94,7 +113,10 @@ mod tests {
             let path = PathBuf::from(&request.models_dir).join(&request.filename);
             async move {
                 write(&path, 5);
-                Ok(Downloaded { path, filename: request.filename.clone() })
+                Ok(Downloaded {
+                    path,
+                    filename: request.filename.clone(),
+                })
             }
         };
         let result = install_files(&[file], temp.path(), fetch, |_| {}).await;
