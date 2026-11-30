@@ -19,7 +19,7 @@ use draggy_agent::parsing::{
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant, decide,
-    denied_by_user, grant_covers, grants_for, refusal_for, target_from_args,
+    denied_by_user, grant_covers, grants_for, mode_change_note, refusal_for, target_from_args,
 };
 use draggy_agent::prompts::{
     InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory, PromptEnvironment,
@@ -284,6 +284,10 @@ fn permissions(input: &Value) -> Value {
             json!(refusal_for(tool, &verdict))
         }
         "denied" => json!(denied_by_user(tool)),
+        "modeNote" => json!(mode_change_note(
+            input["previous"].as_str(),
+            input["current"].as_str().unwrap_or_default()
+        )),
         other => panic!("unknown permissions op {other}"),
     }
 }

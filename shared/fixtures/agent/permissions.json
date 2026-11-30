@@ -1099,6 +1099,32 @@
         "tool": "run_command"
       },
       "expected": "TOOL RESULT (run_command): The user declined this. Do not try it again; ask them what to do instead, or carry on without it."
+    },
+    {
+      "name": "leaving plan mode is announced",
+      "input": {
+        "op": "modeNote",
+        "previous": "plan",
+        "current": "ask"
+      },
+      "expected": "[The permission mode changed from Plan to Ask. Work by Ask mode from now on; what earlier messages say about Plan mode no longer applies.]"
+    },
+    {
+      "name": "the same mode says nothing",
+      "input": {
+        "op": "modeNote",
+        "previous": "acceptEdits",
+        "current": "acceptEdits"
+      },
+      "expected": null
+    },
+    {
+      "name": "a first turn says nothing",
+      "input": {
+        "op": "modeNote",
+        "current": "plan"
+      },
+      "expected": null
     }
   ]
 }

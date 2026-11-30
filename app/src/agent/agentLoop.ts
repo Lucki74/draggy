@@ -102,6 +102,7 @@ import {
   refusalFor,
   grantsFor,
   targetFromArgs,
+  modeChangeNote,
 } from "./permissions";
 import type { Grant } from "./permissions";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
@@ -203,8 +204,23 @@ export const MAX_TURN_IMAGES = 24;
 /** Stamped tail notes by message id, so past user turns stay identical across turns. */
 const userTailNotes = new Map<string, string>();
 
+/** The mode each chat's last turn ran in, so the next turn can say when the user switched. */
+const lastModes = new Map<string, PermissionMode>();
+
 export function resetTailNotesForTests() {
   userTailNotes.clear();
+  lastModes.clear();
+}
+
+export function recordSentMode(chatId: string, mode: PermissionMode) {
+  lastModes.set(chatId, mode);
+}
+
+/** The note for a mode switch since this chat's last sent turn. Only a sent turn records its mode. */
+function modeNoteFor(request: TurnInput): string | null {
+  const mode = request.permission?.mode;
+  if (!mode || !request.chatId || request.isContinuation) return null;
+  return modeChangeNote(lastModes.get(request.chatId), mode);
 }
 
 /** Heads the tool output a past reply worked from, carried so a later turn can still use it. */
@@ -486,7 +502,7 @@ const ACT_ON_ANNOUNCEMENT =
 
 export type TurnInput = Pick<
   AgentRequest,
-  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent"
+  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent" | "chatId" | "permission"
 >;
 
 /** Everything a turn sends before the model says a word: the prompt, the tools, the wire. Shared
@@ -756,7 +772,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
         userTailNotes.set(key, tail!);
       } else {
         const skillPart = invoked && invokedSkill ? `\n\n${renderInvokedSkills(invokedSkills, invoked.request)}` : "";
-        tail = `${skillPart}\n\n${currentTimeNote()}`;
+        const modeNote = modeNoteFor(request);
+        tail = `${skillPart}${modeNote ? `\n\n${modeNote}` : ""}\n\n${currentTimeNote()}`;
         if (preservePastNotes) userTailNotes.set(key, tail);
       }
     }
@@ -1342,6 +1359,7 @@ async function runTurn(
     wire,
     invokedSkills,
   } = await prepareTurn(request);
+  if (request.chatId && request.permission) recordSentMode(request.chatId, request.permission.mode);
   onContext?.(toolContext);
   toolContext.vision = nativeVision;
   // The tool list was built with these flags, so a call to a tool that needs them is checked against the same ones.

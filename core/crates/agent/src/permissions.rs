@@ -266,6 +266,26 @@ pub fn target_from_args(args: &Value) -> Option<String> {
     })
 }
 
+fn mode_name(mode: &str) -> &str {
+    match mode {
+        "plan" => "Plan",
+        "ask" => "Ask",
+        "acceptEdits" => "Accept edits",
+        "turbo" => "Turbo",
+        "auto" => "Auto",
+        other => other,
+    }
+}
+
+/// Told to the model on the first turn after the user switched mode, since earlier replies still speak of the old one.
+pub fn mode_change_note(previous: Option<&str>, current: &str) -> Option<String> {
+    let previous = previous.filter(|previous| *previous != current)?;
+    let (old, new) = (mode_name(previous), mode_name(current));
+    Some(format!(
+        "[The permission mode changed from {old} to {new}. Work by {new} mode from now on; what earlier messages say about {old} mode no longer applies.]"
+    ))
+}
+
 /// What a refusal reads like to the model, in the shape tools answer in.
 pub fn refusal_for(tool: &str, verdict: &Verdict) -> String {
     format!("TOOL RESULT ({tool}): Not allowed. {}", verdict.reason)
