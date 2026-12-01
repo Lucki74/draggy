@@ -44,7 +44,8 @@ export function parseSubagentTier(raw: unknown): SubagentTier | undefined | null
   return SUBAGENT_TIERS.find((tier) => tier === name) ?? null;
 }
 
-/** The model a child runs. A local model other than the parent's would swap the one engine out under the parent turn, so it falls back. */
+/** The model a child runs. A local model other than the parent's would swap the one engine
+ * out under the parent turn, so it falls back. */
 export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier]>>, tier: SubagentTier | undefined, parent: string): string {
   const chosen = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
   if (!chosen || (!isRemote(chosen) && chosen !== parent)) return parent;
