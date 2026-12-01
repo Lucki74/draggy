@@ -599,6 +599,29 @@ describe("native tool calling", () => {
     expect(requests).toHaveLength(2);
   });
 
+  it("keeps calling tools past 75 passes until the model answers", async () => {
+    const call = { toolCalls: [{ function: { name: "search_web", arguments: { query: "x" } } }] };
+    installFetch([...Array.from({ length: 80 }, () => call), { content: ["Done."] }], ["tools"]);
+
+    const result = await run([userMessage("long task")]).promise;
+
+    expect(toolCalls).toHaveLength(80);
+    expect(result.loops).toBe(81);
+    expect(result.exhausted).toBe(false);
+    expect(result.textContent).toBe("Done.");
+  });
+
+  it("still cuts a runaway repeating reply after many passes", async () => {
+    const call = { toolCalls: [{ function: { name: "search_web", arguments: { query: "x" } } }] };
+    const runaway = { content: ["Here is the answer.\n\n", ...Array.from({ length: 4 }, () => "== [REDACTED] ==\n\n")] };
+    installFetch([...Array.from({ length: 80 }, () => call), runaway], ["tools"]);
+
+    const result = await run([userMessage("long task")]).promise;
+
+    expect(result.loops).toBe(81);
+    expect(result.textContent).toBe("Here is the answer.");
+  });
+
   it("feeds the tool result back as a tool message", async () => {
     const { requests } = installFetch(
       [
