@@ -30,6 +30,8 @@ La page Bibliothèque indexe un dossier de documents par le sens, pour que les r
 
 Les instructions personnalisées sont ajoutées à chaque conversation de ce côté.
 
+Les Préférences de Code contiennent aussi **Sous-agents** et **Modèles des sous-agents**. [Sous-agents](doc:chat-and-code#subagents) explique les deux.
+
 ## L'API locale
 
 Sur `127.0.0.1:11500`, en boucle locale uniquement, avec une clé Bearer obligatoire, et les requêtes portant un en-tête `Origin` sont refusées d'emblée pour qu'une page web ne puisse pas l'atteindre. Elle sert `/v1/models` et `/v1/chat/completions`.

@@ -144,7 +144,9 @@ Version 3.0.10, tagged `b-10` on GitHub.
 
 ## Version numbers
 
-A release has a build number and a version. Build 11 is version 3.0.11 and is tagged `b-11` on GitHub.
+A release has a build number and a version. Build 11 is version 3.0.11 and is tagged `b-11` on GitHub. A build made from source has version 3.0.0, which Draggy labels dev build. That version is never released.
+
+From build 19 on, the Windows installer has the version in its name, as in `draggy_3.0.19_setup.exe`.
 
 ## Getting a new version
 

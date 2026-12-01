@@ -27,28 +27,48 @@ Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossi
 
 Tapez `/` pour les commandes : `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, ou toute [compétence](doc:glossary#skill) activée. `/permissions`, `/memory` et `/init` fonctionnent dans Code seulement.
 
-Les images collées ou jointes dans le composeur affichent un aperçu avec suppression rapide avant envoi.
+Une image collée ou jointe s'affiche en carte dans le composeur, et vous pouvez la retirer avant d'envoyer.
 
 ## Questions interactives
 
-Lorsque le modèle a besoin de précisions ou de choix, il affiche des cartes de questions interactives directement dans le fil de discussion (choix unique, choix multiples ou texte libre).
-
-Une barre de session suit la progression des questionnaires en plusieurs parties, avec les commandes suivant, valider et passer.
+Quand le modèle a besoin que vous choisissiez ou précisiez quelque chose, il pose la question dans une carte du chat. Vous choisissez une réponse ou plusieurs, ou vous écrivez la vôtre. Une question en plusieurs parties a une barre pour passer à la partie suivante, valider ou sauter.
 
 ## Suivre les appels d'outils
 
 Chaque appel d'outil apparaît pendant que le modèle l'écrit, avec son nom et ses arguments sous forme de lignes clé et valeur. L'écriture d'un long fichier défile dans une petite boîte qui suit la dernière ligne. Quand un appel se termine, une ligne discrète indique ce qu'il a donné, par exemple le nombre de résultats ou de lignes. Les appels d'outils en lecture seule s'exécutent en parallèle. À la fin de la réponse, le travail du tour se replie en une seule ligne de résumé, et un clic le rouvre. Les étapes restent dans le chat quand vous le rouvrez.
 
+Un tour n'a pas de limite d'appels d'outils. Il continue jusqu'à ce que le modèle réponde ou que vous l'arrêtiez. Un [sous-agent](doc:glossary#subagent) s'arrête toujours après 75 requêtes au modèle, et un modèle sur [colibri](doc:glossary#colibri) après 6.
+
+## Sous-agents {#subagents}
+
+Le modèle peut confier une tâche autonome, comme une recherche large, à un sous-agent. Un sous-agent démarre avec un contexte vide et seulement les outils que le modèle lui donne. Il ne peut pas modifier de fichiers sauf si le modèle le lui permet, et il renvoie un résumé, pas ses étapes. Chacun s'affiche en carte dans la réponse. **Arrêter le sous-agent** sur la carte arrête ce sous-agent seul, et la réponse continue sans lui.
+
+`Paramètres → Code → Préférences → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer. Avec un modèle sur cet ordinateur, ils tournent un par un.
+
+En dessous, **Modèles des sous-agents** a trois lignes, **Faible**, **Moyen** et **Fort**, chacune réglée sur un modèle d'un fournisseur. Le modèle choisit une ligne pour chaque sous-agent : une faible pour une simple recherche, une forte pour un raisonnement difficile. Une ligne laissée sur **Comme le modèle actif** fait tourner le modèle du chat. Draggy ne fait tourner qu'un de ses propres modèles à la fois, donc seuls les modèles des fournisseurs sont proposés.
+
 ## File d'attente des messages
 
-Pendant qu'une réponse se génère, écrivez la suite et appuyez sur <kbd>Entrée</kbd> pour l'orienter : la note entre dans la réponse en cours. Appuyez sur <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> pour la mettre en file d'attente pour le tour suivant, ou sur <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Entrée</kbd> pour interrompre et envoyer maintenant. Les messages en file d'attente sont conservés si vous redémarrez l'application. Une note de guidage peut être reprise avec **Reprendre pour modifier** avant le tour suivant, puis modifiée.
+Pendant qu'une réponse se génère, écrivez la suite et appuyez sur <kbd>Entrée</kbd> pour l'orienter : la note entre dans la réponse en cours. Appuyez sur <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> pour la mettre en file d'attente pour le tour suivant, ou sur <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Entrée</kbd> pour interrompre et envoyer maintenant. Les messages en file d'attente sont enregistrés, donc ils survivent à un redémarrage. Une note de guidage peut être reprise avec **Reprendre pour modifier** avant le tour suivant, puis modifiée.
+
+## Revenir à un message {#rewind}
+
+**Revenir à ce message**, sur un message que vous avez envoyé, ramène la conversation et ses fichiers à ce message. Un aperçu liste les fichiers qui vont changer. **Revenir en arrière** l'applique.
+
+Les modifications de fichiers faites après le message sont annulées, et sa réponse est effacée, comme si vous l'aviez arrêtée avant qu'elle ne réponde. L'ancienne réponse et tout ce qui suit restent derrière les flèches de version de cette réponse. Seules les modifications faites avec les outils de fichiers de l'agent sont annulées. Ce qu'une commande a fait, comme `npm install`, reste.
+
+Un fichier modifié hors de la conversation depuis est marqué **Modifié hors de la conversation**, et le bouton devient **Écraser et revenir en arrière**, car le retour remplace votre modification. Si une modification ne peut plus être annulée, le retour est refusé et rien ne change. Le bouton est désactivé pendant qu'une réponse s'écrit.
+
+**Ouvrir une conversation à partir d'ici** copie plutôt la conversation jusqu'à un message dans une nouvelle. Les modifications faites dans la conversation d'origine ne peuvent pas être annulées depuis la copie.
 
 ## Exporter les discussions
 
-Le menu de session dans la barre latérale vous permet d'exporter une conversation en Markdown (`.md`) ou en HTML autonome (`.html`). L'exportation inclut les étapes de réflexion, l'activité des outils, les diffs de code et les mesures de vitesse.
+Le menu de session dans la barre latérale exporte une conversation en Markdown (`.md`), en HTML (`.html`) ou en PDF (`.pdf`). Le fichier contient le raisonnement, les appels d'outils, les diffs de code et les mesures de génération.
+
+**Exporter toute la session (.draggy-session)** enregistre une archive avec tout ce qu'affiche la conversation : chaque message et ses versions précédentes, les résultats des outils, les pièces jointes et le contenu des fichiers que l'agent a lus ou modifiés. Elle laisse de côté les clés d'API, les réglages, les autorisations accordées et les copies gardées pour **Annuler**. Vérifiez l'archive avant de la partager, car elle contient ce que contenaient ces fichiers.
 
 ## Quand une conversation s'allonge {#long-conversations}
 
-Quand une réponse atteint la limite de contexte et que le modèle a de la place, Draggy agrandit automatiquement la fenêtre au palier suivant et continue de générer. À 60 % de ce que le modèle peut retenir, Draggy replie la partie ancienne de la conversation en un résumé, et la conversation continue. Pour les modèles cloud payants, ce point est plafonné à 64 000 tokens, sauf si vous fixez une limite.
+Quand une réponse atteint la limite de contexte et que le modèle a de la place, Draggy passe la fenêtre à la taille suivante et continue d'écrire. À 60 % de ce que le modèle peut retenir, Draggy replie la partie ancienne de la conversation en un résumé, et la conversation continue. Pour les modèles cloud payants, ce point est plafonné à 64 000 tokens, sauf si vous fixez une limite.
 
 `/compact` le fait maintenant. `/compact-limit 20k` déplace le seuil, et `auto` le remet.
