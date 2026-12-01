@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Only the Release workflow sets 3.0.N, inside CI; a local build that bumps these files must not reach main.
-const BASE = "3.0.5";
+const BASE = "3.0.0";
 const read = (file: string) => readFileSync(path.resolve(import.meta.dirname, "../..", file), "utf8");
 
 describe("committed version", () => {

@@ -136,7 +136,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $sigPath)) { throw 'No updater signature next to the setup; createUpdaterArtifacts is off' }
           $out = Join-Path $PWD 'dist-tauri'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $installer = Join-Path $out 'draggy_setup.exe'
+          $installer = Join-Path $out "draggy_${version}_setup.exe"
           Copy-Item -LiteralPath $setup.FullName -Destination $installer
           Copy-Item -LiteralPath $sigPath -Destination "$installer.sig"
           node scripts/verify-update-sig.mjs $installer
@@ -149,7 +149,7 @@ jobs:
             platforms = [ordered]@{
               'windows-x86_64' = [ordered]@{
                 signature = (Get-Content -Raw -LiteralPath $sigPath).Trim()
-                url       = "https://github.com/$env:REPO/releases/download/b-$env:N/draggy_setup.exe"
+                url       = "https://github.com/$env:REPO/releases/download/b-$env:N/draggy_${version}_setup.exe"
               }
             }
           }
@@ -355,9 +355,11 @@ jobs:
 
       - name: Check the release files
         shell: bash
+        env:
+          N: ${{ needs.prepare.outputs.n }}
         run: |
           cd out
-          for file in draggy_setup.exe draggy_setup.exe.sig latest.yml latest-windows.json latest-macos.json \
+          for file in "draggy_3.0.${N}_setup.exe" "draggy_3.0.${N}_setup.exe.sig" latest.yml latest-windows.json latest-macos.json \
             latest-linux.json latest-linux.yml; do
             [ -f "$file" ] || { echo "::error::$file is missing"; exit 1; }
           done
