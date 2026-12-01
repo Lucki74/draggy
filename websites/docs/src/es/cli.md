@@ -23,7 +23,7 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 | `--cwd <dir>` | La carpeta de proyecto en la que trabajan las herramientas | la carpeta actual |
 | `--tools <list>` | `all`, `none`, o nombres de herramientas separados por comas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` o `yolo` | `ask` |
-| `--max-turns <n>` | Máximo de peticiones al modelo en una ejecución | 75 |
+| `--max-turns <n>` | Máximo de peticiones al modelo en una ejecución | |
 | `--output <format>` | `text`, `json` o `stream-json` | `text` |
 | `--json` | Igual que `--output json` | |
 | `--system <text>` | Instrucciones extra, que se suman a las de Draggy | |
