@@ -505,7 +505,7 @@ fn profile(access: ToolAccess) -> ModelProfile {
         thinking_allowed: true,
         native_vision: false,
         prompt_profile: PromptProfile::Compact,
-        loop_limit: 75,
+        loop_limit: None,
         max_context: None,
         fixed_context: None,
     }
@@ -693,6 +693,37 @@ fn native_tool_calling_runs_the_tool_and_asks_the_model_again() {
     assert!(result.text_content.contains("Paris."));
     assert_eq!(result.loops, 2);
     assert_eq!(h.model.requests.len(), 2);
+}
+
+#[test]
+fn native_tool_calling_keeps_going_past_75_passes_until_the_model_answers() {
+    let mut passes = vec![native_call("search_web", json!({"query": "x"})); 80];
+    passes.push(reply(&["Done."]));
+    let mut h = Harness::new(FakeModel::with_passes(passes));
+    let result = run_ok(&mut h, &native_request(vec![user("long task")]));
+
+    assert_eq!(h.tools.calls.len(), 80);
+    assert_eq!(result.loops, 81);
+    assert!(!result.exhausted);
+    assert_eq!(result.text_content, "Done.");
+}
+
+#[test]
+fn native_tool_calling_still_cuts_a_runaway_repeating_reply_after_many_passes() {
+    let mut passes = vec![native_call("search_web", json!({"query": "x"})); 80];
+    passes.push(vec![
+        text("Here is the answer.\n\n"),
+        text("== [REDACTED] ==\n\n"),
+        text("== [REDACTED] ==\n\n"),
+        text("== [REDACTED] ==\n\n"),
+        text("== [REDACTED] ==\n\n"),
+        finished("stop"),
+    ]);
+    let mut h = Harness::new(FakeModel::with_passes(passes));
+    let result = run_ok(&mut h, &native_request(vec![user("long task")]));
+
+    assert_eq!(result.loops, 81);
+    assert_eq!(result.text_content, "Here is the answer.");
 }
 
 #[test]

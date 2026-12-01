@@ -1367,7 +1367,8 @@ async function runTurn(
   toolContext.images = trackImages(request.messages);
   toolContext.videos = trackVideos(request.messages);
   environment.hasVideos = toolContext.videos.length > 0;
-  const baseLimit = toolLoopLimit(slow, MAX_TOOL_LOOPS);
+  // A parent waits on its subagent, so only a subagent keeps the pass cap; a turn runs until it ends or is stopped.
+  const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimitFor(activeRun(toolContext), baseLimit);
   const turnStartedAt = Date.now();

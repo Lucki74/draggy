@@ -23,7 +23,7 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 | `--cwd <dir>` | Папка проекта, в которой работают инструменты | текущая папка |
 | `--tools <list>` | `all`, `none` или имена инструментов через запятую | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` или `yolo` | `ask` |
-| `--max-turns <n>` | Наибольшее число запросов к модели за один запуск | 75 |
+| `--max-turns <n>` | Наибольшее число запросов к модели за один запуск | |
 | `--output <format>` | `text`, `json` или `stream-json` | `text` |
 | `--json` | То же, что `--output json` | |
 | `--system <text>` | Дополнительные инструкции, к инструкциям Draggy | |
