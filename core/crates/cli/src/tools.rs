@@ -1,10 +1,8 @@
 //! The tools a headless run offers: the file tools, `run_command` and read-only git, over `draggy-tools`.
 //! Names, descriptions and schemas come from `shared/tools/cli.json`, which a vitest test holds to the app's.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
@@ -17,6 +15,7 @@ use draggy_tools::files::{
 };
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
+use draggy_tools::sandbox::is_secret_name;
 use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
 use draggy_tools::spawn::CancelToken;
 use serde::Deserialize;
@@ -142,7 +141,7 @@ type Roots = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 /// The project folder and the services the tools run on.
 pub struct Workspace {
     root: PathBuf,
-    files: FileOps<Checkpoints, NoRecycler, Roots>,
+    files: FileOps<NoCheckpoints, NoRecycler, Roots>,
     guard: Guard,
     git: Git,
     runtime: Handle,
@@ -154,7 +153,7 @@ impl Workspace {
         Self {
             files: FileOps::new(
                 Guard::new([]),
-                Checkpoints::default(),
+                NoCheckpoints,
                 NoRecycler,
                 Box::new(move |_: &str| vec![folder.clone()]),
             ),
@@ -202,54 +201,27 @@ impl ToolRuntime for CliTools {
     }
 }
 
-/// Checkpoints held for the run only. The CLI writes nothing to the app's database, so nothing outlives the process.
-#[derive(Default)]
-pub struct Checkpoints {
-    blobs: Mutex<BTreeMap<String, Vec<u8>>>,
-    rows: Mutex<Vec<Option<NewCheckpoint>>>,
-}
+/// The CLI has no undo, so changes are not recorded; the write path gets the hashes it asks for and nothing is kept.
+pub struct NoCheckpoints;
 
-fn poisoned<T>(_: T) -> StoreError {
-    StoreError("the checkpoint store was poisoned".to_owned())
-}
-
-impl CheckpointStore for Checkpoints {
+impl CheckpointStore for NoCheckpoints {
     fn keep(&self, bytes: &[u8]) -> Result<String, StoreError> {
-        let hash = content_hash(bytes);
-        self.blobs
-            .lock()
-            .map_err(poisoned)?
-            .entry(hash.clone())
-            .or_insert_with(|| bytes.to_vec());
-        Ok(hash)
+        Ok(content_hash(bytes))
     }
 
-    fn read(&self, hash: &str) -> Option<Vec<u8>> {
-        self.blobs.lock().ok()?.get(hash).cloned()
+    fn read(&self, _hash: &str) -> Option<Vec<u8>> {
+        None
     }
 
-    fn add(&self, entry: &NewCheckpoint) -> Result<i64, StoreError> {
-        let mut rows = self.rows.lock().map_err(poisoned)?;
-        rows.push(Some(entry.clone()));
-        Ok(rows.len() as i64)
+    fn add(&self, _entry: &NewCheckpoint) -> Result<i64, StoreError> {
+        Ok(0)
     }
 
-    fn get(&self, id: i64) -> Result<Option<Checkpoint>, StoreError> {
-        let rows = self.rows.lock().map_err(poisoned)?;
-        let row = usize::try_from(id - 1)
-            .ok()
-            .and_then(|index| rows.get(index));
-        Ok(row.cloned().flatten().map(|entry| Checkpoint { id, entry }))
+    fn get(&self, _id: i64) -> Result<Option<Checkpoint>, StoreError> {
+        Ok(None)
     }
 
-    fn drop_checkpoint(&self, id: i64) -> Result<(), StoreError> {
-        let mut rows = self.rows.lock().map_err(poisoned)?;
-        if let Some(row) = usize::try_from(id - 1)
-            .ok()
-            .and_then(|index| rows.get_mut(index))
-        {
-            *row = None;
-        }
+    fn drop_checkpoint(&self, _id: i64) -> Result<(), StoreError> {
         Ok(())
     }
 }
@@ -353,7 +325,12 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
         command: text(args, "command").to_owned(),
         shell: Some(text(args, "shell").to_owned()).filter(|shell| !shell.is_empty()),
         timeout_ms: asked,
-        base_env: None,
+        // The sandbox's rule, so the provider key and other credentials never reach a command or its output.
+        base_env: Some(
+            std::env::vars_os()
+                .filter(|(name, _)| !is_secret_name(&name.to_string_lossy()))
+                .collect(),
+        ),
         cancel: token.clone(),
         sandbox: None,
     };
@@ -592,25 +569,5 @@ mod tests {
             describe_status(&status),
             "On branch main. Tracking origin/main: 2 ahead, 0 behind.\n1 changed:\nM src/a.rs (modified, staged, with more changes not staged)"
         );
-    }
-
-    #[test]
-    fn checkpoints_live_for_the_run() {
-        let store = Checkpoints::default();
-        let hash = store.keep(b"x").unwrap();
-        assert_eq!(store.read(&hash).as_deref(), Some(&b"x"[..]));
-        let entry = NewCheckpoint {
-            workspace_id: WORKSPACE.to_owned(),
-            chat_id: None,
-            path: PathBuf::from("a"),
-            action: draggy_tools::files::Action::Write,
-            detail: None,
-            before_hash: None,
-            after_hash: Some(hash),
-        };
-        let id = store.add(&entry).unwrap();
-        assert_eq!(store.get(id).unwrap().unwrap().entry, entry);
-        store.drop_checkpoint(id).unwrap();
-        assert!(store.get(id).unwrap().is_none());
     }
 }

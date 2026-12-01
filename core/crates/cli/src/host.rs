@@ -3,6 +3,8 @@
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::rc::Rc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 use std::time::Instant;
 
 use draggy_agent::agent_loop::{
@@ -11,22 +13,27 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
-use draggy_agent::task_manager::Message;
+use draggy_agent::task_manager::{CancelSignal, Message};
 
 use crate::stream::{Decision, Event, Sink};
+
+/// How often a question waiting on the terminal looks for Ctrl-C or the deadline.
+const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// Answers permission questions: at the terminal when there is one, and with a refusal when there is not.
 pub struct Host {
     sink: Rc<Sink>,
     interactive: bool,
+    cancel: CancelSignal,
 }
 
 impl Host {
     /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
-    pub fn new(sink: Rc<Sink>) -> Self {
+    pub fn new(sink: Rc<Sink>, cancel: CancelSignal) -> Self {
         Self {
             sink,
             interactive: io::stdin().is_terminal(),
+            cancel,
         }
     }
 
@@ -37,14 +44,26 @@ impl Host {
             .as_deref()
             .map_or_else(String::new, |target| format!(" {target}"));
         eprint!(
-            "draggy: {}{target}\n  {}\n  Allow? [y] once, [a] for this run, [N] no: ",
+            "draggy: {}{target}\n  {}\n  Allow? [y] once, [a] this path or command prefix for the rest of the run, [N] no: ",
             request.tool, request.reason
         );
         let _ = io::stderr().flush();
-        let mut line = String::new();
-        if io::stdin().lock().read_line(&mut line).is_err() {
-            return ApprovalAnswer::No;
-        }
+        // The read blocks and cannot see a stop, so it runs aside and the wait gives up with a no when the run stops.
+        let (send, answer) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = send.send(io::stdin().lock().read_line(&mut line).map(|_| line));
+        });
+        let line = loop {
+            match answer.recv_timeout(STOP_POLL) {
+                Ok(Ok(line)) => break line,
+                Err(RecvTimeoutError::Timeout) if !self.cancel.is_aborted() => {}
+                _ => {
+                    eprintln!();
+                    return ApprovalAnswer::No;
+                }
+            }
+        };
         match line.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" => ApprovalAnswer::Once,
             "a" | "always" => ApprovalAnswer::Task,

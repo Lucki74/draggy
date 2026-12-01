@@ -22,8 +22,8 @@ use crate::stream::{Event, Format, Outcome, SCHEMA_VERSION, Sink, Summary};
 use crate::tools::{self, CliTools, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT};
 
-/// Told to the model whenever it may run commands, since the shared tool description promises a sandbox.
-const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox.";
+/// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -96,7 +96,11 @@ pub fn run(options: &RunOptions) -> u8 {
         .into_iter()
         .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
         .collect();
-    let sink = Rc::new(Sink::new(options.format, Box::new(io::stdout())));
+    let sink = Rc::new(Sink::new(
+        options.format,
+        Box::new(io::stdout()),
+        halt.cancel.clone(),
+    ));
     sink.emit(&Event::Start {
         version: SCHEMA_VERSION,
         provider: options.provider.clone(),
@@ -120,7 +124,7 @@ pub fn run(options: &RunOptions) -> u8 {
     };
     let workspace = Workspace::new(cwd, runtime.handle().clone());
     let mut runtime_tools = CliTools::new(offered, workspace);
-    let mut host = Host::new(Rc::clone(&sink));
+    let mut host = Host::new(Rc::clone(&sink), halt.cancel.clone());
     let mut observer = Observer {
         sink: Rc::clone(&sink),
     };

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use draggy_testkit::provider::{MockProvider, Reply};
-use draggy_tools::spawn::{StdChild, spawn_piped_blocking};
+use draggy_tools::spawn::{StdChild, spawn_task_blocking};
 use serde_json::{Value, json};
 
 const PROMPT: &str = "Check the notes for me";
@@ -35,7 +35,13 @@ impl Project {
     }
 }
 
-fn start(project: &Project, provider: &MockProvider, extra: &[&str]) -> StdChild {
+/// Starts the binary with this process's environment plus `env`.
+fn start(
+    project: &Project,
+    provider: &MockProvider,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> StdChild {
     let mut args: Vec<String> = [
         "run",
         "-p",
@@ -52,10 +58,14 @@ fn start(project: &Project, provider: &MockProvider, extra: &[&str]) -> StdChild
     .collect();
     args.extend(extra.iter().map(|arg| (*arg).to_owned()));
     args.push(PROMPT.to_owned());
-    spawn_piped_blocking(
+    let env = env
+        .iter()
+        .map(|(name, value)| ((*name).into(), (*value).into()));
+    spawn_task_blocking(
         Path::new(env!("CARGO_BIN_EXE_draggy")),
         &args,
-        Some(project.path()),
+        project.path(),
+        std::env::vars_os().chain(env),
     )
     .expect("start draggy")
 }
@@ -80,8 +90,17 @@ impl Finished {
 }
 
 fn run(project: &Project, script: Vec<Reply>, extra: &[&str]) -> (Finished, MockProvider) {
+    run_with(project, script, extra, &[])
+}
+
+fn run_with(
+    project: &Project,
+    script: Vec<Reply>,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> (Finished, MockProvider) {
     let provider = MockProvider::start(script);
-    let child = start(project, &provider, extra);
+    let child = start(project, &provider, extra, env);
     let output = child.wait_with_output().expect("draggy ran");
     let finished = Finished {
         code: output.status.code(),
@@ -214,7 +233,7 @@ fn accept_edits_writes_without_asking() {
 fn ctrl_c_stops_the_turn_and_exits_130() {
     let project = Project::new();
     let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
-    let mut child = start(&project, &provider, &[]);
+    let mut child = start(&project, &provider, &[], &[]);
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
     let mut seen = String::new();
     while !seen.contains("message_delta") {
@@ -235,7 +254,7 @@ fn ctrl_c_stops_the_turn_and_exits_130() {
         stderr: String::new(),
     };
     assert_eq!(finished.code, Some(130));
-    assert_golden("cancelled", &finished, &project);
+    assert_eq!(finished.result()["stop_reason"], "cancelled");
 }
 
 #[test]
@@ -348,4 +367,120 @@ fn an_answer_spent_on_reasoning_is_explained_and_counted() {
             .unwrap()
             .contains("whole output budget reasoning")
     );
+}
+
+/// The first event of this type, or null when there is none.
+fn first(finished: &Finished, kind: &str) -> Value {
+    finished
+        .lines()
+        .into_iter()
+        .find(|line| line["type"] == kind)
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn yolo_runs_a_command() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::tool_call("run_command", json!({"command": "echo draggy-echo-ok"})),
+            Reply::text("Done."),
+        ],
+        &["--mode", "yolo"],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let output = first(&finished, "tool_result")["output"].clone();
+    let output = output.as_str().unwrap();
+    assert!(output.contains("Exit code 0."), "{output}");
+    assert!(output.contains("draggy-echo-ok"), "{output}");
+}
+
+#[test]
+fn ask_mode_without_a_terminal_refuses_a_command() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::tool_call(
+                "run_command",
+                json!({"command": "echo draggy-echo-ok > ran.txt"}),
+            ),
+            Reply::text("I was not allowed."),
+        ],
+        &["--mode", "ask"],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert_eq!(first(&finished, "permission_request")["decision"], "deny");
+    assert!(!project.path().join("ran.txt").exists());
+}
+
+#[test]
+fn a_command_never_sees_the_api_key() {
+    let project = Project::new();
+    let (command, shell) = if cfg!(windows) {
+        ("set", "cmd")
+    } else {
+        ("env", "sh")
+    };
+    let (finished, provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("run_command", json!({"command": command, "shell": shell})),
+            Reply::text("Done."),
+        ],
+        &["--mode", "yolo"],
+        &[
+            ("DRAGGY_API_KEY", "canary-key-5f2a"),
+            ("CLI_TEST_PLAIN", "visible-plain-var"),
+        ],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    // The plain variable shows the listing ran, so the key's absence means something.
+    assert!(
+        finished.stdout.contains("visible-plain-var"),
+        "{}",
+        finished.stdout
+    );
+    assert!(!finished.stdout.contains("canary-key-5f2a"));
+    assert!(
+        !provider
+            .requests()
+            .iter()
+            .any(|body| body.to_string().contains("canary-key-5f2a"))
+    );
+}
+
+#[test]
+fn a_tool_name_repeated_in_every_chunk_is_read_once() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::NamedTwice("read_file".to_owned(), json!({"path": "notes.txt"})),
+            Reply::text("Read it."),
+        ],
+        &[],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert_eq!(first(&finished, "tool_call")["name"], "read_file");
+    let output = first(&finished, "tool_result")["output"].clone();
+    assert!(
+        output.as_str().unwrap().contains("remember the milk"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_closed_stdout_stops_the_run_before_any_tool() {
+    let project = Project::new();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "echo x > ran.txt"})),
+        Reply::text("Done."),
+    ]);
+    let mut child = start(&project, &provider, &["--mode", "yolo"], &[]);
+    drop(child.stdout.take());
+    let status = child.wait().expect("draggy ended");
+    assert_eq!(status.code(), Some(1));
+    assert!(!project.path().join("ran.txt").exists());
 }

@@ -42,10 +42,10 @@ The modes match the app's [permissions](doc:permissions), with one difference: t
 - `accept-edits` makes edits and asks before commands.
 - `yolo` asks for nothing.
 
-A question is asked on the terminal: `y` allows the call once, `a` allows it for the rest of the run, anything else refuses it. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
+A question is asked on the terminal: `y` allows the call once, `a` allows the same path, or commands that start the same way, for the rest of the run, anything else refuses it. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
 
 > [!WARNING]
-> Commands are not sandboxed yet. `run_command` runs them directly on your computer, as you, on every system. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed.
+> Commands are not sandboxed yet. `run_command` runs them directly on your computer, as you, on every system. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed. Commands start without the environment variables whose names look like keys, tokens or passwords, or start with `DRAGGY_`, `AWS_`, `AZURE_` or `GCP_`, so the provider key is not passed to them.
 
 ## Exit codes
 
@@ -67,7 +67,7 @@ A tool that fails does not change the exit code. The model reads the failure and
 
 ## stream-json events
 
-This is schema version 1. The version is on the `start` line and goes up whenever a field changes meaning or goes away. Every event has a `type`. The prompt and the key never appear in the stream.
+This is schema version 1. The version is on the `start` line and goes up whenever a field changes meaning or goes away. Every event has a `type`. Draggy does not copy the prompt or the key into the stream; what a tool reads or the model writes is passed on as it is.
 
 | `type` | Fields |
 | --- | --- |

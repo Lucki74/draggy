@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 
+use draggy_agent::task_manager::CancelSignal;
 use draggy_providers::types::{FinishReason, Usage};
 use serde::Serialize;
 use serde_json::Value;
@@ -97,7 +98,7 @@ pub struct Summary {
     pub notice: Option<String>,
 }
 
-/// One line of stream-json. Prompts and keys never appear in it.
+/// One line of stream-json. The run never copies the prompt or the key into it; tool output and answers pass as written.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -142,6 +143,7 @@ pub struct Sink {
     format: Format,
     out: RefCell<Box<dyn Write>>,
     broken: Cell<bool>,
+    stop: CancelSignal,
     tokens: Cell<Tokens>,
     /// What text mode has printed of the answer: nothing, a line in progress, or whole lines.
     printed: Cell<Printed>,
@@ -165,11 +167,12 @@ struct Pass {
 }
 
 impl Sink {
-    pub fn new(format: Format, out: Box<dyn Write>) -> Self {
+    pub fn new(format: Format, out: Box<dyn Write>, stop: CancelSignal) -> Self {
         Self {
             format,
             out: RefCell::new(out),
             broken: Cell::new(false),
+            stop,
             tokens: Cell::new(Tokens::default()),
             printed: Cell::new(Printed::Nothing),
             pass: Cell::new(Pass::default()),
@@ -181,7 +184,7 @@ impl Sink {
         self.format
     }
 
-    /// Writes one event in the run's format. A closed stdout is remembered and ends the run as a failure.
+    /// Writes one event in the run's format. A closed stdout stops the turn, and the run ends as a failure.
     pub fn emit(&self, event: &Event) {
         let mut pass = self.pass.get();
         match event {
@@ -213,6 +216,7 @@ impl Sink {
         };
         if written.is_err() {
             self.broken.set(true);
+            self.stop.abort();
         }
     }
 
@@ -255,7 +259,7 @@ impl Sink {
         Some(if pass.finish == Some(FinishReason::Length) {
             "The model spent its whole output budget reasoning and wrote no answer. Raise --max-tokens.".to_owned()
         } else {
-            "The model reasoned but wrote no answer; the text is its reasoning.".to_owned()
+            "The model spent its output on reasoning and wrote no answer.".to_owned()
         })
     }
 

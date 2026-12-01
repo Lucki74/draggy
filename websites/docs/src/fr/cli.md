@@ -42,10 +42,10 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 - `accept-edits` (**Accepter les modifications**) applique les modifications et demande avant les commandes.
 - `yolo` (**YOLO**) ne demande rien.
 
-La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` l'autorise pour le reste de l'exécution, toute autre réponse le refuse. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
+La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` autorise le même chemin, ou les commandes qui commencent de la même façon, pour le reste de l'exécution, toute autre réponse le refuse. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Les commandes ne sont pas encore dans un bac à sable. `run_command` les exécute directement sur votre ordinateur, avec vos droits, sur tous les systèmes. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable.
+> Les commandes ne sont pas encore dans un bac à sable. `run_command` les exécute directement sur votre ordinateur, avec vos droits, sur tous les systèmes. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. Les commandes démarrent sans les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe, ou commence par `DRAGGY_`, `AWS_`, `AZURE_` ou `GCP_` : la clé du fournisseur ne leur est pas transmise.
 
 ## Codes de sortie
 
@@ -67,7 +67,7 @@ Un outil qui échoue ne change pas le code de sortie. Le modèle lit l'échec et
 
 ## Événements stream-json
 
-Voici la version 1 du schéma. La version figure sur la ligne `start` et augmente dès qu'un champ change de sens ou disparaît. Chaque événement a un `type`. La demande et la clé n'apparaissent jamais dans le flux.
+Voici la version 1 du schéma. La version figure sur la ligne `start` et augmente dès qu'un champ change de sens ou disparaît. Chaque événement a un `type`. Draggy ne recopie ni la demande ni la clé dans le flux ; ce qu'un outil lit ou ce que le modèle écrit y passe tel quel.
 
 | `type` | Champs |
 | --- | --- |

@@ -26,6 +26,8 @@ pub enum Reply {
     Hang(String),
     /// An HTTP error with this status and body.
     Status(u16, String),
+    /// One tool call whose arguments come in two chunks, each repeating the name as some servers do.
+    NamedTwice(String, Value),
 }
 
 impl Reply {
@@ -68,7 +70,7 @@ impl Reply {
     }
 }
 
-/// The running provider. It stops serving when dropped with the test.
+/// The running provider. Its thread serves until the test process exits; dropping this handle does not stop it.
 pub struct MockProvider {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
@@ -158,6 +160,23 @@ fn respond(mut socket: TcpStream, reply: &Reply) -> std::io::Result<()> {
                 "HTTP/1.1 {code} Error\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
+        }
+        Reply::NamedTwice(name, arguments) => {
+            head(&mut socket)?;
+            let text = arguments.to_string();
+            let (first, rest) = text.split_at(text.len() / 2);
+            for piece in [first, rest] {
+                let call = json!({
+                    "index": 0,
+                    "id": "call_0",
+                    "type": "function",
+                    "function": {"name": name, "arguments": piece},
+                });
+                event(&mut socket, &json!({"delta": {"tool_calls": [call]}}))?;
+            }
+            let done =
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+            return write!(socket, "data: {done}\n\ndata: [DONE]\n\n");
         }
         Reply::Hang(text) => {
             head(&mut socket)?;

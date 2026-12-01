@@ -232,12 +232,6 @@ fn parse_args(
                         "a positive number of seconds",
                     )?;
                 }
-                "--allow-commands" => {
-                    return Err(
-                        "--allow-commands is gone: commands ask first in ask mode, and --mode yolo runs them without asking."
-                            .to_owned(),
-                    );
-                }
                 _ => return Err(format!("Unknown option `{arg}`.")),
             }
         }
@@ -439,11 +433,6 @@ mod tests {
             parse(&["run", "-m", "x", "hi", "--model"])
                 .unwrap_err()
                 .contains("needs a value")
-        );
-        assert!(
-            parse(&["run", "-m", "x", "--allow-commands", "hi"])
-                .unwrap_err()
-                .contains("--mode yolo")
         );
         assert!(parse(&["frobnicate"]).is_err());
         assert!(parse(&[]).is_err());

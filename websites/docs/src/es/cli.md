@@ -42,10 +42,10 @@ Los modos siguen los [permisos](doc:permissions) de la aplicación, con una dife
 - `accept-edits` (**Aceptar cambios**) hace las ediciones y pregunta antes de los comandos.
 - `yolo` (**YOLO**) no pregunta nada.
 
-La pregunta aparece en la terminal: `y` permite la llamada una vez, `a` la permite durante el resto de la ejecución y cualquier otra respuesta la rechaza. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
+La pregunta aparece en la terminal: `y` permite la llamada una vez, `a` permite la misma ruta, o los comandos que empiezan igual, durante el resto de la ejecución y cualquier otra respuesta la rechaza. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
 
 > [!WARNING]
-> Los comandos todavía no se ejecutan en un entorno aislado. `run_command` los ejecuta directamente en tu ordenador, con tus permisos, en todos los sistemas. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado.
+> Los comandos todavía no se ejecutan en un entorno aislado. `run_command` los ejecuta directamente en tu ordenador, con tus permisos, en todos los sistemas. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. Los comandos arrancan sin las variables de entorno cuyo nombre parece una clave, un token o una contraseña, o empieza por `DRAGGY_`, `AWS_`, `AZURE_` o `GCP_`, así que la clave del proveedor no les llega.
 
 ## Códigos de salida
 
@@ -67,7 +67,7 @@ Una herramienta que falla no cambia el código de salida. El modelo lee el fallo
 
 ## Eventos stream-json
 
-Esta es la versión 1 del esquema. La versión va en la línea `start` y sube cada vez que un campo cambia de sentido o desaparece. Cada evento tiene un `type`. La petición y la clave nunca aparecen en el flujo.
+Esta es la versión 1 del esquema. La versión va en la línea `start` y sube cada vez que un campo cambia de sentido o desaparece. Cada evento tiene un `type`. Draggy no copia la petición ni la clave en el flujo; lo que lee una herramienta o escribe el modelo pasa tal cual.
 
 | `type` | Campos |
 | --- | --- |

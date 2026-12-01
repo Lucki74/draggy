@@ -435,8 +435,9 @@ impl Chunks {
                     if id.is_some() {
                         call.id.clone_from(&id);
                     }
-                    if let Some(name) = &name {
-                        call.name.push_str(name);
+                    // Some servers repeat the whole name in every chunk, so it replaces rather than appends, as in llamaStream.ts.
+                    if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
+                        call.name.clone_from(name);
                     }
                     call.arguments.push_str(&arguments);
                     ModelChunk {
