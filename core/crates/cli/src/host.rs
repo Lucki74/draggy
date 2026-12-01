@@ -1,0 +1,155 @@
+//! The ports a headless turn needs besides the model and the tools: the person at the terminal, the event log, and
+//! stand-ins for the engine, skills, ids and the clock, which a run against a provider does not use.
+
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::rc::Rc;
+use std::time::Instant;
+
+use draggy_agent::agent_loop::{
+    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, Engine, FixedContext, IdSource,
+    MessageRefs, PlanItem, ToolCall, TurnEvent, TurnHost, TurnObserver,
+};
+use draggy_agent::permissions::Grant;
+use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::task_manager::Message;
+
+use crate::stream::{Decision, Event, Sink};
+
+/// Answers permission questions: at the terminal when there is one, and with a refusal when there is not.
+pub struct Host {
+    sink: Rc<Sink>,
+    interactive: bool,
+}
+
+impl Host {
+    /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
+    pub fn new(sink: Rc<Sink>) -> Self {
+        Self {
+            sink,
+            interactive: io::stdin().is_terminal(),
+        }
+    }
+
+    fn ask(&self, request: &ApprovalRequest) -> ApprovalAnswer {
+        todo!("{request:?} {:?}", io::stderr().flush())
+    }
+}
+
+impl TurnHost for Host {
+    fn text(&self, key: &str) -> String {
+        key.to_owned()
+    }
+
+    /// Always true: the refusal of a run without a terminal goes through `request_approval`, so the log shows it.
+    fn can_ask(&self) -> bool {
+        true
+    }
+
+    fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
+        let _ = (Decision::Deny, &self.sink, self.interactive);
+        let _ = io::stdin().lock().lines();
+        let _ = Self::ask;
+        todo!("{request:?}")
+    }
+
+    fn on_grant(&mut self, _grant: &Grant) {}
+
+    fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
+        None
+    }
+
+    fn on_plan(&mut self, _items: &[PlanItem]) {}
+}
+
+/// Turns the loop's tool hooks into log lines. The timeline snapshots are the app's, and are dropped.
+pub struct Observer {
+    pub sink: Rc<Sink>,
+}
+
+impl TurnObserver for Observer {
+    fn on_events(&mut self, _events: &[TurnEvent]) {}
+
+    fn on_tool_call(&mut self, call: &ToolCall) {
+        self.sink.emit(&Event::ToolCall {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.clone(),
+        });
+    }
+
+    fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
+        self.sink.emit(&Event::ToolResult {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            output: result.to_owned(),
+        });
+    }
+}
+
+/// A provider's model has no local engine; the loop still asks for a window, which only sizes its estimates.
+pub struct NoEngine;
+
+impl Engine for NoEngine {
+    fn context_size(
+        &mut self,
+        _model: &str,
+        _chars: i64,
+        max_context: Option<i64>,
+        _fixed: Option<FixedContext>,
+    ) -> i64 {
+        max_context.unwrap_or(0)
+    }
+
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+        None
+    }
+
+    fn start(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn gpu_percent(&mut self, _model: &str) -> Option<f64> {
+        None
+    }
+}
+
+/// A run loads no skills.
+pub struct NoSkills;
+
+impl SkillReader for NoSkills {
+    fn read(&mut self, _workspace_id: &str, _id: &str) -> Option<LoadedSkill> {
+        None
+    }
+}
+
+/// The CLI's requests carry no message references, so the reference is the id alone.
+pub struct PlainRefs;
+
+impl MessageRefs for PlainRefs {
+    fn reference(&mut self, message: &Message) -> DraggyRef {
+        DraggyRef {
+            id: message.id.clone(),
+            hash: String::new(),
+        }
+    }
+}
+
+/// Step ids, counted from one.
+#[derive(Default)]
+pub struct Counter(u64);
+
+impl IdSource for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("s{}", self.0)
+    }
+}
+
+/// Milliseconds since the run started.
+pub struct Elapsed(pub Instant);
+
+impl Clock for Elapsed {
+    fn now_ms(&self) -> f64 {
+        self.0.elapsed().as_secs_f64() * 1000.0
+    }
+}

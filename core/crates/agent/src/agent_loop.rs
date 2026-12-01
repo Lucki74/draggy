@@ -806,6 +806,10 @@ impl TurnEvent {
 /// Receives batches of events. A batch holds the latest snapshot of each kind, in the order they last changed.
 pub trait TurnObserver {
     fn on_events(&mut self, events: &[TurnEvent]);
+    /// A call the model made, told before it is checked or run, so a log can follow the order of things.
+    fn on_tool_call(&mut self, _call: &ToolCall) {}
+    /// What the model reads back for a call, refusals included, which never reach the tool runtime.
+    fn on_tool_result(&mut self, _call: &ToolCall, _result: &str) {}
 }
 
 /// Delivers events at most once per interval: the first at once, then the latest of each kind when the interval has
@@ -2194,7 +2198,9 @@ impl<'a> Turn<'a> {
                 if self.ports.cancel.is_aborted() {
                     break;
                 }
+                self.ports.observer.on_tool_call(call);
                 let result = self.run_guarded(&call.name, &call.arguments);
+                self.ports.observer.on_tool_result(call, &result);
                 if self.ports.cancel.is_aborted() {
                     break;
                 }
@@ -2223,8 +2229,14 @@ impl<'a> Turn<'a> {
             args = repaired.args;
         }
         if !self.ports.cancel.is_aborted() {
-            let args = args.unwrap_or_else(|| json!({}));
-            let result = self.run_guarded(name.as_deref().unwrap_or(""), &args);
+            let call = ToolCall {
+                id: None,
+                name: name.unwrap_or_default(),
+                arguments: args.unwrap_or_else(|| json!({})),
+            };
+            self.ports.observer.on_tool_call(&call);
+            let result = self.run_guarded(&call.name, &call.arguments);
+            self.ports.observer.on_tool_result(&call, &result);
             self.tools_ran = true;
             self.last_tool_result = result.clone();
             // A text call's result is already a user message, so its pictures ride along on it.

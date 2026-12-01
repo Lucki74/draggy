@@ -570,10 +570,15 @@ dependencies = [
 name = "draggy-cli"
 version = "0.1.0"
 dependencies = [
+ "draggy-agent",
  "draggy-providers",
+ "draggy-testkit",
+ "draggy-tools",
  "draggy-web",
  "reqwest",
+ "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

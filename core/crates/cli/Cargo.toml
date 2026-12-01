@@ -14,7 +14,15 @@ name = "draggy"
 path = "src/main.rs"
 
 [dependencies]
+draggy-agent = { path = "../agent" }
 draggy-providers = { path = "../providers" }
+draggy-tools = { path = "../tools" }
 draggy-web = { path = "../web" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Commands and git are async in draggy-tools; `signal` turns Ctrl-C into a stop of the turn.
+tokio = { version = "1", features = ["rt-multi-thread", "signal", "time"] }
+
+[dev-dependencies]
+draggy-testkit = { path = "../testkit" }
