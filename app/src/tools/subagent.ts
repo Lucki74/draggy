@@ -1,6 +1,7 @@
 import { registerTools } from "./registry";
-import type { ToolEnvironment, ToolGroup, ToolSpec } from "./registry";
-import type { SearchStep } from "../types";
+import type { SubagentTier, ToolEnvironment, ToolGroup, ToolSpec } from "./registry";
+import type { AppSettings, SearchStep } from "../types";
+import { isRemote } from "../ai/providers";
 
 /** The tool that runs a child agent with a fresh context and a restricted tool set. The child's
  * own reads stay out of this turn: only its final summary comes back. */
@@ -26,6 +27,28 @@ export function parseSubagentGroups(raw: unknown): ToolGroup[] | null {
     if (!groups.includes(group)) groups.push(group);
   }
   return groups;
+}
+
+export const SUBAGENT_TIERS: SubagentTier[] = ["weak", "medium", "strong"];
+
+export const TIER_SETTING = {
+  weak: "subagentModelWeak",
+  medium: "subagentModelMedium",
+  strong: "subagentModelStrong",
+} as const satisfies Record<SubagentTier, keyof AppSettings>;
+
+/** Reads the tier the model sent: undefined when none was given, null when it names no tier. */
+export function parseSubagentTier(raw: unknown): SubagentTier | undefined | null {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const name = String(raw).trim().toLowerCase();
+  return SUBAGENT_TIERS.find((tier) => tier === name) ?? null;
+}
+
+/** The model a child runs. A local model other than the parent's would swap the one engine out under the parent turn, so it falls back. */
+export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier]>>, tier: SubagentTier | undefined, parent: string): string {
+  const chosen = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
+  if (!chosen || (!isRemote(chosen) && chosen !== parent)) return parent;
+  return chosen;
 }
 
 /** The most child runs at once, kept between 1 and 4. Unset means 2. */
@@ -96,6 +119,11 @@ const runSubagent: ToolSpec = {
       type: "boolean",
       description: "Set true only when the child must change files. Default false.",
     },
+    tier: {
+      type: "string",
+      enum: SUBAGENT_TIERS,
+      description: "Which model runs the child: weak for simple lookups, medium, or strong for hard reasoning. Default: your own model.",
+    },
   },
   required: ["task"],
   usage:
@@ -118,8 +146,12 @@ const runSubagent: ToolSpec = {
     if (context.settings.subagents === false) {
       return "TOOL RESULT (run_subagent): Subagents are turned off in settings.";
     }
+    const tier = parseSubagentTier(args.tier);
+    if (tier === null) {
+      return `TOOL ERROR (run_subagent): tier must be one of ${SUBAGENT_TIERS.join(", ")}.`;
+    }
     const allowEdits = args.allow_edits === true || args.allow_edits === "true";
-    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits });
+    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits, ...(tier ? { tier } : {}) });
     const header = `Subagent ${outcome.status} after ${outcome.toolCount} tool call${outcome.toolCount === 1 ? "" : "s"}.`;
     return `TOOL RESULT (run_subagent): ${header}\n${outcome.summary}`;
   },

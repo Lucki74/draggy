@@ -1567,6 +1567,10 @@ export interface AppSettings {
   subagentConcurrency?: number;
   /** Most child runs one parent turn may start, 4 to 32. Unset means 8. */
   subagentMaxPerTurn?: number;
+  /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
+  subagentModelWeak?: string;
+  subagentModelMedium?: string;
+  subagentModelStrong?: string;
   /** How long finished research is kept. */
   researchKeep: "forever" | "90" | "30";
   /** The model Code runs. Empty uses the chat model. */

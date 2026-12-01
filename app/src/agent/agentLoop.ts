@@ -86,7 +86,7 @@ import {
   withoutTools,
 } from "../tools/registry";
 import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
-import { capNestedSteps, capSummary, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { capNestedSteps, capSummary, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
 import {
   chooseChannel,
   looksLikeCall,
@@ -1059,7 +1059,8 @@ async function runTurn(
     if (lacking.length > 0) {
       return { summary: `TOOL ERROR (run_subagent): this chat has no ${lacking.join(" or ")} tools enabled right now, so the subagent was not started. Ask again without them.`, toolCount: 0, status: "failed" };
     }
-    const overBudget = host.checkBudget ? await host.checkBudget(model).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
+    const childModel = subagentModel(settings, child.tier, model);
+    const overBudget = host.checkBudget ? await host.checkBudget(childModel).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
     if (overBudget) {
       return { summary: `TOOL ERROR (run_subagent): ${overBudget} The subagent was not started.`, toolCount: 0, status: "failed" };
     }
@@ -1087,7 +1088,7 @@ async function runTurn(
       patchStep(stepId, { subagent: current });
       syncSteps();
     };
-    const slots = subagentSlots(isRemote(model), settings.subagentConcurrency);
+    const slots = subagentSlots(isRemote(childModel), settings.subagentConcurrency);
     const release = await acquireSubagent(!child.allowEdits, slots, signal);
     if (!release) {
       const outcome: SubagentOutcome = { summary: "The subagent was stopped before it started.", toolCount: 0, status: "stopped" };
@@ -1098,7 +1099,7 @@ async function runTurn(
     }
     publish({ status: "running" });
     try {
-      return await runChild(child, childGroups, stepId, publish);
+      return await runChild(child, childGroups, stepId, publish, childModel);
     } finally {
       release();
     }
@@ -1109,6 +1110,7 @@ async function runTurn(
     childGroups: ToolGroup[],
     stepId: string,
     publish: (patch: Partial<SubagentStepState>) => void,
+    childModel: string,
   ): Promise<SubagentOutcome> => {
     const childEnvironment: ToolEnvironment = {
       ...environment,
@@ -1135,7 +1137,7 @@ async function runTurn(
     try {
       const result = await runAgentTurn(
         {
-          model,
+          model: childModel,
           settings,
           environment: childEnvironment,
           messages: [{ id: generateId(), role: "user", content: child.task }],

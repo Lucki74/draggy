@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Icon, type IconName } from "../ui/icons/Icon";
 import { Block, Button, ConfirmDialog, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
-import { subagentLimit, subagentTurnCap } from "../tools/subagent";
+import { SUBAGENT_TIERS, TIER_SETTING, subagentLimit, subagentTurnCap } from "../tools/subagent";
 import InstructionsEditor from "./InstructionsEditor";
 import PermissionChoice from "./PermissionChoice";
 import { selectableModels } from "../modelKinds";
@@ -29,6 +29,17 @@ interface CodePreferencesProps {
 
 export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
+  const modelOptions = withProviderModels(
+    selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
+    providerGroups,
+    t("draggyEngine"),
+  );
+  const tierOptions = (saved: string) => [
+    { id: "", label: t("sameAsActiveModel") },
+    ...modelOptions,
+    // A saved model that is gone or signed out stays listed, so the user can see and replace it.
+    ...(saved && !modelOptions.some((option) => option.id === saved) ? [{ id: saved, label: saved }] : []),
+  ];
   return (
     <Page title={t("preferences")}>
       <Group>
@@ -36,17 +47,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
           <Select
             label={t("model")}
             value={settings.codeModel || chatModel}
-            options={[
-              ...withProviderModels(
-                selectableModels(manager.installed).map((entry) => ({
-                  id: entry.name,
-                  label: entry.name,
-                  hint: entry.parameterSize,
-                })),
-                providerGroups,
-                t("draggyEngine"),
-              ),
-            ]}
+            options={modelOptions}
             onChange={(codeModel) => onUpdate({ codeModel })}
           />
         </Row>
@@ -92,6 +93,18 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(value) => onUpdate({ subagentMaxPerTurn: subagentTurnCap(Number(value)) })}
           />
         </Row>
+      </Group>
+
+      <Group title={t("subagentModelsTitle")} description={t("subagentModelsHint")}>
+        {SUBAGENT_TIERS.map((tier) => {
+          const key = TIER_SETTING[tier];
+          const label = t(key);
+          return (
+            <Row key={tier} label={label}>
+              <Select label={label} value={settings[key] ?? ""} options={tierOptions(settings[key] ?? "")} onChange={(model) => onUpdate({ [key]: model })} />
+            </Row>
+          );
+        })}
       </Group>
 
       <Group title={t("skillSuggestionsTitle")}>

@@ -482,4 +482,16 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(approvals).toEqual(["mcp_probe"]);
     expect(ran).toEqual(["mcp_probe"]);
   });
+
+  it("runs a child on its tier's cloud model and falls back to the parent's for another local model", async () => {
+    const tiered = { ...SETTINGS, subagentModelStrong: "@cloud-1/big", subagentModelWeak: "other-local.gguf" } as AppSettings;
+    const call = (tier: string): Turn => ({ toolCall: { name: "run_subagent", arguments: { task: "Look", tier } } });
+    const strong = scriptModel([call("strong"), { content: "Seen." }, { content: "Done." }]) as unknown as { model: string }[];
+    await runTurn(tiered);
+    expect(strong.map((request) => request.model)).toEqual([MODEL, "@cloud-1/big", MODEL]);
+
+    const weak = scriptModel([call("weak"), { content: "Seen." }, { content: "Done." }]) as unknown as { model: string }[];
+    await runTurn(tiered);
+    expect(weak.map((request) => request.model)).toEqual([MODEL, MODEL, MODEL]);
+  });
 });

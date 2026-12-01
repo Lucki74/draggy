@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { availableTools, resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
-import { capNestedSteps, capSummary, parseSubagentGroups, registerSubagentTools, runLabel, subagentSlots } from "../tools/subagent";
+import { capNestedSteps, capSummary, parseSubagentGroups, parseSubagentTier, registerSubagentTools, runLabel, subagentModel, subagentSlots } from "../tools/subagent";
 
 /** The subagent tool: offered to a top-level turn only, asks for named groups, and returns the
  * child's summary with its tool count. */
@@ -138,5 +138,22 @@ describe("nested child steps", () => {
     const [step] = capNestedSteps([{ id: "r", type: "reading", fileContent: big } as never]);
     expect(step.fileContent?.length).toBe(20000);
     expect(JSON.stringify(capNestedSteps([{ id: "r", type: "reading", fileContent: big } as never])).length).toBeLessThan(21000);
+  });
+});
+
+describe("subagent tiers", () => {
+  it("reads a tier and refuses an unknown one", () => {
+    expect(parseSubagentTier(undefined)).toBeUndefined();
+    expect(parseSubagentTier(" Strong ")).toBe("strong");
+    expect(parseSubagentTier("huge")).toBeNull();
+  });
+
+  it("runs the tier's model, or the parent's when unset or another local model", () => {
+    const settings = { subagentModelWeak: "@cloud-1/mini", subagentModelMedium: "local.gguf", subagentModelStrong: "" };
+    expect(subagentModel(settings, "weak", "parent.gguf")).toBe("@cloud-1/mini");
+    expect(subagentModel(settings, "medium", "parent.gguf")).toBe("parent.gguf");
+    expect(subagentModel(settings, "medium", "local.gguf")).toBe("local.gguf");
+    expect(subagentModel(settings, "strong", "parent.gguf")).toBe("parent.gguf");
+    expect(subagentModel(settings, undefined, "parent.gguf")).toBe("parent.gguf");
   });
 });
