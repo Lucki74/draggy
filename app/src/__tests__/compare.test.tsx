@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { CompareView } from "../compare/CompareView";
+import { isCloudModel, startCompare } from "../compare/startCompare";
+import type { ChatContext } from "../agent/taskManager";
+import { translations } from "../translations";
+import type { ChatSession, TurnMetrics } from "../types";
+import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
+
+const en = (key: string) => translations.en[key] ?? key;
+
+beforeEach(() => {
+  installFakeDraggyApi();
+});
+
+afterEach(() => {
+  cleanup();
+  clearFakeDraggyApi();
+});
+
+const chat = (over: Partial<ChatSession> = {}): ChatSession => ({
+  id: "from",
+  title: "Trip",
+  messages: [
+    { id: "u1", role: "user", content: "Plan a trip" },
+    { id: "a1", role: "assistant", content: "Where to?" },
+  ],
+  updatedAt: 0,
+  isGenerating: false,
+  ...over,
+});
+
+function started(models: string[], from: ChatSession | undefined = chat()) {
+  const added: ChatSession[] = [];
+  const contexts = new Map<string, ChatContext | null>();
+  const sends: [string, string][] = [];
+  let next = 0;
+  const entries = startCompare({
+    from,
+    workspaceId: "home",
+    models,
+    prompt: "And in winter?",
+    isCloud: (model) => model.startsWith("@cloud"),
+    label: (model) => model,
+    newId: () => `id-${next++}`,
+    addSession: (session) => added.push(session),
+    runs: {
+      setChatContext: (chatId, context) => contexts.set(chatId, context),
+      send: (chatId, content) => sends.push([chatId, content]),
+    },
+  });
+  return { entries, added, contexts, sends };
+}
+
+describe("starting a compare", () => {
+  it("makes one chat per model, each with its own model and the same history", () => {
+    const { entries, added, contexts, sends } = started(["@cloud/a", "qwen.gguf", "@cloud/b"]);
+
+    expect(entries.map((entry) => entry.model)).toEqual(["@cloud/a", "qwen.gguf", "@cloud/b"]);
+    expect(added).toHaveLength(3);
+    for (const session of added) expect(session.messages.map((m) => m.content)).toEqual(["Plan a trip", "Where to?"]);
+    expect(new Set(added.map((session) => session.id)).size).toBe(3);
+    expect(entries.map((entry) => contexts.get(entry.chatId))).toEqual([
+      { model: "@cloud/a", cloud: true },
+      { model: "qwen.gguf", cloud: false },
+      { model: "@cloud/b", cloud: true },
+    ]);
+    expect(sends.map(([chatId, content]) => [chatId, content])).toEqual(entries.map((entry) => [entry.chatId, "And in winter?"]));
+  });
+
+  it("starts empty chats when the current one has nothing yet", () => {
+    const { added } = started(["@cloud/a", "@cloud/b"], chat({ messages: [] }));
+    expect(added.map((session) => [session.messages.length, session.workspaceId])).toEqual([
+      [0, "home"],
+      [0, "home"],
+    ]);
+  });
+
+  it("counts only a provider that is not local as the cloud", () => {
+    const instances = [
+      { id: "openai", kind: "cloud" as const },
+      { id: "ollama", kind: "local" as const },
+      { id: "codex", kind: "account" as const },
+    ];
+    expect(["@openai/gpt", "@ollama/qwen", "@codex/x", "qwen.gguf", "@gone/x"].map((model) => isCloudModel(model, instances))).toEqual([
+      true,
+      false,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe("the compare view", () => {
+  const metrics = { promptTokens: 10, responseTokens: 42, totalMs: 2500, tokensPerSecond: 20, timeToFirstTokenMs: 300, contextWindow: 8192, loadMs: 0, gpuPercent: null, model: "m" } as unknown as TurnMetrics;
+  const sessions: Record<string, ChatSession> = {
+    a: chat({ id: "a", isGenerating: true, messages: [{ id: "r", role: "assistant", content: "Snow" }] }),
+    b: chat({ id: "b", messages: [{ id: "r", role: "assistant", content: "Rain", metrics }] }),
+  };
+  const entries = [
+    { chatId: "a", model: "Model A" },
+    { chatId: "b", model: "Model B" },
+  ];
+
+  function view() {
+    const onStop = vi.fn();
+    const onContinue = vi.fn();
+    render(
+      <CompareView
+        entries={entries}
+        getSession={(id) => sessions[id]}
+        label={(model) => model}
+        t={en}
+        onStart={vi.fn()}
+        onStop={onStop}
+        onContinue={onContinue}
+        onClose={vi.fn()}
+      />,
+    );
+    return { onStop, onContinue };
+  }
+
+  it("shows a column per model with its answer, time and tokens", () => {
+    view();
+    const a = screen.getByRole("region", { name: "Model A" });
+    const b = screen.getByRole("region", { name: "Model B" });
+    expect(within(a).getByText("Snow")).toBeTruthy();
+    expect(within(b).getByText("Rain")).toBeTruthy();
+    expect(within(b).getByText("2.5s")).toBeTruthy();
+    expect(within(b).getByText(/42/)).toBeTruthy();
+  });
+
+  it("stops only the running column it belongs to", () => {
+    const { onStop } = view();
+    const a = screen.getByRole("region", { name: "Model A" });
+    expect(within(screen.getByRole("region", { name: "Model B" })).queryByRole("button", { name: en("stopGenerating") })).toBeNull();
+
+    fireEvent.click(within(a).getByRole("button", { name: en("stopGenerating") }));
+    expect(onStop).toHaveBeenCalledWith("a");
+  });
+
+  it("continues with the chosen column once it has answered", () => {
+    const { onContinue } = view();
+    const a = screen.getByRole("region", { name: "Model A" });
+    expect((within(a).getByRole("button", { name: en("compareContinue") }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(within(screen.getByRole("region", { name: "Model B" })).getByRole("button", { name: en("compareContinue") }));
+    expect(onContinue).toHaveBeenCalledWith(entries[1]);
+  });
+
+  it("asks for at least 2 models and a prompt before starting", async () => {
+    const files = ["alpha.gguf", "beta.gguf"].map((filename) => ({ filename, size: 1 }));
+    Object.assign(window.draggy!, { gguf: { ...window.draggy!.gguf, listModels: vi.fn(async () => files) } });
+    const onStart = vi.fn();
+    render(<CompareView entries={null} getSession={() => undefined} label={(m) => m} t={en} onStart={onStart} onStop={vi.fn()} onContinue={vi.fn()} onClose={vi.fn()} />);
+    const start = () => screen.getByRole("button", { name: /^Compare \d/ }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
+
+    fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
+    expect(start().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /beta/i }));
+    fireEvent.click(start());
+    expect(onStart).toHaveBeenCalledWith(["alpha.gguf", "beta.gguf"], "Hi");
+  });
+});

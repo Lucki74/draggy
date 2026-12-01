@@ -1,0 +1,99 @@
+import { useState } from "react";
+import { Button, Dialog, IconButton } from "../ui";
+import ModelChoices from "../providers/ModelChoices";
+import StreamingMarkdown from "../chat/StreamingMarkdown";
+import { MetricsFooter } from "../chat/TurnActions";
+import { MAX_COMPARED } from "./startCompare";
+import type { CompareEntry } from "./startCompare";
+import type { ChatSession } from "../types";
+
+interface CompareViewProps {
+  /** The chats being compared, or null while models are being picked. */
+  entries: CompareEntry[] | null;
+  getSession: (chatId: string) => ChatSession | undefined;
+  label: (model: string) => string;
+  t: (key: string) => string;
+  onStart: (models: string[], prompt: string) => void;
+  onStop: (chatId: string) => void;
+  onContinue: (entry: CompareEntry) => void;
+  onClose: () => void;
+}
+
+/** One prompt to several models: pick them, then read the answers side by side. */
+export function CompareView({ entries, getSession, label, t, onStart, onStop, onContinue, onClose }: CompareViewProps) {
+  const [models, setModels] = useState<string[]>([]);
+  const [prompt, setPrompt] = useState("");
+  const toggle = (name: string) =>
+    setModels((now) => (now.includes(name) ? now.filter((one) => one !== name) : now.length < MAX_COMPARED ? [...now, name] : now));
+  const ready = models.length >= 2 && prompt.trim().length > 0;
+
+  return (
+    <Dialog open onClose={onClose} title={t("compareModels")} closeLabel={t("closeDialog")} width={entries ? 1200 : 440}>
+      {entries ? (
+        <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${entries.length}, minmax(0, 1fr))` }}>
+          {entries.map((entry) => (
+            <CompareColumn key={entry.chatId} entry={entry} session={getSession(entry.chatId)} label={label} t={t} onStop={onStop} onContinue={onContinue} />
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <p className="text-[13px] text-text-secondary">{t("comparePickModels")}</p>
+          <ModelChoices open model={models} onPick={toggle} t={t} />
+          <textarea
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            aria-label={t("comparePrompt")}
+            placeholder={t("comparePrompt")}
+            rows={3}
+            className="w-full resize-none rounded-sm bg-surface-base px-2 py-1.5 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
+          />
+          <div className="flex justify-end">
+            <Button disabled={!ready} onClick={() => onStart(models, prompt.trim())}>
+              {t("compareStart").replace("{count}", String(models.length))}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function CompareColumn({
+  entry,
+  session,
+  label,
+  t,
+  onStop,
+  onContinue,
+}: {
+  entry: CompareEntry;
+  session: ChatSession | undefined;
+  label: (model: string) => string;
+  t: (key: string) => string;
+  onStop: (chatId: string) => void;
+  onContinue: (entry: CompareEntry) => void;
+}) {
+  const reply = session?.messages.at(-1);
+  const answer = reply?.role === "assistant" ? reply.content || reply.textContent || "" : "";
+  const running = Boolean(session?.isGenerating);
+  // A queued or loading reply has no text yet, only the step saying why.
+  const waiting = running && !answer ? reply?.steps?.at(-1)?.content : undefined;
+  const metrics = reply?.role === "assistant" ? reply.metrics : null;
+
+  return (
+    <section aria-label={label(entry.model)} className="flex min-w-0 flex-col gap-2 rounded-md border border-rule p-3">
+      <header className="flex items-center gap-2">
+        <h3 className="flex-1 truncate text-[13px] font-semibold text-text-primary">{label(entry.model)}</h3>
+        {metrics && <span className="text-[12px] tabular-nums text-text-secondary">{(metrics.totalMs / 1000).toFixed(1)}s</span>}
+        {running && <IconButton name="stop" label={t("stopGenerating")} size="sm" onClick={() => onStop(entry.chatId)} />}
+      </header>
+      <div className="max-h-[55vh] min-h-24 overflow-y-auto text-[13px] text-text-primary">
+        {answer ? <StreamingMarkdown source={answer} streaming={running} animateOnMount={false} /> : <p className="text-text-secondary">{waiting ?? (reply?.stopped ? t("compareStopped") : "")}</p>}
+      </div>
+      {metrics && <MetricsFooter metrics={metrics} t={t} />}
+      <Button variant="secondary" size="dense" disabled={running} onClick={() => onContinue(entry)}>
+        {t("compareContinue")}
+      </Button>
+    </section>
+  );
+}

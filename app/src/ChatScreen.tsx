@@ -38,6 +38,7 @@ interface ChatScreenProps {
   onStopGeneration: () => void;
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
+  onCompare?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onNewChat: () => void;
   surface: "chat" | "code";
@@ -77,6 +78,7 @@ export default function ChatScreen({
   onStopGeneration,
   onContinueGeneration,
   onSelectModel,
+  onCompare,
   onOpenSettings,
   onNewChat,
   surface,
@@ -263,6 +265,7 @@ export default function ChatScreen({
       onSendMessage={onSendMessage}
       onStopGeneration={onStopGeneration}
       onSelectModel={onSelectModel}
+      onCompare={onCompare}
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}
       onPermissionMode={onPermissionMode}

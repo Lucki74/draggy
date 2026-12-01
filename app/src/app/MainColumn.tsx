@@ -73,6 +73,8 @@ export interface MainColumnProps {
         options: { signal: AbortSignal; allowLoad: boolean },
     ) => Promise<ContextMeasurement | null>;
     onSelectModel: (name: string) => void;
+    /** Opens the compare view, which sends one prompt to several models. */
+    onCompare?: () => void;
     onOpenSettings: (tab: SettingsTab) => void;
     onNewChat: () => void;
     /** Opens Talk from the empty chat's home. */
@@ -127,6 +129,7 @@ export function MainColumn({
     onOpenUsage,
     onMeasureContext,
     onSelectModel,
+    onCompare,
     onOpenSettings,
     onNewChat,
     onTalkTurn,
@@ -214,6 +217,7 @@ export function MainColumn({
                             onOpenUsage={onOpenUsage}
                             onMeasureContext={onMeasureContext}
                             onSelectModel={onSelectModel}
+                            onCompare={onCompare}
                             onOpenSettings={onOpenSettings}
                             onNewChat={onNewChat}
                             surface={mode}
