@@ -31,7 +31,7 @@ function stubFiles(...answers: CheckpointState[][]) {
 
 function open(overrides: Partial<Parameters<typeof RewindDialog>[0]> = {}) {
   const onRewound = vi.fn(() => true);
-  render(<RewindDialog request={{ messages, index: 0 }} busy={() => false} onRewound={onRewound} onClose={() => {}} t={t} {...overrides} />);
+  render(<RewindDialog request={{ messages: () => messages, index: 0 }} busy={() => false} onRewound={onRewound} onClose={() => {}} t={t} {...overrides} />);
   return onRewound;
 }
 
@@ -97,6 +97,47 @@ describe("RewindDialog", () => {
     expect(screen.getByText(/rewindRestored \/p\/b\.ts/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "cancel" }) as HTMLButtonElement).disabled).toBe(false);
     expect(onRewound).not.toHaveBeenCalled();
+  });
+
+  it("re-checks the live chat at apply, so a turn that ran since the preview is shown before anything is undone", async () => {
+    let live = messages;
+    const woke: Message[] = [
+      ...messages,
+      { id: "n", role: "user", content: "task ended", notice: "tasks_ended" },
+      { id: "a2", role: "assistant", content: "fixed", steps: [{ id: "s3", type: "edit_file", content: "", checkpointId: 3 }] },
+    ];
+    const files = stubFiles([state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "new")], [state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "new"), state(3, "/p/z.ts", "new")]);
+    const onRewound = open({ request: { messages: () => live, index: 0 } });
+    const apply = await screen.findByRole("button", { name: "rewindApply" });
+    live = woke;
+    fireEvent.click(apply);
+    expect(await screen.findByText("rewindChanged")).toBeTruthy();
+    expect(screen.getByText("/p/z.ts")).toBeTruthy();
+    expect(files.checkpointStatus).toHaveBeenLastCalledWith([1, 2, 3]);
+    expect(files.revert).not.toHaveBeenCalled();
+    expect(onRewound).not.toHaveBeenCalled();
+  });
+
+  it("reports a thrown revert with the files already restored", async () => {
+    const files = stubFiles([state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "new")]);
+    files.revert.mockImplementation(async (id: number) => {
+      if (id === 1) throw new Error("bridge gone");
+      return { success: true, id };
+    });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "rewindApply" }));
+    expect(await screen.findByText("rewindFailed")).toBeTruthy();
+    expect(screen.getByText("bridge gone")).toBeTruthy();
+    expect(screen.getByText(/rewindRestored \/p\/b\.ts/)).toBeTruthy();
+    expect(screen.queryByText("rewindCheckFailed")).toBeNull();
+  });
+
+  it("says when no reply follows the message, rather than blaming the version limit", async () => {
+    stubFiles([]);
+    const notice: Message[] = [messages[0], { id: "n", role: "user", content: "task ended", notice: "tasks_ended" }, messages[1]];
+    open({ request: { messages: () => notice, index: 0 } });
+    expect(await screen.findByText("rewindNoReply")).toBeTruthy();
+    expect(screen.queryByText("rewindTooManyVersions")).toBeNull();
   });
 
   it("keeps the file name of a long path, cutting its start", async () => {

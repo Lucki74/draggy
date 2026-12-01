@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyRewind, buildRewindPlan, rewindCheckpointIds, rewindCut, rewindFiles, samePlan } from "../chat/rewind";
-import { editAt, retryAt } from "../agent/turnHistory";
+import { editAt, MAX_VERSIONS, retryAt } from "../agent/turnHistory";
 import type { CheckpointState, Message, SearchStep } from "../types";
 
+const MOVED_AWAY = "rewindMovedAway";
 const user = (id: string): Message => ({ id, role: "user", content: id });
 const edit = (id: string, checkpointId: number): SearchStep => ({ id, type: "edit_file", content: id, checkpointId });
 const reply = (id: string, steps: SearchStep[]): Message => ({ id, role: "assistant", content: id, steps });
@@ -41,7 +42,7 @@ const child: SearchStep = {
 };
 const chat = [user("u1"), reply("a1", [edit("e1", 1)]), user("u2"), reply("a2", [edit("e2", 2), edit("e3", 3), child]), user("u3"), reply("a3", [edit("e4", 4)])];
 const flags = (states: CheckpointState[], messages: Message[] = chat, index = 0) =>
-  buildRewindPlan(messages, index, states)!.operations.map((op) => [op.checkpointId, op.changedOutside]);
+  buildRewindPlan(messages, index, states, MOVED_AWAY)!.operations.map((op) => [op.checkpointId, op.changedOutside]);
 
 describe("rewind checkpoints", () => {
   it("collects the changes after the message, nested children included", () => {
@@ -66,7 +67,7 @@ describe("rewind checkpoints", () => {
 
 describe("rewind plan", () => {
   it("orders changes newest first so repeated edits end at the oldest before-state", () => {
-    const plan = buildRewindPlan(chat, 2, [write(2, "a.ts", "h0", "h1", { disk: "h2" }), write(3, "a.ts", "h1", "h2"), write(4, "b.ts", null, "h4"), write(5, "c.ts", null, "h5"), write(1, "a.ts", null, "h0")]);
+    const plan = buildRewindPlan(chat, 2, [write(2, "a.ts", "h0", "h1", { disk: "h2" }), write(3, "a.ts", "h1", "h2"), write(4, "b.ts", null, "h4"), write(5, "c.ts", null, "h5"), write(1, "a.ts", null, "h0")], MOVED_AWAY);
     expect(plan?.cutAt).toBe(2);
     expect(plan?.operations.map((op) => op.checkpointId)).toEqual([5, 4, 3, 2]);
     expect(rewindFiles(plan!)).toEqual([
@@ -77,7 +78,7 @@ describe("rewind plan", () => {
   });
 
   it("leaves out changes already undone", () => {
-    expect(buildRewindPlan(chat, 2, [write(3, "a.ts", "h1", "h2")])?.operations.map((op) => op.checkpointId)).toEqual([3]);
+    expect(buildRewindPlan(chat, 2, [write(3, "a.ts", "h1", "h2")], MOVED_AWAY)?.operations.map((op) => op.checkpointId)).toEqual([3]);
   });
 
   it("flags a file whose disk differs from the newest change", () => {
@@ -100,7 +101,7 @@ describe("rewind plan", () => {
       [3, true],
       [2, false],
     ]);
-    expect(rewindFiles(buildRewindPlan(chat, 0, states)!).find((file) => file.path === "b.txt")?.changedOutside).toBe(true);
+    expect(rewindFiles(buildRewindPlan(chat, 0, states, MOVED_AWAY)!).find((file) => file.path === "b.txt")?.changedOutside).toBe(true);
   });
 
   it("follows an untouched file through its move without a flag", () => {
@@ -120,24 +121,24 @@ describe("rewind plan", () => {
   });
 
   it("refuses a change that cannot be undone, and a move whose file is gone", () => {
-    const plan = buildRewindPlan(chat, 0, [write(2, "a.ts", "h0", "h1", { blocked: "The earlier version is no longer stored." }), move(3, "c", "d", "h3", { disk: null })])!;
-    expect(plan.operations.map((op) => op.blocked !== null)).toEqual([true, true]);
+    const plan = buildRewindPlan(chat, 0, [write(2, "a.ts", "h0", "h1", { blocked: "The earlier version is no longer stored." }), move(3, "c", "d", "h3", { disk: null })], MOVED_AWAY)!;
+    expect(plan.operations.map((op) => op.blocked)).toEqual([MOVED_AWAY, "The earlier version is no longer stored."]);
   });
 
   it("tells a fresh check apart from the preview it replaces", () => {
     const states = [write(2, "a.ts", "h0", "h1")];
-    expect(samePlan(buildRewindPlan(chat, 0, states), buildRewindPlan(chat, 0, states))).toBe(true);
-    expect(samePlan(buildRewindPlan(chat, 0, states), buildRewindPlan(chat, 0, [write(2, "a.ts", "h0", "h1", { disk: "hand" })]))).toBe(false);
+    expect(samePlan(buildRewindPlan(chat, 0, states, MOVED_AWAY), buildRewindPlan(chat, 0, states, MOVED_AWAY))).toBe(true);
+    expect(samePlan(buildRewindPlan(chat, 0, states, MOVED_AWAY), buildRewindPlan(chat, 0, [write(2, "a.ts", "h0", "h1", { disk: "hand" })], MOVED_AWAY))).toBe(false);
   });
 
   it("is null for anything but a user message", () => {
-    expect(buildRewindPlan(chat, 1, [])).toBeNull();
-    expect(buildRewindPlan(chat, 99, [])).toBeNull();
+    expect(buildRewindPlan(chat, 1, [], MOVED_AWAY)).toBeNull();
+    expect(buildRewindPlan(chat, 99, [], MOVED_AWAY)).toBeNull();
   });
 });
 
 describe("applyRewind", () => {
-  const plan = buildRewindPlan(chat, 0, [write(1, "a", null, "x"), write(2, "b", null, "y"), write(3, "c", null, "z")])!;
+  const plan = buildRewindPlan(chat, 0, [write(1, "a", null, "x"), write(2, "b", null, "y"), write(3, "c", null, "z")], MOVED_AWAY)!;
 
   it("reverts in plan order, stops at the first failure and lists what it restored", async () => {
     const revert = vi.fn(async (id: number) => ({ success: id !== 2, error: id === 2 ? "gone" : undefined }));
@@ -160,5 +161,13 @@ describe("rewindCut", () => {
   it("leaves a user message with no reply as it is", () => {
     const messages = [user("u1")];
     expect(rewindCut(messages, 0)).toBe(messages);
+  });
+
+  it("loses no branch when a rewind and a retry follow nine versions", () => {
+    const versions = Array.from({ length: MAX_VERSIONS - 1 }, (_, at) => ({ content: `v${at}`, tail: [user(`t${at}`)] }));
+    const rewound = rewindCut([user("u1"), { ...reply("a1", []), versions }, user("u2")], 0)!;
+    const retried = retryAt(rewound, 1)!;
+    expect(retried[1].versions?.map((version) => version.content)).toEqual([...versions.map((version) => version.content), "a1"]);
+    expect(retried[1].versions?.map((version) => version.tail?.[0]?.id)).toEqual([...versions.map((_, at) => `t${at}`), "u2"]);
   });
 });

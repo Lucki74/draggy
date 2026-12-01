@@ -1,4 +1,5 @@
 import type { CheckpointState, Message, SearchStep } from "../types";
+import { logSwallow } from "../logger";
 import { MAX_VERSIONS, retryAt, shownSlot, switchAt } from "../agent/turnHistory";
 
 /** One recorded change to undo, in the order the rewind undoes them. */
@@ -57,7 +58,7 @@ function leftIntact(state: CheckpointState, found: string | null): boolean {
 
 /** Null when `index` is not a user message. Walks each path newest to oldest: the disk must hold the newest
  * change's result, and each older change's result must be what the next one started from. */
-export function buildRewindPlan(messages: Message[], index: number, states: CheckpointState[]): RewindPlan | null {
+export function buildRewindPlan(messages: Message[], index: number, states: CheckpointState[], movedAway: string): RewindPlan | null {
   if (messages[index]?.role !== "user" || messages[index].notice) return null;
   const wanted = new Set(rewindCheckpointIds(messages, index));
   const ordered = states.filter((state) => wanted.has(state.id)).sort((a, b) => b.id - a.id);
@@ -70,7 +71,7 @@ export function buildRewindPlan(messages: Message[], index: number, states: Chec
     let changedOutside = !leftIntact(state, found);
     let blocked = state.blocked;
     if (state.action === "move" && state.from !== null) {
-      if (found === null) blocked ??= "The moved file is no longer there.";
+      if (found === null) blocked ??= movedAway;
       // Moving back onto something now at the source would replace it.
       if (holds(state.from, state.fromDisk) !== null) changedOutside = true;
       expected.set(state.path, null);
@@ -122,7 +123,13 @@ export async function applyRewind(
   const restored: string[] = [];
   for (const op of plan.operations) {
     if (busy()) return { success: false, busy: true, restored };
-    const result = await revert(op.checkpointId);
+    let result: Awaited<ReturnType<typeof revert>>;
+    try {
+      result = await revert(op.checkpointId);
+    } catch (error: unknown) {
+      logSwallow("chat", error, "a thrown undo is reported like a refused one, with the files already restored");
+      result = { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
     if (!result?.success) return { success: false, busy: false, error: result?.error, restored };
     if (!restored.includes(op.path)) restored.push(op.path);
   }

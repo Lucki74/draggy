@@ -788,7 +788,7 @@ export default function AppShell({
   const onRewindChat = useCallback(
     (index: number) => {
       const session = chatId ? store.getSession(chatId) : undefined;
-      if (chatId && session && !session.isGenerating) setRewind({ chatId, messages: session.messages, index });
+      if (chatId && session && !session.isGenerating) setRewind({ chatId, messages: () => store.getSession(chatId)?.messages ?? [], index });
     },
     [chatId, store],
   );

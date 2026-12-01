@@ -5,7 +5,8 @@ import { applyRewind, buildRewindPlan, rewindCheckpointIds, rewindCut, rewindFil
 import type { CheckpointState, Message } from "../types";
 
 export interface RewindRequest {
-  messages: Message[];
+  /** The chat as it is now. A turn can still change it while the dialog is open, by a background task waking it. */
+  messages: () => Message[];
   index: number;
 }
 
@@ -37,23 +38,32 @@ async function loadStates(ids: number[]): Promise<CheckpointState[]> {
   return result.states ?? [];
 }
 
-async function loadPlan(request: RewindRequest): Promise<RewindPlan | null> {
-  const states = await loadStates(rewindCheckpointIds(request.messages, request.index));
-  return buildRewindPlan(request.messages, request.index, states);
+interface Preview {
+  messages: Message[];
+  plan: RewindPlan | null;
+}
+
+async function loadPreview(request: RewindRequest, movedAway: string): Promise<Preview> {
+  const messages = request.messages();
+  const states = await loadStates(rewindCheckpointIds(messages, request.index));
+  return { messages, plan: buildRewindPlan(messages, request.index, states, movedAway) };
 }
 
 /** The rewind preview: the files it would put back, which were edited outside the chat, and the button that applies exactly that plan. */
 export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t }: RewindDialogProps) {
-  const [plan, setPlan] = useState<RewindPlan | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [failed, setFailed] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
-  const cuttable = rewindCut(request.messages, request.index) !== null;
+  const plan = preview?.plan ?? null;
+  const shown = preview?.messages ?? request.messages();
+  const uncuttable = rewindCut(shown, request.index) !== null ? null : shown[request.index + 1]?.role === "assistant" ? "rewindTooManyVersions" : "rewindNoReply";
 
+  const movedAway = t("rewindMovedAway");
   useEffect(() => {
     let live = true;
-    loadPlan(request)
+    loadPreview(request, movedAway)
       .then((loaded) => {
-        if (live) setPlan(loaded);
+        if (live) setPreview(loaded);
       })
       .catch((error: unknown) => {
         logSwallow("chat", error, "the rewind preview shows a failure instead of a plan");
@@ -62,7 +72,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, movedAway]);
 
   const files = plan ? rewindFiles(plan) : [];
   const overwrites = files.some((file) => file.changedOutside);
@@ -78,9 +88,10 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
         return;
       }
       // The disk may have changed since the preview; the user confirms the plan that will actually run.
-      const fresh = await loadPlan(request);
-      if (!samePlan(plan, fresh)) {
-        setPlan(fresh);
+      // A turn that ran meanwhile is behind the cut too, so the user sees the chat that will actually be cut.
+      const fresh = await loadPreview(request, movedAway);
+      if (fresh.messages !== preview?.messages || !samePlan(plan, fresh.plan)) {
+        setPreview(fresh);
         setFailed({ kind: "changed" });
         return;
       }
@@ -122,7 +133,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
           </Button>
           <Button
             variant={overwrites ? "danger" : "primary"}
-            disabled={!plan || !cuttable || blocked || busy || done}
+            disabled={!plan || uncuttable !== null || blocked || busy || done}
             onClick={() => void apply()}
           >
             {overwrites ? t("rewindOverwrite") : t("rewindApply")}
@@ -154,7 +165,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
         )}
         {overwrites && !blocked && <p role="alert" className="m-0 text-warning">{t("rewindOverwriteWarning")}</p>}
         {blocked && <p role="alert" className="m-0 text-danger">{t("rewindBlockedWarning")}</p>}
-        {!cuttable && <p role="alert" className="m-0 text-danger">{t("rewindTooManyVersions")}</p>}
+        {uncuttable && <p role="alert" className="m-0 text-danger">{t(uncuttable)}</p>}
         {failed && message && (
           <div role="alert" className="flex flex-col gap-1 text-danger">
             <p className="m-0">{t(message)}</p>
