@@ -441,6 +441,8 @@ fn malformed_lines_unknown_methods_and_unknown_sessions_get_errors() {
     let parse = editor.next();
     assert_eq!(parse["error"]["code"], -32700, "{parse}");
     assert_eq!(parse["id"], Value::Null);
+    let early = editor.call("session/new", json!({"cwd": dir.path(), "mcpServers": []}));
+    assert_eq!(early["error"]["code"], -32600, "{early}");
 
     editor.init(false);
     let unknown = editor.call(
@@ -455,9 +457,23 @@ fn malformed_lines_unknown_methods_and_unknown_sessions_get_errors() {
         json!({"sessionId": "sess_nope", "prompt": [{"type": "text", "text": "hi"}]}),
     );
     assert_eq!(missing["error"]["code"], -32002, "{missing}");
+    assert_eq!(missing["error"]["data"]["sessionId"], "sess_nope");
     let relative = editor.call("session/new", json!({"cwd": "relative", "mcpServers": []}));
     assert_eq!(relative["error"]["code"], -32602, "{relative}");
-    assert_eq!(editor.seen.len(), 5, "{:#?}", editor.seen);
+    let gone = dir.path().join("gone");
+    let absent = editor.call("session/new", json!({"cwd": gone, "mcpServers": []}));
+    assert_eq!(absent["error"]["code"], -32602, "{absent}");
+    let wording = absent["error"]["message"].as_str().unwrap();
+    assert!(wording.starts_with("session/new: the cwd"), "{wording}");
+    let session = editor.session(dir.path());
+    for prompt in [json!([]), json!([{"type": "text", "text": " "}])] {
+        let empty = editor.call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": prompt}),
+        );
+        assert_eq!(empty["error"]["code"], -32602, "{empty}");
+    }
+    assert_eq!(editor.seen.len(), 10, "{:#?}", editor.seen);
     assert_eq!(editor.finish(), Some(0));
 }
 

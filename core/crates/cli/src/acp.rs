@@ -62,8 +62,11 @@ impl Peer {
         let _ = self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
-    fn fail(&self, id: &Value, code: i64, message: &str) {
-        let error = json!({"code": code, "message": message});
+    fn fail(&self, id: &Value, code: i64, message: &str, data: Option<Value>) {
+        let mut error = json!({"code": code, "message": message});
+        if let Some(data) = data {
+            error["data"] = data;
+        }
         let _ = self.send(&json!({"jsonrpc": "2.0", "id": id, "error": error}));
     }
 
@@ -138,7 +141,8 @@ struct Server<'a> {
     options: &'a RunOptions,
     runtime: Handle,
     peer: Arc<Peer>,
-    files: FileAccess,
+    /// What `initialize` said; `None` until it comes.
+    files: Option<FileAccess>,
     sessions: HashMap<String, Arc<Slot>>,
     created: u64,
     runs: Vec<JoinHandle<()>>,
@@ -167,7 +171,7 @@ pub fn serve(options: &RunOptions) -> u8 {
             pending: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
         }),
-        files: FileAccess::default(),
+        files: None,
         sessions: HashMap::new(),
         created: 0,
         runs: Vec::new(),
@@ -210,7 +214,9 @@ impl Server<'_> {
             Ok(message) => message,
             Err(error) => {
                 eprintln!("draggy: A line from the editor is not JSON: {error}");
-                return self.peer.fail(&Value::Null, PARSE_ERROR, "Parse error");
+                return self
+                    .peer
+                    .fail(&Value::Null, PARSE_ERROR, "Parse error", None);
             }
         };
         let id = message.get("id").cloned();
@@ -233,6 +239,7 @@ impl Server<'_> {
                 &id.unwrap_or(Value::Null),
                 INVALID_REQUEST,
                 "Invalid request: a message needs a method, or a result or error.",
+                None,
             ),
         }
     }
@@ -240,13 +247,17 @@ impl Server<'_> {
     fn request(&mut self, id: &Value, method: &str, params: &Value) {
         let answered = match method {
             "initialize" => Ok(self.initialize(params)),
+            _ if self.files.is_none() => Err((
+                INVALID_REQUEST,
+                "Send initialize before anything else.".to_owned(),
+            )),
             "session/new" => self.new_session(params),
             "session/prompt" => return self.prompt(id, params),
             _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
         };
         match answered {
             Ok(result) => self.peer.respond(id, result),
-            Err((code, message)) => self.peer.fail(id, code, &message),
+            Err((code, message)) => self.peer.fail(id, code, &message, None),
         }
     }
 
@@ -266,10 +277,10 @@ impl Server<'_> {
 
     fn initialize(&mut self, params: &Value) -> Value {
         let fs = &params["clientCapabilities"]["fs"];
-        self.files = FileAccess {
+        self.files = Some(FileAccess {
             read: fs["readTextFile"].as_bool() == Some(true),
             write: fs["writeTextFile"].as_bool() == Some(true),
-        };
+        });
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
@@ -291,6 +302,12 @@ impl Server<'_> {
                 INVALID_PARAMS,
                 "session/new needs an absolute cwd.".to_owned(),
             ))?;
+        if !cwd.is_dir() {
+            return Err((
+                INVALID_PARAMS,
+                format!("session/new: the cwd {} is not a folder.", cwd.display()),
+            ));
+        }
         // The spec has no way to refuse stdio MCP servers, so they are left unused and the log says so.
         let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
         if servers > 0 {
@@ -345,7 +362,11 @@ impl Server<'_> {
         });
         let (slot, text, halt) = match started {
             Ok(started) => started,
-            Err((code, message)) => return self.peer.fail(id, code, &message),
+            Err((code, message)) => {
+                let data =
+                    (code == RESOURCE_NOT_FOUND).then(|| json!({"sessionId": params["sessionId"]}));
+                return self.peer.fail(id, code, &message, data);
+            }
         };
         let deadline = Arc::clone(&halt);
         let limit = Duration::from_secs(self.options.timeout_secs);
@@ -354,7 +375,7 @@ impl Server<'_> {
             deadline.stop(Outcome::Timeout);
         });
         let peer = Arc::clone(&self.peer);
-        let files = self.files;
+        let files = self.files.unwrap_or_default();
         let id = id.clone();
         self.runs.retain(|run| !run.is_finished());
         self.runs.push(std::thread::spawn(move || {
@@ -370,7 +391,7 @@ impl Server<'_> {
             timer.abort();
             match answer {
                 Ok(stop) => peer.respond(&id, json!({"stopReason": stop})),
-                Err(message) => peer.fail(&id, INTERNAL_ERROR, &message),
+                Err(message) => peer.fail(&id, INTERNAL_ERROR, &message, None),
             }
         }));
     }
@@ -420,6 +441,9 @@ fn prompt_text(blocks: &Value) -> Result<String, (i64, String)> {
                 ));
             }
         }
+    }
+    if parts.iter().all(|part| part.trim().is_empty()) {
+        return Err((INVALID_PARAMS, "session/prompt needs some text.".to_owned()));
     }
     Ok(parts.join("\n"))
 }
