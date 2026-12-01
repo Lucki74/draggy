@@ -170,12 +170,12 @@ describe("the tier argument", () => {
   const definition = () => toolDefinitions(TURN).find((one) => one.function.name === "run_subagent")!;
   const call = (args: string) => `<tool>{"name": "run_subagent", "args": ${args}}</tool>`;
 
-  it("is left out when no tier runs another model, so every call still needs its task", () => {
+  it("is left out when no tier runs another model, so the definition and grammar stay as on main", () => {
     const untiered = { subagentModelWeak: "", subagentModelMedium: "other-local.gguf", subagentModelStrong: "parent.gguf" } as AppSettings;
     const offered = offerTier(definition(), untiered, "parent.gguf");
     expect(offered).toEqual(definition());
-    expect(Object.keys(offered.function.parameters.properties)).toEqual(["task", "label", "tools", "allow_edits"]);
     const grammar = toolGrammar([offered]);
+    expect(`${JSON.stringify(offered, null, 1)}\n${grammar}`).toMatchSnapshot();
     expect(grammarAccepts(grammar, call('{"task": "Look"}'))).toBe(true);
     expect(grammarAccepts(grammar, call("{}"))).toBe(false);
     expect(grammarAccepts(grammar, call('{"task": "a", "task": "b"}'))).toBe(false);
