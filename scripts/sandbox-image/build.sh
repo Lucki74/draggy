@@ -13,8 +13,8 @@ if [ -z "${IN_BUILDER:-}" ]; then
   field() { node -p "[].concat(require(process.argv[1]).$1).join(',')" "$pin"; }
   mkdir -p "$out"
   # mmdebstrap and its apt come from the pinned snapshot inside a pinned image, so every host builds with the same tools.
-  # Root mode needs mounts, hence --privileged. mmdebstrap copies the builder's hostname into the guest, hence --hostname.
-  exec docker run --rm --privileged --hostname draggy-sandbox \
+  # Root mode needs mounts, hence --privileged; the host only provides Docker.
+  exec docker run --rm --privileged \
     -e IN_BUILDER=1 -e HOST_IDS="$(id -u):$(id -g)" \
     -e SNAPSHOT="$(field snapshot)" -e SUITE="$(field suite)" -e PACKAGES="$(field packages)" \
     -v "$here/build.sh:/build.sh:ro" -v "$(cd "$out" && pwd):/out" \
@@ -33,6 +33,7 @@ apt-get -qq install -y --no-install-recommends mmdebstrap zstd >/dev/null
 
 # Snapshot Release files expire, so apt in the guest keeps ignoring Valid-Until.
 # The dpkg excludes stay in the guest too, so later installs skip docs and translations as well.
+# mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
 # shellcheck disable=SC2016 # $1 is the guest root, expanded by mmdebstrap
 mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGES" \
   --aptopt='Acquire::Check-Valid-Until "false"' --aptopt='Acquire::Retries "5"' \
@@ -40,6 +41,7 @@ mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGE
   --dpkgopt='path-exclude=/usr/share/locale/*' --dpkgopt='path-exclude=/usr/share/doc/*' \
   --dpkgopt='path-include=/usr/share/doc/*/copyright' \
   --customize-hook='find "$1/var/log" -type f -delete' \
+  --customize-hook='rm -f "$1/etc/hostname" "$1/etc/resolv.conf"' \
   "$SUITE" /tmp/rootfs.tar \
   "deb $debian $SUITE main" "deb $debian $SUITE-updates main" "deb $security $SUITE-security main"
 
