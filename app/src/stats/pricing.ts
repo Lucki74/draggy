@@ -69,6 +69,30 @@ export function costFields(
   };
 }
 
+const isPriced = (cost: TurnCost | undefined): cost is TurnCost =>
+  (cost?.kind === "billed" || cost?.kind === "account") && typeof cost.costMicros === "number";
+
+/** A turn's cost with what its children on other models spent added in, so a local parent with cloud children does not read as free. */
+export function withChildCosts(own: TurnCost | undefined, children: readonly (TurnCost | undefined)[]): TurnCost | undefined {
+  const spent = children.filter(isPriced);
+  // A billed turn with no known price stays unknown, since a partial figure would read as the whole.
+  if (spent.length === 0 || (own && own.kind !== "local" && !isPriced(own))) return own;
+  const all = isPriced(own) ? [own, ...spent] : spent;
+  const sum = (key: "costMicros" | "inputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "outputTokens" | "reasoningTokens") =>
+    all.reduce((total, cost) => total + (cost[key] ?? 0), 0);
+  return {
+    ...all[0],
+    kind: all.some((cost) => cost.kind === "billed") ? "billed" : "account",
+    costMicros: sum("costMicros"),
+    costSource: all.some((cost) => cost.costSource === "estimated") ? "estimated" : all[0].costSource,
+    inputTokens: sum("inputTokens"),
+    cacheReadTokens: sum("cacheReadTokens"),
+    cacheWriteTokens: sum("cacheWriteTokens"),
+    outputTokens: sum("outputTokens"),
+    reasoningTokens: sum("reasoningTokens"),
+  };
+}
+
 /** Prices an old row, from before costs were kept, out of its model name and token totals. */
 export function legacyPricer(table: PriceTable | null, instances: readonly ProviderInstance[]) {
   return (row: MetricRow): LegacyPrice => {

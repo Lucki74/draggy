@@ -42,6 +42,8 @@ import type {
 } from "../types";
 import type { GenerationMetrics } from "../llama";
 import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
+import { rewindCut } from "../chat/rewind";
+import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import type { AgentTurn } from "../chat/agentPolicy";
@@ -144,6 +146,8 @@ export interface TaskManager {
     messageIndex: number,
     versionIndex: number,
   ) => void;
+  /** Cuts the chat at the user message at `messageIndex` as `rewindCut` lays it out. False while a turn runs or waits. */
+  rewindTo: (chatId: string, messageIndex: number) => boolean;
   continueGeneration: (chatId: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
@@ -670,6 +674,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         signal: controller.signal,
       });
 
+      const childCosts: Promise<TurnCost | undefined>[] = [];
       const callbacks: AgentHost = {
         t: host.t,
         runHooks: hooks.runHooks,
@@ -719,6 +724,27 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
         onMetrics: (metrics: TurnMetrics | null) => patch({ metrics }),
         checkBudget: host.checkBudget,
+        // A child on another model gets its own row: one row has one model, provider and price.
+        onChildMetrics: (child) => {
+          const priced = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
+          childCosts.push(priced);
+          // Its tool calls already count in the parent's row, and its time is inside the parent's task.
+          void priced.then((cost) => host.recordMetrics?.({
+            recordedAt: Date.now(),
+            workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
+            chatId,
+            model: child.model,
+            promptTokens: child.promptTokens,
+            responseTokens: child.responseTokens,
+            responseMs: child.responseMs,
+            firstTokenMs: child.timeToFirstTokenMs,
+            loadMs: child.loadMs,
+            taskMs: 0,
+            loops: 0,
+            tools: {},
+            ...cost,
+          }));
+        },
         onLive: (liveTurn) => {
           if (live()) setLiveTurn(chatId, liveTurn);
         },
@@ -807,7 +833,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           tools: result.toolCalls ?? {},
           ...cost,
         });
-        if (cost) patch({ metrics: { ...result.metrics, cost } });
+        // The reply shows its children's spend on other models too; only their own rows count toward Stats and the cap.
+        const shown = withChildCosts(cost, await Promise.all(childCosts));
+        if (shown) patch({ metrics: { ...result.metrics, cost: shown } });
       }
 
       // The closing text can be a fallback the stream never carried, so it is written on every finish.
@@ -1272,6 +1300,19 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     void run(chatId, msgs, { agent: chatAgent.get(chatId) });
   }
 
+  function rewindTo(chatId: string, messageIndex: number): boolean {
+    const session = host.getSession(chatId);
+    if (!session || runs.has(chatId) || parked.has(chatId)) return false;
+    const msgs = rewindCut(session.messages, messageIndex);
+    if (!msgs) return false;
+    host.updateSession(chatId, (s) => ({
+      ...s,
+      messages: msgs,
+      compaction: compactionSurvives(s.compaction, msgs, messageIndex + 1),
+    }));
+    return true;
+  }
+
   function switchVersion(
     chatId: string,
     messageIndex: number,
@@ -1398,6 +1439,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     regenerate,
     editMessage,
     switchVersion,
+    rewindTo,
     continueGeneration,
     dismissOutOfContext,
     setChatContext,

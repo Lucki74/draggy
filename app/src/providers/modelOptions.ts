@@ -4,6 +4,7 @@ import type { ModelGroup } from "../ai/providers";
 import type { SelectOption } from "../settings/Controls";
 import { onProvidersChange } from "./useProviders";
 import { swallowed } from "../logger";
+import { fill } from "../onboarding/text";
 
 /** The enabled providers' ticked models, listed again whenever a provider changes. */
 export function useProviderGroups(listedWhenNoneTicked = false): ModelGroup[] {
@@ -31,4 +32,11 @@ export function withProviderModels(engine: SelectOption[], groups: ModelGroup[],
     ...engine.map((option) => ({ ...option, group: engineLabel, groupType: "draggy" })),
     ...groups.flatMap((group) => group.models.map((model) => ({ id: model.ref, label: model.name || model.id, group: group.label, groupType: group.type }))),
   ];
+}
+
+/** A role's choices, the active model first. A saved model that is gone or signed out stays visible, so the user can replace it. */
+export function roleChoices(models: SelectOption[], saved: string, t: (key: string) => string): SelectOption[] {
+  const options = [{ id: "", label: t("sameAsActiveModel") }, ...models];
+  if (!saved || options.some((option) => option.id === saved)) return options;
+  return [...options, { id: saved, label: fill(t("modelUnavailable"), { model: saved }) }];
 }
