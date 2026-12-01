@@ -17,7 +17,7 @@ Un projet, c'est un dossier dans lequel Code travaille. Chaque chemin est résol
 
 ## Tout changement est annulable
 
-Une étape qui a modifié un fichier affiche un diff et un bouton **Annuler**. Les octets précédents sont gardés dans le dossier propre à Draggy, donc l'annulation marche même dans un dossier qui n'est pas un dépôt. Un fichier supprimé va dans la corbeille du système.
+Une étape qui a modifié un fichier affiche un diff et un bouton **Annuler**. Les octets précédents sont gardés dans le dossier propre à Draggy, donc l'annulation marche même dans un dossier qui n'est pas un dépôt. Un fichier supprimé va dans la corbeille du système. Pour annuler d'un coup tout ce qui a suivi un de vos messages, [revenez](doc:chat-and-code#rewind) à ce message.
 
 ## Le canevas
 
@@ -27,11 +27,11 @@ Cliquez un fichier dans l'arborescence et il s'ouvre à côté de la conversatio
 
 ## Git
 
-Dans un dépôt, un bandeau sous l'arborescence montre la branche, ce qui n'est pas poussé et ce qui a changé, avec un bouton **Diff** par fichier. Le panneau Diff inclut des onglets **Historique** et **Branches** pour inspecter les commits et changer de branche locale sans quitter l'application. Le modèle passe par `git_status`, `git_diff`, `git_log` et `git_branches`, et peut ajouter des fichiers à la préparation, les en retirer et committer avec `git_stage`, `git_unstage` et `git_commit`, qui demandent d'abord, comme le changement de branche. Les outils de lecture ne commitent ni ne récupèrent jamais, et ils tournent avec les filtres, les outils de diff externes et fsmonitor désactivés. Une commande que le modèle lance avec `run_command` peut encore exécuter `git commit` ou `git fetch`, une fois que vous l'avez approuvée.
+Dans un dépôt, un bandeau sous l'arborescence montre la branche, ce qui n'est pas poussé et ce qui a changé, avec un bouton **Diff** par fichier. Le panneau Diff a des onglets **Historique** et **Branches**, pour lire les commits et changer de branche locale. Le modèle passe par `git_status`, `git_diff`, `git_log` et `git_branches`, et peut ajouter des fichiers à la préparation, les en retirer et committer avec `git_stage`, `git_unstage` et `git_commit`, qui demandent d'abord, comme le changement de branche. Les outils de lecture ne commitent ni ne récupèrent jamais, et ils tournent avec les filtres, les outils de diff externes et fsmonitor désactivés. Une commande que le modèle lance avec `run_command` peut encore exécuter `git commit` ou `git fetch`, une fois que vous l'avez approuvée.
 
 ## Bilan des modifications
 
-Quand une tâche en plusieurs étapes s'achève, Draggy affiche un récapitulatif indiquant le nombre de fichiers créés, modifiés et supprimés.
+Quand une tâche en plusieurs étapes se termine, un récapitulatif compte les fichiers créés, modifiés et supprimés.
 
 ## Mémoire du projet
 

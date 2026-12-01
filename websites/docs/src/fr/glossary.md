@@ -34,6 +34,10 @@ La quantité de texte, comptée en jetons, qu'un modèle peut contenir à la foi
 
 Replier la partie ancienne d'une longue conversation dans un résumé, pour que la conversation puisse continuer. Cela se produit à la limite de compactage : 60 % de la fenêtre de contexte par défaut, et au plus 64 000 jetons pour les modèles cloud payants, sauf si vous définissez une limite. Voir [Chat et Code](doc:chat-and-code#long-conversations).
 
+### Sous-agent {#subagent}
+
+Un second agent que le modèle lance pour une tâche, avec un contexte vide et seulement les outils qu'on lui donne. Il renvoie un résumé à la réponse qui l'a lancé. Voir [Chat et Code](doc:chat-and-code#subagents).
+
 ### Serveur MCP {#mcp-server}
 
 Un programme qui donne à Draggy des outils supplémentaires, par le Model Context Protocol. `Paramètres → Extensions` les liste. Voir [Extensions et compétences](doc:extensions#what-a-server-is).
