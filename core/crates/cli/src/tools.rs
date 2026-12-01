@@ -13,7 +13,7 @@ use draggy_tools::files::{
     Checkpoint, CheckpointStore, ContentKind, FileError, FileOps, NewCheckpoint, Recycler,
     StoreError, apply_edit, content_hash,
 };
-use draggy_tools::fs_guard::{Guard, ResolveOptions};
+use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES, ResolveOptions};
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
 use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
 use draggy_tools::spawn::CancelToken;
@@ -303,12 +303,28 @@ fn flag(args: &Value, key: &str) -> bool {
     matches!(args.get(key), Some(Value::Bool(true))) || text(args, key) == "true"
 }
 
+/// An editor's copy of a file, held to the size and text checks a read from disk gets.
+fn editor_text(editor: &dyn EditorFiles, path: &Path) -> Result<String, String> {
+    let text = editor.read(path)?;
+    if text.len() as u64 > MAX_READ_BYTES {
+        return Err(format!(
+            "That file is {} KB, over the {} KB a single read allows. Ask for part of it instead.",
+            text.len() / 1024,
+            MAX_READ_BYTES / 1024
+        ));
+    }
+    if text.contains('\0') {
+        return Err("That file is not text.".to_owned());
+    }
+    Ok(text)
+}
+
 fn read_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
     if let Some(editor) = ws.editor(|editor| editor.can_read()) {
         let read = ws
             .resolve(text(args, "path"), true, "read")
             .map_err(|error| error.to_string())
-            .and_then(|path| Ok((editor.read(&path)?, path)));
+            .and_then(|path| Ok((editor_text(editor, &path)?, path)));
         return match read {
             Ok((contents, path)) => {
                 format!("TOOL RESULT (read_file) {}:\n{contents}", path.display())
@@ -382,7 +398,7 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
             .resolve(text(args, "path"), true, "edit")
             .map_err(|error| error.to_string())
             .and_then(|path| {
-                let current = editor.read(&path)?;
+                let current = editor_text(editor, &path)?;
                 let applied = apply_edit(
                     &current,
                     text(args, "find"),

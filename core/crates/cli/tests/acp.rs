@@ -595,3 +595,36 @@ fn a_command_is_offered_once_or_reject_and_its_title_is_escaped() {
     assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
     assert_eq!(editor.finish(), Some(0));
 }
+
+#[test]
+fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
+    let dir = project();
+    let read = || Reply::tool_call("read_file", json!({"path": "notes.txt"}));
+    let provider = MockProvider::start(vec![read(), read(), Reply::text("Done.")]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(true);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Read the notes twice");
+    let binary = editor.until(is_request("fs/read_text_file"));
+    editor.answer(&binary, json!({"content": "a\u{0}b"}));
+    let huge = editor.until(is_request("fs/read_text_file"));
+    editor.answer(&huge, json!({"content": "x".repeat(3 * 1024 * 1024)}));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let results: Vec<String> = editor
+        .updates("tool_call_update")
+        .iter()
+        .map(|u| {
+            u["content"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert!(results[0].contains("not text"), "{results:?}");
+    assert!(
+        results[1].contains("over the 2048 KB"),
+        "{}",
+        &results[1][..200]
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
