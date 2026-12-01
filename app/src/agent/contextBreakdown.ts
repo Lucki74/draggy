@@ -1,4 +1,4 @@
-import { CHARS_PER_TOKEN, COMPACT_AT } from "./compaction";
+import { CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE } from "./compaction";
 
 /** What the context window is spent on. The model reports one number; the parts are measured from
  * what Draggy sent and scaled to add up to it. */
@@ -119,10 +119,10 @@ export interface ContextWindowView {
   percent: number;
   /** Each part that has anything in it, then what is still free. */
   rows: ContextRow[];
-  /** Where the conversation gets folded into notes, in tokens. */
-  compactAtTokens: number;
+  /** Where the conversation gets folded into notes, in tokens of everything sent. Null when nothing sets one. */
+  compactAtTokens: number | null;
   /** Whether that point was chosen by the user, worked out by Draggy, or a paid provider's default cap. */
-  compactSource: "auto" | "limit" | "paid";
+  compactSource: CompactSource | null;
   details: ContextDetails;
 }
 
@@ -137,25 +137,46 @@ export interface ContextWindowInput {
   exact: boolean;
   /** The most the model can take, which is also what automatic folding is measured against. */
   windowTokens: number;
+  /** The provider does not say how big the window is: `windowTokens` is only drawn, never folded against. */
+  windowUnknown?: boolean;
   /** The user's own limit, when they set one. */
   limitTokens: number | null;
   /** A model a provider bills for, which folds at `PAID_COMPACT_CAP` unless the user set a limit. */
   paid?: boolean;
 }
 
-/** Where automatic folding happens, in tokens. Measured against how far the window can grow, not the
- * smaller window loaded now: that one only grows past a size the fold would already have cut back. */
+export type CompactSource = "auto" | "limit" | "paid";
+
+/** Where automatic folding happens, in tokens of everything sent. Measured against how far the window can grow,
+ * not the smaller window loaded now. Null for an unknown window with no limit or cap: only a refused turn folds it. */
 export function compactThreshold(
-  windowTokens: number,
+  windowTokens: number | null,
   limitTokens: number | null,
   paid = false,
-): { tokens: number; source: "auto" | "limit" | "paid" } {
+): { tokens: number; source: CompactSource } | null {
   if (limitTokens !== null && limitTokens > 0) {
-    return { tokens: Math.min(limitTokens, maxLimitFor(windowTokens)), source: "limit" };
+    const tokens = windowTokens === null ? limitTokens : Math.min(limitTokens, maxLimitFor(windowTokens));
+    return { tokens, source: "limit" };
   }
 
-  const auto = Math.floor(windowTokens * COMPACT_AT);
-  return paid && auto > PAID_COMPACT_CAP ? { tokens: PAID_COMPACT_CAP, source: "paid" } : { tokens: auto, source: "auto" };
+  const auto = windowTokens === null
+    ? Infinity
+    : windowTokens - Math.min(COMPACT_RESERVE_MAX, Math.floor(windowTokens * COMPACT_RESERVE_SHARE));
+  if (paid && auto > PAID_COMPACT_CAP) return { tokens: PAID_COMPACT_CAP, source: "paid" };
+  return windowTokens === null ? null : { tokens: auto, source: "auto" };
+}
+
+/** Characters the conversation and its notes may take before an automatic fold: the fold point less the prompt
+ * parts every turn carries. Never zero while there is a fold point, so a heavy prompt folds rather than stops folding. */
+export function compactBudgetChars(
+  windowTokens: number | null,
+  limitTokens: number | null,
+  paid: boolean,
+  fixedTokens: number,
+): number {
+  const threshold = compactThreshold(windowTokens, limitTokens, paid);
+  if (!threshold) return 0;
+  return Math.max(1, (threshold.tokens - fixedTokens) * CHARS_PER_TOKEN);
 }
 
 /** Every token sent is billed on every turn, so a paid provider's huge window is folded long before it fills. */
@@ -201,7 +222,7 @@ export function describeContextWindow(input: ContextWindowInput): ContextWindowV
 
   rows.push({ id: "free", tokens: free, percent: share(free) });
 
-  const threshold = compactThreshold(windowTokens, input.limitTokens, input.paid);
+  const threshold = compactThreshold(input.windowUnknown ? null : windowTokens, input.limitTokens, input.paid);
 
   return {
     measured: input.breakdown !== null,
@@ -210,8 +231,8 @@ export function describeContextWindow(input: ContextWindowInput): ContextWindowV
     windowTokens,
     percent: share(usedTokens),
     rows,
-    compactAtTokens: threshold.tokens,
-    compactSource: threshold.source,
+    compactAtTokens: threshold?.tokens ?? null,
+    compactSource: threshold?.source ?? null,
     details: input.details ?? { toolCount: null, skillCount: null, loadedSkills: [] },
   };
 }

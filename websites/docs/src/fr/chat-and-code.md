@@ -69,6 +69,6 @@ Le menu de session dans la barre latérale exporte une conversation en Markdown 
 
 ## Quand une conversation s'allonge {#long-conversations}
 
-Quand une réponse atteint la limite de contexte et que le modèle a de la place, Draggy passe la fenêtre à la taille suivante et continue d'écrire. À 60 % de ce que le modèle peut retenir, Draggy replie la partie ancienne de la conversation en un résumé, et la conversation continue. Pour les modèles cloud payants, ce point est plafonné à 64 000 tokens, sauf si vous fixez une limite.
+Quand une réponse atteint la limite de contexte et que le modèle a de la place, Draggy passe la fenêtre à la taille suivante et continue d'écrire. Quand l'espace libre tombe au quart de ce que le modèle peut retenir, ou à 50 000 tokens sur une grande fenêtre, Draggy replie la partie ancienne de la conversation en un résumé, et la conversation continue. Les instructions, les outils, la mémoire et les compétences comptent dans ce seuil. Pour les modèles cloud payants, il est plafonné à 64 000 tokens, sauf si vous fixez une limite. Si un fournisseur n'indique pas ce que son modèle peut retenir, Draggy replie la conversation à ce plafond, à votre limite, ou quand le fournisseur refuse un message trop long.
 
 `/compact` le fait maintenant. `/compact-limit 20k` déplace le seuil, et `auto` le remet.
