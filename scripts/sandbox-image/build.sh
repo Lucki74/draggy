@@ -31,17 +31,15 @@ echo "deb $debian $SUITE main" > /etc/apt/sources.list
 apt-get -qq -o Acquire::Check-Valid-Until=false update
 apt-get -qq install -y --no-install-recommends mmdebstrap zstd >/dev/null
 
-# Snapshot Release files expire, so apt in the guest keeps ignoring Valid-Until.
-# The dpkg excludes stay in the guest too, so later installs skip docs and translations as well.
+# Snapshot Release files expire, so the guest's apt ignores Valid-Until; the dpkg excludes also stay for later installs.
 # mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
-# shellcheck disable=SC2016 # $1 is the guest root, expanded by mmdebstrap
 mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGES" \
   --aptopt='Acquire::Check-Valid-Until "false"' --aptopt='Acquire::Retries "5"' \
   --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/info/*' \
   --dpkgopt='path-exclude=/usr/share/locale/*' --dpkgopt='path-exclude=/usr/share/doc/*' \
   --dpkgopt='path-include=/usr/share/doc/*/copyright' \
-  --customize-hook='find "$1/var/log" -type f -delete' \
-  --customize-hook='rm -f "$1/etc/hostname" "$1/etc/resolv.conf"' \
+  --customize-hook="find \"\$1/var/log\" -type f -delete" \
+  --customize-hook="rm -f \"\$1/etc/hostname\" \"\$1/etc/resolv.conf\"" \
   "$SUITE" /tmp/rootfs.tar \
   "deb $debian $SUITE main" "deb $debian $SUITE-updates main" "deb $security $SUITE-security main"
 
