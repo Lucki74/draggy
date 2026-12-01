@@ -473,3 +473,60 @@ fn a_second_prompt_while_one_runs_is_refused_and_eof_stops_the_first() {
         .expect("the first prompt is answered");
     assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
 }
+
+#[test]
+fn a_prompt_whose_run_panics_is_answered_and_the_session_goes_on() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+        Reply::text("Two."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    // With stderr closed, the log line for a refused permission request panics: the one panic an editor can cause.
+    drop(editor.child.stderr.take());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "Write out.txt");
+    let ask = editor.until(is_request("session/request_permission"));
+    let error =
+        json!({"jsonrpc": "2.0", "id": ask["id"], "error": {"code": -32603, "message": "no"}});
+    editor.line(&error.to_string());
+    let failed = editor.response(first);
+    assert_eq!(failed["error"]["code"], -32603, "{failed}");
+    let second = editor.prompt(&session, "Again");
+    assert_eq!(editor.response(second)["result"]["stopReason"], "end_turn");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_whose_name_is_not_utf8_still_runs_tools() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = project();
+    let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    std::fs::create_dir(&odd).expect("odd folder");
+    std::fs::write(odd.join("notes.txt"), "remember the milk\n").expect("write notes");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&odd, &link).expect("link");
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("read_file", json!({"path": "notes.txt"})),
+        Reply::text("One."),
+        Reply::text("Two."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(&link);
+    let first = editor.prompt(&session, "Read the notes");
+    assert_eq!(editor.response(first)["result"]["stopReason"], "end_turn");
+    let call = editor.updates("tool_call").pop().expect("a tool_call");
+    assert!(
+        call["locations"][0]["path"]
+            .as_str()
+            .unwrap()
+            .contains("bad\u{fffd}"),
+        "{call}"
+    );
+    let second = editor.prompt(&session, "Again");
+    assert_eq!(editor.response(second)["result"]["stopReason"], "end_turn");
+    assert_eq!(editor.finish(), Some(0));
+}

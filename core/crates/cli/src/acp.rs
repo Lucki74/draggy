@@ -4,11 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -357,7 +358,15 @@ impl Server<'_> {
         let id = id.clone();
         self.runs.retain(|run| !run.is_finished());
         self.runs.push(std::thread::spawn(move || {
-            let answer = run_prompt(&slot, &peer, files, &text, &halt);
+            // A panic would leave the prompt unanswered and the session busy for good, so it ends the prompt instead.
+            let answer = catch_unwind(AssertUnwindSafe(|| {
+                run_prompt(&slot, &peer, files, &text, &halt)
+            }))
+            .unwrap_or_else(|_| {
+                let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.running = None;
+                Err("The turn stopped on an internal error.".to_owned())
+            });
             timer.abort();
             match answer {
                 Ok(stop) => peer.respond(&id, json!({"stopReason": stop})),
@@ -513,7 +522,7 @@ impl Updates {
         let target = path.or_else(|| arguments["command"].as_str());
         let title = target.map_or_else(|| name.to_owned(), |target| format!("{name} {target}"));
         let locations: Vec<Value> = path
-            .map(|path| json!({"path": self.slot.session.cwd.join(path)}))
+            .map(|path| json!({"path": self.slot.session.cwd.join(path).to_string_lossy()}))
             .into_iter()
             .collect();
         json!({
@@ -660,7 +669,7 @@ impl EditorFiles for Editor {
     fn read(&self, path: &Path) -> Result<String, String> {
         let result = self.call(
             "fs/read_text_file",
-            json!({"sessionId": self.session, "path": path}),
+            json!({"sessionId": self.session, "path": path.to_string_lossy()}),
         )?;
         result["content"]
             .as_str()
@@ -671,7 +680,7 @@ impl EditorFiles for Editor {
     fn write(&self, path: &Path, text: &str) -> Result<(), String> {
         self.call(
             "fs/write_text_file",
-            json!({"sessionId": self.session, "path": path, "content": text}),
+            json!({"sessionId": self.session, "path": path.to_string_lossy(), "content": text}),
         )
         .map(|_| ())
     }
