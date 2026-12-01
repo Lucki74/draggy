@@ -307,6 +307,7 @@ export function Sidebar({
             {
               id: "export-session",
               label: t("exportSession"),
+              description: t("exportSessionHint"),
               icon: <Icon name="archive" size={16} />,
               onSelect: () => onExportChat(session.id, "session"),
             },

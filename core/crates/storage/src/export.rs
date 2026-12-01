@@ -1,5 +1,5 @@
 //! A chat as one `.draggy-session` zip: its messages and branches, attachment blobs and checkpoint metadata.
-//! Fields are copied by allowlist, so provider state and anything added later stays out until named here.
+//! Steps and tool results are copied whole, file contents included; provider state, settings, grants, keys and checkpoint blobs stay out.
 
 use std::io::{Seek, Write};
 
@@ -278,29 +278,44 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn an_export_keeps_the_chat_and_blobs_but_no_secrets_or_file_contents() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path()).unwrap();
+    /// A chat in a workspace with settings and grants, provider state at every depth and a checkpoint blob.
+    fn stored_chat(dir: &std::path::Path) -> Storage {
+        let storage = Storage::open(dir).unwrap();
         let state = json!({ "instanceId": "openai-1", "state": { "token": SECRET } });
+        storage
+            .save_workspace(
+                &serde_json::from_value(json!({
+                    "id": "w1", "name": "Shop", "kind": "project",
+                    "settings": { "apiKey": SECRET }, "grants": [{ "tool": SECRET }],
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        storage
+            .set_value("settings", &json!({ "openaiKey": SECRET }).to_string())
+            .unwrap();
         let chat: Chat = serde_json::from_value(json!({
             "id": "chat-1",
             "title": "Deploy",
+            "workspaceId": "w1",
             "messages": [
                 {"role": "user", "id": "u1", "content": "ship it",
                  "attachments": [{"name": "a.txt", "type": "text/plain", "content": "attached text"}],
                  "versions": [{"content": "old ask", "provider_state": state,
-                   "tail": [{"id": "t1", "role": "assistant", "content": "old reply", "provider_state": state}]}],
+                   "tail": [{"id": "t1", "role": "assistant", "content": "old reply", "provider_state": state,
+                     "versions": [{"content": "older reply", "provider_state": state}]}]}],
                  "currentVersionIndex": 1},
                 {"role": "assistant", "id": "a1", "content": "done", "provider_state": state, "future_field": SECRET,
-                 "steps": [{"id": "s1", "type": "edit_file", "content": ".env", "checkpointId": 1}]},
+                 "steps": [{"id": "s1", "type": "edit_file", "content": ".env", "checkpointId": 1,
+                   "before": "DATABASE_PASSWORD=old", "after": "DATABASE_PASSWORD=new"}],
+                 "toolResults": [{"name": "run_command", "stdout": "token printed by a command"}]},
             ],
         }))
         .unwrap();
         storage.save_chat(&chat).unwrap();
         let env_hash = sha256_hex(DOT_ENV.as_bytes());
-        std::fs::create_dir_all(dir.path().join("checkpoints")).unwrap();
-        std::fs::write(dir.path().join("checkpoints").join(&env_hash), DOT_ENV).unwrap();
+        std::fs::create_dir_all(dir.join("checkpoints")).unwrap();
+        std::fs::write(dir.join("checkpoints").join(&env_hash), DOT_ENV).unwrap();
         storage
             .add_checkpoint(&CheckpointInput {
                 chat_id: Some("chat-1".into()),
@@ -310,6 +325,13 @@ mod tests {
                 ..CheckpointInput::default()
             })
             .unwrap();
+        storage
+    }
+
+    #[test]
+    fn an_export_leaves_out_provider_state_settings_grants_keys_and_checkpoint_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = stored_chat(dir.path());
 
         let (bytes, summary) = archive(&storage, "chat-1");
         assert_eq!(
@@ -323,13 +345,21 @@ mod tests {
         let files = entries(&bytes);
         for (name, body) in &files {
             let text = String::from_utf8_lossy(body);
-            assert!(!text.contains(SECRET), "{name} holds a secret");
-            assert!(!text.contains(DOT_ENV), "{name} holds checkpoint contents");
+            assert!(
+                !text.contains(SECRET),
+                "{name} holds a key, setting, grant or provider token"
+            );
+            assert!(!text.contains(DOT_ENV), "{name} holds a checkpoint blob");
             assert!(
                 !text.contains("provider_state"),
                 "{name} holds provider state"
             );
         }
+        assert!(
+            files
+                .iter()
+                .all(|(name, _)| !name.starts_with("checkpoints"))
+        );
 
         let manifest: Value = serde_json::from_slice(&files.last().unwrap().1).unwrap();
         assert_eq!(manifest["format"], SESSION_FORMAT);
@@ -341,6 +371,13 @@ mod tests {
                 .unwrap();
             assert_eq!(listed["sha256"], sha256_hex(body));
         }
+    }
+
+    #[test]
+    fn an_export_keeps_what_the_chat_shows_file_contents_included() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = stored_chat(dir.path());
+        let files = entries(&archive(&storage, "chat-1").0);
 
         let chat: Value = serde_json::from_slice(&files[0].1).unwrap();
         let first = &chat["messages"][0];
@@ -351,7 +388,13 @@ mod tests {
                 .iter()
                 .any(|(name, body)| name == &format!("blobs/{blob}") && body == b"attached text")
         );
-        assert_eq!(chat["messages"][1]["steps"][0]["checkpointId"], 1);
+        let reply = &chat["messages"][1];
+        assert_eq!(reply["steps"][0]["checkpointId"], 1);
+        assert_eq!(reply["steps"][0]["after"], "DATABASE_PASSWORD=new");
+        assert_eq!(
+            reply["toolResults"][0]["stdout"],
+            "token printed by a command"
+        );
         assert_eq!(chat["checkpoints"][0]["path"], "/p/.env");
     }
 
