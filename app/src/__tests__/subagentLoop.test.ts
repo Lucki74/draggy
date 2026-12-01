@@ -496,6 +496,19 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(weak.map((request) => request.model)).toEqual([MODEL, MODEL, MODEL]);
   });
 
+  it("hands a child on another model over as that model's spend, and merges one on the same model", async () => {
+    const run = async (settings: AppSettings) => {
+      scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Look", tier: "strong" } } }, { content: "Seen." }, { content: "Done." }]);
+      const host = makeHost();
+      const children: string[] = [];
+      host.host.onChildMetrics = (metrics) => children.push(`${metrics.model}:${metrics.responseTokens}`);
+      const result = await runAgentTurn({ model: MODEL, settings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal }, host.host);
+      return { children, responseTokens: result.metrics?.responseTokens };
+    };
+    expect(await run({ ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings)).toEqual({ children: ["@cloud-1/big:5"], responseTokens: 10 });
+    expect(await run(SETTINGS)).toEqual({ children: [], responseTokens: 15 });
+  });
+
   it("stops one child from its card while the parent turn carries on", async () => {
     let next = 0;
     let host: ReturnType<typeof makeHost> | null = null;

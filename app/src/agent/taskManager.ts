@@ -722,6 +722,26 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
         onMetrics: (metrics: TurnMetrics | null) => patch({ metrics }),
         checkBudget: host.checkBudget,
+        // A child on another model gets its own row: one row has one model, provider and price.
+        onChildMetrics: async (child) => {
+          const cost = host.priceTurn ? await host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : undefined;
+          // Its tool calls already count in the parent's row, and its time is inside the parent's task.
+          host.recordMetrics?.({
+            recordedAt: Date.now(),
+            workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
+            chatId,
+            model: child.model,
+            promptTokens: child.promptTokens,
+            responseTokens: child.responseTokens,
+            responseMs: child.responseMs,
+            firstTokenMs: child.timeToFirstTokenMs,
+            loadMs: child.loadMs,
+            taskMs: 0,
+            loops: 0,
+            tools: {},
+            ...cost,
+          });
+        },
         onLive: (liveTurn) => {
           if (live()) setLiveTurn(chatId, liveTurn);
         },

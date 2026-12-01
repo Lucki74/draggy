@@ -410,6 +410,8 @@ export interface AgentHost {
   getPlan?: () => PlanItem[] | null;
   /** The budget check, asked again before each child run starts, since a child spends on the same account. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
+  onChildMetrics?: (metrics: GenerationMetrics) => void;
   /** Speed and context as the turn runs, a few times a second. */
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
@@ -1164,8 +1166,9 @@ async function runTurn(
       const toolCount = Object.values(result.toolCalls).reduce((sum, count) => sum + count, 0);
       // The child's calls count in this turn's statistics too.
       for (const [name, count] of Object.entries(result.toolCalls)) toolCalls[name] = (toolCalls[name] ?? 0) + count;
-      // Its tokens are spent on the same account, so they count in this turn's usage and the budget.
-      if (result.metrics) {
+      // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
+      if (result.metrics && childModel !== model) host.onChildMetrics?.({ ...result.metrics, model: childModel });
+      else if (result.metrics) {
         const merged = mergeMetrics(metrics, result.metrics);
         if (merged) metrics = { ...merged, promptTokens: (metrics?.promptTokens ?? 0) + result.metrics.promptTokens };
       }

@@ -40,7 +40,10 @@ vi.mock("../logger", async (original) => {
 
 const { createTaskManager } = await import("../agent/taskManager");
 import { MAX_VERSIONS } from "../agent/turnHistory";
-import type { MetricRow } from "../types";
+import type { MetricRow, ProviderInstance } from "../types";
+import type { PriceTable } from "../stats/cost";
+import { createTurnPricer } from "../stats/pricing";
+import { NO_LIMITS, checkBudget } from "../stats/budget";
 import type { TaskHost } from "../agent/taskManager";
 
 const settings = { customInstructions: [] } as unknown as AppSettings;
@@ -761,6 +764,39 @@ describe("recording a finished turn for the statistics page", () => {
 
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({ chatId: "a", providerId: "openai", kind: "billed", costMicros: 10_500, costSource: "table" });
+  });
+
+  it("prices and caps a child on another model as that model, beside the parent's own row", async () => {
+    const table: PriceTable = {
+      version: 1,
+      generatedAt: "2026-10-01T00:00:00.000Z",
+      providers: { openai: { "gpt-4o": { inputPerM: 2.5, outputPerM: 10 } }, anthropic: { "claude-sonnet-4-5": { inputPerM: 3, outputPerM: 15 } } },
+    };
+    const instances = [{ id: "openai", type: "openai", kind: "cloud" }, { id: "anthropic", type: "anthropic", kind: "cloud" }] as ProviderInstance[];
+    const passUsage = [{ input: 1000, cacheRead: 0, cacheWrite: 0, output: 500, reasoning: 0, source: "reported" as const }];
+    const budgets = { enabled: true, global: NO_LIMITS, providers: { anthropic: { dailyMicros: 10_000, monthlyMicros: null } } };
+
+    for (const parent of ["qwen3:8b", "@openai/gpt-4o"]) {
+      const { sessions, host } = createHost();
+      const recorded: MetricRow[] = [];
+      host.recordMetrics = (row) => recorded.push(row);
+      host.priceTurn = createTurnPricer({ table: async () => table, instances: async () => instances }).price;
+      seed(sessions, "a");
+      pending.length = 0;
+
+      const manager = createTaskManager(host);
+      manager.send("a", "hello");
+      await Promise.resolve();
+      const turn = measured();
+      pending[0].host.onChildMetrics?.({ ...turn.metrics!, model: "@anthropic/claude-sonnet-4-5", passUsage });
+      pending[0].resolve({ ...turn, metrics: { ...turn.metrics!, model: parent, passUsage: parent === "qwen3:8b" ? undefined : passUsage } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const child = recorded.find((row) => row.model === "@anthropic/claude-sonnet-4-5");
+      expect(child).toMatchObject({ kind: "billed", providerId: "anthropic", costMicros: 10_500, loops: 0, tools: {} });
+      expect(recorded.find((row) => row.model === parent)).toMatchObject(parent === "qwen3:8b" ? { kind: "local", costMicros: null } : { providerId: "openai", costMicros: 7_500 });
+      expect(checkBudget(recorded, budgets, "anthropic", Date.now()).state).toBe("blocked");
+    }
   });
 
   it("still records the turn when pricing it fails", async () => {
