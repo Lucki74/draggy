@@ -116,4 +116,4 @@ Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglag
 }
 ```
 
-Pas encore pris en charge : les images, l'audio et les fichiers intégrés dans les demandes (seuls le texte et les liens passent), le chargement ou la reprise de sessions précédentes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur et les modes de session. Les clés enregistrées dans l'application ne sont pas lues.
+Pas encore pris en charge : les images, l'audio et les fichiers intégrés dans les demandes (seuls le texte et les liens passent), le chargement ou la reprise de sessions précédentes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur, les modes de session et les appels d'outils des demandes précédentes : une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin. Les clés enregistrées dans l'application ne sont pas lues.

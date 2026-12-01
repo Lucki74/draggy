@@ -116,4 +116,4 @@ En Zed, añade Draggy como agente personalizado en tu archivo de configuración 
 }
 ```
 
-Todavía no se admite: imágenes, audio y archivos incrustados en las peticiones (solo texto y enlaces), cargar o reanudar sesiones anteriores, servidores MCP que envía el editor (se ignoran), los terminales del editor ni los modos de sesión. No se leen las claves guardadas en la aplicación.
+Todavía no se admite: imágenes, audio y archivos incrustados en las peticiones (solo texto y enlaces), cargar o reanudar sesiones anteriores, servidores MCP que envía el editor (se ignoran), los terminales del editor, los modos de sesión ni las llamadas a herramientas de peticiones anteriores: una nueva petición solo ve las peticiones y respuestas anteriores, así que el modelo vuelve a leer un archivo cuando lo necesita. No se leen las claves guardadas en la aplicación.

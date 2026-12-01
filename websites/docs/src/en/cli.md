@@ -116,4 +116,4 @@ In Zed, add Draggy as a custom agent in your settings file, then pick it from th
 }
 ```
 
-Not supported yet: images, audio and embedded files in prompts (text and links only), loading or resuming earlier sessions, MCP servers passed by the editor (they are ignored), the editor's terminals, and session modes. Keys saved in the app are not read.
+Not supported yet: images, audio and embedded files in prompts (text and links only), loading or resuming earlier sessions, MCP servers passed by the editor (they are ignored), the editor's terminals, session modes, and the tool calls of earlier prompts: a new prompt sees the earlier prompts and answers only, so the model reads a file again when it needs it. Keys saved in the app are not read.
