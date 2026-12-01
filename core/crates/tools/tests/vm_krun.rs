@@ -1,5 +1,5 @@
 //! Boots real libkrun VMs. Runs only when DRAGGY_KRUN_LIB_DIR, DRAGGY_KRUN_ROOT_DISK and DRAGGY_KRUN_LAUNCHER are
-//! set; scripts/sandbox-image/README.md says how to get each.
+//! set; network-on tests also need DRAGGY_KRUN_PASST. scripts/sandbox-image/README.md says how to get each.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -33,11 +33,16 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         root_disk,
         // Tests boot VMs in parallel from one image, so none may write it.
         root_read_only: true,
+        passt: var("DRAGGY_KRUN_PASST"),
     })
 }
 
 async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
     let config = config(project, network)?;
+    if network && config.passt.is_none() {
+        eprintln!("skipped: set DRAGGY_KRUN_PASST to boot a VM with the network on");
+        return None;
+    }
     let started = Instant::now();
     let vm = KrunSandbox::start(config).await.expect("the VM boots");
     eprintln!("boot to agent ready: {} ms", started.elapsed().as_millis());
@@ -109,20 +114,17 @@ async fn nothing_outside_the_project_is_visible() {
     vm.stop().await;
 }
 
-#[tokio::test]
-async fn network_off_reaches_neither_host_loopback_nor_dns() {
-    let project = tempfile::tempdir().expect("temp dir");
+/// Tries every address that could lead to the host's loopback: 127.0.0.1 and the guest's gateway.
+async fn assert_host_loopback_unreachable(vm: &KrunSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();
-    let Some(vm) = boot(project.path(), false).await else {
-        return;
-    };
-    let connect =
-        format!("python3 -c \"import socket; socket.create_connection(('127.0.0.1', {port}), 3)\"");
-    let output = run(&vm, &connect, "").await;
-    assert_ne!(
-        code(&output),
-        Some(0),
+    let connect = format!(
+        "gw=$(ip route 2>/dev/null | awk '/default/ {{print $3}}'); for host in 127.0.0.1 $gw; do \
+         python3 -c \"import socket,sys; socket.create_connection((sys.argv[1], {port}), 3)\" $host && echo reached $host; done; true"
+    );
+    let output = run(vm, &connect, "").await;
+    assert!(
+        !output.stdout.head.contains("reached"),
         "the guest reached a host loopback port: {output:?}"
     );
     listener.set_nonblocking(true).expect("non-blocking");
@@ -130,9 +132,42 @@ async fn network_off_reaches_neither_host_loopback_nor_dns() {
         listener.accept().is_err(),
         "the host saw a connection from the guest"
     );
+}
+
+#[tokio::test]
+async fn network_off_reaches_neither_host_loopback_nor_dns() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    assert_host_loopback_unreachable(&vm).await;
     let dns = run(&vm, "getent hosts example.com", "").await;
     assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn network_on_reaches_the_internet_but_not_host_loopback() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let dns = run(&vm, "getent hosts example.com", "").await;
+    assert_eq!(code(&dns), Some(0), "DNS failed: {dns:?}");
+    let https = run(
+        &vm,
+        "python3 -c \"import socket; socket.create_connection(('example.com', 443), 5)\"",
+        "",
+    )
+    .await;
+    assert_eq!(code(&https), Some(0), "HTTPS connect failed: {https:?}");
+    assert_host_loopback_unreachable(&vm).await;
+    let passt = vm.passt_pid().expect("passt runs");
+    vm.stop().await;
+    assert!(
+        !Path::new(&format!("/proc/{passt}")).exists(),
+        "passt outlived stop"
+    );
 }
 
 #[tokio::test]
@@ -191,4 +226,27 @@ async fn long_commands_with_newlines_work() {
     assert_eq!(code(&output), Some(0), "{output:?}");
     assert_eq!(output.stdout.head, "10001\nsecond line\n");
     vm.stop().await;
+}
+
+/// A dropped sandbox stands in for a cancelled task: neither the VM nor passt may keep running.
+#[tokio::test]
+async fn dropping_a_networked_vm_leaves_no_passt() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let pids = [
+        vm.pid().expect("the launcher runs"),
+        vm.passt_pid().expect("passt runs"),
+    ];
+    drop(vm);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for pid in pids {
+        // A killed child stays a zombie until reaped, which counts as gone.
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        assert!(
+            state.is_empty() || state.contains(") Z "),
+            "{pid} outlived the drop: {state}"
+        );
+    }
 }

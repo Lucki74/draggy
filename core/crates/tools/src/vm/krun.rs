@@ -1,8 +1,9 @@
 //! The Linux backend: a libkrun VM booting the sandbox image. libkrun takes over the process that enters the VM,
 //! so the launcher (`draggy-sandbox --krun`, app/sandbox) runs it as a child and core holds no unsafe code.
 
+use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,10 +35,13 @@ pub struct KrunConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
+    /// The passt binary, which network on needs. passt is GPL, so it ships as its own executable, never linked.
+    pub passt: Option<PathBuf>,
 }
 
 pub struct KrunSandbox {
     child: Child,
+    passt: Option<Child>,
     dir: PathBuf,
     socket: PathBuf,
 }
@@ -56,6 +60,19 @@ impl Sandbox for KrunSandbox {
         std::fs::create_dir_all(&agent_dir).map_err(boot)?;
         std::fs::write(agent_dir.join("agent.py"), AGENT).map_err(boot)?;
         let socket = dir.join("agent.sock");
+        let log = Arc::new(Mutex::new(String::new()));
+        let (passt, net_socket) = if config.vm.network {
+            let passt = config.passt.as_ref().ok_or_else(|| {
+                SandboxError::Boot("network on needs passt, and none was given".into())
+            })?;
+            let net_socket = dir.join("passt.sock");
+            (
+                Some(start_passt(passt, &net_socket, &log).await?),
+                Some(net_socket),
+            )
+        } else {
+            (None, None)
+        };
         let spec = serde_json::json!({
             "lib_dir": config.lib_dir,
             "root_disk": config.root_disk,
@@ -66,7 +83,7 @@ impl Sandbox for KrunSandbox {
             "agent_dir": agent_dir,
             "socket": socket,
             "port": AGENT_PORT,
-            "network": config.vm.network,
+            "net_socket": net_socket,
             "exec": "/usr/bin/python3",
             "args": ["-c", BOOTSTRAP, AGENT_PORT.to_string()],
             "env": ["PATH=/usr/bin:/bin"],
@@ -74,15 +91,13 @@ impl Sandbox for KrunSandbox {
         .to_string();
         let mut child = spawn::spawn_hidden(&config.launcher, &["--krun", spec.as_str()], |_| {})
             .map_err(boot)?;
-        let log = Arc::new(Mutex::new(String::new()));
-        // The console must be drained, or a full pipe stalls the VM.
-        if let Some(pipe) = child.stdout.take() {
-            tokio::spawn(keep_tail(pipe, log.clone()));
-        }
-        if let Some(pipe) = child.stderr.take() {
-            tokio::spawn(keep_tail(pipe, log.clone()));
-        }
-        let mut vm = Self { child, dir, socket };
+        drain(&mut child, &log);
+        let mut vm = Self {
+            child,
+            passt,
+            dir,
+            socket,
+        };
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
             if let Ok(Some(status)) = vm.child.try_wait() {
@@ -118,6 +133,12 @@ impl Sandbox for KrunSandbox {
             spawn::kill_tree(pid, false).await;
         }
         let _ = self.child.wait().await;
+        if let Some(mut passt) = self.passt.take() {
+            if let Some(pid) = passt.id() {
+                spawn::kill_tree(pid, false).await;
+            }
+            let _ = passt.wait().await;
+        }
     }
 }
 
@@ -134,12 +155,63 @@ impl KrunSandbox {
     pub fn pid(&self) -> Option<u32> {
         self.child.id()
     }
+
+    /// passt's pid when the network is on, for the same tests.
+    pub fn passt_pid(&self) -> Option<u32> {
+        self.passt.as_ref().and_then(|passt| passt.id())
+    }
 }
 
 impl Drop for KrunSandbox {
     fn drop(&mut self) {
         // The child kills itself on drop; only the share folder and socket are left to remove.
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Starts passt for one VM and waits for its socket. Mapping no host address keeps the host's loopback out of reach.
+async fn start_passt(
+    passt: &Path,
+    socket: &Path,
+    log: &Arc<Mutex<String>>,
+) -> Result<Child, SandboxError> {
+    let socket_arg = socket.as_os_str();
+    let args: [&OsStr; 8] = [
+        "--foreground".as_ref(),
+        "--one-off".as_ref(),
+        "--socket".as_ref(),
+        socket_arg,
+        "--map-host-loopback".as_ref(),
+        "none".as_ref(),
+        "--map-guest-addr".as_ref(),
+        "none".as_ref(),
+    ];
+    let mut child = spawn::spawn_hidden(passt, &args, |_| {})
+        .map_err(|error| SandboxError::Boot(format!("passt did not start: {error}")))?;
+    drain(&mut child, log);
+    let started = Instant::now();
+    while started.elapsed() < BOOT_TIMEOUT {
+        if socket.exists() {
+            return Ok(child);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let tail = log.lock().map(|text| text.clone()).unwrap_or_default();
+            return Err(SandboxError::Boot(format!(
+                "passt exited with {status}: {tail}"
+            )));
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(SandboxError::Boot("passt did not open its socket".into()))
+}
+
+/// Output must be drained, or a full pipe stalls the process.
+fn drain(child: &mut Child, log: &Arc<Mutex<String>>) {
+    if let Some(pipe) = child.stdout.take() {
+        tokio::spawn(keep_tail(pipe, log.clone()));
+    }
+    if let Some(pipe) = child.stderr.take() {
+        tokio::spawn(keep_tail(pipe, log.clone()));
     }
 }
 

@@ -42,4 +42,6 @@ Core's Linux backend (`core/crates/tools/src/vm/krun.rs`) boots the image as an 
 - `DRAGGY_KRUN_ROOT_DISK`: the image as ext4, made without root: `zstd -d draggy-sandbox-trixie-*-amd64.tar.zst -o root.tar && mke2fs -t ext4 -d root.tar root.ext4 4G` (e2fsprogs 1.47.1 or later reads the tarball with its owners).
 - `DRAGGY_KRUN_LAUNCHER`: `draggy-sandbox` built from `app/sandbox` with `cargo build --release`.
 
+The network-on tests also need `DRAGGY_KRUN_PASST`: the [passt](https://passt.top/) binary, which gives the guest the internet without the host's loopback. Install it with `sudo apt install passt` and use `/usr/bin/passt`. A copy unpacked elsewhere does not work on Ubuntu 23.10 and later: its AppArmor profile only covers `/usr/bin/passt`, and without it passt cannot create the namespaces it sandboxes itself in.
+
 The user needs access to `/dev/kvm`.

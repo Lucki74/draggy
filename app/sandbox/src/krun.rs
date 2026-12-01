@@ -18,7 +18,8 @@ pub struct VmSpec {
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
-    pub network: bool,
+    /// passt's socket when the network is on.
+    pub net_socket: Option<String>,
     pub exec: String,
     pub args: Vec<String>,
     pub env: Vec<String>,
@@ -26,7 +27,9 @@ pub struct VmSpec {
 
 const RTLD_NOW: c_int = 2;
 const RTLD_GLOBAL: c_int = 0x100;
-const KRUN_TSI_HIJACK_INET: u32 = 1;
+/// COMPAT_NET_FEATURES in libkrun.h: checksum and segmentation offloads, which passt handles.
+const COMPAT_NET_FEATURES: u32 = 1 | 1 << 1 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14;
+const NET_FLAG_DHCP_CLIENT: u32 = 1 << 1;
 /// libkrun puts argv and env on the guest kernel command line: a newline panics it, and ~1600 bytes hang the VM.
 const MAX_CMDLINE: usize = 1024;
 
@@ -90,6 +93,7 @@ type AddFs = unsafe extern "C" fn(u32, *const c_char, *const c_char) -> i32;
 type CtxOnly = unsafe extern "C" fn(u32) -> i32;
 type AddVsock = unsafe extern "C" fn(u32, u32) -> i32;
 type VsockPort = unsafe extern "C" fn(u32, u32, *const c_char, bool) -> i32;
+type AddNet = unsafe extern "C" fn(u32, *const c_char, c_int, *const u8, u32, u32) -> i32;
 type Workdir = unsafe extern "C" fn(u32, *const c_char) -> i32;
 type Exec =
     unsafe extern "C" fn(u32, *const c_char, *const *const c_char, *const *const c_char) -> i32;
@@ -117,6 +121,7 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
     let agent_dir = cstr(&spec.agent_dir)?;
     let socket = cstr(&spec.socket)?;
     let exec = cstr(&spec.exec)?;
+    let net_socket = spec.net_socket.as_deref().map(cstr).transpose()?;
     let args: Vec<CString> = spec
         .args
         .iter()
@@ -180,20 +185,29 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             "krun_add_virtiofs project",
             add_fs(ctx, project_tag.as_ptr(), project.as_ptr()),
         )?;
-        // The implicit vsock carries TSI, which reaches the internet and the host's localhost; network off needs it gone.
+        // The implicit vsock carries TSI, which reaches the host's localhost, so it never runs; passt is the network.
         check(
             "krun_disable_implicit_vsock",
             symbol::<CtxOnly>(lib, "krun_disable_implicit_vsock")?(ctx),
         )?;
-        let tsi = if spec.network {
-            KRUN_TSI_HIJACK_INET
-        } else {
-            0
-        };
         check(
             "krun_add_vsock",
-            symbol::<AddVsock>(lib, "krun_add_vsock")?(ctx, tsi),
+            symbol::<AddVsock>(lib, "krun_add_vsock")?(ctx, 0),
         )?;
+        if let Some(net_socket) = &net_socket {
+            let mac: [u8; 6] = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
+            check(
+                "krun_add_net_unixstream",
+                symbol::<AddNet>(lib, "krun_add_net_unixstream")?(
+                    ctx,
+                    net_socket.as_ptr(),
+                    -1,
+                    mac.as_ptr(),
+                    COMPAT_NET_FEATURES,
+                    NET_FLAG_DHCP_CLIENT,
+                ),
+            )?;
+        }
         check(
             "krun_add_vsock_port2",
             symbol::<VsockPort>(lib, "krun_add_vsock_port2")?(
@@ -235,7 +249,7 @@ mod tests {
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
-            network: false,
+            net_socket: None,
             exec: "/usr/bin/python3".into(),
             args,
             env: vec!["PATH=/usr/bin".into()],
