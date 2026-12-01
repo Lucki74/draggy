@@ -51,7 +51,7 @@ The Windows job runs on `windows-latest` in `app/`. It:
 2. Runs `npm run stage:sidecars`, which copies that `node.exe` into `src-tauri/binaries/`.
 3. Runs `npm run check`.
 4. Runs `npm run tauri:build`, which builds the NSIS installer with `src-tauri/tauri.release.conf.json`. That file adds the embedded sandbox launcher and turns on `createUpdaterArtifacts`, so the build also writes a `.sig` next to the setup.
-5. Renames the setup to `draggy_setup.exe` and writes the Tauri updater feed, `latest-windows.json`.
+5. Renames the setup to `draggy_3.0.N_setup.exe` and writes the Tauri updater feed, `latest-windows.json`.
 
 Build inputs are the Rust crate in `src-tauri/`, the React app in `src/`, and the `node.exe` sidecar. The installer is per-user (`installMode: currentUser`).
 
@@ -90,7 +90,7 @@ Every `b-N` release carries the Tauri feed for each system next to the installer
 
 The macOS feed lists the universal `.app.tar.gz` under `darwin-x86_64` and `darwin-aarch64`. The Linux feed lists the AppImage under `linux-x86_64` and `linux-x86_64-appimage`, and the packages under `linux-x86_64-deb` and `linux-x86_64-rpm`, the keys `tauri-plugin-updater` 2.14 looks up for each installer type.
 
-Installs that predate Tauri read other files. Electron builds use electron-updater, which reads `latest.yml` on Windows and `latest-linux.yml` on Linux from the Latest release and checks the SHA-512 and size listed there. The Windows job writes `latest.yml` for `draggy_setup.exe`; the site also reads its `version:` line. The Linux job writes `latest-linux.yml` fresh for the AppImage, `.deb` and `.rpm`, and electron-updater picks the file that matches how it was installed. GTK Linux builds read no feed: they list the `b-N` releases through the GitHub API, take the first `.deb` or `.rpm`, and check it against `SHA256SUMS.txt`.
+Installs that predate Tauri read other files. Electron builds use electron-updater, which reads `latest.yml` on Windows and `latest-linux.yml` on Linux from the Latest release and checks the SHA-512 and size listed there. The Windows job writes `latest.yml` for `draggy_3.0.N_setup.exe`; the site also reads its `version:` line. The Linux job writes `latest-linux.yml` fresh for the AppImage, `.deb` and `.rpm`, and electron-updater picks the file that matches how it was installed. GTK Linux builds read no feed: they list the `b-N` releases through the GitHub API, take the first `.deb` or `.rpm`, and check it against `SHA256SUMS.txt`.
 
 ## Tags are permanent
 

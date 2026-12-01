@@ -1,5 +1,5 @@
 # Writes the electron-updater latest.yml that moves installed Electron copies onto the Tauri NSIS setup.
-# Usage: bridge-latest-yml.ps1 -Setup <draggy_setup.exe> -Version <x.y.z> -Out <latest.yml>
+# Usage: bridge-latest-yml.ps1 -Setup <draggy_x.y.z_setup.exe> -Version <x.y.z> -Out <latest.yml>
 param(
   [Parameter(Mandatory)][string]$Setup,
   [Parameter(Mandatory)][string]$Version,
