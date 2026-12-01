@@ -2268,8 +2268,13 @@ impl<'a> Turn<'a> {
         }
         *self.tool_calls.entry(name.to_string()).or_insert(0) += 1;
 
-        let target = target_from_args(args);
         let annotations = self.ports.tools.annotations(name);
+        // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
+        let target = if annotations.executes {
+            target_from_args(&json!({ "command": args.get("command") }))
+        } else {
+            target_from_args(args)
+        };
         let shell = args.get("shell").and_then(|value| value.as_str());
         let verdict = decide(&PermissionQuery {
             mode: self.mode,

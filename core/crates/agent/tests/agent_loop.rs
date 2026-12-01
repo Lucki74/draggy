@@ -1964,6 +1964,32 @@ fn a_call_is_refused_rather_than_run_unasked_when_there_is_nobody_to_ask() {
     assert!(h.tools.calls.is_empty());
 }
 
+#[test]
+fn a_command_is_judged_by_the_command_it_runs_and_not_by_a_path_beside_it() {
+    let call = json!({"path": "echo safe", "command": "touch pwned"});
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", call),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let grants = vec![Grant {
+        tool: "run_command".to_string(),
+        target: Some("echo safe".to_string()),
+    }];
+    run_ok(&mut h, &guarded_request(PermissionMode::Ask, grants));
+
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(h.host.approvals[0].target.as_deref(), Some("touch pwned"));
+    assert!(h.tools.calls.is_empty());
+}
+
 // -- working to a plan -------------------------------------------------------------------------------------------
 
 fn plan_request() -> TurnRequest {
