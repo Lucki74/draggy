@@ -138,24 +138,20 @@ pub enum Event {
     Result(Summary),
 }
 
+/// Where the events of a turn go: printed by `draggy run`, or sent to an editor by `draggy acp`.
+pub trait Report {
+    /// An error means the reader is gone, which stops the turn.
+    fn report(&self, event: &Event) -> io::Result<()>;
+}
+
 /// Where every part of the run reports. Shared by the ports of one turn, all on one thread.
 pub struct Sink {
-    format: Format,
-    out: RefCell<Box<dyn Write>>,
+    report: Box<dyn Report>,
     broken: Cell<bool>,
     stop: CancelSignal,
     tokens: Cell<Tokens>,
-    /// What text mode has printed of the answer: nothing, a line in progress, or whole lines.
-    printed: Cell<Printed>,
     pass: Cell<Pass>,
     passes: Cell<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Printed {
-    Nothing,
-    MidLine,
-    Lines,
 }
 
 /// What the latest model request wrote, to explain an empty answer.
@@ -167,24 +163,18 @@ struct Pass {
 }
 
 impl Sink {
-    pub fn new(format: Format, out: Box<dyn Write>, stop: CancelSignal) -> Self {
+    pub fn new(report: Box<dyn Report>, stop: CancelSignal) -> Self {
         Self {
-            format,
-            out: RefCell::new(out),
+            report,
             broken: Cell::new(false),
             stop,
             tokens: Cell::new(Tokens::default()),
-            printed: Cell::new(Printed::Nothing),
             pass: Cell::new(Pass::default()),
             passes: Cell::new(0),
         }
     }
 
-    pub fn format(&self) -> Format {
-        self.format
-    }
-
-    /// Writes one event in the run's format. A closed stdout stops the turn, and the run ends as a failure.
+    /// Hands one event on. A reader that is gone stops the turn, and the run ends as a failure.
     pub fn emit(&self, event: &Event) {
         let mut pass = self.pass.get();
         match event {
@@ -196,25 +186,7 @@ impl Sink {
         if self.broken.get() {
             return;
         }
-        let written = match (self.format, event) {
-            (Format::StreamJson, _) => self.line(event),
-            (Format::Json, Event::Result(summary)) => self.line(summary),
-            (Format::Text, Event::MessageDelta { text }) if !text.is_empty() => {
-                self.printed.set(if text.ends_with('\n') {
-                    Printed::Lines
-                } else {
-                    Printed::MidLine
-                });
-                self.write(text)
-            }
-            (Format::Text, Event::Result(summary)) => self.finish_text(summary),
-            (Format::Text, Event::ToolCall { name, .. }) => {
-                eprintln!("draggy: {}", printable(name));
-                Ok(())
-            }
-            _ => Ok(()),
-        };
-        if written.is_err() {
+        if self.report.report(event).is_err() {
             self.broken.set(true);
             self.stop.abort();
         }
@@ -266,6 +238,31 @@ impl Sink {
     pub fn tokens(&self) -> Tokens {
         self.tokens.get()
     }
+}
+
+/// How `draggy run` prints: the answer as text, one JSON result, or one event per line.
+pub struct Printer {
+    format: Format,
+    out: RefCell<Box<dyn Write>>,
+    /// What text mode has printed of the answer: nothing, a line in progress, or whole lines.
+    printed: Cell<Printed>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Printed {
+    Nothing,
+    MidLine,
+    Lines,
+}
+
+impl Printer {
+    pub fn new(format: Format, out: Box<dyn Write>) -> Self {
+        Self {
+            format,
+            out: RefCell::new(out),
+            printed: Cell::new(Printed::Nothing),
+        }
+    }
 
     fn line(&self, value: &impl Serialize) -> io::Result<()> {
         let text = serde_json::to_string(value).map_err(io::Error::other)?;
@@ -286,6 +283,29 @@ impl Sink {
             Printed::Nothing if summary.text.is_empty() => Ok(()),
             Printed::Nothing if summary.text.ends_with('\n') => self.write(&summary.text),
             Printed::Nothing => self.write(&format!("{}\n", summary.text)),
+        }
+    }
+}
+
+impl Report for Printer {
+    fn report(&self, event: &Event) -> io::Result<()> {
+        match (self.format, event) {
+            (Format::StreamJson, _) => self.line(event),
+            (Format::Json, Event::Result(summary)) => self.line(summary),
+            (Format::Text, Event::MessageDelta { text }) if !text.is_empty() => {
+                self.printed.set(if text.ends_with('\n') {
+                    Printed::Lines
+                } else {
+                    Printed::MidLine
+                });
+                self.write(text)
+            }
+            (Format::Text, Event::Result(summary)) => self.finish_text(summary),
+            (Format::Text, Event::ToolCall { name, .. }) => {
+                eprintln!("draggy: {}", printable(name));
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 }

@@ -29,6 +29,7 @@ use crate::stream::{Event, Sink};
 const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// Where requests go: the catalog entry's protocol, address and key.
+#[derive(Clone)]
 pub struct Target {
     pub protocol: String,
     pub connection: Connection,

@@ -20,33 +20,59 @@ use crate::stream::{Decision, Event, Sink, printable};
 /// How often a question waiting on the terminal looks for Ctrl-C or the deadline.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
-/// Answers permission questions: at the terminal when there is one, and with a refusal when there is not.
+/// Whoever answers a turn's permission questions: the person at the terminal, or the editor.
+pub trait Asker {
+    /// `remembers` says whether an "always" may be offered. `None` means nobody could be asked, which refuses.
+    fn ask(&mut self, request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer>;
+
+    /// A grant the answer made for good, which the asker may keep for later turns.
+    fn on_grant(&mut self, _grant: &Grant) {}
+}
+
+/// The loop's host: asks through an `Asker` and logs every question with its answer.
 pub struct Host {
     sink: Rc<Sink>,
-    interactive: bool,
-    cancel: CancelSignal,
+    asker: Box<dyn Asker>,
     /// Tools that run commands. Their questions offer no "always", since command prefixes cannot be read safely yet.
     commands: Vec<String>,
 }
 
 impl Host {
-    /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
-    pub fn new(sink: Rc<Sink>, cancel: CancelSignal, commands: Vec<String>) -> Self {
+    pub fn new(sink: Rc<Sink>, asker: Box<dyn Asker>, commands: Vec<String>) -> Self {
         Self {
             sink,
-            interactive: io::stdin().is_terminal(),
-            cancel,
+            asker,
             commands,
         }
     }
+}
 
+/// Asks at the terminal when there is one, and refuses when there is not.
+pub struct Terminal {
+    interactive: bool,
+    cancel: CancelSignal,
+}
+
+impl Terminal {
+    /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
+    pub fn new(cancel: CancelSignal) -> Self {
+        Self {
+            interactive: io::stdin().is_terminal(),
+            cancel,
+        }
+    }
+}
+
+impl Asker for Terminal {
     /// Puts the call on stderr and reads one line. Anything but `y`, or `a` where offered, is a no.
-    fn ask(&self, request: &ApprovalRequest) -> ApprovalAnswer {
+    fn ask(&mut self, request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer> {
+        if !self.interactive {
+            return None;
+        }
         let target = request
             .target
             .as_deref()
             .map_or_else(String::new, |target| format!(" {}", printable(target)));
-        let remembers = !self.commands.contains(&request.tool);
         let always = if remembers {
             "[a] this path for the rest of the run, "
         } else {
@@ -70,11 +96,11 @@ impl Host {
                 Err(RecvTimeoutError::Timeout) if !self.cancel.is_aborted() => {}
                 _ => {
                     eprintln!();
-                    return ApprovalAnswer::No;
+                    return Some(ApprovalAnswer::No);
                 }
             }
         };
-        read_answer(&line, remembers)
+        Some(read_answer(&line, remembers))
     }
 }
 
@@ -92,13 +118,14 @@ impl TurnHost for Host {
         key.to_owned()
     }
 
-    /// Always true: the refusal of a run without a terminal goes through `request_approval`, so the log shows it.
+    /// Always true: a refusal for want of someone to ask goes through `request_approval`, so the log shows it.
     fn can_ask(&self) -> bool {
         true
     }
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
-        let answer = self.interactive.then(|| self.ask(request));
+        let remembers = !self.commands.contains(&request.tool);
+        let answer = self.asker.ask(request, remembers);
         let decision = match answer {
             Some(ApprovalAnswer::Once) => Decision::AllowOnce,
             Some(ApprovalAnswer::Task | ApprovalAnswer::Workspace) => Decision::AllowForRun,
@@ -113,7 +140,9 @@ impl TurnHost for Host {
         answer
     }
 
-    fn on_grant(&mut self, _grant: &Grant) {}
+    fn on_grant(&mut self, grant: &Grant) {
+        self.asker.on_grant(grant);
+    }
 
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
         None

@@ -64,7 +64,7 @@ enum Command {
     Run(Box<RunOptions>),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RunOptions {
     provider: String,
     model: String,
