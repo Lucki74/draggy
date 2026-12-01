@@ -119,6 +119,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Compare lets an empty pin through for bumps, so only a pinned image is ever published.
+          node -e "const p=require('./app/scripts/sandbox-image-pin.json'); if (!p.amd64.sha256 || !p.arm64.sha256) process.exit(1)"
           tag="sandbox-image-$(node -p "require('./app/scripts/sandbox-image-pin.json').snapshot")"
           gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
             --notes "Debian guest image for the command sandbox. See scripts/sandbox-image/README.md." \
