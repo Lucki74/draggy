@@ -244,13 +244,17 @@ function offeredTools(environment: ToolEnvironment): ToolSpec[] {
   });
 }
 
-/** External tools held back from this turn until tool_search loads them. None while they fit under the threshold. */
-export function deferredTools(environment: ToolEnvironment): ToolSpec[] {
+/** External tools that wait for tool_search, loaded or not. None while they fit under the threshold. */
+function deferrableTools(environment: ToolEnvironment): ToolSpec[] {
   const external = offeredTools(environment).filter((spec) => spec.group === "external" && spec.name !== TOOL_SEARCH);
   const above = environment.deferToolsAbove ?? 0;
-  if (above <= 0 || external.length <= above) return [];
+  return above <= 0 || external.length <= above ? [] : external;
+}
+
+/** External tools held back from this turn until tool_search loads them. */
+export function deferredTools(environment: ToolEnvironment): ToolSpec[] {
   const loaded = new Set(environment.loadedTools);
-  return external.filter((spec) => !loaded.has(spec.name));
+  return deferrableTools(environment).filter((spec) => !loaded.has(spec.name));
 }
 
 export function availableTools(environment: ToolEnvironment): ToolSpec[] {
@@ -260,14 +264,15 @@ export function availableTools(environment: ToolEnvironment): ToolSpec[] {
   );
 }
 
-/** The deferred tools by name and first line, so the model knows what tool_search can load. */
+/** The deferrable tools by name and first line, so the model knows what tool_search can load. */
 export function describeDeferredTools(environment: ToolEnvironment): string {
-  const deferred = deferredTools(environment);
-  if (deferred.length === 0) return "";
+  // Loaded tools stay listed, so a load changes the declared tools but never the prompt cached before them.
+  const deferrable = deferrableTools(environment);
+  if (deferrable.length === 0) return "";
 
-  const lines = deferred.map((spec) => `- ${spec.name}: ${summaryLine(spec.description)}`);
+  const lines = deferrable.map((spec) => `- ${spec.name}: ${summaryLine(spec.description)}`);
   return `MORE TOOLS
-These tools are installed but not loaded yet. To use one, call ${TOOL_SEARCH} with its name or a few words about the job. It returns the full description, and the tool stays callable for the rest of the conversation.
+These tools are installed. Before using one for the first time, call ${TOOL_SEARCH} with its name or a few words about the job. It returns the full description, and the tool stays callable for the rest of the conversation. Tools you already loaded are declared, so call them directly.
 ${lines.join("\n")}`;
 }
 
@@ -275,7 +280,7 @@ ${lines.join("\n")}`;
 const SUMMARY_CHARS = 80;
 
 function summaryLine(description: string): string {
-  const first = description.split("\n")[0].split(/(?<=\.)\s/)[0].trim();
+  const first = description.split("\n")[0].split(/(?<!\b(?:e\.g|i\.e|etc|vs)\.)(?<=\.)\s/)[0].trim();
   return first.length > SUMMARY_CHARS ? `${first.slice(0, SUMMARY_CHARS - 1).trimEnd()}…` : first;
 }
 

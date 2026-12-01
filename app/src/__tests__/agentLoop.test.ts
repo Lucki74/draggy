@@ -3254,6 +3254,46 @@ describe("loading MCP tools on demand", () => {
     expect(declared(folded.requests[0])).toContain("srv__tool_07");
   });
 
+  it("keeps the system prompt byte for byte across turns while a load changes only the declared tools", async () => {
+    install(30);
+    const first = installFetch(
+      [{ toolCalls: [{ function: { name: "tool_search", arguments: { query: "srv__tool_07" } } }] }, { content: ["loaded"] }],
+      ["tools"],
+    );
+    const loading = run([userMessage("load tool 7")], undefined, makeHost(), DEFERRING);
+    await loading.promise;
+    const history = [userMessage("load tool 7"), { ...assistantMessage("loaded"), steps: loading.host.steps }, userMessage("now use it")];
+
+    const later = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run(history, undefined, makeHost(), DEFERRING).promise;
+
+    expect(declared(later.requests[0])).toContain("srv__tool_07");
+    expect(systemOf(first.requests[1])).toBe(systemOf(first.requests[0]));
+    expect(systemOf(later.requests[0])).toBe(systemOf(first.requests[0]));
+  });
+
+  it("puts a found tool in the next text-channel grammar of the same turn, and runs it", async () => {
+    install(30);
+    installFetch([], ["completion"]);
+    await getModelInfo(MODEL);
+    forgetModelInfo(MODEL);
+    const { requests } = installFetch(
+      [
+        { content: ['<tool>{"name": "tool_search", "args": {"query": "srv__tool_07"}}</tool>'] },
+        { content: ['<tool>{"name": "srv__tool_07", "args": {}}</tool>'] },
+        { content: ["done"] },
+      ],
+      null,
+    );
+
+    await run([userMessage("use tool 7")], undefined, makeHost(), DEFERRING).promise;
+
+    expect(requests[0].grammar).not.toMatch(/srv__tool_07/);
+    expect(requests[1].grammar).toMatch(/srv__tool_07/);
+    expect(requests[1].grammar).not.toMatch(/srv__tool_08/);
+    expect(ran).toEqual(["srv__tool_07"]);
+  });
+
   it("changes nothing at or under the threshold", async () => {
     install(20);
     const deferring = installFetch([{ content: ["ok"] }], ["tools"]);

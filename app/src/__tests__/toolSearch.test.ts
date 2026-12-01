@@ -49,6 +49,20 @@ describe("finding tools to load", () => {
     expect(findTools("filler", TOOLS)).toHaveLength(MAX_FOUND_TOOLS);
   });
 
+  it("takes every exact name asked for, past the word-search cap", () => {
+    const names = TOOLS.slice(0, MAX_FOUND_TOOLS + 2).map((spec) => spec.name);
+    expect(findTools(names.join(" "), TOOLS).map((spec) => spec.name)).toEqual(names);
+  });
+
+  it("leaves tools loaded earlier out of a word search, but not out of an exact name", () => {
+    expect(findTools("repository pulls", TOOLS, ["github__list_pulls"]).map((spec) => spec.name)).toEqual([
+      "github__create_issue",
+    ]);
+    expect(findTools("github__list_pulls", TOOLS, ["github__list_pulls"]).map((spec) => spec.name)).toEqual([
+      "github__list_pulls",
+    ]);
+  });
+
   it("finds nothing for words no tool has", () => {
     expect(findTools("weather forecast", TOOLS)).toEqual([]);
   });
@@ -91,6 +105,16 @@ describe("the deferred list in the prompt", () => {
     const section = describeDeferredTools(ENVIRONMENT);
     for (const spec of TOOLS) expect(section).toContain(`- ${spec.name}: `);
     expect(section.length).toBeLessThan(3500);
+  });
+
+  it("still lists a tool once it is loaded, so the prompt does not change", () => {
+    expect(describeDeferredTools({ ...ENVIRONMENT, loadedTools: ["github__list_pulls"] })).toBe(describeDeferredTools(ENVIRONMENT));
+  });
+
+  it("cuts a summary at the end of a sentence, not after an abbreviation", () => {
+    resetRegistry();
+    registerTools([...TOOLS, tool("srv__fetch", "Fetch a page, e.g. a news article. Then more."), toolSearch]);
+    expect(describeDeferredTools(ENVIRONMENT)).toMatch(/- srv__fetch: Fetch a page, e\.g\. a news article\.$/);
   });
 
   it("is empty when deferral is off", () => {
