@@ -183,7 +183,13 @@ fn a_tool_call_streams_the_call_its_result_and_the_answer() {
         ],
         &["--tools", PORTABLE_TOOLS],
     );
-    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert_eq!(
+        finished.code,
+        Some(0),
+        "{}{}",
+        finished.stderr,
+        finished.stdout
+    );
     assert_golden("tool_call", &finished, &project);
     let second = &provider.requests()[1];
     let tool_turn = second["messages"]
