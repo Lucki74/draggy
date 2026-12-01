@@ -1,6 +1,6 @@
 ---
 title: "Ligne de commande"
-description: "Lancer l'agent depuis un terminal ou un script avec draggy run : options, codes de sortie et événements stream-json."
+description: "Lancer l'agent depuis un terminal ou un script avec draggy run : options, codes de sortie et événements stream-json. Le servir à un éditeur avec draggy acp."
 section: reference
 ---
 
@@ -89,3 +89,31 @@ Voici la version 1 du schéma. La version figure sur la ligne `start` et augment
 {"type":"message_delta","text":"I was not allowed to write the file."}
 {"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
 ```
+
+## Éditeurs (ACP)
+
+`draggy acp` met le même agent à la disposition d'un éditeur comme Zed, par l'[Agent Client Protocol](https://agentclientprotocol.com) (ACP). L'éditeur lance Draggy, lui envoie des messages JSON-RPC sur l'entrée standard et lit ses réponses sur la sortie standard. Draggy implémente la version 1 du protocole ACP. ACP est jeune et peut changer : un éditeur qui ne parle qu'une version plus récente ne se connectera pas.
+
+Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` et `--timeout`, qui limite ici chaque demande. La clé vient des mêmes variables. L'éditeur envoie les demandes et le dossier de projet de chaque session : il n'y a donc ni demande, ni `--cwd`, ni `--output`.
+
+- Le mode par défaut est `ask` : chaque modification et chaque commande devient une question d'autorisation dans l'éditeur. Vous pouvez autoriser l'appel une fois ou le refuser. Pour les outils de fichiers, vous pouvez aussi autoriser ce chemin pour le reste de la session. Une commande est demandée à chaque fois.
+- Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
+- Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
+- Les commandes s'exécutent comme avec `draggy run` : directement sur votre ordinateur, hors bac à sable, et pas encore sous Windows.
+
+Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
+
+```json
+{
+  "agent_servers": {
+    "Draggy": {
+      "type": "custom",
+      "command": "draggy",
+      "args": ["acp", "-p", "openai", "-m", "gpt-4.1"],
+      "env": { "OPENAI_API_KEY": "sk-..." }
+    }
+  }
+}
+```
+
+Pas encore pris en charge : les images, l'audio et les fichiers intégrés dans les demandes (seuls le texte et les liens passent), le chargement ou la reprise de sessions précédentes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur et les modes de session. Les clés enregistrées dans l'application ne sont pas lues.

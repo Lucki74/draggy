@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "Running the agent from a terminal or a script with draggy run: flags, exit codes and the stream-json events."
+description: "Running the agent from a terminal or a script with draggy run: flags, exit codes and the stream-json events. Serving it to an editor with draggy acp."
 section: reference
 ---
 
@@ -89,3 +89,31 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 {"type":"message_delta","text":"I was not allowed to write the file."}
 {"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
 ```
+
+## Editors (ACP)
+
+`draggy acp` serves the same agent to an editor such as Zed over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). The editor starts Draggy, sends it JSON-RPC messages on stdin and reads the replies on stdout. Draggy implements ACP protocol version 1. ACP is young and may change, so an editor that only speaks a later version will not connect.
+
+It takes the flags of `draggy run` that choose the model and the agent: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` and `--timeout`, which here limits each prompt. The key comes from the same variables. The editor sends the prompts and the project folder of each session, so there is no prompt, `--cwd` or `--output`.
+
+- The default mode is `ask`: every edit and every command becomes a permission question in the editor. You can allow the call once or reject it. For the file tools you can also allow that path for the rest of the session. A command is asked about every time.
+- When the editor says it can read and write files, `read_file`, `write_file` and `edit_file` go through the editor, so they see unsaved changes and the editor saves the result. Otherwise they work on the disk.
+- Stopping the reply in the editor cancels the turn, including a permission question that is still open.
+- Commands run as they do with `draggy run`: directly on your computer, not sandboxed, and not on Windows yet.
+
+In Zed, add Draggy as a custom agent in your settings file, then pick it from the new-thread menu of the agent panel:
+
+```json
+{
+  "agent_servers": {
+    "Draggy": {
+      "type": "custom",
+      "command": "draggy",
+      "args": ["acp", "-p", "openai", "-m", "gpt-4.1"],
+      "env": { "OPENAI_API_KEY": "sk-..." }
+    }
+  }
+}
+```
+
+Not supported yet: images, audio and embedded files in prompts (text and links only), loading or resuming earlier sessions, MCP servers passed by the editor (they are ignored), the editor's terminals, and session modes. Keys saved in the app are not read.
