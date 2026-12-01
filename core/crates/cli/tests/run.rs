@@ -1,6 +1,7 @@
 //! `draggy run` end to end: the built binary against the scripted provider, in a scratch project folder.
 //! Goldens pin the stream-json transcript; set DRAGGY_BLESS=1 to rewrite them after a deliberate change.
 
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -10,6 +11,9 @@ use draggy_tools::spawn::{StdChild, spawn_task_blocking};
 use serde_json::{Value, json};
 
 const PROMPT: &str = "Check the notes for me";
+
+/// Every tool but `run_command`, which Windows does not offer, so the goldens hold on every system.
+const PORTABLE_TOOLS: &str = "read_file,write_file,edit_file,git_status,git_diff";
 
 struct Project {
     dir: tempfile::TempDir,
@@ -177,12 +181,10 @@ fn a_tool_call_streams_the_call_its_result_and_the_answer() {
             Reply::tool_call("read_file", json!({"path": "notes.txt"})),
             Reply::text("The note says to remember the milk."),
         ],
-        &[],
+        &["--tools", PORTABLE_TOOLS],
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
     assert_golden("tool_call", &finished, &project);
-    let system = provider.requests()[0]["messages"][0]["content"].clone();
-    assert!(system.as_str().unwrap().contains("not in a sandbox"));
     let second = &provider.requests()[1];
     let tool_turn = second["messages"]
         .as_array()
@@ -205,7 +207,7 @@ fn a_write_without_a_terminal_to_ask_is_refused() {
             Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x"})),
             Reply::text("I was not allowed to write the file."),
         ],
-        &["--mode", "ask"],
+        &["--mode", "ask", "--tools", PORTABLE_TOOLS],
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
     assert!(!project.path().join("out.txt").exists());
@@ -378,10 +380,11 @@ fn first(finished: &Finished, kind: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[cfg(unix)]
 #[test]
 fn yolo_runs_a_command() {
     let project = Project::new();
-    let (finished, _provider) = run(
+    let (finished, provider) = run(
         &project,
         vec![
             Reply::tool_call("run_command", json!({"command": "echo draggy-echo-ok"})),
@@ -394,8 +397,11 @@ fn yolo_runs_a_command() {
     let output = output.as_str().unwrap();
     assert!(output.contains("Exit code 0."), "{output}");
     assert!(output.contains("draggy-echo-ok"), "{output}");
+    let system = provider.requests()[0]["messages"][0]["content"].clone();
+    assert!(system.as_str().unwrap().contains("not in a sandbox"));
 }
 
+#[cfg(unix)]
 #[test]
 fn ask_mode_without_a_terminal_refuses_a_command() {
     let project = Project::new();
@@ -415,30 +421,26 @@ fn ask_mode_without_a_terminal_refuses_a_command() {
     assert!(!project.path().join("ran.txt").exists());
 }
 
+#[cfg(unix)]
 #[test]
-fn a_command_never_sees_the_api_key() {
+fn the_api_key_is_not_handed_to_commands() {
     let project = Project::new();
-    let (command, shell) = if cfg!(windows) {
-        ("set", "cmd")
-    } else {
-        ("env", "sh")
-    };
     let (finished, provider) = run_with(
         &project,
         vec![
-            Reply::tool_call("run_command", json!({"command": command, "shell": shell})),
+            Reply::tool_call("run_command", json!({"command": "env", "shell": "sh"})),
             Reply::text("Done."),
         ],
         &["--mode", "yolo"],
         &[
             ("DRAGGY_API_KEY", "canary-key-5f2a"),
-            ("CLI_TEST_PLAIN", "visible-plain-var"),
+            ("GH_TOKEN", "visible-gh-token"),
         ],
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
-    // The plain variable shows the listing ran, so the key's absence means something.
+    // Another tool's token shows the listing ran and that only the run's own key is held back.
     assert!(
-        finished.stdout.contains("visible-plain-var"),
+        finished.stdout.contains("visible-gh-token"),
         "{}",
         finished.stdout
     );
@@ -472,15 +474,16 @@ fn a_tool_name_repeated_in_every_chunk_is_read_once() {
 }
 
 #[test]
-fn a_closed_stdout_stops_the_run_before_any_tool() {
+fn a_closed_stdout_stops_stream_json_before_the_first_tool() {
     let project = Project::new();
     let provider = MockProvider::start(vec![
-        Reply::tool_call("run_command", json!({"command": "echo x > ran.txt"})),
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x"})),
         Reply::text("Done."),
     ]);
     let mut child = start(&project, &provider, &["--mode", "yolo"], &[]);
     drop(child.stdout.take());
-    let status = child.wait().expect("draggy ended");
-    assert_eq!(status.code(), Some(1));
-    assert!(!project.path().join("ran.txt").exists());
+    let output = child.wait_with_output().expect("draggy ended");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stdout was closed"));
+    assert!(!project.path().join("out.txt").exists());
 }

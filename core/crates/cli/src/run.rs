@@ -122,9 +122,18 @@ pub fn run(options: &RunOptions) -> u8 {
         cancel: halt.cancel.clone(),
         sink: Rc::clone(&sink),
     };
-    let workspace = Workspace::new(cwd, runtime.handle().clone());
+    let keys = vec![
+        "DRAGGY_API_KEY".to_owned(),
+        model::key_variable(&options.provider),
+    ];
+    let workspace = Workspace::new(cwd, keys, runtime.handle().clone());
+    let commands = offered
+        .iter()
+        .filter(|tool| tool.annotations.executes)
+        .map(|tool| tool.name().to_owned())
+        .collect();
     let mut runtime_tools = CliTools::new(offered, workspace);
-    let mut host = Host::new(Rc::clone(&sink), halt.cancel.clone());
+    let mut host = Host::new(Rc::clone(&sink), halt.cancel.clone(), commands);
     let mut observer = Observer {
         sink: Rc::clone(&sink),
     };
@@ -146,7 +155,8 @@ pub fn run(options: &RunOptions) -> u8 {
         },
     );
     let summary = summarize(result, &halt, &sink, options);
-    if sink.format() == Format::Text {
+    // A closed stdout cannot carry the result, so stderr is the only place left to say why.
+    if sink.format() == Format::Text || sink.is_broken() {
         if let Some(error) = &summary.error {
             eprintln!("draggy: {error}");
         }
@@ -288,15 +298,19 @@ fn summarize(
     sink: &Sink,
     options: &RunOptions,
 ) -> Summary {
+    // A closed stdout stops the turn too, and that is a failure rather than a Ctrl-C.
+    let stopped = halt
+        .reason()
+        .or_else(|| sink.is_broken().then_some(Outcome::Failed));
     let (outcome, text, error) = match result {
         Err(error) => (
-            halt.reason().unwrap_or(Outcome::Failed),
+            stopped.unwrap_or(Outcome::Failed),
             String::new(),
             Some(error.to_string()),
         ),
         Ok(result) => {
             let outcome = if result.aborted {
-                halt.reason().unwrap_or(Outcome::Cancelled)
+                stopped.unwrap_or(Outcome::Cancelled)
             } else if result.exhausted {
                 Outcome::MaxTurns
             } else if sink.last_finish() == Some(FinishReason::Length) {
@@ -307,7 +321,11 @@ fn summarize(
             (outcome, result.text_content, None)
         }
     };
-    let error = error.filter(|_| outcome == Outcome::Failed);
+    let error = match outcome {
+        Outcome::Failed if sink.is_broken() => Some("Stopped: stdout was closed.".to_owned()),
+        Outcome::Failed => error,
+        _ => None,
+    };
     let notice = match outcome {
         Outcome::Timeout => Some(format!(
             "Stopped after {} s (--timeout).",

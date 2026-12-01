@@ -31,7 +31,7 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 | `--temperature <x>` | Temperatura de muestreo, de 0 a 2 | |
 | `--timeout <secs>` | Detiene toda la ejecución pasado este tiempo | 600 |
 
-Las herramientas son `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` y `git_diff`, con las mismas descripciones que la aplicación da al modelo.
+Las herramientas son `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` y `git_diff`, con las mismas descripciones que la aplicación da al modelo. En Windows todavía no hay `run_command`: `--tools all` lo deja fuera, y nombrarlo es un error de uso.
 
 ## Modos
 
@@ -42,17 +42,17 @@ Los modos siguen los [permisos](doc:permissions) de la aplicación, con una dife
 - `accept-edits` (**Aceptar cambios**) hace las ediciones y pregunta antes de los comandos.
 - `yolo` (**YOLO**) no pregunta nada.
 
-La pregunta aparece en la terminal: `y` permite la llamada una vez, `a` permite la misma ruta, o los comandos que empiezan igual, durante el resto de la ejecución y cualquier otra respuesta la rechaza. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
+La pregunta aparece en la terminal: `y` permite la llamada una vez, `a` permite la misma ruta durante el resto de la ejecución y cualquier otra respuesta la rechaza. Por cada comando se pregunta siempre: su pregunta solo ofrece `y` y no. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
 
 > [!WARNING]
-> Los comandos todavía no se ejecutan en un entorno aislado. `run_command` los ejecuta directamente en tu ordenador, con tus permisos, en todos los sistemas. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. Los comandos arrancan sin las variables de entorno cuyo nombre parece una clave, un token o una contraseña, o empieza por `DRAGGY_`, `AWS_`, `AZURE_` o `GCP_`, así que la clave del proveedor no les llega.
+> Los comandos todavía no se ejecutan en un entorno aislado. En Linux y macOS, `run_command` los ejecuta directamente en tu ordenador, con tus permisos. En Windows todavía no está disponible. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. `DRAGGY_API_KEY` y la variable de clave del proveedor, como `OPENAI_API_KEY`, no se pasan a los comandos; las demás variables pasan tal cual.
 
 ## Códigos de salida
 
 | Código | Significado |
 | --- | --- |
 | 0 | Terminado |
-| 1 | Falló el proveedor o la red |
+| 1 | Falló el proveedor o la red, o se cerró la salida estándar |
 | 2 | Uso: una opción incorrecta, un proveedor desconocido, falta la clave |
 | 3 | Parada anticipada: la última respuesta llegó al límite de longitud |
 | 4 | Se agotó el tiempo (`--timeout`) |

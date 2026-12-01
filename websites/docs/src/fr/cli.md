@@ -31,7 +31,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
 | `--timeout <secs>` | Arrête toute l'exécution au bout de ce délai | 600 |
 
-Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle.
+Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, `run_command` n'existe pas encore : `--tools all` l'omet, et le nommer est une erreur d'utilisation.
 
 ## Modes
 
@@ -42,17 +42,17 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 - `accept-edits` (**Accepter les modifications**) applique les modifications et demande avant les commandes.
 - `yolo` (**YOLO**) ne demande rien.
 
-La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` autorise le même chemin, ou les commandes qui commencent de la même façon, pour le reste de l'exécution, toute autre réponse le refuse. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
+La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, toute autre réponse le refuse. Une commande est demandée à chaque fois : sa question ne propose que `y` et non. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Les commandes ne sont pas encore dans un bac à sable. `run_command` les exécute directement sur votre ordinateur, avec vos droits, sur tous les systèmes. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. Les commandes démarrent sans les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe, ou commence par `DRAGGY_`, `AWS_`, `AZURE_` ou `GCP_` : la clé du fournisseur ne leur est pas transmise.
+> Les commandes ne sont pas encore dans un bac à sable. Sous Linux et macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits. Il n'est pas encore disponible sous Windows. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes ; les autres variables passent telles quelles.
 
 ## Codes de sortie
 
 | Code | Signification |
 | --- | --- |
 | 0 | Terminé |
-| 1 | Échec du fournisseur ou du réseau |
+| 1 | Échec du fournisseur ou du réseau, ou sortie standard fermée |
 | 2 | Utilisation : option invalide, fournisseur inconnu, clé manquante |
 | 3 | Arrêt anticipé : la dernière réponse a atteint la limite de longueur |
 | 4 | Délai dépassé (`--timeout`) |

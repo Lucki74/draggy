@@ -31,7 +31,7 @@ Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`
 | `--temperature <x>` | Sampling temperature, 0 to 2 | |
 | `--timeout <secs>` | Stop the whole run after this long | 600 |
 
-The tools are `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` and `git_diff`, with the same descriptions the app gives the model.
+The tools are `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` and `git_diff`, with the same descriptions the app gives the model. On Windows there is no `run_command` yet: `--tools all` leaves it out, and naming it is a usage error.
 
 ## Modes
 
@@ -42,17 +42,17 @@ The modes match the app's [permissions](doc:permissions), with one difference: t
 - `accept-edits` makes edits and asks before commands.
 - `yolo` asks for nothing.
 
-A question is asked on the terminal: `y` allows the call once, `a` allows the same path, or commands that start the same way, for the rest of the run, anything else refuses it. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
+A question is asked on the terminal: `y` allows the call once, `a` allows the same path for the rest of the run, anything else refuses it. A command is asked about every time: its question offers only `y` and no. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
 
 > [!WARNING]
-> Commands are not sandboxed yet. `run_command` runs them directly on your computer, as you, on every system. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed. Commands start without the environment variables whose names look like keys, tokens or passwords, or start with `DRAGGY_`, `AWS_`, `AZURE_` or `GCP_`, so the provider key is not passed to them.
+> Commands are not sandboxed yet. On Linux and macOS, `run_command` runs them directly on your computer, as you. It is not available on Windows yet. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands; other variables pass as they are.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Done |
-| 1 | The provider or the network failed |
+| 1 | The provider or the network failed, or stdout was closed |
 | 2 | Usage: a bad flag, an unknown provider, a missing key |
 | 3 | Stopped early: the last answer hit the length limit |
 | 4 | Timed out (`--timeout`) |

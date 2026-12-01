@@ -15,7 +15,6 @@ use draggy_tools::files::{
 };
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
-use draggy_tools::sandbox::is_secret_name;
 use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
 use draggy_tools::spawn::CancelToken;
 use serde::Deserialize;
@@ -104,12 +103,22 @@ pub fn catalog() -> Vec<Tool> {
 
 /// The tool names `--tools` asks for: `all`, `none`, or names joined by commas.
 pub fn choose(list: &str) -> Result<Vec<String>, String> {
-    let known: Vec<String> = catalog()
-        .iter()
-        .map(|tool| tool.name().to_owned())
-        .collect();
+    let tools = catalog();
+    let known: Vec<String> = tools.iter().map(|tool| tool.name().to_owned()).collect();
+    // The core shell lookup finds no shell on a stock Windows yet, so commands are left out there.
+    let unavailable = |name: &str| {
+        cfg!(windows)
+            && tools
+                .iter()
+                .any(|tool| tool.name() == name && tool.annotations.executes)
+    };
     match list.trim() {
-        "all" => return Ok(known),
+        "all" => {
+            return Ok(known
+                .into_iter()
+                .filter(|name| !unavailable(name))
+                .collect());
+        }
         "none" => return Ok(Vec::new()),
         _ => {}
     }
@@ -125,6 +134,11 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
                 known.join(", ")
             ));
         }
+        if unavailable(name) {
+            return Err(format!(
+                "`{name}` runs commands, and commands are not available on Windows yet."
+            ));
+        }
         if !chosen.iter().any(|kept| kept == name) {
             chosen.push(name.to_owned());
         }
@@ -138,9 +152,10 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
 /// The folders a workspace id may reach: always the one project folder.
 type Roots = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 
-/// The project folder and the services the tools run on.
+/// The project folder, the key variables commands start without, and the services the tools run on.
 pub struct Workspace {
     root: PathBuf,
+    keys: Vec<String>,
     files: FileOps<NoCheckpoints, NoRecycler, Roots>,
     guard: Guard,
     git: Git,
@@ -148,7 +163,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(root: PathBuf, runtime: Handle) -> Self {
+    pub fn new(root: PathBuf, keys: Vec<String>, runtime: Handle) -> Self {
         let folder = root.clone();
         Self {
             files: FileOps::new(
@@ -160,6 +175,7 @@ impl Workspace {
             guard: Guard::new([]),
             git: Git::default(),
             root,
+            keys,
             runtime,
         }
     }
@@ -325,10 +341,10 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
         command: text(args, "command").to_owned(),
         shell: Some(text(args, "shell").to_owned()).filter(|shell| !shell.is_empty()),
         timeout_ms: asked,
-        // The sandbox's rule, so the provider key and other credentials never reach a command or its output.
+        // Only the keys this run read are held back: ssh-agent, gh and cloud CLIs still need their own variables.
         base_env: Some(
             std::env::vars_os()
-                .filter(|(name, _)| !is_secret_name(&name.to_string_lossy()))
+                .filter(|(name, _)| !ws.keys.iter().any(|key| name == key.as_str()))
                 .collect(),
         ),
         cancel: token.clone(),
@@ -536,7 +552,11 @@ mod tests {
 
     #[test]
     fn tools_are_chosen_by_name() {
-        assert_eq!(choose("all").unwrap().len(), HANDLERS.len());
+        assert_eq!(
+            choose("all").unwrap().contains(&"run_command".to_owned()),
+            !cfg!(windows)
+        );
+        assert_eq!(choose("run_command").is_err(), cfg!(windows));
         assert!(choose("none").unwrap().is_empty());
         assert_eq!(
             choose("read_file, git_diff,read_file").unwrap(),

@@ -46,7 +46,7 @@ The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY.
 
 Exit codes:
   0    done
-  1    provider or network failure
+  1    provider or network failure, or stdout closed
   2    usage
   3    stopped early: an answer hit the length limit
   4    timed out (--timeout)
@@ -93,12 +93,9 @@ impl RunOptions {
     }
 }
 
-/// The help text, with the tool names read from the table so it cannot drift.
+/// The help text, with the tool names this system offers read from the table so it cannot drift.
 fn usage() -> String {
-    let names: Vec<String> = tools::catalog()
-        .iter()
-        .map(|tool| tool.name().to_owned())
-        .collect();
+    let names = tools::choose("all").unwrap_or_default();
     USAGE.replace("{tools}", &names.join(", "))
 }
 

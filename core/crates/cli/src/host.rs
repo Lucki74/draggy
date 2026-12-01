@@ -25,26 +25,35 @@ pub struct Host {
     sink: Rc<Sink>,
     interactive: bool,
     cancel: CancelSignal,
+    /// Tools that run commands. Their questions offer no "always", since command prefixes cannot be read safely yet.
+    commands: Vec<String>,
 }
 
 impl Host {
     /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
-    pub fn new(sink: Rc<Sink>, cancel: CancelSignal) -> Self {
+    pub fn new(sink: Rc<Sink>, cancel: CancelSignal, commands: Vec<String>) -> Self {
         Self {
             sink,
             interactive: io::stdin().is_terminal(),
             cancel,
+            commands,
         }
     }
 
-    /// Puts the call on stderr and reads one line. Anything but `y` or `a`, end of input included, is a no.
+    /// Puts the call on stderr and reads one line. Anything but `y`, or `a` where offered, is a no.
     fn ask(&self, request: &ApprovalRequest) -> ApprovalAnswer {
         let target = request
             .target
             .as_deref()
             .map_or_else(String::new, |target| format!(" {target}"));
+        let remembers = !self.commands.contains(&request.tool);
+        let always = if remembers {
+            "[a] this path for the rest of the run, "
+        } else {
+            ""
+        };
         eprint!(
-            "draggy: {}{target}\n  {}\n  Allow? [y] once, [a] this path or command prefix for the rest of the run, [N] no: ",
+            "draggy: {}{target}\n  {}\n  Allow? [y] once, {always}[N] no: ",
             request.tool, request.reason
         );
         let _ = io::stderr().flush();
@@ -64,11 +73,16 @@ impl Host {
                 }
             }
         };
-        match line.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => ApprovalAnswer::Once,
-            "a" | "always" => ApprovalAnswer::Task,
-            _ => ApprovalAnswer::No,
-        }
+        read_answer(&line, remembers)
+    }
+}
+
+/// Reads a typed answer. `a` counts only where the question offered it.
+fn read_answer(line: &str, remembers: bool) -> ApprovalAnswer {
+    match line.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => ApprovalAnswer::Once,
+        "a" | "always" if remembers => ApprovalAnswer::Task,
+        _ => ApprovalAnswer::No,
     }
 }
 
@@ -197,5 +211,19 @@ pub struct Elapsed(pub Instant);
 impl Clock for Elapsed {
     fn now_ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn always_is_taken_for_a_file_and_refused_for_a_command() {
+        assert_eq!(read_answer("a\n", true), ApprovalAnswer::Task);
+        assert_eq!(read_answer("always\n", false), ApprovalAnswer::No);
+        assert_eq!(read_answer("a\n", false), ApprovalAnswer::No);
+        assert_eq!(read_answer(" Y \n", false), ApprovalAnswer::Once);
+        assert_eq!(read_answer("\n", true), ApprovalAnswer::No);
     }
 }
