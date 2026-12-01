@@ -1,4 +1,4 @@
-import type { ChatSession, Message } from "../types";
+import type { ChatSession, Message, SearchStep } from "../types";
 import { shownMessage } from "../agent/turnHistory";
 
 export interface Fork {
@@ -21,7 +21,7 @@ export function forkAt(session: ChatSession, index: number, id: string, title: s
     const shown = shownMessage(message);
     // A provider thread id belongs to one chat on the server, so the copy starts without it.
     const { versions: _v, currentVersionIndex: _c, tail: _t, provider_state: _p, ...rest } = shown;
-    return { ...rest, id: newId() };
+    return { ...rest, id: newId(), ...(rest.steps ? { steps: withoutCheckpoints(rest.steps) } : {}) };
   });
 
   // A summary written on another branch no longer describes the flattened conversation.
@@ -39,4 +39,11 @@ export function forkAt(session: ChatSession, index: number, id: string, title: s
     ...(compaction ? { compaction } : {}),
   };
   return isUser ? { session: forked, draft: shownMessage(target).content } : { session: forked };
+}
+
+/** Undo in the copy would revert the parent chat's rows, so copied steps, nested ones too, lose their checkpoint. */
+function withoutCheckpoints(steps: SearchStep[]): SearchStep[] {
+  return steps.map(({ checkpointId: _id, ...step }) =>
+    step.subagent ? { ...step, subagent: { ...step.subagent, steps: withoutCheckpoints(step.subagent.steps) } } : step,
+  );
 }

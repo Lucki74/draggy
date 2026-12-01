@@ -17,7 +17,7 @@ Un proyecto es una carpeta en la que trabaja Code. Cada ruta se resuelve siguien
 
 ## Todo cambio se puede deshacer
 
-Un paso que cambió un archivo muestra una diferencia y un botón **Deshacer**. Los bytes anteriores se guardan en la carpeta propia de Draggy, así que deshacer funciona aunque la carpeta no sea un repositorio. Un archivo borrado va a la papelera del sistema.
+Un paso que cambió un archivo muestra una diferencia y un botón **Deshacer**. Los bytes anteriores se guardan en la carpeta propia de Draggy, así que deshacer funciona aunque la carpeta no sea un repositorio. Un archivo borrado va a la papelera del sistema. Para deshacer de una vez todo lo que siguió a uno de tus mensajes, [vuelve](doc:chat-and-code#rewind) a ese mensaje.
 
 ## El lienzo
 
@@ -27,11 +27,11 @@ Haz clic en un archivo del árbol y se abre junto a la conversación: un archivo
 
 ## Git
 
-En un repositorio, una franja bajo el árbol muestra la rama, lo que no está subido y lo que ha cambiado, con un botón **Diferencias** por archivo. El panel de diferencias incluye pestañas de **Historial** y **Ramas** para revisar confirmaciones y cambiar de rama local sin salir de la aplicación. El modelo lee a través de `git_status`, `git_diff`, `git_log` y `git_branches`, y puede preparar, quitar de la preparación y confirmar con `git_stage`, `git_unstage` y `git_commit`, que preguntan antes, igual que el cambio de rama. Las herramientas de lectura nunca confirman ni descargan, y funcionan con los filtros, las herramientas de diferencias externas y fsmonitor desactivados. Un comando que el modelo ejecute con `run_command` puede seguir ejecutando `git commit` o `git fetch` una vez lo apruebes.
+En un repositorio, una franja bajo el árbol muestra la rama, lo que no está subido y lo que ha cambiado, con un botón **Diferencias** por archivo. El panel de diferencias tiene pestañas **Historial** y **Ramas**, para leer confirmaciones y cambiar de rama local. El modelo lee a través de `git_status`, `git_diff`, `git_log` y `git_branches`, y puede preparar, quitar de la preparación y confirmar con `git_stage`, `git_unstage` y `git_commit`, que preguntan antes, igual que el cambio de rama. Las herramientas de lectura nunca confirman ni descargan, y funcionan con los filtros, las herramientas de diferencias externas y fsmonitor desactivados. Un comando que el modelo ejecute con `run_command` puede seguir ejecutando `git commit` o `git fetch` una vez lo apruebes.
 
 ## Resumen del trabajo
 
-Cuando termina una tarea de varios pasos, Draggy muestra un bloque de resumen con el recuento de archivos creados, modificados y eliminados.
+Cuando termina una tarea de varios pasos, un resumen cuenta los archivos creados, modificados y eliminados.
 
 ## Memoria del proyecto
 

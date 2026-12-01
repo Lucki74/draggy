@@ -1,0 +1,60 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the tier argument > is left out when no tier runs another model, so the definition and grammar stay as on main 1`] = `
+"{
+ "type": "function",
+ "function": {
+  "name": "run_subagent",
+  "description": "Hand a self-contained task to a child agent with a fresh context and only the tool groups you name. It runs read-only unless allow_edits is true. You get back its final summary, not its steps. Use it for a broad search or a check that would flood this conversation.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "task": {
+     "type": "string",
+     "description": "The full task for the child, with everything it needs to know. It cannot ask you."
+    },
+    "label": {
+     "type": "string",
+     "description": "A short title for the run, shown to the user."
+    },
+    "tools": {
+     "type": "string",
+     "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+    },
+    "allow_edits": {
+     "type": "boolean",
+     "description": "Set true only when the child must change files. Default false."
+    }
+   },
+   "required": [
+    "task"
+   ]
+  }
+ }
+}
+root ::= reasoning? text tail
+tail ::= call | ""
+call ::= "<tool>" ws ( call-0 ) ws "</tool>"
+ws ::= ([ \\t\\n] ([ \\t\\n] ([ \\t\\n] ([ \\t\\n] ([ \\t\\n] ([ \\t\\n] ([ \\t\\n] ([ \\t\\n])?)?)?)?)?)?)?)?
+integer ::= "-"? ("0" | [1-9] [0-9]*)
+number ::= integer ("." [0-9]+)? ([eE] [-+]? [0-9]+)?
+boolean ::= "true" | "false"
+string ::= "\\"" ( [^"\\\\\\x7F\\x00-\\x1F] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]) )* "\\""
+jvalue ::= string | number | boolean | "null" | jobject | jarray
+jobject ::= "{" ws ( string ws ":" ws jvalue ( ws "," ws string ws ":" ws jvalue )* )? ws "}"
+jarray ::= "[" ws ( jvalue ( ws "," ws jvalue )* )? ws "]"
+reasoning ::= ([^<] | "<" [^/<] | "</" [^t<] | "</t" [^h<] | "</th" [^i<] | "</thi" [^n<] | "</thin" [^k<] | "</think" [^>])* "</think>" ws
+text ::= t0
+t0 ::= [^<] t0 | "<" t1 | ""
+t1 ::= "t" t2 | "<" t1 | [^t<] t0 | ""
+t2 ::= "o" t3 | "<" t1 | [^o<] t0 | ""
+t3 ::= "o" t4 | "<" t1 | [^o<] t0 | ""
+t4 ::= "l" t5 | "<" t1 | [^l<] t0 | ""
+t5 ::= "<" t1 | [^><] t0 | ""
+call-0 ::= "{" ws "\\"name\\"" ws ":" ws "\\"run_subagent\\"" ws "," ws "\\"args\\"" ws ":" ws args-0 ws "}"
+member-0-0 ::= "\\"task\\"" ws ":" ws string
+member-0-1 ::= "\\"label\\"" ws ":" ws string
+member-0-2 ::= "\\"tools\\"" ws ":" ws string
+member-0-3 ::= "\\"allow_edits\\"" ws ":" ws boolean
+args-0 ::= "{" ws ( member-0-0 | member-0-0 ws "," ws member-0-1 | member-0-1 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-2 | member-0-2 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-1 ws "," ws member-0-2 | member-0-0 ws "," ws member-0-2 ws "," ws member-0-1 | member-0-1 ws "," ws member-0-0 ws "," ws member-0-2 | member-0-1 ws "," ws member-0-2 ws "," ws member-0-0 | member-0-2 ws "," ws member-0-0 ws "," ws member-0-1 | member-0-2 ws "," ws member-0-1 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-3 | member-0-3 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-1 ws "," ws member-0-3 | member-0-0 ws "," ws member-0-3 ws "," ws member-0-1 | member-0-1 ws "," ws member-0-0 ws "," ws member-0-3 | member-0-1 ws "," ws member-0-3 ws "," ws member-0-0 | member-0-3 ws "," ws member-0-0 ws "," ws member-0-1 | member-0-3 ws "," ws member-0-1 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-2 ws "," ws member-0-3 | member-0-0 ws "," ws member-0-3 ws "," ws member-0-2 | member-0-2 ws "," ws member-0-0 ws "," ws member-0-3 | member-0-2 ws "," ws member-0-3 ws "," ws member-0-0 | member-0-3 ws "," ws member-0-0 ws "," ws member-0-2 | member-0-3 ws "," ws member-0-2 ws "," ws member-0-0 | member-0-0 ws "," ws member-0-1 ws "," ws member-0-2 ws "," ws member-0-3 | member-0-0 ws "," ws member-0-1 ws "," ws member-0-3 ws "," ws member-0-2 | member-0-0 ws "," ws member-0-2 ws "," ws member-0-1 ws "," ws member-0-3 | member-0-0 ws "," ws member-0-2 ws "," ws member-0-3 ws "," ws member-0-1 | member-0-0 ws "," ws member-0-3 ws "," ws member-0-1 ws "," ws member-0-2 | member-0-0 ws "," ws member-0-3 ws "," ws member-0-2 ws "," ws member-0-1 | member-0-1 ws "," ws member-0-0 ws "," ws member-0-2 ws "," ws member-0-3 | member-0-1 ws "," ws member-0-0 ws "," ws member-0-3 ws "," ws member-0-2 | member-0-1 ws "," ws member-0-2 ws "," ws member-0-0 ws "," ws member-0-3 | member-0-1 ws "," ws member-0-2 ws "," ws member-0-3 ws "," ws member-0-0 | member-0-1 ws "," ws member-0-3 ws "," ws member-0-0 ws "," ws member-0-2 | member-0-1 ws "," ws member-0-3 ws "," ws member-0-2 ws "," ws member-0-0 | member-0-2 ws "," ws member-0-0 ws "," ws member-0-1 ws "," ws member-0-3 | member-0-2 ws "," ws member-0-0 ws "," ws member-0-3 ws "," ws member-0-1 | member-0-2 ws "," ws member-0-1 ws "," ws member-0-0 ws "," ws member-0-3 | member-0-2 ws "," ws member-0-1 ws "," ws member-0-3 ws "," ws member-0-0 | member-0-2 ws "," ws member-0-3 ws "," ws member-0-0 ws "," ws member-0-1 | member-0-2 ws "," ws member-0-3 ws "," ws member-0-1 ws "," ws member-0-0 | member-0-3 ws "," ws member-0-0 ws "," ws member-0-1 ws "," ws member-0-2 | member-0-3 ws "," ws member-0-0 ws "," ws member-0-2 ws "," ws member-0-1 | member-0-3 ws "," ws member-0-1 ws "," ws member-0-0 ws "," ws member-0-2 | member-0-3 ws "," ws member-0-1 ws "," ws member-0-2 ws "," ws member-0-0 | member-0-3 ws "," ws member-0-2 ws "," ws member-0-0 ws "," ws member-0-1 | member-0-3 ws "," ws member-0-2 ws "," ws member-0-1 ws "," ws member-0-0 ) ws "}""
+`;

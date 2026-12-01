@@ -17,7 +17,7 @@ A project is one folder Code works in. Every path is resolved with symlinks foll
 
 ## Every change can be undone
 
-A step that changed a file shows a diff and an **Undo** button. The previous bytes are kept in Draggy's own folder, so undo works in a folder that is not a repository. A deleted file goes to the system trash.
+A step that changed a file shows a diff and an **Undo** button. The previous bytes are kept in Draggy's own folder, so undo works in a folder that is not a repository. A deleted file goes to the system trash. To undo everything after one of your messages at once, [rewind](doc:chat-and-code#rewind) to it.
 
 ## The canvas
 
@@ -27,11 +27,11 @@ Click a file in the tree and it opens beside the conversation: a code file in ed
 
 ## Git
 
-In a repository, a strip under the tree shows the branch, what is unpushed, and what changed, with a **Diff** button per file. The Diff pane includes **History** and **Branches** tabs to inspect commits and switch local branches without leaving the app. The model reads through `git_status`, `git_diff`, `git_log` and `git_branches`, and can stage, unstage and commit with `git_stage`, `git_unstage` and `git_commit`, which ask first, as does switching branches. The read tools never commit or fetch, and they run with filters, external diff tools and fsmonitor switched off. A command the model runs with `run_command` can still run `git commit` or `git fetch` once you approve it.
+In a repository, a strip under the tree shows the branch, what is unpushed, and what changed, with a **Diff** button per file. The Diff pane has **History** and **Branches** tabs, for reading commits and switching local branches. The model reads through `git_status`, `git_diff`, `git_log` and `git_branches`, and can stage, unstage and commit with `git_stage`, `git_unstage` and `git_commit`, which ask first, as does switching branches. The read tools never commit or fetch, and they run with filters, external diff tools and fsmonitor switched off. A command the model runs with `run_command` can still run `git commit` or `git fetch` once you approve it.
 
 ## Work summary
 
-When a multi-step task finishes, Draggy displays a work summary block showing the count of files created, modified and removed.
+When a task with several steps finishes, a summary counts the files it created, changed and removed.
 
 ## Project memory
 

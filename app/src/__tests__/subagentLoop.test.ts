@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireSubagent, resetTailNotesForTests, runAgentTurn } from "../agent/agentLoop";
 import { forgetContextSize, forgetModelInfo } from "../llama";
 import { registerSubagentTools } from "../tools/subagent";
+import { stopSubagent } from "../agent/subagentStop";
 import type { ToolEnvironment } from "../tools/registry";
 import { registerTools, resetRegistry } from "../tools/registry";
 import type { AgentHost } from "../agent/agentLoop";
@@ -481,5 +482,125 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     );
     expect(approvals).toEqual(["mcp_probe"]);
     expect(ran).toEqual(["mcp_probe"]);
+  });
+
+  it("runs a child on its tier's cloud model and falls back to the parent's for another local model", async () => {
+    const tiered = { ...SETTINGS, subagentModelStrong: "@cloud-1/big", subagentModelWeak: "other-local.gguf" } as AppSettings;
+    const call = (tier: string): Turn => ({ toolCall: { name: "run_subagent", arguments: { task: "Look", tier } } });
+    const strong = scriptModel([call("strong"), { content: "Seen." }, { content: "Done." }]) as unknown as { model: string }[];
+    await runTurn(tiered);
+    expect(strong.map((request) => request.model)).toEqual([MODEL, "@cloud-1/big", MODEL]);
+
+    const weak = scriptModel([call("weak"), { content: "Seen." }, { content: "Done." }]) as unknown as { model: string }[];
+    await runTurn(tiered);
+    expect(weak.map((request) => request.model)).toEqual([MODEL, MODEL, MODEL]);
+  });
+
+  it("hands a child on another model over as that model's spend, and merges one on the same model", async () => {
+    const run = async (settings: AppSettings) => {
+      scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Look", tier: "strong" } } }, { content: "Seen." }, { content: "Done." }]);
+      const host = makeHost();
+      const children: string[] = [];
+      host.host.onChildMetrics = (metrics) => children.push(`${metrics.model}:${metrics.responseTokens}`);
+      const result = await runAgentTurn({ model: MODEL, settings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal }, host.host);
+      return { children, responseTokens: result.metrics?.responseTokens };
+    };
+    expect(await run({ ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings)).toEqual({ children: ["@cloud-1/big:5"], responseTokens: 10 });
+    expect(await run(SETTINGS)).toEqual({ children: [], responseTokens: 15 });
+
+    scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Look", tier: "strong" } } }, { content: "Seen." }, { content: "Done." }]);
+    const unhosted = await runAgentTurn(
+      { model: MODEL, settings: { ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      makeHost().host,
+    );
+    expect(unhosted.metrics?.responseTokens).toBe(15);
+  });
+
+  it("stops one child from its card while the parent turn carries on", async () => {
+    let next = 0;
+    let host: ReturnType<typeof makeHost> | null = null;
+    const turns: Turn[] = [{ toolCall: { name: "run_subagent", arguments: { task: "Find the config file", tools: "files" } } }, { content: "unused" }, { content: "Carried on without it." }];
+    scriptModel([]);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      const index = next++;
+      if (index !== 1) return sse(turns[Math.min(index, turns.length - 1)]);
+      // The child's request waits until its own signal fires, then the card's stop is pressed.
+      const id = host?.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => expect(stopSubagent(id)).toBe(true), 0);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }));
+    host = makeHost();
+    const parent = new AbortController();
+    const result = await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: parent.signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(parent.signal.aborted).toBe(false);
+    expect(result.aborted).toBeFalsy();
+    expect(result.content).toContain("Carried on without it.");
+  });
+
+  it("answers a child's open approval with no when its card is stopped, and the next child still runs", async () => {
+    const ran: string[] = [];
+    registerShellAndExternalProbes(ran);
+    const sibling: Turn = { toolCall: { name: "run_subagent", arguments: { task: "Look", label: "Look", tools: "files" } } };
+    scriptModel([SHELL_CHILD, { toolCall: { name: "run_command", arguments: { command: "make build" } } }, sibling, { content: "Seen." }, { content: "Carried on without it." }]);
+    const host = makeHost();
+    host.host.requestApproval = async (request) => {
+      if (request.tool === "run_subagent") return "once";
+      const id = host.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => stopSubagent(id), 0);
+      return new Promise<never>(() => undefined);
+    };
+    const result = await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true }, messages: [PARENT_QUESTION], compaction: null, permission: ASK, signal: new AbortController().signal },
+      host.host,
+    );
+    const [child, next] = host.steps.filter((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(child?.subagent?.steps?.find((step) => step.type === "approval")).toMatchObject({ answer: "no", isComplete: true });
+    expect(next?.subagent).toMatchObject({ status: "done", summary: "Seen." });
+    expect(ran).toEqual([]);
+    expect(result.content).toContain("Carried on without it.");
+  });
+
+  it("dismisses a child's open question when its card is stopped", async () => {
+    registerTools([
+      {
+        name: "ask_probe",
+        group: "files",
+        description: "Asks the user.",
+        parameters: {},
+        required: [],
+        usage: "ask_probe()",
+        annotations: { readOnly: true },
+        run: async (_args, ctx) => {
+          const question = { id: ctx.newId(), text: "Which one?", options: [], multiple: false };
+          ctx.pushStep({ id: question.id, type: "question", content: "asked", isComplete: false, question });
+          const reply = await ctx.askUser?.(question);
+          ctx.patchStep(question.id, { reply: reply ?? "cancelled", isComplete: true });
+          ctx.syncSteps();
+          return "TOOL RESULT (ask_probe): done";
+        },
+      },
+    ]);
+    scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Ask", tools: "files" } } }, { toolCall: { name: "ask_probe", arguments: {} } }, { content: "Carried on without it." }]);
+    const host = makeHost();
+    host.host.requestAnswer = () => {
+      const id = host.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => stopSubagent(id), 0);
+      return new Promise<never>(() => undefined);
+    };
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(child?.subagent?.steps?.find((step) => step.type === "question")).toMatchObject({ reply: "cancelled", isComplete: true });
   });
 });

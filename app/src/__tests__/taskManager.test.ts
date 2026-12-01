@@ -39,7 +39,11 @@ vi.mock("../logger", async (original) => {
 });
 
 const { createTaskManager } = await import("../agent/taskManager");
-import type { MetricRow } from "../types";
+import { MAX_VERSIONS } from "../agent/turnHistory";
+import type { MetricRow, ProviderInstance } from "../types";
+import type { PriceTable } from "../stats/cost";
+import { createTurnPricer } from "../stats/pricing";
+import { NO_LIMITS, checkBudget } from "../stats/budget";
 import type { TaskHost } from "../agent/taskManager";
 
 const settings = { customInstructions: [] } as unknown as AppSettings;
@@ -141,6 +145,41 @@ describe("the task manager", () => {
     manager.send("chat-1", "hello");
 
     expect(sessions.get("chat-1")?.workspaceId).toBe("project-7");
+  });
+
+  it("rewinds only while no turn runs, to a blank stopped reply the next send follows", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    manager.send("chat-1", "question");
+    expect(manager.rewindTo("chat-1", 0)).toBe(false);
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+
+    const answered = sessions.get("chat-1")!.messages[1];
+    expect(manager.rewindTo("chat-1", 0)).toBe(true);
+    const [question, reply] = sessions.get("chat-1")!.messages;
+    expect(question.versions).toBeUndefined();
+    expect(reply).toMatchObject({ id: answered.id, role: "assistant", content: "", stopped: true });
+    expect(reply.versions).toHaveLength(1);
+    expect(reply.versions?.[0]).toMatchObject({ textContent: answered.textContent, steps: answered.steps });
+
+    expect(manager.rewindTo("chat-1", 0)).toBe(true);
+    expect(sessions.get("chat-1")!.messages[1].versions).toHaveLength(1);
+
+    manager.send("chat-1", "again");
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1].request.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+  });
+
+  it("refuses a rewind that would drop the reply's oldest version", () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    const session = seed(sessions, "chat-1");
+    const versions = Array.from({ length: MAX_VERSIONS }, (_, at) => ({ content: `v${at}` }));
+    session.messages = [{ id: "u", role: "user", content: "q" }, { id: "a", role: "assistant", content: "a", versions }];
+
+    expect(manager.rewindTo("chat-1", 0)).toBe(false);
+    expect(sessions.get("chat-1")!.messages[1].versions).toHaveLength(MAX_VERSIONS);
   });
 
   it("holds a second conversation in a chat of its own until the first one's turn ends", async () => {
@@ -725,6 +764,42 @@ describe("recording a finished turn for the statistics page", () => {
 
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({ chatId: "a", providerId: "openai", kind: "billed", costMicros: 10_500, costSource: "table" });
+  });
+
+  it("prices and caps a child on another model as that model, beside the parent's own row", async () => {
+    const table: PriceTable = {
+      version: 1,
+      generatedAt: "2026-10-01T00:00:00.000Z",
+      providers: { openai: { "gpt-4o": { inputPerM: 2.5, outputPerM: 10 } }, anthropic: { "claude-sonnet-4-5": { inputPerM: 3, outputPerM: 15 } } },
+    };
+    const instances = [{ id: "openai", type: "openai", kind: "cloud" }, { id: "anthropic", type: "anthropic", kind: "cloud" }] as ProviderInstance[];
+    const passUsage = [{ input: 1000, cacheRead: 0, cacheWrite: 0, output: 500, reasoning: 0, source: "reported" as const }];
+    const budgets = { enabled: true, global: NO_LIMITS, providers: { anthropic: { dailyMicros: 10_000, monthlyMicros: null } } };
+
+    for (const parent of ["qwen3:8b", "@openai/gpt-4o"]) {
+      const { sessions, host } = createHost();
+      const recorded: MetricRow[] = [];
+      host.recordMetrics = (row) => recorded.push(row);
+      host.priceTurn = createTurnPricer({ table: async () => table, instances: async () => instances }).price;
+      seed(sessions, "a");
+      pending.length = 0;
+
+      const manager = createTaskManager(host);
+      manager.send("a", "hello");
+      await Promise.resolve();
+      const turn = measured();
+      pending[0].host.onChildMetrics?.({ ...turn.metrics!, model: "@anthropic/claude-sonnet-4-5", passUsage });
+      pending[0].resolve({ ...turn, metrics: { ...turn.metrics!, model: parent, passUsage: parent === "qwen3:8b" ? undefined : passUsage } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const child = recorded.find((row) => row.model === "@anthropic/claude-sonnet-4-5");
+      expect(child).toMatchObject({ kind: "billed", providerId: "anthropic", costMicros: 10_500, loops: 0, tools: {} });
+      expect(recorded.find((row) => row.model === parent)).toMatchObject(parent === "qwen3:8b" ? { kind: "local", costMicros: null } : { providerId: "openai", costMicros: 7_500 });
+      expect(checkBudget(recorded, budgets, "anthropic", Date.now()).state).toBe("blocked");
+      // The reply's label adds the child's spend; the rows above stay one per model, so nothing counts twice.
+      expect(sessions.get("a")?.messages.at(-1)?.metrics?.cost).toMatchObject(parent === "qwen3:8b" ? { kind: "billed", costMicros: 10_500 } : { kind: "billed", costMicros: 18_000 });
+      expect(recorded).toHaveLength(2);
+    }
   });
 
   it("still records the turn when pricing it fails", async () => {

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import ModelsPage from "../settings/ModelsPage";
+import { CodePreferencesPage } from "../settings/CodePages";
 import type { ModelManager } from "../settings/useModelManager";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
@@ -57,5 +58,13 @@ describe("model role pickers", () => {
     const settings = { ...defaultSettings, planModel: "gone:1b" };
     render(<ModelsPage manager={manager} settings={settings} chatModel="chat:7b" onUpdate={vi.fn()} t={t} />);
     expect(screen.getByText("gone:1b (unavailable)")).toBeTruthy();
+  });
+
+  it("lists no local model for a subagent tier, showing a saved one as unavailable", () => {
+    const local = { ...manager, installed: [{ name: "local:7b", capabilities: ["completion"] }] } as unknown as ModelManager;
+    const settings = { ...defaultSettings, subagentModelWeak: "local:7b" };
+    render(<CodePreferencesPage manager={local} settings={settings} chatModel="chat:7b" onUpdate={vi.fn()} t={t} />);
+    expect(screen.getByText(t("subagentModelsHint"))).toBeTruthy();
+    expect(screen.getByText("local:7b (unavailable)")).toBeTruthy();
   });
 });

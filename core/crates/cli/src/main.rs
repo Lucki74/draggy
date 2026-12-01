@@ -1,6 +1,7 @@
-//! `draggy run`: runs the agent loop on one prompt against any provider in the bundled catalog, with the file tools,
-//! commands and read-only git in a project folder, and prints the answer, one JSON result, or a stream of events.
+//! `draggy run` runs the agent loop on one prompt with a catalog provider, the file tools, commands and read-only git,
+//! and prints the answer, one JSON result or a stream of events. `draggy acp` serves the same loop to an editor.
 
+mod acp;
 mod host;
 mod model;
 mod run;
@@ -11,14 +12,18 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use draggy_agent::agent_loop::MAX_TOOL_LOOPS;
 use draggy_agent::permissions::PermissionMode;
 
 use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
+       draggy acp [options]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
+
+`draggy acp` speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an editor such as Zed can run
+the agent. The editor sends the prompts and the project folder, and answers the permission questions. --output,
+--cwd and a prompt do not apply to it; --timeout limits each prompt.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
@@ -27,7 +32,7 @@ Options:
       --cwd <dir>        The project folder the tools work in (default: the current folder)
       --tools <list>     all, none, or names joined by commas (default: all)
       --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
-      --max-turns <n>    Most model requests in one run (default: 75)
+      --max-turns <n>    Most model requests in one run
       --output <format>  text, json or stream-json (default: text)
       --json             Same as --output json
       --system <text>    Extra instructions for the model
@@ -62,9 +67,10 @@ enum Command {
     Help,
     Version,
     Run(Box<RunOptions>),
+    Acp(Box<RunOptions>),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RunOptions {
     provider: String,
     model: String,
@@ -77,7 +83,7 @@ struct RunOptions {
     tools: Vec<String>,
     mode: PermissionMode,
     cwd: Option<PathBuf>,
-    max_turns: usize,
+    max_turns: Option<usize>,
     prompt: String,
 }
 
@@ -102,6 +108,7 @@ fn usage() -> String {
         "Commands run on this computer as you, with no sandbox."
     };
     USAGE
+        .replace("{acp}", &acp::PROTOCOL_VERSION.to_string())
         .replace("{tools}", &names.join(", "))
         .replace("{commands}", commands)
 }
@@ -157,13 +164,14 @@ fn parse_args(
     env: &dyn Fn(&str) -> Option<String>,
     stdin: &mut dyn FnMut() -> io::Result<String>,
 ) -> Result<Command, String> {
-    match args.first().map(String::as_str) {
+    let acp = match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
-        Some("run") => {}
+        Some("run") => false,
+        Some("acp") => true,
         Some(other) => return Err(format!("Unknown command `{other}`. Try `draggy run`.")),
         None => return Err("Missing command. Try `draggy run \"your prompt\"`.".to_owned()),
-    }
+    };
 
     let mut provider = None;
     let mut model = None;
@@ -172,11 +180,11 @@ fn parse_args(
     let mut max_tokens = None;
     let mut temperature = None;
     let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
-    let mut format = Format::Text;
+    let mut format = None;
     let mut tools = None;
     let mut mode = PermissionMode::Ask;
     let mut cwd = None;
-    let mut max_turns = MAX_TOOL_LOOPS;
+    let mut max_turns = None;
     let mut words: Vec<&str> = Vec::new();
     let mut from_stdin = false;
     let mut options_done = false;
@@ -195,8 +203,8 @@ fn parse_args(
                 "--" => options_done = true,
                 "-h" | "--help" => return Ok(Command::Help),
                 "-V" | "--version" => return Ok(Command::Version),
-                "--json" => format = Format::Json,
-                "--output" => format = format_of(value_of(arg, args, &mut index)?)?,
+                "--json" => format = Some(Format::Json),
+                "--output" => format = Some(format_of(value_of(arg, args, &mut index)?)?),
                 "-p" | "--provider" => provider = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "-m" | "--model" => model = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
@@ -205,11 +213,11 @@ fn parse_args(
                 "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
                 "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
                 "--max-turns" => {
-                    max_turns = positive(
+                    max_turns = Some(positive(
                         arg,
                         value_of(arg, args, &mut index)?,
                         "a positive whole number",
-                    )?;
+                    )?);
                 }
                 "--max-tokens" => {
                     max_tokens = Some(positive(
@@ -242,6 +250,12 @@ fn parse_args(
         index += 1;
     }
 
+    if acp && (from_stdin || !words.is_empty() || format.is_some() || cwd.is_some()) {
+        return Err(
+            "`draggy acp` takes no prompt, --output or --cwd: the editor sends the prompts and the folder."
+                .to_owned(),
+        );
+    }
     if from_stdin && !words.is_empty() {
         return Err("Give the prompt as words or as `-`, not both.".to_owned());
     }
@@ -250,7 +264,7 @@ fn parse_args(
     } else {
         words.join(" ")
     };
-    if prompt.trim().is_empty() {
+    if prompt.trim().is_empty() && !acp {
         return Err("The prompt is empty. Pass it as words, or use `-` to read stdin.".to_owned());
     }
 
@@ -262,7 +276,7 @@ fn parse_args(
         None => tools::choose("all")?,
     };
 
-    Ok(Command::Run(Box::new(RunOptions {
+    let options = Box::new(RunOptions {
         provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
         model,
         base_url,
@@ -270,13 +284,18 @@ fn parse_args(
         max_tokens,
         temperature,
         timeout_secs,
-        format,
+        format: format.unwrap_or(Format::Text),
         tools,
         mode,
         cwd,
         max_turns,
         prompt,
-    })))
+    });
+    Ok(if acp {
+        Command::Acp(options)
+    } else {
+        Command::Run(options)
+    })
 }
 
 fn main() -> ExitCode {
@@ -297,6 +316,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
+        Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
         Err(message) => {
             eprintln!("draggy: {message}\n\n{}", usage());
             ExitCode::from(USAGE_EXIT)
@@ -344,7 +364,7 @@ mod tests {
         assert_eq!(parsed.tools, tools::choose("all").unwrap());
         assert_eq!(parsed.mode, PermissionMode::Ask);
         assert_eq!(parsed.format, Format::Text);
-        assert_eq!(parsed.max_turns, MAX_TOOL_LOOPS);
+        assert_eq!(parsed.max_turns, None);
         assert_eq!(parsed.cwd, None);
     }
 
@@ -370,7 +390,7 @@ mod tests {
         assert_eq!(parsed.mode, PermissionMode::Auto);
         assert_eq!(parsed.mode_name(), "yolo");
         assert_eq!(parsed.cwd, Some(PathBuf::from("proj")));
-        assert_eq!(parsed.max_turns, 3);
+        assert_eq!(parsed.max_turns, Some(3));
         assert_eq!(parsed.format, Format::StreamJson);
         assert_eq!(
             options(&["run", "-m", "x", "--mode", "accept-edits", "hi"]).mode,
@@ -440,6 +460,31 @@ mod tests {
         );
         assert!(parse(&["frobnicate"]).is_err());
         assert!(parse(&[]).is_err());
+    }
+
+    #[test]
+    fn acp_takes_the_agent_flags_and_no_prompt() {
+        match parse(&[
+            "acp",
+            "-m",
+            "x",
+            "--mode",
+            "accept-edits",
+            "--timeout",
+            "30",
+        ]) {
+            Ok(Command::Acp(options)) => {
+                assert_eq!(options.mode, PermissionMode::AcceptEdits);
+                assert_eq!(options.timeout_secs, 30);
+                assert!(options.prompt.is_empty());
+            }
+            other => panic!("expected acp, got {other:?}"),
+        }
+        assert!(parse(&["acp", "-m", "x", "hi"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "-"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--json"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--cwd", "proj"]).is_err());
+        assert!(parse(&["acp"]).unwrap_err().contains("No model"));
     }
 
     #[test]

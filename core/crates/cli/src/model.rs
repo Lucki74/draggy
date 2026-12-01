@@ -23,12 +23,11 @@ use draggy_providers::types::{
 };
 use serde_json::{Value, json};
 
+use crate::host::STOP_POLL;
 use crate::stream::{Event, Sink};
 
-/// How often a waiting stream looks for a stop, so Ctrl-C and the deadline are not held up by a silent socket.
-const STOP_POLL: Duration = Duration::from_millis(50);
-
 /// Where requests go: the catalog entry's protocol, address and key.
+#[derive(Clone)]
 pub struct Target {
     pub protocol: String,
     pub connection: Connection,

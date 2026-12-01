@@ -14,6 +14,8 @@ export interface UserTurnProps {
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   onFork?: (index: number) => void;
+  /** Opens the rewind preview for this message. */
+  onRewind?: (index: number) => void;
   forkDisabled?: boolean;
   totalVersions: number;
   currentVersionIndex: number;
@@ -28,6 +30,7 @@ export function UserTurn({
   onEditMessage,
   onSwitchVersion,
   onFork,
+  onRewind,
   forkDisabled,
   totalVersions,
   currentVersionIndex,
@@ -150,6 +153,15 @@ export function UserTurn({
               size="sm"
               disabled={forkDisabled}
               onClick={() => onFork(idx)}
+            />
+          )}
+          {onRewind && (
+            <IconButton
+              name="arrow-counter-clockwise"
+              label={forkDisabled ? t("rewindBusy") : t("rewindChat")}
+              size="sm"
+              disabled={forkDisabled}
+              onClick={() => onRewind(idx)}
             />
           )}
         </div>

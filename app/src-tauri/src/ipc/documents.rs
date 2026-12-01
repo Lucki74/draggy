@@ -19,6 +19,7 @@ const DEFAULT_CHAT_NAME: &str = "Conversation";
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "read-document" => read_document);
     register!(registry, "chat:export" => export_chat);
+    register!(registry, "chat:export-session" => export_session);
 }
 
 /// The bridge sends a Uint8Array through JSON, so it arrives as an index-keyed object; base64 and arrays also work.
@@ -104,28 +105,7 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
         name
     };
 
-    let suggested = default_file.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_file_name(&suggested)
-        .add_filter(filter_label(ext), &[ext]);
-    if let Ok(documents) = app.path().document_dir() {
-        dialog = dialog.set_directory(documents);
-    }
-    let picked = if let Some(path) = super::e2e_dialog::answer() {
-        Some(path)
-    } else {
-        dialog.save_file(move |picked| {
-            let _ = tx.send(picked);
-        });
-        match rx.await {
-            Ok(Some(picked)) => picked.into_path().ok(),
-            _ => None,
-        }
-    };
-    let Some(picked) = picked else {
+    let Some(picked) = pick_save_path(&app, &default_file, filter_label(ext), ext).await else {
         return Ok(json!({ "saved": false }));
     };
 
@@ -158,6 +138,96 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     }
     let _ = app.opener().reveal_item_in_dir(&target);
     Ok(json!({ "saved": true, "file": file, "bytes": bytes }))
+}
+
+/// The path the user picked in a Save dialog opened on Documents, or the e2e answer in a debug build.
+async fn pick_save_path(
+    app: &AppHandle,
+    suggested: &str,
+    label: &str,
+    ext: &str,
+) -> Option<std::path::PathBuf> {
+    if let Some(path) = super::e2e_dialog::answer() {
+        return Some(path);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_file_name(suggested)
+        .add_filter(label, &[ext]);
+    if let Ok(documents) = app.path().document_dir() {
+        dialog = dialog.set_directory(documents);
+    }
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    match rx.await {
+        Ok(Some(picked)) => picked.into_path().ok(),
+        _ => None,
+    }
+}
+
+const SESSION_EXT: &str = "draggy-session";
+
+/// Writes one chat as a session archive. The writer in draggy_storage decides what goes in; this only picks the file.
+async fn export_session(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat_id = args
+        .first()
+        .and_then(|request| request.get("chatId"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let raw_name = args
+        .first()
+        .and_then(|request| request.get("defaultName"))
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_CHAT_NAME);
+    let name = safe_name(raw_name);
+    let name = if name.is_empty() {
+        DEFAULT_CHAT_NAME.to_owned()
+    } else {
+        name
+    };
+    let Some(storage) = app.state::<AppState>().storage.handle() else {
+        return Err(IpcError::Failed("The chat database is not open.".into()));
+    };
+    let suggested = format!("{name}.{SESSION_EXT}");
+    let Some(picked) = pick_save_path(&app, &suggested, "Draggy session", SESSION_EXT).await else {
+        return Ok(json!({ "saved": false }));
+    };
+    let target = with_extension(picked, SESSION_EXT);
+    let write_target = target.clone();
+    let written = blocking(move || -> Result<_, String> {
+        let file = std::fs::File::create(&write_target).map_err(|error| error.to_string())?;
+        let mut out = std::io::BufWriter::new(file);
+        let outcome = storage
+            .export_session(&chat_id, &mut out)
+            .and_then(|summary| Ok(std::io::Write::flush(&mut out).map(|()| summary)?));
+        drop(out);
+        if !matches!(outcome, Ok(Some(_))) {
+            let _ = std::fs::remove_file(&write_target);
+        }
+        match outcome {
+            Ok(Some(summary)) => Ok(summary),
+            Ok(None) => Err("That chat is not saved yet.".into()),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await?
+    .map_err(IpcError::Failed)?;
+    let bytes = std::fs::metadata(&target)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    if let Some(state) = app.try_state::<AppState>() {
+        state.diag.info(
+            "files",
+            "session exported",
+            Some(json!({ "messages": written.messages, "blobs": written.blobs, "checkpoints": written.checkpoints, "bytes": bytes })),
+        );
+    }
+    let _ = app.opener().reveal_item_in_dir(&target);
+    Ok(json!({ "saved": true, "file": target.to_string_lossy(), "bytes": bytes }))
 }
 
 /// Largest export accepted over IPC (64 MiB of text or base64).

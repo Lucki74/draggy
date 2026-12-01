@@ -25,6 +25,7 @@ export type ToolGroup =
 export interface ToolParameter {
   type: "string" | "integer" | "number" | "boolean";
   description: string;
+  enum?: string[];
 }
 
 export interface ToolEnvironment {
@@ -143,7 +144,11 @@ export interface SubagentRequest {
   label: string;
   groups: ToolGroup[];
   allowEdits: boolean;
+  /** Which of the user's subagent models runs the child. Unset runs the parent's model. */
+  tier?: SubagentTier;
 }
+
+export type SubagentTier = "weak" | "medium" | "strong";
 
 /** What a child run hands back to the tool call that started it. */
 export interface SubagentOutcome {
