@@ -280,7 +280,7 @@ fn project_folder(asked: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 /// Windows canonical paths start with `\\?\`, which shells and the model read badly; a plain drive path is the same.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),

@@ -201,7 +201,7 @@ impl Workspace {
         self.editor.as_deref().filter(|editor| needs(*editor))
     }
 
-    /// A path the file tools may touch, checked as the local file tools check it.
+    /// A path the file tools may touch, checked as the local file tools check it, in the plain form an editor opens.
     fn resolve(
         &self,
         requested: &str,
@@ -213,9 +213,10 @@ impl Workspace {
             create_parents: !must_exist,
             op,
         };
-        Ok(self
-            .guard
-            .resolve_within(std::slice::from_ref(&self.root), requested, options)?)
+        let path =
+            self.guard
+                .resolve_within(std::slice::from_ref(&self.root), requested, options)?;
+        Ok(crate::run::strip_verbatim(path))
     }
 }
 
