@@ -62,9 +62,17 @@ impl Sandbox for KrunSandbox {
         let socket = dir.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
         let (passt, net_socket) = if config.vm.network {
-            let passt = config.passt.as_ref().ok_or_else(|| {
-                SandboxError::Boot("network on needs passt, and none was given".into())
-            })?;
+            // Only the packaged passt has the AppArmor profile Ubuntu 23.10+ requires, so a bundled copy would not start.
+            let passt = config
+                .passt
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(SYSTEM_PASST));
+            if !passt.is_file() {
+                return Err(SandboxError::Boot(format!(
+                    "Network on needs the passt package ({SYSTEM_PASST} is missing); install it with your package manager"
+                )));
+            }
+            let passt = &passt;
             let net_socket = dir.join("passt.sock");
             (
                 Some(start_passt(passt, &net_socket, &log).await?),
@@ -168,6 +176,9 @@ impl Drop for KrunSandbox {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// Where distributions install passt together with its AppArmor profile.
+const SYSTEM_PASST: &str = "/usr/bin/passt";
 
 /// Starts passt for one VM and waits for its socket. Mapping no host address keeps the host's loopback out of reach.
 async fn start_passt(
