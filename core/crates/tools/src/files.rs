@@ -190,10 +190,12 @@ fn file_hash(path: &Path) -> Option<String> {
     Some(hex::encode(hasher.finalize()))
 }
 
+/// Only a regular file is read, since opening a FIFO or a device would block the thread.
 fn on_disk(path: &Path) -> OnDisk {
     match fs::metadata(path) {
         Ok(meta) if meta.is_dir() => OnDisk::Folder,
-        Ok(_) => OnDisk::File(file_hash(path).unwrap_or_default()),
+        Ok(meta) if meta.is_file() => OnDisk::File(file_hash(path).unwrap_or_default()),
+        Ok(_) => OnDisk::File(String::new()),
         Err(_) => OnDisk::Missing,
     }
 }
@@ -628,10 +630,15 @@ where
             };
             let blocked = self.undo_ready(&entry).err().map(|error| error.to_string());
             let from = entry.detail.filter(|_| entry.action == Action::Move);
+            // A row out of the guard's reach is never read, so a link out of the workspace is not followed.
+            let look = |path: &Path| match blocked {
+                Some(_) => OnDisk::Missing,
+                None => on_disk(path),
+            };
             states.push(CheckpointState {
                 id,
-                disk: on_disk(&entry.path),
-                from_disk: from.as_deref().map(|from| on_disk(Path::new(from))),
+                disk: look(&entry.path),
+                from_disk: from.as_deref().map(|from| look(Path::new(from))),
                 path: entry.path,
                 action: entry.action,
                 from,
@@ -1490,6 +1497,24 @@ mod tests {
                 .blocked
                 .is_some()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_does_not_read_through_a_link_out_of_the_workspace() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let edited = ops
+            .edit("w1", "notes.md", "second", "third", 0, None)
+            .expect("edit");
+        let outside = fx.root.with_file_name("secret.md");
+        fs::write(&outside, "outside\n").expect("outside");
+        fs::remove_file(fx.root.join("notes.md")).expect("remove");
+        std::os::unix::fs::symlink(&outside, fx.root.join("notes.md")).expect("link");
+
+        let state = &ops.status(&[edited.checkpoint_id]).expect("status")[0];
+        assert!(state.blocked.is_some(), "the guard refuses the link");
+        assert_eq!(state.disk, OnDisk::Missing);
     }
 
     #[test]
