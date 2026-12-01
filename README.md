@@ -17,22 +17,15 @@ A local AI assistant and coding agent for Windows, macOS and Linux. Free, open s
 
 </div>
 
-> [!WARNING]
-> Only install Draggy from this repo, its [releases page](https://github.com/Lucki74/draggy/releases) or [draggy.org](https://draggy.org).
-> Builds aren't code signed yet, so there's no way to check a copy from anywhere else.
+Draggy is a desktop app that chats, browses the web and works in your project folders, with open models running on your own computer. Despite the name, it's not slow at all and is blazingly fast (the core is written in Rust).
 
-Draggy is a desktop app that chats, browses the web and works in your project folders, with open models running on your own computer. Despite the name it's not slow (the core is written in Rust).
+For now, there is no account to be created and no telemetry, as well as no cloud features on the website.
 
-The models run locally through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face. There's no account and no telemetry. Draggy only goes online for things you ask for or turn on:
-
-- model and engine downloads
-- update checks
-- ad-block lists
-- the price refresh behind the cost counters (you can turn this one off in Settings)
+The models run locally through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face.
 
 Updates are always on in packaged builds. It's the same Tauri 2 app on all three systems.
 
-If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It reads, edits and runs commands in a project folder, shows every change as a diff you can undo, and works under one of five permission modes. It can also run big Mixture-of-Experts models that don't fit in memory, straight from your drive.
+If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It reads, edits and runs commands in a project folder, and works under one of five permission modes. It can also run big Mixture-of-Experts models that don't fit in memory, straight from your drive.
 
 The full docs are at [docs.draggy.org](https://docs.draggy.org), in English, French, Spanish and Russian. Start with [Installation](https://docs.draggy.org/installation), or [Building and architecture](https://docs.draggy.org/development) if you want to work on the code.
 

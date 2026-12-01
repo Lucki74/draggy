@@ -18,7 +18,7 @@ A computer that can run [quantized](doc:glossary#quantization) language models. 
 Download the installer or package for your operating system from [the download page](site:download) or the [GitHub releases page](https://github.com/Lucki74/draggy/releases/latest):
 
 > [!PLATFORMS]
-> - Windows: Run `draggy_setup.exe`. It installs for your user account only, into `%LOCALAPPDATA%\Programs\Draggy`. Windows SmartScreen may stop the installer, because the build is not signed with a developer certificate yet. Select More info, then choose Run anyway.
+> - Windows: Run `draggy_3.0.N_setup.exe`. It installs for your user account only, into `%LOCALAPPDATA%\Programs\Draggy`. Windows SmartScreen may stop the installer, because the build is not signed with a developer certificate yet. Select More info, then choose Run anyway.
 > - macOS: Download the one universal `.zip`, which runs on Intel and Apple silicon Macs. Unzip it and move Draggy to Applications. The app is signed ad hoc and not notarized, so the first open needs System Settings → Privacy & Security → Open Anyway. Alternatively, run `xattr -dr com.apple.quarantine /Applications/Draggy.app` in Terminal.
 > - Linux: Install the .deb with `sudo apt install ./file.deb`, or the .rpm with `sudo dnf install ./file.rpm`. For the AppImage, run `chmod +x` on it, then start it. The packages need WebKitGTK 4.1.
 

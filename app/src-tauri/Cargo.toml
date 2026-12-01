@@ -1,6 +1,6 @@
 [package]
 name = "draggy-win"
-version = "3.0.5"
+version = "3.0.0"
 description = "Draggy for Windows: Tauri shell around the React renderer"
 license = "Apache-2.0"
 edition = "2024"

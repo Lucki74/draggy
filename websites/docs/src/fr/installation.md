@@ -18,7 +18,7 @@ Un ordinateur capable d'exécuter des modèles de langage [quantifiés](doc:glos
 Téléchargez le programme d'installation ou le paquet pour votre système d'exploitation sur [la page de téléchargement](site:download) ou sur [la page des versions GitHub](https://github.com/Lucki74/draggy/releases/latest) :
 
 > [!PLATFORMS]
-> - Windows: Lancez `draggy_setup.exe`. Il s'installe uniquement pour votre compte utilisateur, dans `%LOCALAPPDATA%\Programs\Draggy`. SmartScreen peut bloquer le programme d'installation, car la build n'est pas encore signée avec un certificat d'éditeur. Sélectionnez Informations complémentaires, puis Exécuter quand même.
+> - Windows: Lancez `draggy_3.0.N_setup.exe`. Il s'installe uniquement pour votre compte utilisateur, dans `%LOCALAPPDATA%\Programs\Draggy`. SmartScreen peut bloquer le programme d'installation, car la build n'est pas encore signée avec un certificat d'éditeur. Sélectionnez Informations complémentaires, puis Exécuter quand même.
 > - macOS: Téléchargez le `.zip` universel, qui fonctionne sur les Mac Intel et Apple silicon. Décompressez-le et placez Draggy dans Applications. L'application est signée ad hoc et non notarisée : au premier lancement, passez par Réglages système → Confidentialité et sécurité → Ouvrir quand même. Vous pouvez aussi lancer `xattr -dr com.apple.quarantine /Applications/Draggy.app` dans le Terminal.
 > - Linux: Installez le .deb avec `sudo apt install ./fichier.deb`, ou le .rpm avec `sudo dnf install ./fichier.rpm`. Pour l'AppImage, lancez `chmod +x` dessus, puis démarrez-la. Les paquets nécessitent WebKitGTK 4.1.
 
