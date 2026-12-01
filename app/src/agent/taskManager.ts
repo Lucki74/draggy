@@ -96,12 +96,14 @@ export interface TaskHost {
 /** Where one chat runs when that is not the workspace on screen: a routine's project, or the one a
  * Telegram chat was bound to. The chat keeps this for as long as it is set. */
 export interface ChatContext {
-  workspaceId: string;
-  environment: ToolEnvironment;
+  workspaceId?: string;
+  environment?: ToolEnvironment;
   /** How much a turn may do here. A chat with a context never reads the mode of the workspace on screen. */
-  permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
+  /** The model runs in the cloud, so its turns skip the line for the local engine. */
+  cloud?: boolean;
   /** Nobody is there to answer: a call that needs approval is refused and a question is dismissed. */
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
@@ -259,6 +261,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   >();
 
   const chatContexts = new Map<string, ChatContext>();
+  /** A turn holds the local engine unless its chat runs a cloud model. */
+  const engineBusy = () => [...runs.keys()].some((id) => !chatContexts.get(id)?.cloud);
+
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
     else chatContexts.delete(chatId);
@@ -933,7 +938,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             void wakeForEnded(chatId);
           }
         }
-        if (runs.size === 0 && othersWaiting) {
+        if (!engineBusy() && othersWaiting) {
           dispatchWaiting();
           if (runs.size === 0) host.onIdle?.();
         }
@@ -1022,7 +1027,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
-    if (host.oneTurnAtATime && runs.size > 0 && !runs.has(chatId)) {
+    if (host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy() && !runs.has(chatId)) {
       if (parked.has(chatId) || queueOf(chatId).length > 0) {
         setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent }]);
         waitForTurn(chatId);
@@ -1047,7 +1052,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const note = describeEnded(taken.items, host.t);
 
     // A turn began while the report was on its way: it reads the report as a note instead.
-    if (runs.has(chatId) || host.oneTurnAtATime && runs.size > 0) {
+    if (runs.has(chatId) || host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy()) {
       setSteers(chatId, [...(steers.get(chatId) ?? []), note]);
       return;
     }
@@ -1393,7 +1398,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       runs.delete(chatId);
       setLiveTurn(chatId, null);
       notify();
-      if (runs.size === 0) dispatchWaiting();
+      if (!engineBusy()) dispatchWaiting();
       if (runs.size === 0) host.onIdle?.();
 
       // What it wrote stays, marked as stopped, so it can be carried on.

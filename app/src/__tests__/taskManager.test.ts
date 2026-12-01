@@ -1228,3 +1228,54 @@ describe("notes handed to a running turn", () => {
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
   });
 });
+
+describe("the line for the local engine", () => {
+  beforeEach(() => {
+    pending.length = 0;
+  });
+
+  // Compare puts each model in a chat of its own; only local models wait for each other.
+  function lined(models: Record<string, "cloud" | "local">) {
+    const { host } = createHost();
+    const manager = createTaskManager({ ...host, oneTurnAtATime: true });
+    for (const [chatId, where] of Object.entries(models)) {
+      manager.setChatContext(chatId, { model: `${where}-${chatId}`, cloud: where === "cloud" });
+      manager.send(chatId, "same prompt");
+    }
+    return manager;
+  }
+  const turnOf = (chatId: string) => pending.find((turn) => turn.request.chatId === chatId)!;
+
+  it("starts two cloud models at once", () => {
+    const manager = lined({ a: "cloud", b: "cloud" });
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(pending.map((turn) => turn.request.model)).toEqual(["cloud-a", "cloud-b"]);
+  });
+
+  it("runs two local models one after the other", async () => {
+    const manager = lined({ a: "local", b: "local" });
+    expect(manager.running()).toEqual(["a"]);
+
+    turnOf("a").resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual(["b"]));
+  });
+
+  it("starts a local and a cloud model together", () => {
+    const manager = lined({ a: "local", b: "cloud" });
+    expect(manager.running()).toEqual(["a", "b"]);
+  });
+
+  it("keeps the other columns running when one is stopped", () => {
+    const manager = lined({ a: "cloud", b: "cloud", c: "local" });
+    manager.stop("b");
+    expect(manager.running()).toEqual(["a", "c"]);
+  });
+
+  it("lets the next local model go when the running one is stopped", async () => {
+    const manager = lined({ a: "local", b: "cloud", c: "local" });
+    expect(manager.running()).toEqual(["a", "b"]);
+
+    manager.stop("a");
+    await vi.waitFor(() => expect(manager.running()).toEqual(["b", "c"]));
+  });
+});
