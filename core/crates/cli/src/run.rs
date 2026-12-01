@@ -15,8 +15,9 @@ use draggy_agent::effort::Effort;
 use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
-use draggy_providers::catalog::Catalog;
-use draggy_providers::types::FinishReason;
+use draggy_providers::catalog::{Catalog, CatalogEntry};
+use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
+use draggy_providers::types::{FinishReason, TokenUsage, UsageSource};
 
 use tokio::runtime::Handle;
 
@@ -24,7 +25,7 @@ use crate::host::{
     Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs, Terminal,
 };
 use crate::model::{self, HttpModel, Sampling, Target};
-use crate::stream::{Event, Format, Outcome, Printer, SCHEMA_VERSION, Sink, Summary};
+use crate::stream::{Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT};
 
@@ -263,7 +264,13 @@ impl Session {
                 cancel: &halt.cancel,
             },
         );
-        summarize(result, halt, &sink, &self.options)
+        // A price tier applies per request, so the summary is priced from every request's own usage.
+        let cost = run_cost(
+            self.target.connection.entry.as_ref(),
+            &self.options.model,
+            &sink.usages(),
+        );
+        summarize(result, halt, &sink, &self.options, cost)
     }
 }
 
@@ -409,6 +416,7 @@ fn summarize(
     halt: &Halt,
     sink: &Sink,
     options: &RunOptions,
+    cost: Option<RunCost>,
 ) -> Summary {
     // A closed stdout stops the turn too, and that is a failure rather than a Ctrl-C.
     let stopped = halt
@@ -457,10 +465,36 @@ fn summarize(
         exit_code: outcome.code(),
         turns: sink.passes(),
         usage: sink.tokens(),
+        cost,
         text,
         error,
         notice,
     }
+}
+
+/// Prices the run as the app prices a turn, from the bundled rate card only. A local engine carries no cost.
+fn run_cost(entry: Option<&CatalogEntry>, model: &str, passes: &[TokenUsage]) -> Option<RunCost> {
+    let entry = entry.filter(|entry| entry.kind == "cloud")?;
+    let table = PriceTable::bundled();
+    // A custom server can be anything, so only a figure it reports itself can price it.
+    let price = match (&table, entry.id.as_str()) {
+        (Some(table), id) if id != "custom" => table.lookup(id, model),
+        _ => None,
+    };
+    let cost = cost_of_passes(passes, price);
+    let estimated = cost.source == CostSource::Table
+        && passes
+            .iter()
+            .any(|pass| pass.source == UsageSource::Estimated);
+    Some(RunCost {
+        micros: cost.micros?,
+        currency: "USD",
+        source: match cost.source {
+            _ if estimated => "estimated",
+            CostSource::Reported => "reported",
+            _ => "table",
+        },
+    })
 }
 
 /// Stops the run at the deadline, or on Ctrl-C. A failed Ctrl-C hookup leaves the default, which ends the process.

@@ -9,6 +9,7 @@ use draggy_providers::adapters::common::{Connection, ListedModel, Stream};
 use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry, capabilities_for, problem_with};
+use draggy_providers::cost::{CostSource, PriceEntry, cost_of, cost_of_passes};
 use draggy_providers::discovery::{Discovery, ports};
 use draggy_providers::errors::{
     from_network, from_response_text, from_response_value, is_retryable, retry_after_seconds,
@@ -19,7 +20,7 @@ use draggy_providers::registry::{AddArgs, InstanceConnection, Keystore, KvStore,
 use draggy_providers::remote_catalog::{PUBLIC_KEY, merge, verified};
 use draggy_providers::sse::{Delta, SseWriter, completion};
 use draggy_providers::types::{
-    ChatRequest, FinishReason, ProviderError, ProviderState, StreamEvent, Usage,
+    ChatRequest, FinishReason, ProviderError, ProviderState, StreamEvent, TokenUsage, Usage,
 };
 use draggy_providers::usage::{from_anthropic, from_codex, from_gemini, from_openai, from_totals};
 use draggy_testkit::{cases, files};
@@ -927,4 +928,45 @@ fn providers_fixtures_match_the_typescript_reference() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// `shared/fixtures/cost` holds the cases `src/__tests__/fixtures/cost.test.ts` runs against `cost.ts`.
+#[test]
+fn cost_fixtures_match_the_typescript_reference() {
+    for case in cases("cost", "cost.json") {
+        let name = case["name"].as_str().unwrap_or_default();
+        let input = &case["input"];
+        let price: Option<PriceEntry> = serde_json::from_value(input["price"].clone()).unwrap();
+        let cost = match input.get("passes") {
+            Some(passes) => {
+                let passes: Vec<TokenUsage> = serde_json::from_value(passes.clone()).unwrap();
+                cost_of_passes(&passes, price.as_ref())
+            }
+            None => {
+                let usage: TokenUsage = serde_json::from_value(input["usage"].clone()).unwrap();
+                cost_of(&usage, price.as_ref())
+            }
+        };
+        let expected = &case["expected"];
+        assert_eq!(cost.micros, expected["micros"].as_u64(), "{name}");
+        let source = match cost.source {
+            CostSource::Reported => "reported",
+            CostSource::Table => "table",
+            CostSource::Unknown => "unknown",
+        };
+        assert_eq!(source, expected["source"], "{name}");
+        if let Some(parts) = expected.get("parts") {
+            let actual = cost.parts.expect(name);
+            let got = [
+                actual.input,
+                actual.cache_read,
+                actual.cache_write,
+                actual.output,
+                actual.reasoning,
+            ];
+            let want = ["input", "cacheRead", "cacheWrite", "output", "reasoning"]
+                .map(|key| parts[key].as_f64().unwrap());
+            assert_eq!(got, want, "{name}");
+        }
+    }
 }

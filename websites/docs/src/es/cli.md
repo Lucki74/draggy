@@ -77,9 +77,9 @@ Esta es la versión 1 del esquema. La versión va en la línea `start` y sube ca
 | `tool_call` | `id`, `name`, `arguments` |
 | `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` o `deny`) |
 | `tool_result` | `id`, `name`, `output`: lo que el modelo lee de vuelta, rechazos incluidos |
-| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, y `error` o `notice` cuando los hay |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `cost`, `text`, y `error` o `notice` cuando los hay |
 
-`stop_reason` es `done`, `failed`, `length`, `timeout`, `max_turns` o `cancelled`, igual que los códigos de salida. `turns` cuenta las peticiones al modelo. `usage` suma todas las peticiones: los tokens `input`, `output`, `reasoning`, `cache_read` y `cache_write`, cada uno contado una vez. Un proveedor que no desglosa sus cifras cuenta el razonamiento como `output`. `notice` explica una respuesta vacía o cortada, como la de un modelo que gastó todo su presupuesto en razonar.
+`stop_reason` es `done`, `failed`, `length`, `timeout`, `max_turns` o `cancelled`, igual que los códigos de salida. `turns` cuenta las peticiones al modelo. `usage` suma todas las peticiones: los tokens `input`, `output`, `reasoning`, `cache_read` y `cache_write`, cada uno contado una vez. Un proveedor que no desglosa sus cifras cuenta el razonamiento como `output`. `cost` contiene `micros` (millonésimas de dólar), `currency` y `source`, que es `table`, `reported` o `estimated`. El precio sale de la tarifa que viene con Draggy, y `cost` es `null` cuando el precio no se conoce, como con un servidor local o un modelo que la tarifa no incluye. `notice` explica una respuesta vacía o cortada, como la de un modelo que gastó todo su presupuesto en razonar.
 
 ```json
 {"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
@@ -87,7 +87,7 @@ Esta es la versión 1 del esquema. La versión va en la línea `start` y sube ca
 {"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
 {"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
 {"type":"message_delta","text":"I was not allowed to write the file."}
-{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"cost":null,"text":"I was not allowed to write the file."}
 ```
 
 ## Editores (ACP)

@@ -8,4 +8,4 @@
 {"type":"message_delta","text":"remember "}
 {"type":"message_delta","text":"the "}
 {"type":"message_delta","text":"milk."}
-{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"The note says to remember the milk."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"cost":null,"text":"The note says to remember the milk."}
