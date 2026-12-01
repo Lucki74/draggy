@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import WorkBlock from "../chat/WorkBlock";
 import type { SearchStep } from "../types";
+import { trackSubagent } from "../agent/subagentStop";
 
 const t = (key: string) => key;
 
@@ -45,6 +46,24 @@ describe("SubagentCard", () => {
     expect(screen.getByText("subagentRunning")).toBeTruthy();
     fireEvent.click(screen.getByTestId("step-details-toggle"));
     expect(screen.getByText("subagentNoSteps")).toBeTruthy();
+  });
+
+  it("stops only its own running child from the card", () => {
+    const parent = new AbortController();
+    const own = trackSubagent("sa1", parent.signal);
+    const other = trackSubagent("sa2", parent.signal);
+    render(<WorkBlock step={card("running", { summary: undefined })} t={t} />);
+    fireEvent.click(screen.getByRole("button", { name: "subagentStop" }));
+    expect(own.signal.aborted).toBe(true);
+    expect(other.signal.aborted).toBe(false);
+    expect(parent.signal.aborted).toBe(false);
+    own.done();
+    other.done();
+  });
+
+  it("offers no stop once the child has ended", () => {
+    render(<WorkBlock step={card("done")} t={t} />);
+    expect(screen.queryByRole("button", { name: "subagentStop" })).toBeNull();
   });
 
   it("marks a failed child run", () => {

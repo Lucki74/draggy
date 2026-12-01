@@ -434,6 +434,23 @@ export interface Checkpoint {
   createdAt: number;
 }
 
+export interface CheckpointState {
+  id: number;
+  path: string;
+  action: Checkpoint["action"];
+  /** For a move, where the file came from. */
+  from: string | null;
+  beforeHash: string | null;
+  /** For a move, the moved file's hash: null for a folder, or a move recorded before moves kept one. */
+  afterHash: string | null;
+  /** What the path holds now: a file's hash, "folder", or null for nothing. */
+  disk: string | null;
+  /** For a move, what its source path holds now. */
+  fromDisk: string | null;
+  /** Why undoing this change would fail before it starts. */
+  blocked: string | null;
+}
+
 export interface CreatedFile {
   name: string;
   path: string;
@@ -1557,6 +1574,10 @@ export interface AppSettings {
   subagentConcurrency?: number;
   /** Most child runs one parent turn may start, 4 to 32. Unset means 8. */
   subagentMaxPerTurn?: number;
+  /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
+  subagentModelWeak?: string;
+  subagentModelMedium?: string;
+  subagentModelStrong?: string;
   /** How long finished research is kept. */
   researchKeep: "forever" | "90" | "30";
   /** The model Code runs. Empty uses the chat model. */
@@ -1926,6 +1947,8 @@ declare global {
         revert: (
           id: number,
         ) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** Each change's hashes beside what its paths hold now. Rows already undone are missing. */
+        checkpointStatus: (ids: number[]) => Promise<{ success: boolean; states?: CheckpointState[]; error?: string }>;
         /** Something wrote, moved, removed or restored a file in a workspace. */
         onChanged: (
           callback: (change: { workspaceId: string; path: string; from?: string }) => void,
@@ -2395,6 +2418,8 @@ declare global {
         content: string;
         ext: "md" | "html" | "pdf" | "svg" | "png";
       }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
+      /** Saves one chat with its attachments and checkpoint list as a .draggy-session archive. */
+      exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       logEntry: (entry: LogEntry) => void;
       logBatch: (entries: LogEntry[]) => void;
 

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Icon, type IconName } from "../ui/icons/Icon";
 import { Block, Button, ConfirmDialog, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
-import { subagentLimit, subagentTurnCap } from "../tools/subagent";
+import { SUBAGENT_TIERS, TIER_SETTING, subagentLimit, subagentTurnCap } from "../tools/subagent";
 import InstructionsEditor from "./InstructionsEditor";
 import PermissionChoice from "./PermissionChoice";
 import { selectableModels } from "../modelKinds";
-import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
+import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { effortOptions, webOptions } from "./pages";
 import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
@@ -29,6 +29,8 @@ interface CodePreferencesProps {
 
 export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
+  // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
+  const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
   return (
     <Page title={t("preferences")}>
       <Group>
@@ -92,6 +94,18 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(value) => onUpdate({ subagentMaxPerTurn: subagentTurnCap(Number(value)) })}
           />
         </Row>
+      </Group>
+
+      <Group title={t("subagentModelsTitle")} description={t("subagentModelsHint")}>
+        {SUBAGENT_TIERS.map((tier) => {
+          const key = TIER_SETTING[tier];
+          const label = t(key);
+          return (
+            <Row key={tier} label={label}>
+              <Select label={label} value={settings[key] ?? ""} options={tierOptions(settings[key] ?? "")} onChange={(model) => onUpdate({ [key]: model })} />
+            </Row>
+          );
+        })}
       </Group>
 
       <Group title={t("skillSuggestionsTitle")}>

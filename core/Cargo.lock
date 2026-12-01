@@ -718,6 +718,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

@@ -125,4 +125,15 @@ describe("forkAt copies", () => {
     const fork = forkAt(s, 2, "chat-2", "Copy", newId)!;
     expect(fork.session.compaction).toEqual({ throughIndex: 2, summary: "s" });
   });
+
+  it("drops checkpoint ids so Undo in the copy cannot touch the parent's files", () => {
+    const edit = { id: "s1", type: "edit_file", content: "a.ts", checkpointId: 7 } as const;
+    const child = { id: "s2", type: "subagent", content: "child", subagent: { task: "t", label: "t", status: "done", readOnly: false, toolCount: 1, steps: [{ ...edit, id: "s3", checkpointId: 8 }] } } as const;
+    const s = session([user("u1", "go"), reply("a1", "done", { steps: [edit, child] as never })]);
+    const fork = forkAt(s, 1, "chat-2", "Copy", newId);
+    const steps = fork?.session.messages[1].steps ?? [];
+    expect(steps.map((step) => step.checkpointId)).toEqual([undefined, undefined]);
+    expect(steps[1].subagent?.steps[0].checkpointId).toBeUndefined();
+    expect(s.messages[1].steps?.[0].checkpointId).toBe(7);
+  });
 });

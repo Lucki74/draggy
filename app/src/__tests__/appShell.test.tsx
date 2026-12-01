@@ -69,6 +69,20 @@ describe("the app shell", () => {
     expect(overlay?.className).toContain("bg-[var(--bg-base)]");
   });
 
+  it.each([
+    ["Ctrl+,", { ctrlKey: true }],
+    ["Cmd+,", { metaKey: true }],
+  ])("opens settings with %s, even from the composer", async (_name, modifier) => {
+    render(<App />);
+    const overlay = await settingsOverlay();
+    const composer = document.querySelector("form textarea");
+    expect(composer).toBeTruthy();
+
+    fireEvent.keyDown(composer!, { key: ",", code: "Comma", ...modifier });
+
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
+  });
+
   it("offers an update that was already downloaded when the window opened", async () => {
     api.updaterState = { status: "ready", version: "9.9.9" };
     render(<App />);

@@ -1,6 +1,6 @@
 ---
 title: "Ligne de commande"
-description: "Lancer l'agent depuis un terminal ou un script avec draggy run : options, codes de sortie et événements stream-json."
+description: "Lancer l'agent depuis un terminal ou un script avec draggy run : options, codes de sortie et événements stream-json. Le servir à un éditeur avec draggy acp."
 section: reference
 ---
 
@@ -23,7 +23,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--cwd <dir>` | Le dossier de projet où travaillent les outils | le dossier courant |
 | `--tools <list>` | `all`, `none`, ou des noms d'outils séparés par des virgules | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` ou `yolo` | `ask` |
-| `--max-turns <n>` | Nombre maximal de requêtes au modèle par exécution | 75 |
+| `--max-turns <n>` | Nombre maximal de requêtes au modèle par exécution | |
 | `--output <format>` | `text`, `json` ou `stream-json` | `text` |
 | `--json` | Identique à `--output json` | |
 | `--system <text>` | Instructions supplémentaires, ajoutées à celles de Draggy | |
@@ -31,7 +31,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
 | `--timeout <secs>` | Arrête toute l'exécution au bout de ce délai | 600 |
 
-Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, `run_command` n'existe pas encore : `--tools all` l'omet, et le nommer est une erreur d'utilisation.
+Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, `run_command` n'existe pas encore, donc `--tools all` l'omet et le nommer est une erreur d'utilisation.
 
 ## Modes
 
@@ -42,10 +42,10 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 - `accept-edits` (**Accepter les modifications**) applique les modifications et demande avant les commandes.
 - `yolo` (**YOLO**) ne demande rien.
 
-La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, toute autre réponse le refuse. Une commande est demandée à chaque fois : sa question ne propose que `y` et non. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
+Draggy pose la question dans le terminal. `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, et toute autre réponse le refuse. Pour une commande, il demande à chaque fois, et `a` n'existe pas. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Les commandes ne sont pas encore dans un bac à sable. Sous Linux et macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits. Il n'est pas encore disponible sous Windows. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes ; les autres variables passent telles quelles.
+> Les commandes ne sont pas encore dans un bac à sable. Sous Linux et macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits. Il n'est pas encore disponible sous Windows. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes. Les autres variables passent telles quelles.
 
 ## Codes de sortie
 
@@ -67,7 +67,7 @@ Un outil qui échoue ne change pas le code de sortie. Le modèle lit l'échec et
 
 ## Événements stream-json
 
-Voici la version 1 du schéma. La version figure sur la ligne `start` et augmente dès qu'un champ change de sens ou disparaît. Chaque événement a un `type`. Draggy ne recopie ni la demande ni la clé dans le flux ; ce qu'un outil lit ou ce que le modèle écrit y passe tel quel.
+Voici la version 1 du schéma. La version figure sur la ligne `start` et augmente dès qu'un champ change de sens ou disparaît. Chaque événement a un `type`. Draggy ne recopie ni la demande ni la clé dans le flux. Ce qu'un outil lit ou ce que le modèle écrit y passe tel quel.
 
 | `type` | Champs |
 | --- | --- |
@@ -89,3 +89,31 @@ Voici la version 1 du schéma. La version figure sur la ligne `start` et augment
 {"type":"message_delta","text":"I was not allowed to write the file."}
 {"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
 ```
+
+## Éditeurs (ACP)
+
+`draggy acp` met le même agent à la disposition d'un éditeur comme Zed, par l'[Agent Client Protocol](https://agentclientprotocol.com) (ACP). L'éditeur lance Draggy, lui envoie des messages JSON-RPC sur l'entrée standard et lit ses réponses sur la sortie standard. Draggy parle la version 1 d'ACP. Un éditeur qui ne parle qu'une version plus récente ne se connectera pas.
+
+Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` et `--timeout`, qui limite ici chaque demande. La clé vient des mêmes variables. L'éditeur envoie les demandes et le dossier de projet de chaque session : il n'y a donc ni demande, ni `--cwd`, ni `--output`.
+
+- Le mode par défaut est `ask` : chaque modification et chaque commande devient une question d'autorisation dans l'éditeur. Vous pouvez autoriser l'appel une fois ou le refuser. Pour les outils de fichiers, vous pouvez aussi autoriser ce chemin pour le reste de la session. Pour une commande, il demande à chaque fois.
+- Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
+- Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
+- Les commandes s'exécutent comme avec `draggy run` : directement sur votre ordinateur, hors bac à sable, et pas encore sous Windows.
+
+Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
+
+```json
+{
+  "agent_servers": {
+    "Draggy": {
+      "type": "custom",
+      "command": "draggy",
+      "args": ["acp", "-p", "openai", "-m", "gpt-4.1"],
+      "env": { "OPENAI_API_KEY": "sk-..." }
+    }
+  }
+}
+```
+
+Pas encore pris en charge : les images, l'audio et les fichiers intégrés dans les demandes (seuls le texte et les liens passent), le chargement ou la reprise de sessions précédentes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur, les modes de session et les appels d'outils des demandes précédentes. Une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin. Les clés enregistrées dans l'application ne sont pas lues.
