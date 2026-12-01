@@ -1,6 +1,8 @@
 //! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on
 //! Linux so far. Not wired into the app yet; issue #278 has the design and the measurements.
 
+#[cfg(target_os = "linux")]
+pub mod krun;
 pub mod wire;
 
 use std::future::Future;
