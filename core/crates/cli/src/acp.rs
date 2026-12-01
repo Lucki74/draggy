@@ -20,16 +20,13 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::RunOptions;
-use crate::host::Asker;
+use crate::host::{Asker, STOP_POLL};
 use crate::run::{self, Halt, Outside, Refused, Session};
 use crate::stream::{Decision, Event, Outcome, Report, Sink, printable};
 use crate::tools::{EditorFiles, Tool};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
 pub const PROTOCOL_VERSION: u64 = 1;
-
-/// How often a wait on the editor looks for a stop.
-const STOP_POLL: Duration = Duration::from_millis(50);
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -143,8 +140,8 @@ struct Server<'a> {
     peer: Arc<Peer>,
     /// What `initialize` said; `None` until it comes.
     files: Option<FileAccess>,
+    /// Every session since the start; none is ever removed, so the count numbers the next.
     sessions: HashMap<String, Arc<Slot>>,
-    created: u64,
     runs: Vec<JoinHandle<()>>,
 }
 
@@ -173,7 +170,6 @@ pub fn serve(options: &RunOptions) -> u8 {
         }),
         files: None,
         sessions: HashMap::new(),
-        created: 0,
         runs: Vec::new(),
     };
     let mut stdin = io::stdin().lock();
@@ -320,8 +316,7 @@ impl Server<'_> {
                     Refused::Failed(message) => (INTERNAL_ERROR, message),
                 }
             })?;
-        self.created += 1;
-        let id = format!("sess_{}", self.created);
+        let id = format!("sess_{}", self.sessions.len() + 1);
         self.sessions.insert(
             id.clone(),
             Arc::new(Slot {

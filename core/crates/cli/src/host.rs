@@ -18,8 +18,8 @@ use draggy_agent::task_manager::{CancelSignal, Message};
 
 use crate::stream::{Decision, Event, Sink, printable};
 
-/// How often a question waiting on the terminal looks for Ctrl-C or the deadline.
-const STOP_POLL: Duration = Duration::from_millis(50);
+/// How often a wait that cannot see a stop, on the terminal, the network or the editor, looks for one.
+pub const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// Whoever answers a turn's permission questions: the person at the terminal, or the editor.
 pub trait Asker {
