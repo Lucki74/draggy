@@ -29,7 +29,7 @@ interface CodePreferencesProps {
 
 export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
-  // Cloud models only: a local model other than the turn's own never runs a child, see subagentModel.
+  // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
   const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
   return (
     <Page title={t("preferences")}>
