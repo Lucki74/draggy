@@ -537,10 +537,11 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(result.content).toContain("Carried on without it.");
   });
 
-  it("answers a child's open approval with no when its card is stopped", async () => {
+  it("answers a child's open approval with no when its card is stopped, and the next child still runs", async () => {
     const ran: string[] = [];
     registerShellAndExternalProbes(ran);
-    scriptModel([SHELL_CHILD, { toolCall: { name: "run_command", arguments: { command: "make build" } } }, { content: "Carried on without it." }]);
+    const sibling: Turn = { toolCall: { name: "run_subagent", arguments: { task: "Look", label: "Look", tools: "files" } } };
+    scriptModel([SHELL_CHILD, { toolCall: { name: "run_command", arguments: { command: "make build" } } }, sibling, { content: "Seen." }, { content: "Carried on without it." }]);
     const host = makeHost();
     host.host.requestApproval = async (request) => {
       if (request.tool === "run_subagent") return "once";
@@ -552,9 +553,10 @@ describe("child tool groups follow the parent chat and its permission prompts", 
       { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true }, messages: [PARENT_QUESTION], compaction: null, permission: ASK, signal: new AbortController().signal },
       host.host,
     );
-    const child = host.steps.find((step) => step.type === "subagent");
+    const [child, next] = host.steps.filter((step) => step.type === "subagent");
     expect(child?.subagent?.status).toBe("stopped");
     expect(child?.subagent?.steps?.find((step) => step.type === "approval")).toMatchObject({ answer: "no", isComplete: true });
+    expect(next?.subagent).toMatchObject({ status: "done", summary: "Seen." });
     expect(ran).toEqual([]);
     expect(result.content).toContain("Carried on without it.");
   });
