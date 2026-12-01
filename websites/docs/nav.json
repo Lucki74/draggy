@@ -59,6 +59,7 @@
           "key": "reference",
           "slugs": [
             "commands",
+            "cli",
             "shortcuts",
             "glossary",
             "development",

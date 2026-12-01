@@ -1,45 +1,61 @@
-//! `draggy run`: one prompt in, one streamed answer out, against any provider in the bundled catalog.
-//!
-//! This is a plain completion. The agent loop in `draggy-agent` is a set of traits with no transport, tool runtime
-//! or approval host behind them in the core, so the CLI cannot run tools, edit files or ask for permission yet.
+//! `draggy run`: runs the agent loop on one prompt against any provider in the bundled catalog, with the file tools,
+//! commands and read-only git in a project folder, and prints the answer, one JSON result, or a stream of events.
 
-use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+mod host;
+mod model;
+mod run;
+mod stream;
+mod tools;
+
+use std::io::{self, Read};
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
 
-use draggy_providers::adapters::common::{Connection, Stream};
-use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
-use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::errors::from_response_text;
-use draggy_providers::http::{HttpRequest, Method};
-use draggy_providers::types::{
-    ChatMessage, ChatRequest, Content, ErrorKind, FinishReason, ProviderError, StreamEvent, Usage,
-};
-use serde_json::{Value, json};
+use draggy_agent::agent_loop::MAX_TOOL_LOOPS;
+use draggy_agent::permissions::PermissionMode;
+
+use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
 
-Sends one prompt to a model and prints the answer. Use `-` as the prompt to read it from stdin.
+Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
   -m, --model <id>       Model id (or set DRAGGY_MODEL)
       --base-url <url>   Override the provider's address (needed for `custom`)
-      --system <text>    System prompt
-      --max-tokens <n>   Limit the answer length
+      --cwd <dir>        The project folder the tools work in (default: the current folder)
+      --tools <list>     all, none, or names joined by commas (default: all)
+      --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
+      --max-turns <n>    Most model requests in one run (default: 75)
+      --output <format>  text, json or stream-json (default: text)
+      --json             Same as --output json
+      --system <text>    Extra instructions for the model
+      --max-tokens <n>   Limit each answer's length
       --temperature <x>  Sampling temperature, 0 to 2
-      --timeout <secs>   Give up after this long (default: 600)
-      --json             Print one JSON object instead of streaming text
+      --timeout <secs>   Stop the whole run after this long (default: 600)
   -h, --help             Show this help
   -V, --version          Show the version
 
+Tools: {tools}. {commands}
+
+Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
+nothing. Questions are asked on the terminal; when stdin is not a terminal, a call that needs one is refused.
+
 The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.
 
-Exit codes: 0 done, 1 provider or network failure, 2 usage, 3 stopped early (length limit or tool call).";
+Exit codes:
+  0    done
+  1    provider or network failure, or stdout closed
+  2    usage
+  3    stopped early: an answer hit the length limit
+  4    timed out (--timeout)
+  5    reached --max-turns
+  130  cancelled (Ctrl-C)";
 
 const DEFAULT_PROVIDER: &str = "ollama";
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
+const USAGE_EXIT: u8 = 2;
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -57,8 +73,37 @@ struct RunOptions {
     max_tokens: Option<i64>,
     temperature: Option<f64>,
     timeout_secs: u64,
-    json: bool,
+    format: Format,
+    tools: Vec<String>,
+    mode: PermissionMode,
+    cwd: Option<PathBuf>,
+    max_turns: usize,
     prompt: String,
+}
+
+impl RunOptions {
+    /// The mode as the flag names it.
+    fn mode_name(&self) -> &'static str {
+        match self.mode {
+            PermissionMode::Plan => "plan",
+            PermissionMode::Ask => "ask",
+            PermissionMode::AcceptEdits => "accept-edits",
+            PermissionMode::Auto => "yolo",
+        }
+    }
+}
+
+/// The help text, with the tool names this system offers read from the table so it cannot drift.
+fn usage() -> String {
+    let names = tools::choose("all").unwrap_or_default();
+    let commands = if cfg!(windows) {
+        "Commands are not available on Windows yet."
+    } else {
+        "Commands run on this computer as you, with no sandbox."
+    };
+    USAGE
+        .replace("{tools}", &names.join(", "))
+        .replace("{commands}", commands)
 }
 
 fn value_of<'a>(flag: &str, args: &'a [String], index: &mut usize) -> Result<&'a str, String> {
@@ -66,6 +111,44 @@ fn value_of<'a>(flag: &str, args: &'a [String], index: &mut usize) -> Result<&'a
     args.get(*index)
         .map(String::as_str)
         .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn positive<T: std::str::FromStr + PartialOrd + Default>(
+    flag: &str,
+    text: &str,
+    what: &str,
+) -> Result<T, String> {
+    match text.parse::<T>() {
+        Ok(value) if value > T::default() => Ok(value),
+        _ => Err(format!("{flag} must be {what}, not `{text}`")),
+    }
+}
+
+fn mode_of(text: &str) -> Result<PermissionMode, String> {
+    match text {
+        "plan" => Ok(PermissionMode::Plan),
+        "ask" => Ok(PermissionMode::Ask),
+        "accept-edits" => Ok(PermissionMode::AcceptEdits),
+        "yolo" => Ok(PermissionMode::Auto),
+        "turbo" => Err(
+            "--mode turbo needs the command sandbox the app sets up, which the CLI does not have yet. Use yolo to run commands without asking."
+                .to_owned(),
+        ),
+        other => Err(format!(
+            "--mode must be plan, ask, accept-edits or yolo, not `{other}`"
+        )),
+    }
+}
+
+fn format_of(text: &str) -> Result<Format, String> {
+    match text {
+        "text" => Ok(Format::Text),
+        "json" => Ok(Format::Json),
+        "stream-json" => Ok(Format::StreamJson),
+        other => Err(format!(
+            "--output must be text, json or stream-json, not `{other}`"
+        )),
+    }
 }
 
 /// Reads the arguments after the program name. `stdin` runs only when the prompt is `-`.
@@ -89,7 +172,11 @@ fn parse_args(
     let mut max_tokens = None;
     let mut temperature = None;
     let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
-    let mut json = false;
+    let mut format = Format::Text;
+    let mut tools = None;
+    let mut mode = PermissionMode::Ask;
+    let mut cwd = None;
+    let mut max_turns = MAX_TOOL_LOOPS;
     let mut words: Vec<&str> = Vec::new();
     let mut from_stdin = false;
     let mut options_done = false;
@@ -108,21 +195,28 @@ fn parse_args(
                 "--" => options_done = true,
                 "-h" | "--help" => return Ok(Command::Help),
                 "-V" | "--version" => return Ok(Command::Version),
-                "--json" => json = true,
+                "--json" => format = Format::Json,
+                "--output" => format = format_of(value_of(arg, args, &mut index)?)?,
                 "-p" | "--provider" => provider = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "-m" | "--model" => model = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "--system" => system = Some(value_of(arg, args, &mut index)?.to_owned()),
+                "--cwd" => cwd = Some(PathBuf::from(value_of(arg, args, &mut index)?)),
+                "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
+                "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
+                "--max-turns" => {
+                    max_turns = positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive whole number",
+                    )?;
+                }
                 "--max-tokens" => {
-                    let text = value_of(arg, args, &mut index)?;
-                    match text.parse::<i64>() {
-                        Ok(count) if count > 0 => max_tokens = Some(count),
-                        _ => {
-                            return Err(format!(
-                                "--max-tokens must be a positive whole number, not `{text}`"
-                            ));
-                        }
-                    }
+                    max_tokens = Some(positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive whole number",
+                    )?);
                 }
                 "--temperature" => {
                     let text = value_of(arg, args, &mut index)?;
@@ -136,20 +230,11 @@ fn parse_args(
                     }
                 }
                 "--timeout" => {
-                    let text = value_of(arg, args, &mut index)?;
-                    match text.parse::<u64>() {
-                        Ok(secs) if secs > 0 => timeout_secs = secs,
-                        _ => {
-                            return Err(format!(
-                                "--timeout must be a positive number of seconds, not `{text}`"
-                            ));
-                        }
-                    }
-                }
-                "--allow-commands" => {
-                    return Err(
-                        "--allow-commands is not available: the CLI runs no tools.".to_owned()
-                    );
+                    timeout_secs = positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive number of seconds",
+                    )?;
                 }
                 _ => return Err(format!("Unknown option `{arg}`.")),
             }
@@ -172,6 +257,10 @@ fn parse_args(
     let model = model
         .or_else(|| env("DRAGGY_MODEL").filter(|value| !value.trim().is_empty()))
         .ok_or("No model. Pass --model <id> or set DRAGGY_MODEL.")?;
+    let tools = match tools {
+        Some(tools) => tools,
+        None => tools::choose("all")?,
+    };
 
     Ok(Command::Run(Box::new(RunOptions {
         provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
@@ -181,417 +270,13 @@ fn parse_args(
         max_tokens,
         temperature,
         timeout_secs,
-        json,
+        format,
+        tools,
+        mode,
+        cwd,
+        max_turns,
         prompt,
     })))
-}
-
-/// The environment variable that holds a provider's key, such as `OPENAI_API_KEY` or `OLLAMA_CLOUD_API_KEY`.
-fn key_variable(provider: &str) -> String {
-    let name: String = provider
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{name}_API_KEY")
-}
-
-struct Target {
-    protocol: String,
-    connection: Connection,
-}
-
-/// Where the request goes: the catalog entry, address and key.
-fn resolve(
-    options: &RunOptions,
-    catalog: &Catalog,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Target, String> {
-    let entry: &CatalogEntry = catalog
-        .find(&options.provider)
-        .ok_or_else(|| format!("Unknown provider `{}`.", options.provider))?;
-    if !matches!(
-        entry.protocol.as_str(),
-        "openai" | "anthropic" | "gemini" | "ollama"
-    ) {
-        return Err(format!(
-            "`{}` signs in through the app, which the CLI cannot do. Use a provider with an API key.",
-            entry.id
-        ));
-    }
-    let base_url = options
-        .base_url
-        .clone()
-        .unwrap_or_else(|| entry.base_url.clone());
-    if base_url.is_empty() {
-        return Err(format!(
-            "`{}` has no default address. Pass --base-url.",
-            entry.id
-        ));
-    }
-    let non_empty =
-        |value: Option<String>| value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    let api_key = non_empty(env("DRAGGY_API_KEY"))
-        .or_else(|| non_empty(env(&key_variable(&entry.id))))
-        .unwrap_or_default();
-    let needs_key = entry.auth != "none" && entry.key_optional != Some(true);
-    if needs_key && api_key.is_empty() {
-        return Err(format!(
-            "No API key for `{}`. Set DRAGGY_API_KEY or {}.",
-            entry.id,
-            key_variable(&entry.id)
-        ));
-    }
-    Ok(Target {
-        protocol: entry.protocol.clone(),
-        connection: Connection {
-            instance_id: Some(entry.id.clone()),
-            base_url,
-            api_key,
-            headers: BTreeMap::new(),
-            entry: Some(entry.clone()),
-        },
-    })
-}
-
-fn text_message(role: &str, text: &str) -> ChatMessage {
-    ChatMessage {
-        role: role.to_owned(),
-        content: Some(Content::Text(text.to_owned())),
-        tool_calls: Vec::new(),
-        tool_call_id: None,
-        tool_name: None,
-        thinking: None,
-        provider_state: None,
-    }
-}
-
-fn build_request(options: &RunOptions, target: &Target) -> HttpRequest {
-    let mut messages = Vec::new();
-    if let Some(system) = &options.system {
-        messages.push(text_message("system", system));
-    }
-    messages.push(text_message("user", &options.prompt));
-    let request = ChatRequest {
-        messages,
-        stream: true,
-        max_tokens: options.max_tokens,
-        temperature: options.temperature,
-        ..ChatRequest::default()
-    };
-    let conn = &target.connection;
-    let mut http = match target.protocol.as_str() {
-        "anthropic" => anthropic::build_request(&request, conn, &options.model),
-        "gemini" => gemini::build_request(&request, conn, &options.model),
-        "ollama" => ollama::build_request(&request, conn, &options.model),
-        _ => openai::build_request(&request, conn, &options.model),
-    };
-    http.timeout_ms = Some(options.timeout_secs.saturating_mul(1000));
-    http
-}
-
-type OnText<'a> = &'a mut dyn FnMut(&str) -> io::Result<()>;
-
-/// What one answer came to.
-#[derive(Debug, Default, PartialEq)]
-struct Outcome {
-    text: String,
-    finish: Option<FinishReason>,
-    usage: Usage,
-    error: Option<ProviderError>,
-}
-
-impl Outcome {
-    /// Folds events in. Text goes to `on_text` as it arrives.
-    fn apply(&mut self, events: Vec<StreamEvent>, on_text: OnText<'_>) -> io::Result<()> {
-        for event in events {
-            match event {
-                StreamEvent::TextDelta { text } => {
-                    on_text(&text)?;
-                    self.text.push_str(&text);
-                }
-                StreamEvent::Finish { reason, usage } => {
-                    self.finish = Some(reason);
-                    self.usage = usage;
-                }
-                StreamEvent::Error { error } => {
-                    if self.error.is_none() {
-                        self.error = Some(error);
-                    }
-                }
-                StreamEvent::ReasoningDelta { .. }
-                | StreamEvent::ToolCallDelta { .. }
-                | StreamEvent::ProviderState { .. } => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn exit_code(&self) -> u8 {
-        if self.error.is_some() {
-            return 1;
-        }
-        match self.finish {
-            Some(FinishReason::Stop) => 0,
-            Some(FinishReason::Length | FinishReason::ToolCalls) => 3,
-            None => 1,
-        }
-    }
-
-    /// Why the run did not finish, for stderr. `None` when it did.
-    fn problem(&self) -> Option<String> {
-        if let Some(error) = &self.error {
-            return Some(error.to_string());
-        }
-        match self.finish {
-            Some(FinishReason::Stop) => None,
-            Some(FinishReason::Length) => {
-                Some("Stopped: the answer hit the length limit.".to_owned())
-            }
-            Some(FinishReason::ToolCalls) => Some(
-                "Stopped: the model asked to call a tool, which the CLI cannot run.".to_owned(),
-            ),
-            None => Some("The answer ended without a finish.".to_owned()),
-        }
-    }
-
-    fn to_json(&self, options: &RunOptions) -> Value {
-        let status = match self.exit_code() {
-            0 => "done",
-            3 => "stopped",
-            _ => "failed",
-        };
-        json!({
-            "status": status,
-            "provider": options.provider,
-            "model": options.model,
-            "text": self.text,
-            "finish": self.finish.map(|reason| match reason {
-                FinishReason::Stop => "stop",
-                FinishReason::Length => "length",
-                FinishReason::ToolCalls => "tool_calls",
-            }),
-            "usage": {
-                "promptTokens": self.usage.prompt_tokens,
-                "outputTokens": self.usage.output_tokens,
-            },
-            "error": self.problem().filter(|_| self.exit_code() == 1),
-        })
-    }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-enum Decoding {
-    OpenAi(Stream<openai::OpenAiDecoder>),
-    Anthropic(Stream<anthropic::AnthropicDecoder>),
-    Gemini(Stream<gemini::GeminiDecoder>),
-    Ollama(Stream<ollama::OllamaDecoder>),
-}
-
-impl Decoding {
-    fn new(protocol: &str, instance: &str) -> Self {
-        match protocol {
-            "anthropic" => Self::Anthropic(anthropic::stream(Some(instance))),
-            "gemini" => Self::Gemini(gemini::stream(Some(instance))),
-            "ollama" => Self::Ollama(ollama::stream()),
-            _ => Self::OpenAi(openai::stream()),
-        }
-    }
-
-    fn push(&mut self, bytes: &[u8]) -> Vec<StreamEvent> {
-        match self {
-            Self::OpenAi(s) => s.push(bytes),
-            Self::Anthropic(s) => s.push(bytes),
-            Self::Gemini(s) => s.push(bytes),
-            Self::Ollama(s) => s.push(bytes),
-        }
-    }
-
-    fn finish(&mut self) -> Vec<StreamEvent> {
-        match self {
-            Self::OpenAi(s) => s.finish(),
-            Self::Anthropic(s) => s.finish(),
-            Self::Gemini(s) => s.finish(),
-            Self::Ollama(s) => s.finish(),
-        }
-    }
-}
-
-/// Reads an answer's bytes through the protocol's decoder.
-fn read_answer(
-    protocol: &str,
-    instance: &str,
-    body: &mut dyn Read,
-    on_text: OnText<'_>,
-) -> io::Result<Outcome> {
-    let mut decoding = Decoding::new(protocol, instance);
-    let mut outcome = Outcome::default();
-    let mut buffer = [0u8; 8192];
-    loop {
-        let read = body.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        outcome.apply(decoding.push(&buffer[..read]), on_text)?;
-    }
-    outcome.apply(decoding.finish(), on_text)?;
-    Ok(outcome)
-}
-
-fn failure(message: impl Into<String>) -> Outcome {
-    Outcome {
-        error: Some(ProviderError {
-            kind: ErrorKind::UnknownError,
-            status: None,
-            message: Some(message.into()),
-            provider_message: None,
-            retry_after: None,
-        }),
-        ..Outcome::default()
-    }
-}
-
-/// Ends a body read once the run's single deadline passes.
-/// reqwest's blocking timeout restarts on every chunk, so a slow stream would never stop.
-struct DeadlineReader<R> {
-    inner: R,
-    deadline: Instant,
-}
-
-impl<R: Read> Read for DeadlineReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if Instant::now() >= self.deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "deadline passed"));
-        }
-        self.inner.read(buf)
-    }
-}
-
-/// Sends the request and reads the answer. Network and status failures come back as an outcome with an error.
-fn send(options: &RunOptions, target: &Target, on_text: OnText<'_>) -> io::Result<Outcome> {
-    let request = build_request(options, target);
-    let limit = Duration::from_secs(options.timeout_secs);
-    let deadline = Instant::now() + limit;
-    let mut builder = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(15).min(limit))
-        .timeout(limit);
-    if let Ok(config) = draggy_web::tls::platform_config() {
-        builder = builder.use_preconfigured_tls(config);
-    }
-    let client = match builder.build() {
-        Ok(client) => client,
-        Err(error) => return Ok(failure(format!("Could not start the HTTP client: {error}"))),
-    };
-    let mut call = match request.method {
-        Method::Get => client.get(&request.url),
-        Method::Post => client.post(&request.url),
-    };
-    for (name, value) in &request.headers {
-        call = call.header(name, value);
-    }
-    if let Some(body) = request.body.clone() {
-        call = call.body(body);
-    }
-    let mut response = match call.send() {
-        Ok(response) => response,
-        Err(error) => {
-            let reason = if error.is_timeout() {
-                "the request timed out".to_owned()
-            } else {
-                error.to_string()
-            };
-            return Ok(failure(format!(
-                "Could not reach {}: {reason}",
-                target.connection.base_url
-            )));
-        }
-    };
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        let headers = response
-            .headers()
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
-            })
-            .collect();
-        let mut text = String::new();
-        let _ = response.read_to_string(&mut text);
-        return Ok(Outcome {
-            error: Some(from_response_text(status, &text, &headers, now_ms())),
-            ..Outcome::default()
-        });
-    }
-    let instance = target.connection.instance_id.clone().unwrap_or_default();
-    let mut body = DeadlineReader {
-        inner: response,
-        deadline,
-    };
-    match read_answer(&target.protocol, &instance, &mut body, on_text) {
-        Ok(outcome) => Ok(outcome),
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Err(error),
-        Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(failure(format!(
-            "The answer did not finish within {} s (--timeout).",
-            options.timeout_secs
-        ))),
-        Err(error) => Ok(failure(format!("The connection broke mid-answer: {error}"))),
-    }
-}
-
-fn run(options: &RunOptions) -> u8 {
-    let env = |name: &str| std::env::var(name).ok();
-    let target = match resolve(options, &Catalog::bundled(), &env) {
-        Ok(target) => target,
-        Err(message) => {
-            eprintln!("draggy: {message}");
-            return 2;
-        }
-    };
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
-    let streaming = !options.json;
-    let outcome = {
-        let mut on_text = |text: &str| -> io::Result<()> {
-            if streaming {
-                out.write_all(text.as_bytes())?;
-                out.flush()?;
-            }
-            Ok(())
-        };
-        match send(options, &target, &mut on_text) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                eprintln!("draggy: could not write the answer: {error}");
-                return 1;
-            }
-        }
-    };
-    let written = if streaming {
-        if outcome.text.is_empty() || outcome.text.ends_with('\n') {
-            Ok(())
-        } else {
-            writeln!(out)
-        }
-    } else {
-        writeln!(out, "{}", outcome.to_json(options))
-    };
-    if written.is_err() {
-        return 1;
-    }
-    if streaming && let Some(problem) = outcome.problem() {
-        eprintln!("draggy: {problem}");
-    }
-    outcome.exit_code()
 }
 
 fn main() -> ExitCode {
@@ -604,17 +289,17 @@ fn main() -> ExitCode {
     };
     match parse_args(&args, &env, &mut read_stdin) {
         Ok(Command::Help) => {
-            println!("{USAGE}");
+            println!("{}", usage());
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
             println!("draggy {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(Command::Run(options)) => ExitCode::from(run(&options)),
+        Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
         Err(message) => {
-            eprintln!("draggy: {message}\n\n{USAGE}");
-            ExitCode::from(2)
+            eprintln!("draggy: {message}\n\n{}", usage());
+            ExitCode::from(USAGE_EXIT)
         }
     }
 }
@@ -644,24 +329,71 @@ mod tests {
         }
     }
 
-    fn drain(outcome: &mut Outcome, events: Vec<StreamEvent>) -> String {
-        let mut printed = String::new();
-        outcome
-            .apply(events, &mut |text| {
-                printed.push_str(text);
-                Ok(())
-            })
-            .unwrap();
-        printed
-    }
-
     #[test]
     fn prompt_words_join_and_options_may_follow() {
         let parsed = options(&["run", "say", "hi", "-m", "qwen", "--json"]);
         assert_eq!(parsed.prompt, "say hi");
         assert_eq!(parsed.model, "qwen");
         assert_eq!(parsed.provider, "ollama");
-        assert!(parsed.json);
+        assert_eq!(parsed.format, Format::Json);
+    }
+
+    #[test]
+    fn defaults_are_every_tool_in_ask_mode_as_text() {
+        let parsed = options(&["run", "-m", "x", "hi"]);
+        assert_eq!(parsed.tools, tools::choose("all").unwrap());
+        assert_eq!(parsed.mode, PermissionMode::Ask);
+        assert_eq!(parsed.format, Format::Text);
+        assert_eq!(parsed.max_turns, MAX_TOOL_LOOPS);
+        assert_eq!(parsed.cwd, None);
+    }
+
+    #[test]
+    fn the_agent_flags_are_read() {
+        let parsed = options(&[
+            "run",
+            "-m",
+            "x",
+            "--tools",
+            "read_file",
+            "--mode",
+            "yolo",
+            "--cwd",
+            "proj",
+            "--max-turns",
+            "3",
+            "--output",
+            "stream-json",
+            "hi",
+        ]);
+        assert_eq!(parsed.tools, ["read_file"]);
+        assert_eq!(parsed.mode, PermissionMode::Auto);
+        assert_eq!(parsed.mode_name(), "yolo");
+        assert_eq!(parsed.cwd, Some(PathBuf::from("proj")));
+        assert_eq!(parsed.max_turns, 3);
+        assert_eq!(parsed.format, Format::StreamJson);
+        assert_eq!(
+            options(&["run", "-m", "x", "--mode", "accept-edits", "hi"]).mode,
+            PermissionMode::AcceptEdits
+        );
+        assert!(
+            options(&["run", "-m", "x", "--tools", "none", "hi"])
+                .tools
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn turbo_and_unknown_modes_are_usage_errors() {
+        assert!(
+            parse(&["run", "-m", "x", "--mode", "turbo", "hi"])
+                .unwrap_err()
+                .contains("sandbox")
+        );
+        assert!(parse(&["run", "-m", "x", "--mode", "auto", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--output", "yaml", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--tools", "browser_click", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--max-turns", "0", "hi"]).is_err());
     }
 
     #[test]
@@ -706,7 +438,6 @@ mod tests {
                 .unwrap_err()
                 .contains("needs a value")
         );
-        assert!(parse(&["run", "-m", "x", "--allow-commands", "hi"]).is_err());
         assert!(parse(&["frobnicate"]).is_err());
         assert!(parse(&[]).is_err());
     }
@@ -715,214 +446,7 @@ mod tests {
     fn help_and_version_win() {
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
         assert_eq!(parse(&["run", "--version"]), Ok(Command::Version));
-    }
-
-    #[test]
-    fn keys_come_from_the_environment() {
-        assert_eq!(key_variable("ollama-cloud"), "OLLAMA_CLOUD_API_KEY");
-        let catalog = Catalog::bundled();
-        let parsed = options(&["run", "-p", "openai", "-m", "gpt", "hi"]);
-        let missing = resolve(&parsed, &catalog, &no_env).err().unwrap();
-        assert!(missing.contains("OPENAI_API_KEY"));
-        let env = |name: &str| (name == "OPENAI_API_KEY").then(|| " sk-test ".to_owned());
-        let target = resolve(&parsed, &catalog, &env).ok().unwrap();
-        assert_eq!(target.connection.api_key, "sk-test");
-        let general = |name: &str| (name == "DRAGGY_API_KEY").then(|| "k".to_owned());
-        assert_eq!(
-            resolve(&parsed, &catalog, &general)
-                .ok()
-                .unwrap()
-                .connection
-                .api_key,
-            "k"
-        );
-    }
-
-    #[test]
-    fn local_providers_need_no_key_and_account_providers_are_refused() {
-        let catalog = Catalog::bundled();
-        let local = options(&["run", "-m", "x", "hi"]);
-        assert!(resolve(&local, &catalog, &no_env).is_ok());
-        let account = options(&["run", "-p", "claude", "-m", "x", "hi"]);
-        assert!(
-            resolve(&account, &catalog, &no_env)
-                .err()
-                .unwrap()
-                .contains("signs in through the app")
-        );
-        let unknown = options(&["run", "-p", "nope", "-m", "x", "hi"]);
-        assert!(
-            resolve(&unknown, &catalog, &no_env)
-                .err()
-                .unwrap()
-                .contains("Unknown provider")
-        );
-        let custom = options(&["run", "-p", "custom", "-m", "x", "hi"]);
-        assert!(
-            resolve(&custom, &catalog, &no_env)
-                .err()
-                .unwrap()
-                .contains("--base-url")
-        );
-    }
-
-    #[test]
-    fn the_request_targets_the_provider_with_the_prompt() {
-        let catalog = Catalog::bundled();
-        let parsed = options(&[
-            "run", "-p", "openai", "-m", "gpt-x", "--system", "be brief", "hi",
-        ]);
-        let env = |name: &str| (name == "DRAGGY_API_KEY").then(|| "k".to_owned());
-        let target = resolve(&parsed, &catalog, &env).ok().unwrap();
-        let request = build_request(&parsed, &target);
-        assert!(request.url.starts_with("https://api.openai.com/v1"));
-        assert_eq!(
-            request.headers.get("Authorization").map(String::as_str),
-            Some("Bearer k")
-        );
-        let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
-        assert_eq!(body["model"], "gpt-x");
-        assert_eq!(body["stream"], true);
-        assert_eq!(body["messages"][0]["content"], "be brief");
-        assert_eq!(body["messages"][1]["content"], "hi");
-    }
-
-    const SSE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n\
-        data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n\
-        data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n\
-        data: [DONE]\n\n";
-
-    #[test]
-    fn an_openai_stream_prints_text_and_finishes() {
-        let mut printed = String::new();
-        let outcome = read_answer("openai", "openai", &mut SSE.as_bytes(), &mut |text| {
-            printed.push_str(text);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(printed, "Hello");
-        assert_eq!(outcome.text, "Hello");
-        assert_eq!(outcome.finish, Some(FinishReason::Stop));
-        assert_eq!(outcome.usage.prompt_tokens, 3);
-        assert_eq!(outcome.exit_code(), 0);
-        assert!(outcome.problem().is_none());
-    }
-
-    #[test]
-    fn an_error_in_the_stream_is_a_failure() {
-        let bad = "data: {\"error\":{\"message\":\"overloaded\"}}
-
-";
-        let outcome =
-            read_answer("openai", "openai", &mut bad.as_bytes(), &mut |_| Ok(())).unwrap();
-        assert_eq!(outcome.exit_code(), 1);
-        assert!(outcome.problem().unwrap().contains("overloaded"));
-    }
-
-    #[test]
-    fn a_slow_stream_stops_at_the_timeout() {
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        std::thread::spawn(move || {
-            let Ok((mut socket, _)) = listener.accept() else {
-                return;
-            };
-            let mut scratch = [0u8; 4096];
-            let _ = socket.read(&mut scratch);
-            let _ = socket.write_all(
-                b"HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\ntransfer-encoding: chunked\r\n\r\n",
-            );
-            let line = b"{\"message\":{\"role\":\"assistant\",\"content\":\"a\"},\"done\":false}\n";
-            for _ in 0..40 {
-                let chunk = format!("{:x}\r\n", line.len());
-                if socket.write_all(chunk.as_bytes()).is_err()
-                    || socket.write_all(line).is_err()
-                    || socket.write_all(b"\r\n").is_err()
-                {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        });
-        let args = strings(&[
-            "run",
-            "-m",
-            "m",
-            "--base-url",
-            &format!("http://127.0.0.1:{port}"),
-            "--timeout",
-            "1",
-            "hi",
-        ]);
-        let Ok(Command::Run(options)) = parse_args(&args, &|_| None, &mut || Ok(String::new()))
-        else {
-            panic!("parse");
-        };
-        let target = resolve(&options, &Catalog::bundled(), &|_| None).expect("target");
-        let started = Instant::now();
-        let outcome = send(&options, &target, &mut |_| Ok(())).expect("send");
-        assert!(started.elapsed() < Duration::from_secs(4));
-        let message = outcome.error.as_ref().and_then(|e| e.message.clone());
-        assert!(message.is_some_and(|m| m.contains("timeout") || m.contains("timed out")));
-        assert_ne!(outcome.exit_code(), 0);
-    }
-
-    #[test]
-    fn exit_codes_follow_the_finish() {
-        let mut outcome = Outcome::default();
-        drain(
-            &mut outcome,
-            vec![StreamEvent::Finish {
-                reason: FinishReason::Length,
-                usage: Usage::default(),
-            }],
-        );
-        assert_eq!(outcome.exit_code(), 3);
-        assert!(outcome.problem().unwrap().contains("length"));
-        let mut tools = Outcome::default();
-        drain(
-            &mut tools,
-            vec![StreamEvent::Finish {
-                reason: FinishReason::ToolCalls,
-                usage: Usage::default(),
-            }],
-        );
-        assert_eq!(tools.exit_code(), 3);
-        let failed = failure("boom");
-        assert_eq!(failed.exit_code(), 1);
-        assert!(failed.problem().unwrap().contains("boom"));
-    }
-
-    #[test]
-    fn json_output_carries_status_text_and_usage() {
-        let parsed = options(&["run", "-m", "x", "--json", "hi"]);
-        let mut outcome = Outcome::default();
-        let printed = drain(
-            &mut outcome,
-            vec![
-                StreamEvent::TextDelta {
-                    text: "ok".to_owned(),
-                },
-                StreamEvent::Finish {
-                    reason: FinishReason::Stop,
-                    usage: Usage {
-                        prompt_tokens: 4,
-                        output_tokens: 1,
-                        tokens: None,
-                    },
-                },
-            ],
-        );
-        assert_eq!(printed, "ok");
-        let value = outcome.to_json(&parsed);
-        assert_eq!(value["status"], "done");
-        assert_eq!(value["text"], "ok");
-        assert_eq!(value["finish"], "stop");
-        assert_eq!(value["usage"]["promptTokens"], 4);
-        assert!(value["error"].is_null());
-        let failed = failure("down").to_json(&parsed);
-        assert_eq!(failed["status"], "failed");
-        assert!(failed["error"].as_str().unwrap().contains("down"));
+        assert!(usage().contains("read_file, write_file"));
+        assert!(usage().contains("130"));
     }
 }

@@ -1,0 +1,91 @@
+---
+title: "Command line"
+description: "Running the agent from a terminal or a script with draggy run: flags, exit codes and the stream-json events."
+section: reference
+---
+
+`draggy run` runs the agent on one prompt in a project folder, with the file tools, commands and read-only git, and prints the answer. It talks to a provider from the bundled catalog with a key from the environment. It does not read the keys saved in the app, and it writes nothing to the app's data folder.
+
+```bash
+draggy run -p openai -m gpt-4.1 "Fix the failing test in src/parse.rs"
+draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output stream-json - < prompt.txt
+```
+
+Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`, or from the provider's own variable such as `OPENAI_API_KEY`. A local provider such as Ollama needs none.
+
+## Flags
+
+| Flag | What it does | Default |
+| --- | --- | --- |
+| `-p`, `--provider <id>` | Catalog provider id | `ollama` |
+| `-m`, `--model <id>` | Model id, or set `DRAGGY_MODEL` | none |
+| `--base-url <url>` | The provider's address, needed for `custom` | the catalog's |
+| `--cwd <dir>` | The project folder the tools work in | the current folder |
+| `--tools <list>` | `all`, `none`, or tool names joined by commas | `all` |
+| `--mode <mode>` | `plan`, `ask`, `accept-edits` or `yolo` | `ask` |
+| `--max-turns <n>` | Most model requests in one run | 75 |
+| `--output <format>` | `text`, `json` or `stream-json` | `text` |
+| `--json` | Same as `--output json` | |
+| `--system <text>` | Extra instructions, added to Draggy's own | |
+| `--max-tokens <n>` | Limit each answer's length | |
+| `--temperature <x>` | Sampling temperature, 0 to 2 | |
+| `--timeout <secs>` | Stop the whole run after this long | 600 |
+
+The tools are `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` and `git_diff`, with the same descriptions the app gives the model. On Windows there is no `run_command` yet: `--tools all` leaves it out, and naming it is a usage error.
+
+## Modes
+
+The modes match the app's [permissions](doc:permissions), with one difference: there is no Turbo, and `--mode turbo` is refused.
+
+- `plan` reads and refuses everything else.
+- `ask` asks before every edit and every command.
+- `accept-edits` makes edits and asks before commands.
+- `yolo` asks for nothing.
+
+A question is asked on the terminal: `y` allows the call once, `a` allows the same path for the rest of the run, anything else refuses it. A command is asked about every time: its question offers only `y` and no. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
+
+> [!WARNING]
+> Commands are not sandboxed yet. On Linux and macOS, `run_command` runs them directly on your computer, as you. It is not available on Windows yet. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands; other variables pass as they are.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | The provider or the network failed, or stdout was closed |
+| 2 | Usage: a bad flag, an unknown provider, a missing key |
+| 3 | Stopped early: the last answer hit the length limit |
+| 4 | Timed out (`--timeout`) |
+| 5 | Reached `--max-turns` |
+| 130 | Cancelled with <kbd>Ctrl</kbd>+<kbd>C</kbd> |
+
+A tool that fails does not change the exit code. The model reads the failure and carries on.
+
+## Output
+
+`text` prints the answer as it streams, and the name of each tool on stderr. `json` prints one object when the run ends: the `result` event below. `stream-json` prints one JSON object per line, from `start` to `result`.
+
+## stream-json events
+
+This is schema version 1. The version is on the `start` line and goes up whenever a field changes meaning or goes away. Every event has a `type`. Draggy does not copy the prompt or the key into the stream; what a tool reads or the model writes is passed on as it is.
+
+| `type` | Fields |
+| --- | --- |
+| `start` | `version`, `provider`, `model`, `mode`, `cwd`, `tools` |
+| `message_delta` | `text`: the next piece of the answer |
+| `reasoning_delta` | `text`: the next piece of the model's reasoning |
+| `tool_call` | `id`, `name`, `arguments` |
+| `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` or `deny`) |
+| `tool_result` | `id`, `name`, `output`: what the model reads back, refusals included |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, and `error` or `notice` when there is one |
+
+`stop_reason` is one of `done`, `failed`, `length`, `timeout`, `max_turns` and `cancelled`, matching the exit codes. `turns` counts model requests. `usage` adds up every request: `input`, `output`, `reasoning`, `cache_read` and `cache_write` tokens, each counted once. A provider that does not report a split counts reasoning as output. `notice` explains an empty or cut answer, such as a model that spent its whole budget reasoning.
+
+```json
+{"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
+{"type":"tool_call","id":"call_0","name":"write_file","arguments":{"path":"out.txt","content":"x"}}
+{"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
+{"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
+{"type":"message_delta","text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+```

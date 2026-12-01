@@ -1,0 +1,91 @@
+---
+title: "Ligne de commande"
+description: "Lancer l'agent depuis un terminal ou un script avec draggy run : options, codes de sortie et événements stream-json."
+section: reference
+---
+
+`draggy run` lance l'agent sur une seule demande dans un dossier de projet, avec les outils de fichiers, les commandes et git en lecture seule, puis affiche la réponse. Il s'adresse à un fournisseur du catalogue intégré, avec une clé lue dans l'environnement. Il ne lit pas les clés enregistrées dans l'application et n'écrit rien dans son dossier de données.
+
+```bash
+draggy run -p openai -m gpt-4.1 "Fix the failing test in src/parse.rs"
+draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output stream-json - < prompt.txt
+```
+
+Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `DRAGGY_API_KEY`, ou de la variable propre au fournisseur, comme `OPENAI_API_KEY`. Un fournisseur local comme Ollama n'en a pas besoin.
+
+## Options
+
+| Option | Rôle | Par défaut |
+| --- | --- | --- |
+| `-p`, `--provider <id>` | Identifiant du fournisseur dans le catalogue | `ollama` |
+| `-m`, `--model <id>` | Identifiant du modèle, ou définissez `DRAGGY_MODEL` | aucun |
+| `--base-url <url>` | L'adresse du fournisseur, nécessaire pour `custom` | celle du catalogue |
+| `--cwd <dir>` | Le dossier de projet où travaillent les outils | le dossier courant |
+| `--tools <list>` | `all`, `none`, ou des noms d'outils séparés par des virgules | `all` |
+| `--mode <mode>` | `plan`, `ask`, `accept-edits` ou `yolo` | `ask` |
+| `--max-turns <n>` | Nombre maximal de requêtes au modèle par exécution | 75 |
+| `--output <format>` | `text`, `json` ou `stream-json` | `text` |
+| `--json` | Identique à `--output json` | |
+| `--system <text>` | Instructions supplémentaires, ajoutées à celles de Draggy | |
+| `--max-tokens <n>` | Limite la longueur de chaque réponse | |
+| `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
+| `--timeout <secs>` | Arrête toute l'exécution au bout de ce délai | 600 |
+
+Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, `run_command` n'existe pas encore : `--tools all` l'omet, et le nommer est une erreur d'utilisation.
+
+## Modes
+
+Les modes reprennent les [autorisations](doc:permissions) de l'application, à une différence près : Turbo n'existe pas, et `--mode turbo` est refusé.
+
+- `plan` (**Plan seulement**) lit et refuse tout le reste.
+- `ask` (**Demander d'abord**) demande avant chaque modification et chaque commande.
+- `accept-edits` (**Accepter les modifications**) applique les modifications et demande avant les commandes.
+- `yolo` (**YOLO**) ne demande rien.
+
+La question s'affiche dans le terminal : `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, toute autre réponse le refuse. Une commande est demandée à chaque fois : sa question ne propose que `y` et non. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
+
+> [!WARNING]
+> Les commandes ne sont pas encore dans un bac à sable. Sous Linux et macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits. Il n'est pas encore disponible sous Windows. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes ; les autres variables passent telles quelles.
+
+## Codes de sortie
+
+| Code | Signification |
+| --- | --- |
+| 0 | Terminé |
+| 1 | Échec du fournisseur ou du réseau, ou sortie standard fermée |
+| 2 | Utilisation : option invalide, fournisseur inconnu, clé manquante |
+| 3 | Arrêt anticipé : la dernière réponse a atteint la limite de longueur |
+| 4 | Délai dépassé (`--timeout`) |
+| 5 | `--max-turns` atteint |
+| 130 | Annulé avec <kbd>Ctrl</kbd>+<kbd>C</kbd> |
+
+Un outil qui échoue ne change pas le code de sortie. Le modèle lit l'échec et continue.
+
+## Sortie
+
+`text` affiche la réponse au fil de l'eau, et le nom de chaque outil sur la sortie d'erreur. `json` affiche un seul objet à la fin de l'exécution : l'événement `result` décrit plus bas. `stream-json` affiche un objet JSON par ligne, de `start` à `result`.
+
+## Événements stream-json
+
+Voici la version 1 du schéma. La version figure sur la ligne `start` et augmente dès qu'un champ change de sens ou disparaît. Chaque événement a un `type`. Draggy ne recopie ni la demande ni la clé dans le flux ; ce qu'un outil lit ou ce que le modèle écrit y passe tel quel.
+
+| `type` | Champs |
+| --- | --- |
+| `start` | `version`, `provider`, `model`, `mode`, `cwd`, `tools` |
+| `message_delta` | `text` : le morceau suivant de la réponse |
+| `reasoning_delta` | `text` : le morceau suivant du raisonnement du modèle |
+| `tool_call` | `id`, `name`, `arguments` |
+| `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` ou `deny`) |
+| `tool_result` | `id`, `name`, `output` : ce que le modèle relit, refus compris |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, et `error` ou `notice` le cas échéant |
+
+`stop_reason` vaut `done`, `failed`, `length`, `timeout`, `max_turns` ou `cancelled`, comme les codes de sortie. `turns` compte les requêtes au modèle. `usage` additionne toutes les requêtes : les tokens `input`, `output`, `reasoning`, `cache_read` et `cache_write`, chacun compté une fois. Un fournisseur qui ne détaille pas ses chiffres compte le raisonnement dans `output`. `notice` explique une réponse vide ou coupée, par exemple un modèle qui a dépensé tout son budget à raisonner.
+
+```json
+{"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
+{"type":"tool_call","id":"call_0","name":"write_file","arguments":{"path":"out.txt","content":"x"}}
+{"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
+{"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
+{"type":"message_delta","text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+```

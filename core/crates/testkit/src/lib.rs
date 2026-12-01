@@ -1,4 +1,7 @@
-//! Loads the golden fixtures in `shared/fixtures/<area>/*.json`, the same files the vitest runners read.
+//! Test helpers: the golden fixtures in `shared/fixtures/<area>/*.json`, which the vitest runners read too, and a
+//! scripted model provider in [`provider`].
+
+pub mod provider;
 
 use std::path::{Path, PathBuf};
 

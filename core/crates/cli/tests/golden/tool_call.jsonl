@@ -1,0 +1,11 @@
+{"type":"start","version":1,"provider":"custom","model":"mock-model","mode":"ask","cwd":"<cwd>","tools":["read_file","write_file","edit_file","git_status","git_diff"]}
+{"type":"tool_call","id":"call_0","name":"read_file","arguments":{"path":"notes.txt"}}
+{"type":"tool_result","id":"call_0","name":"read_file","output":"TOOL RESULT (read_file) <cwd>/notes.txt:\nremember the milk\n"}
+{"type":"message_delta","text":"The "}
+{"type":"message_delta","text":"note "}
+{"type":"message_delta","text":"says "}
+{"type":"message_delta","text":"to "}
+{"type":"message_delta","text":"remember "}
+{"type":"message_delta","text":"the "}
+{"type":"message_delta","text":"milk."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"The note says to remember the milk."}
