@@ -996,6 +996,7 @@ async function runTurn(
   };
 
   let imagesThisTurn = 0;
+  const ask = host.requestAnswer;
   const toolContext: ToolContext = {
     t: host.t,
     settings,
@@ -1011,7 +1012,8 @@ async function runTurn(
       lastSeenPlan = items;
       host.onPlan?.(items);
     },
-    askUser: host.requestAnswer,
+    // Stopping a child alone leaves the parent's prompts open, so its stop dismisses the question.
+    askUser: ask && ((question) => raceAbort(signal, ask(question), null)),
     pushStep,
     patchStep,
     findStep: (predicate) => steps.find(predicate),
@@ -1280,12 +1282,8 @@ async function runTurn(
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
-    const answer = await host.requestApproval({
-      id: stepId,
-      tool: name,
-      target,
-      reason: verdict.reason,
-    });
+    // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
+    const answer = await raceAbort(signal, host.requestApproval({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
     logRendererEvent(
       "agent",
       "INFO",

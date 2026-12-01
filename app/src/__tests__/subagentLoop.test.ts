@@ -523,4 +523,62 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(result.aborted).toBeFalsy();
     expect(result.content).toContain("Carried on without it.");
   });
+
+  it("answers a child's open approval with no when its card is stopped", async () => {
+    const ran: string[] = [];
+    registerShellAndExternalProbes(ran);
+    scriptModel([SHELL_CHILD, { toolCall: { name: "run_command", arguments: { command: "make build" } } }, { content: "Carried on without it." }]);
+    const host = makeHost();
+    host.host.requestApproval = async (request) => {
+      if (request.tool === "run_subagent") return "once";
+      const id = host.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => stopSubagent(id), 0);
+      return new Promise<never>(() => undefined);
+    };
+    const result = await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true }, messages: [PARENT_QUESTION], compaction: null, permission: ASK, signal: new AbortController().signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(child?.subagent?.steps?.find((step) => step.type === "approval")).toMatchObject({ answer: "no", isComplete: true });
+    expect(ran).toEqual([]);
+    expect(result.content).toContain("Carried on without it.");
+  });
+
+  it("dismisses a child's open question when its card is stopped", async () => {
+    registerTools([
+      {
+        name: "ask_probe",
+        group: "files",
+        description: "Asks the user.",
+        parameters: {},
+        required: [],
+        usage: "ask_probe()",
+        annotations: { readOnly: true },
+        run: async (_args, ctx) => {
+          const question = { id: ctx.newId(), text: "Which one?", options: [], multiple: false };
+          ctx.pushStep({ id: question.id, type: "question", content: "asked", isComplete: false, question });
+          const reply = await ctx.askUser?.(question);
+          ctx.patchStep(question.id, { reply: reply ?? "cancelled", isComplete: true });
+          ctx.syncSteps();
+          return "TOOL RESULT (ask_probe): done";
+        },
+      },
+    ]);
+    scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Ask", tools: "files" } } }, { toolCall: { name: "ask_probe", arguments: {} } }, { content: "Carried on without it." }]);
+    const host = makeHost();
+    host.host.requestAnswer = () => {
+      const id = host.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => stopSubagent(id), 0);
+      return new Promise<never>(() => undefined);
+    };
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(child?.subagent?.steps?.find((step) => step.type === "question")).toMatchObject({ reply: "cancelled", isComplete: true });
+  });
 });
