@@ -566,10 +566,10 @@ impl Report for Updates {
                 "toolCallId": *self.current.id.borrow(),
                 "status": "in_progress",
             }),
-            Event::ToolResult { output, .. } => json!({
+            Event::ToolResult { output, failed, .. } => json!({
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": *self.current.id.borrow(),
-                "status": if self.current.denied.get() { "failed" } else { "completed" },
+                "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },
                 "content": [{"type": "content", "content": {"type": "text", "text": output}}],
             }),
             _ => return Ok(()),

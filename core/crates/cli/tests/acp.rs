@@ -626,5 +626,15 @@ fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
         "{}",
         &results[1][..200]
     );
+    let statuses: Vec<Value> = editor
+        .updates("tool_call_update")
+        .iter()
+        .map(|u| u["status"].clone())
+        .collect();
+    assert_eq!(
+        statuses,
+        ["failed", "failed"],
+        "a refused read is a failed call"
+    );
     assert_eq!(editor.finish(), Some(0));
 }

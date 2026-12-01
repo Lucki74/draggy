@@ -1,6 +1,7 @@
 //! The ports a headless turn needs besides the model and the tools: the person at the terminal, the event log, and
 //! stand-ins for the engine, skills, ids and the clock, which a run against a provider does not use.
 
+use std::cell::Cell;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -154,6 +155,8 @@ impl TurnHost for Host {
 /// Turns the loop's tool hooks into log lines. The timeline snapshots are the app's, and are dropped.
 pub struct Observer {
     pub sink: Rc<Sink>,
+    /// Set by the tools when a call fails. Taken with each result, so a refusal never inherits an earlier failure.
+    pub failed: Rc<Cell<bool>>,
 }
 
 impl TurnObserver for Observer {
@@ -172,6 +175,7 @@ impl TurnObserver for Observer {
             id: call.id.clone(),
             name: call.name.clone(),
             output: result.to_owned(),
+            failed: self.failed.take(),
         });
     }
 }

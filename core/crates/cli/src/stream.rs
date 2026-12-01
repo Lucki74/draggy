@@ -134,6 +134,9 @@ pub enum Event {
         id: Option<String>,
         name: String,
         output: String,
+        /// For the editor's status only; stream-json has never carried it.
+        #[serde(skip)]
+        failed: bool,
     },
     Result(Summary),
 }

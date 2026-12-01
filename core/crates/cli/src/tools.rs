@@ -1,8 +1,10 @@
 //! The tools a headless run offers: the file tools, `run_command` and read-only git, over `draggy-tools`.
 //! Names, descriptions and schemas come from `shared/tools/cli.json`, which a vitest test holds to the app's.
 
+use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
@@ -30,7 +32,8 @@ const WORKSPACE: &str = "cli";
 /// How often a running command looks for a stop.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
-type Handler = fn(&Workspace, &Value, &CancelSignal) -> String;
+/// The text for the model, as `Err` when the call failed, so an editor can show it as failed.
+type Handler = fn(&Workspace, &Value, &CancelSignal) -> Result<String, String>;
 
 /// Every tool the CLI can run. A name here without a spec in the shared file, or the reverse, fails a test.
 const HANDLERS: [(&str, Handler); 6] = [
@@ -224,11 +227,17 @@ impl Workspace {
 pub struct CliTools {
     offered: Vec<Tool>,
     workspace: Workspace,
+    /// Whether the last call failed, read with its result.
+    failed: Rc<Cell<bool>>,
 }
 
 impl CliTools {
-    pub fn new(offered: Vec<Tool>, workspace: Workspace) -> Self {
-        Self { offered, workspace }
+    pub fn new(offered: Vec<Tool>, workspace: Workspace, failed: Rc<Cell<bool>>) -> Self {
+        Self {
+            offered,
+            workspace,
+            failed,
+        }
     }
 }
 
@@ -243,16 +252,18 @@ impl ToolRuntime for CliTools {
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
-        match self.offered.iter().find(|tool| tool.name() == name) {
+        let result = match self.offered.iter().find(|tool| tool.name() == name) {
             Some(tool) => (tool.run)(&self.workspace, args, ctx.cancel),
             None => {
                 let names: Vec<&str> = self.offered.iter().map(Tool::name).collect();
-                format!(
+                Err(format!(
                     "TOOL ERROR: There is no tool called \"{name}\". Available tools: {}.",
                     names.join(", ")
-                )
+                ))
             }
-        }
+        };
+        self.failed.set(result.is_err());
+        result.unwrap_or_else(|failure| failure)
     }
 }
 
@@ -319,34 +330,35 @@ fn editor_text(editor: &dyn EditorFiles, path: &Path) -> Result<String, String> 
     Ok(text)
 }
 
-fn read_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
+fn read_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<String, String> {
     if let Some(editor) = ws.editor(|editor| editor.can_read()) {
         let read = ws
             .resolve(text(args, "path"), true, "read")
             .map_err(|error| error.to_string())
             .and_then(|path| Ok((editor_text(editor, &path)?, path)));
         return match read {
-            Ok((contents, path)) => {
-                format!("TOOL RESULT (read_file) {}:\n{contents}", path.display())
-            }
-            Err(error) => format!("TOOL RESULT (read_file): {error}"),
+            Ok((contents, path)) => Ok(format!(
+                "TOOL RESULT (read_file) {}:\n{contents}",
+                path.display()
+            )),
+            Err(error) => Err(format!("TOOL RESULT (read_file): {error}")),
         };
     }
     match ws.files.read(WORKSPACE, text(args, "path")) {
-        Ok(opened) if opened.kind == ContentKind::Text => format!(
+        Ok(opened) if opened.kind == ContentKind::Text => Ok(format!(
             "TOOL RESULT (read_file) {}:\n{}",
             opened.path.display(),
             opened.text
-        ),
-        Ok(opened) => format!(
+        )),
+        Ok(opened) => Err(format!(
             "TOOL RESULT (read_file): {} is not a text file.",
             opened.path.display()
-        ),
-        Err(error) => format!("TOOL RESULT (read_file): {error}"),
+        )),
+        Err(error) => Err(format!("TOOL RESULT (read_file): {error}")),
     }
 }
 
-fn write_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
+fn write_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<String, String> {
     let contents = text(args, "content");
     if let Some(editor) = ws.editor(|editor| editor.can_write()) {
         let written = ws
@@ -358,19 +370,19 @@ fn write_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
                 Ok((created, path))
             });
         return match written {
-            Ok((created, path)) => format!(
+            Ok((created, path)) => Ok(format!(
                 "TOOL RESULT (write_file): {} {}.",
                 if created { "Created" } else { "Replaced" },
                 path.display()
-            ),
-            Err(error) => format!("TOOL RESULT (write_file): {error}"),
+            )),
+            Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
         };
     }
     match ws
         .files
         .write(WORKSPACE, text(args, "path"), contents, None)
     {
-        Ok(written) => format!(
+        Ok(written) => Ok(format!(
             "TOOL RESULT (write_file): {} {}.",
             if written.created {
                 "Created"
@@ -378,12 +390,12 @@ fn write_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
                 "Replaced"
             },
             written.path.display()
-        ),
-        Err(error) => format!("TOOL RESULT (write_file): {error}"),
+        )),
+        Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
     }
 }
 
-fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
+fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<String, String> {
     let expected = args
         .get("expected")
         .and_then(|value| {
@@ -410,11 +422,11 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
                 Ok((applied.replaced, path))
             });
         return match edited {
-            Ok((replaced, path)) => format!(
+            Ok((replaced, path)) => Ok(format!(
                 "TOOL RESULT (edit_file): Replaced {replaced} occurrence(s) in {}.",
                 path.display()
-            ),
-            Err(error) => format!("TOOL RESULT (edit_file): {error}"),
+            )),
+            Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
         };
     }
     let edited = ws.files.edit(
@@ -426,19 +438,19 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
         None,
     );
     match edited {
-        Ok(edited) => format!(
+        Ok(edited) => Ok(format!(
             "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.",
             edited.replaced,
             edited.path.display()
-        ),
-        Err(error) => format!("TOOL RESULT (edit_file): {error}"),
+        )),
+        Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
     }
 }
 
 /// Runs one command in the project folder, on this machine with no sandbox, and stops it with the turn.
-fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
+fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String, String> {
     if flag(args, "background") {
-        return "TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.".to_owned();
+        return Err("TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.".to_owned());
     }
     let asked = args
         .get("timeout_seconds")
@@ -474,11 +486,13 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
     let output = match result {
         Ok(output) => output,
         Err(error) => {
-            return format!("TOOL RESULT (run_command): Could not run the command. {error}");
+            return Err(format!(
+                "TOOL RESULT (run_command): Could not run the command. {error}"
+            ));
         }
     };
     if output.cancelled {
-        return "TOOL RESULT (run_command): The user stopped the command.".to_owned();
+        return Err("TOOL RESULT (run_command): The user stopped the command.".to_owned());
     }
     let status = if output.timed_out {
         format!(
@@ -502,23 +516,29 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
     } else {
         &output.output
     };
-    format!("TOOL RESULT (run_command): {status}{cut}\n\n{printed}")
+    let shown = format!("TOOL RESULT (run_command): {status}{cut}\n\n{printed}");
+    if output.exit_code == Some(0) && !output.timed_out {
+        Ok(shown)
+    } else {
+        Err(shown)
+    }
 }
 
-fn git_status(ws: &Workspace, _args: &Value, _cancel: &CancelSignal) -> String {
+fn git_status(ws: &Workspace, _args: &Value, _cancel: &CancelSignal) -> Result<String, String> {
     match ws.runtime.block_on(ws.git.status(&ws.root)) {
         Ok(RepoState::NoGit) => {
-            "TOOL RESULT (git_status): Git is not installed on this computer.".to_owned()
+            Err("TOOL RESULT (git_status): Git is not installed on this computer.".to_owned())
         }
         Ok(RepoState::NotRepo) => {
-            "TOOL RESULT (git_status): This project folder is not a git repository.".to_owned()
+            Err("TOOL RESULT (git_status): This project folder is not a git repository.".to_owned())
         }
-        Ok(RepoState::Repo { status, .. }) => {
-            format!("TOOL RESULT (git_status):\n{}", describe_status(&status))
-        }
-        Err(error) => {
-            format!("TOOL RESULT (git_status): Git could not read the repository: {error}")
-        }
+        Ok(RepoState::Repo { status, .. }) => Ok(format!(
+            "TOOL RESULT (git_status):\n{}",
+            describe_status(&status)
+        )),
+        Err(error) => Err(format!(
+            "TOOL RESULT (git_status): Git could not read the repository: {error}"
+        )),
     }
 }
 
@@ -581,7 +601,7 @@ fn describe_change(change: &FileChange) -> String {
 }
 
 /// The diff of a path or the whole project. `untracked` is not offered by the core diff, so it is ignored.
-fn git_diff(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
+fn git_diff(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<String, String> {
     let target = text(args, "path").trim();
     let staged = flag(args, "staged");
     let allow = |path: &Path| ws.guard.is_readable(path);
@@ -590,7 +610,7 @@ fn git_diff(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
         .block_on(ws.git.diff(&ws.root, target, staged, allow))
     {
         Ok(diff) => diff,
-        Err(error) => return format!("TOOL RESULT (git_diff): {error}"),
+        Err(error) => return Err(format!("TOOL RESULT (git_diff): {error}")),
     };
     let mut notes = Vec::new();
     if diff.truncated {
@@ -617,14 +637,16 @@ fn git_diff(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
         } else {
             format!("\n{notes}")
         };
-        return format!("TOOL RESULT (git_diff): No {staged}changes{place}.{notes}");
+        return Ok(format!(
+            "TOOL RESULT (git_diff): No {staged}changes{place}.{notes}"
+        ));
     }
     let notes = if notes.is_empty() {
         notes
     } else {
         format!("\n\n{notes}")
     };
-    format!("TOOL RESULT (git_diff):\n{}{notes}", diff.diff)
+    Ok(format!("TOOL RESULT (git_diff):\n{}{notes}", diff.diff))
 }
 
 #[cfg(test)]

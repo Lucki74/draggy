@@ -1,5 +1,6 @@
 //! One headless turn: the request, the ports, the stop signals, and the summary that ends the output.
 
+use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -238,10 +239,12 @@ impl Session {
             .filter(|tool| tool.annotations.executes)
             .map(|tool| tool.name().to_owned())
             .collect();
-        let mut runtime_tools = CliTools::new(self.offered.clone(), workspace);
+        let failed = Rc::new(Cell::new(false));
+        let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
         let mut host = Host::new(Rc::clone(&sink), asker, commands);
         let mut observer = Observer {
             sink: Rc::clone(&sink),
+            failed,
         };
         let clock = Elapsed(Instant::now());
         let result = run_turn(
