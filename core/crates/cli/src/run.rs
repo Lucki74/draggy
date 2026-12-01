@@ -155,8 +155,7 @@ pub fn run(options: &RunOptions) -> u8 {
         },
     );
     let summary = summarize(result, &halt, &sink, options);
-    // A closed stdout cannot carry the result, so stderr is the only place left to say why.
-    if sink.format() == Format::Text || sink.is_broken() {
+    if sink.format() == Format::Text {
         if let Some(error) = &summary.error {
             eprintln!("draggy: {error}");
         }
@@ -165,7 +164,9 @@ pub fn run(options: &RunOptions) -> u8 {
         }
     }
     sink.emit(&Event::Result(summary.clone()));
+    // A closed stdout cannot carry the result, so stderr is the only place left to say why.
     if sink.is_broken() {
+        eprintln!("draggy: Stopped: stdout was closed.");
         return Outcome::Failed.code();
     }
     summary.exit_code
@@ -322,7 +323,6 @@ fn summarize(
         }
     };
     let error = match outcome {
-        Outcome::Failed if sink.is_broken() => Some("Stopped: stdout was closed.".to_owned()),
         Outcome::Failed => error,
         _ => None,
     };

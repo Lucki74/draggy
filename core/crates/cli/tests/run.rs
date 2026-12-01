@@ -474,7 +474,7 @@ fn a_tool_name_repeated_in_every_chunk_is_read_once() {
 }
 
 #[test]
-fn a_closed_stdout_stops_stream_json_before_the_first_tool() {
+fn a_closed_stdout_stops_the_run_and_says_why() {
     let project = Project::new();
     let provider = MockProvider::start(vec![
         Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x"})),
@@ -486,4 +486,12 @@ fn a_closed_stdout_stops_stream_json_before_the_first_tool() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("stdout was closed"));
     assert!(!project.path().join("out.txt").exists());
+
+    // In json the result is the only write, so the run has finished before it finds stdout closed.
+    let provider = MockProvider::start(vec![Reply::text("Done.")]);
+    let mut child = start(&project, &provider, &["--json"], &[]);
+    drop(child.stdout.take());
+    let output = child.wait_with_output().expect("draggy ended");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stdout was closed"));
 }
