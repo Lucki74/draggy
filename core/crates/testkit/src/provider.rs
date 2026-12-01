@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -126,7 +126,11 @@ fn serve(socket: TcpStream, seen: &Mutex<Vec<Value>>, script: &Mutex<VecDeque<Re
         .ok()
         .and_then(|mut script| script.pop_front())
         .unwrap_or_else(|| Reply::text("(the script has no more replies)"));
-    let _ = respond(socket, &reply);
+    if let Ok(writer) = socket.try_clone() {
+        let _ = respond(writer, &reply);
+    }
+    // On Windows a child spawned meanwhile can inherit this socket, so a plain close sends no end; its exit then resets.
+    let _ = socket.shutdown(Shutdown::Write);
 }
 
 /// The body of one request, read by its content length.
