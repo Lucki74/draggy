@@ -112,13 +112,13 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
                 .iter()
                 .any(|tool| tool.name() == name && tool.annotations.executes)
     };
+    let offered: Vec<String> = known
+        .iter()
+        .filter(|name| !unavailable(name))
+        .cloned()
+        .collect();
     match list.trim() {
-        "all" => {
-            return Ok(known
-                .into_iter()
-                .filter(|name| !unavailable(name))
-                .collect());
-        }
+        "all" => return Ok(offered),
         "none" => return Ok(Vec::new()),
         _ => {}
     }
@@ -131,7 +131,7 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
         if !known.iter().any(|known| known == name) {
             return Err(format!(
                 "Unknown tool `{name}`. The tools are {}.",
-                known.join(", ")
+                offered.join(", ")
             ));
         }
         if unavailable(name) {

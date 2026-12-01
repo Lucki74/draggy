@@ -37,7 +37,7 @@ Options:
   -h, --help             Show this help
   -V, --version          Show the version
 
-Tools: {tools}. Commands run on this computer as you, with no sandbox.
+Tools: {tools}. {commands}
 
 Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
 nothing. Questions are asked on the terminal; when stdin is not a terminal, a call that needs one is refused.
@@ -96,7 +96,14 @@ impl RunOptions {
 /// The help text, with the tool names this system offers read from the table so it cannot drift.
 fn usage() -> String {
     let names = tools::choose("all").unwrap_or_default();
-    USAGE.replace("{tools}", &names.join(", "))
+    let commands = if cfg!(windows) {
+        "Commands are not available on Windows yet."
+    } else {
+        "Commands run on this computer as you, with no sandbox."
+    };
+    USAGE
+        .replace("{tools}", &names.join(", "))
+        .replace("{commands}", commands)
 }
 
 fn value_of<'a>(flag: &str, args: &'a [String], index: &mut usize) -> Result<&'a str, String> {
