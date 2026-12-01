@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -520,7 +520,10 @@ impl Updates {
         };
         let path = arguments["path"].as_str().filter(|path| !path.is_empty());
         let target = path.or_else(|| arguments["command"].as_str());
-        let title = target.map_or_else(|| name.to_owned(), |target| format!("{name} {target}"));
+        let title = target.map_or_else(
+            || name.to_owned(),
+            |target| format!("{name} {}", printable(target)),
+        );
         let locations: Vec<Value> = path
             .map(|path| json!({"path": self.slot.session.cwd.join(path).to_string_lossy()}))
             .into_iter()
@@ -586,8 +589,13 @@ struct Permissions {
 }
 
 impl Asker for Permissions {
-    /// "Always" is offered only where the loop can remember it: file tools, not commands.
-    fn ask(&mut self, _request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer> {
+    /// "Always" is offered only for a file tool's path inside the folder; a grant without one would cover every path.
+    fn ask(&mut self, request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer> {
+        let remembers = remembers
+            && request
+                .target
+                .as_deref()
+                .is_some_and(|target| inside(&self.slot.session.cwd, target));
         let mut options =
             vec![json!({"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"})];
         if remembers {
@@ -633,6 +641,18 @@ impl Asker for Permissions {
             state.grants.push(grant.clone());
         }
     }
+}
+
+/// Whether `target` names something below `folder`, not the folder itself or a way out of it.
+fn inside(folder: &Path, target: &str) -> bool {
+    let path = folder.join(target);
+    let Ok(rest) = path.strip_prefix(folder) else {
+        return false;
+    };
+    rest.components().next().is_some()
+        && rest
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// The editor's `fs/*` methods, for the file tools, used only where `initialize` said the editor serves them.

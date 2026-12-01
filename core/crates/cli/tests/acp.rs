@@ -25,6 +25,14 @@ struct Editor {
 
 impl Editor {
     fn start(provider: &MockProvider, dir: &Path) -> Self {
+        Self::with_tools(
+            provider,
+            dir,
+            "read_file,write_file,edit_file,git_status,git_diff",
+        )
+    }
+
+    fn with_tools(provider: &MockProvider, dir: &Path, tools: &str) -> Self {
         let args: Vec<String> = [
             "acp",
             "-p",
@@ -34,7 +42,7 @@ impl Editor {
             "-m",
             "mock-model",
             "--tools",
-            "read_file,write_file,edit_file,git_status,git_diff",
+            tools,
         ]
         .iter()
         .map(|arg| (*arg).to_owned())
@@ -528,5 +536,62 @@ fn a_folder_whose_name_is_not_utf8_still_runs_tools() {
     );
     let second = editor.prompt(&session, "Again");
     assert_eq!(editor.response(second)["result"]["stopReason"], "end_turn");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// The option kinds of a permission request.
+fn kinds(ask: &Value) -> Vec<String> {
+    ask["params"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|o| o["kind"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn always_is_not_offered_for_a_write_without_a_path_inside_the_folder() {
+    let dir = project();
+    let paths = ["/", "", "..", "."];
+    let mut script = Vec::new();
+    for path in paths {
+        script.push(Reply::tool_call(
+            "write_file",
+            json!({"path": path, "content": "x\n"}),
+        ));
+        script.push(Reply::text("Understood."));
+    }
+    let provider = MockProvider::start(script);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    for path in paths {
+        let prompt = editor.prompt(&session, "Write");
+        let ask = editor.until(is_request("session/request_permission"));
+        assert_eq!(kinds(&ask), ["allow_once", "reject_once"], "path {path:?}");
+        editor.answer(&ask, select("reject_once"));
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    }
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_command_is_offered_once_or_reject_and_its_title_is_escaped() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "echo hi\u{202e}txt"})),
+        Reply::text("Understood."),
+    ]);
+    let mut editor = Editor::with_tools(&provider, dir.path(), "run_command");
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    let ask = editor.until(is_request("session/request_permission"));
+    assert_eq!(kinds(&ask), ["allow_once", "reject_once"]);
+    let call = editor.updates("tool_call").pop().expect("a tool_call");
+    assert_eq!(call["title"], r"run_command echo hi\u{202e}txt");
+    editor.answer(&ask, select("reject_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
     assert_eq!(editor.finish(), Some(0));
 }
