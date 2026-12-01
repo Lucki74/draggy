@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 
-use draggy_providers::types::Usage;
+use draggy_providers::types::{FinishReason, Usage};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -107,6 +107,8 @@ pub enum Event {
         model: String,
         mode: &'static str,
         cwd: String,
+        /// `bwrap`, `seatbelt` or `none`: where `run_command` runs.
+        sandbox: &'static str,
         tools: Vec<String>,
     },
     MessageDelta {
@@ -143,7 +145,25 @@ pub struct Sink {
     out: RefCell<Box<dyn Write>>,
     broken: Cell<bool>,
     tokens: Cell<Tokens>,
-    answered: Cell<bool>,
+    /// What text mode has printed of the answer: nothing, a line in progress, or whole lines.
+    printed: Cell<Printed>,
+    pass: Cell<Pass>,
+    passes: Cell<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Printed {
+    Nothing,
+    MidLine,
+    Lines,
+}
+
+/// What the latest model request wrote, to explain an empty answer.
+#[derive(Debug, Clone, Copy, Default)]
+struct Pass {
+    text: bool,
+    reasoning: bool,
+    finish: Option<FinishReason>,
 }
 
 impl Sink {
@@ -153,7 +173,9 @@ impl Sink {
             out: RefCell::new(out),
             broken: Cell::new(false),
             tokens: Cell::new(Tokens::default()),
-            answered: Cell::new(false),
+            printed: Cell::new(Printed::Nothing),
+            pass: Cell::new(Pass::default()),
+            passes: Cell::new(0),
         }
     }
 
@@ -163,14 +185,25 @@ impl Sink {
 
     /// Writes one event in the run's format. A closed stdout is remembered and ends the run as a failure.
     pub fn emit(&self, event: &Event) {
+        let mut pass = self.pass.get();
+        match event {
+            Event::MessageDelta { text } if !text.trim().is_empty() => pass.text = true,
+            Event::ReasoningDelta { text } if !text.trim().is_empty() => pass.reasoning = true,
+            _ => {}
+        }
+        self.pass.set(pass);
         if self.broken.get() {
             return;
         }
         let written = match (self.format, event) {
             (Format::StreamJson, _) => self.line(event),
             (Format::Json, Event::Result(summary)) => self.line(summary),
-            (Format::Text, Event::MessageDelta { text }) => {
-                self.answered.set(true);
+            (Format::Text, Event::MessageDelta { text }) if !text.is_empty() => {
+                self.printed.set(if text.ends_with('\n') {
+                    Printed::Lines
+                } else {
+                    Printed::MidLine
+                });
                 self.write(text)
             }
             (Format::Text, Event::Result(summary)) => self.finish_text(summary),
@@ -189,10 +222,43 @@ impl Sink {
         self.broken.get()
     }
 
-    pub fn add_usage(&self, usage: &Usage) {
+    /// A model request starts: what it writes is judged on its own.
+    pub fn start_pass(&self) {
+        self.pass.set(Pass::default());
+        self.passes.set(self.passes.get() + 1);
+    }
+
+    /// How the latest model request ended, when it ended with a reason.
+    pub fn last_finish(&self) -> Option<FinishReason> {
+        self.pass.get().finish
+    }
+
+    /// How many model requests the run made.
+    pub fn passes(&self) -> usize {
+        self.passes.get()
+    }
+
+    /// A model request finished: its usage counts, and its reason explains an empty answer.
+    pub fn end_pass(&self, reason: FinishReason, usage: &Usage) {
         let mut tokens = self.tokens.get();
         tokens.add(usage);
         self.tokens.set(tokens);
+        let mut pass = self.pass.get();
+        pass.finish = Some(reason);
+        self.pass.set(pass);
+    }
+
+    /// Why the last request gave no answer, when it reasoned instead of answering.
+    pub fn notice(&self) -> Option<String> {
+        let pass = self.pass.get();
+        if pass.text || !pass.reasoning {
+            return None;
+        }
+        Some(if pass.finish == Some(FinishReason::Length) {
+            "The model spent its whole output budget reasoning and wrote no answer. Raise --max-tokens.".to_owned()
+        } else {
+            "The model reasoned but wrote no answer; the text is its reasoning.".to_owned()
+        })
     }
 
     pub fn tokens(&self) -> Tokens {
@@ -212,12 +278,12 @@ impl Sink {
 
     /// Text mode ends the answer with a newline, or prints the result text when nothing streamed.
     fn finish_text(&self, summary: &Summary) -> io::Result<()> {
-        if !self.answered.get() && !summary.text.is_empty() {
-            self.write(&summary.text)?;
+        match self.printed.get() {
+            Printed::MidLine => self.write("\n"),
+            Printed::Lines => Ok(()),
+            Printed::Nothing if summary.text.is_empty() => Ok(()),
+            Printed::Nothing if summary.text.ends_with('\n') => self.write(&summary.text),
+            Printed::Nothing => self.write(&format!("{}\n", summary.text)),
         }
-        if self.answered.get() || !summary.text.is_empty() {
-            self.write("\n")?;
-        }
-        Ok(())
     }
 }

@@ -26,3 +26,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "signal", "time"] }
 
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }
+tempfile = "3"

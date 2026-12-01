@@ -274,10 +274,12 @@ impl TurnHost for FakeHost {
     }
 }
 
-/// Observer stand-in that keeps every delivered batch, in order.
+/// Observer stand-in that keeps every delivered batch, in order, and each tool call and its result.
 #[derive(Default)]
 struct Recorder {
     batches: Vec<Vec<TurnEvent>>,
+    calls: Vec<ToolCall>,
+    results: Vec<(ToolCall, String)>,
 }
 
 impl Recorder {
@@ -311,6 +313,14 @@ impl Recorder {
 impl TurnObserver for Recorder {
     fn on_events(&mut self, events: &[TurnEvent]) {
         self.batches.push(events.to_vec());
+    }
+
+    fn on_tool_call(&mut self, call: &ToolCall) {
+        self.calls.push(call.clone());
+    }
+
+    fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
+        self.results.push((call.clone(), result.to_string()));
     }
 }
 
@@ -1931,6 +1941,18 @@ fn plan_mode_refuses_in_plan_mode_without_asking_anyone() {
             .to_lowercase()
             .contains("plan mode")
     );
+}
+
+#[test]
+fn the_observer_hears_a_refused_call_and_its_refusal() {
+    let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
+    run_ok(&mut h, &guarded_request(PermissionMode::Plan, Vec::new()));
+
+    assert_eq!(h.observer.calls.len(), 1);
+    let (call, result) = &h.observer.results[0];
+    assert_eq!(call, &h.observer.calls[0]);
+    assert_eq!(call.name, "search_web");
+    assert!(result.to_lowercase().contains("plan mode"));
 }
 
 #[test]

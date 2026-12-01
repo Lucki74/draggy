@@ -81,9 +81,70 @@ struct RunOptions {
     prompt: String,
 }
 
+impl RunOptions {
+    /// The mode as the flag names it.
+    fn mode_name(&self) -> &'static str {
+        match self.mode {
+            PermissionMode::Plan => "plan",
+            PermissionMode::Ask => "ask",
+            PermissionMode::AcceptEdits => "accept-edits",
+            PermissionMode::Auto => "yolo",
+        }
+    }
+}
+
 /// The help text, with the tool names read from the table so it cannot drift.
 fn usage() -> String {
-    todo!("{USAGE}")
+    let names: Vec<String> = tools::catalog()
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    USAGE.replace("{tools}", &names.join(", "))
+}
+
+fn value_of<'a>(flag: &str, args: &'a [String], index: &mut usize) -> Result<&'a str, String> {
+    *index += 1;
+    args.get(*index)
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn positive<T: std::str::FromStr + PartialOrd + Default>(
+    flag: &str,
+    text: &str,
+    what: &str,
+) -> Result<T, String> {
+    match text.parse::<T>() {
+        Ok(value) if value > T::default() => Ok(value),
+        _ => Err(format!("{flag} must be {what}, not `{text}`")),
+    }
+}
+
+fn mode_of(text: &str) -> Result<PermissionMode, String> {
+    match text {
+        "plan" => Ok(PermissionMode::Plan),
+        "ask" => Ok(PermissionMode::Ask),
+        "accept-edits" => Ok(PermissionMode::AcceptEdits),
+        "yolo" => Ok(PermissionMode::Auto),
+        "turbo" => Err(
+            "--mode turbo needs the command sandbox the app sets up, which the CLI does not have yet. Use yolo to run commands without asking."
+                .to_owned(),
+        ),
+        other => Err(format!(
+            "--mode must be plan, ask, accept-edits or yolo, not `{other}`"
+        )),
+    }
+}
+
+fn format_of(text: &str) -> Result<Format, String> {
+    match text {
+        "text" => Ok(Format::Text),
+        "json" => Ok(Format::Json),
+        "stream-json" => Ok(Format::StreamJson),
+        other => Err(format!(
+            "--output must be text, json or stream-json, not `{other}`"
+        )),
+    }
 }
 
 /// Reads the arguments after the program name. `stdin` runs only when the prompt is `-`.
@@ -92,8 +153,132 @@ fn parse_args(
     env: &dyn Fn(&str) -> Option<String>,
     stdin: &mut dyn FnMut() -> io::Result<String>,
 ) -> Result<Command, String> {
-    let _ = (DEFAULT_PROVIDER, DEFAULT_TIMEOUT_SECS, MAX_TOOL_LOOPS);
-    todo!("{args:?} {:?} {:?}", env("x"), stdin().is_ok())
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help" | "help") => return Ok(Command::Help),
+        Some("-V" | "--version") => return Ok(Command::Version),
+        Some("run") => {}
+        Some(other) => return Err(format!("Unknown command `{other}`. Try `draggy run`.")),
+        None => return Err("Missing command. Try `draggy run \"your prompt\"`.".to_owned()),
+    }
+
+    let mut provider = None;
+    let mut model = None;
+    let mut base_url = None;
+    let mut system = None;
+    let mut max_tokens = None;
+    let mut temperature = None;
+    let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
+    let mut format = Format::Text;
+    let mut tools = None;
+    let mut mode = PermissionMode::Ask;
+    let mut cwd = None;
+    let mut max_turns = MAX_TOOL_LOOPS;
+    let mut words: Vec<&str> = Vec::new();
+    let mut from_stdin = false;
+    let mut options_done = false;
+
+    let mut index = 1;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if options_done || !arg.starts_with('-') || arg == "-" {
+            if arg == "-" && !options_done {
+                from_stdin = true;
+            } else {
+                words.push(arg);
+            }
+        } else {
+            match arg {
+                "--" => options_done = true,
+                "-h" | "--help" => return Ok(Command::Help),
+                "-V" | "--version" => return Ok(Command::Version),
+                "--json" => format = Format::Json,
+                "--output" => format = format_of(value_of(arg, args, &mut index)?)?,
+                "-p" | "--provider" => provider = Some(value_of(arg, args, &mut index)?.to_owned()),
+                "-m" | "--model" => model = Some(value_of(arg, args, &mut index)?.to_owned()),
+                "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
+                "--system" => system = Some(value_of(arg, args, &mut index)?.to_owned()),
+                "--cwd" => cwd = Some(PathBuf::from(value_of(arg, args, &mut index)?)),
+                "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
+                "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
+                "--max-turns" => {
+                    max_turns = positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive whole number",
+                    )?;
+                }
+                "--max-tokens" => {
+                    max_tokens = Some(positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive whole number",
+                    )?);
+                }
+                "--temperature" => {
+                    let text = value_of(arg, args, &mut index)?;
+                    match text.parse::<f64>() {
+                        Ok(value) if (0.0..=2.0).contains(&value) => temperature = Some(value),
+                        _ => {
+                            return Err(format!(
+                                "--temperature must be between 0 and 2, not `{text}`"
+                            ));
+                        }
+                    }
+                }
+                "--timeout" => {
+                    timeout_secs = positive(
+                        arg,
+                        value_of(arg, args, &mut index)?,
+                        "a positive number of seconds",
+                    )?;
+                }
+                "--allow-commands" => {
+                    return Err(
+                        "--allow-commands is gone: commands ask first in ask mode, and --mode yolo runs them without asking."
+                            .to_owned(),
+                    );
+                }
+                _ => return Err(format!("Unknown option `{arg}`.")),
+            }
+        }
+        index += 1;
+    }
+
+    if from_stdin && !words.is_empty() {
+        return Err("Give the prompt as words or as `-`, not both.".to_owned());
+    }
+    let prompt = if from_stdin {
+        stdin().map_err(|error| format!("Could not read stdin: {error}"))?
+    } else {
+        words.join(" ")
+    };
+    if prompt.trim().is_empty() {
+        return Err("The prompt is empty. Pass it as words, or use `-` to read stdin.".to_owned());
+    }
+
+    let model = model
+        .or_else(|| env("DRAGGY_MODEL").filter(|value| !value.trim().is_empty()))
+        .ok_or("No model. Pass --model <id> or set DRAGGY_MODEL.")?;
+    let tools = match tools {
+        Some(tools) => tools,
+        None => tools::choose("all")?,
+    };
+
+    Ok(Command::Run(Box::new(RunOptions {
+        provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
+        model,
+        base_url,
+        system,
+        max_tokens,
+        temperature,
+        timeout_secs,
+        format,
+        tools,
+        mode,
+        cwd,
+        max_turns,
+        prompt,
+    })))
 }
 
 fn main() -> ExitCode {
@@ -118,5 +303,157 @@ fn main() -> ExitCode {
             eprintln!("draggy: {message}\n\n{}", usage());
             ExitCode::from(USAGE_EXIT)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    fn parse(args: &[&str]) -> Result<Command, String> {
+        parse_args(&strings(args), &no_env, &mut || {
+            Ok("from stdin\n".to_owned())
+        })
+    }
+
+    fn options(args: &[&str]) -> RunOptions {
+        match parse(args) {
+            Ok(Command::Run(options)) => *options,
+            other => panic!("expected a run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn prompt_words_join_and_options_may_follow() {
+        let parsed = options(&["run", "say", "hi", "-m", "qwen", "--json"]);
+        assert_eq!(parsed.prompt, "say hi");
+        assert_eq!(parsed.model, "qwen");
+        assert_eq!(parsed.provider, "ollama");
+        assert_eq!(parsed.format, Format::Json);
+    }
+
+    #[test]
+    fn defaults_are_every_tool_in_ask_mode_as_text() {
+        let parsed = options(&["run", "-m", "x", "hi"]);
+        assert_eq!(parsed.tools, tools::choose("all").unwrap());
+        assert_eq!(parsed.mode, PermissionMode::Ask);
+        assert_eq!(parsed.format, Format::Text);
+        assert_eq!(parsed.max_turns, MAX_TOOL_LOOPS);
+        assert_eq!(parsed.cwd, None);
+    }
+
+    #[test]
+    fn the_agent_flags_are_read() {
+        let parsed = options(&[
+            "run",
+            "-m",
+            "x",
+            "--tools",
+            "read_file",
+            "--mode",
+            "yolo",
+            "--cwd",
+            "proj",
+            "--max-turns",
+            "3",
+            "--output",
+            "stream-json",
+            "hi",
+        ]);
+        assert_eq!(parsed.tools, ["read_file"]);
+        assert_eq!(parsed.mode, PermissionMode::Auto);
+        assert_eq!(parsed.mode_name(), "yolo");
+        assert_eq!(parsed.cwd, Some(PathBuf::from("proj")));
+        assert_eq!(parsed.max_turns, 3);
+        assert_eq!(parsed.format, Format::StreamJson);
+        assert_eq!(
+            options(&["run", "-m", "x", "--mode", "accept-edits", "hi"]).mode,
+            PermissionMode::AcceptEdits
+        );
+        assert!(
+            options(&["run", "-m", "x", "--tools", "none", "hi"])
+                .tools
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn turbo_and_unknown_modes_are_usage_errors() {
+        assert!(
+            parse(&["run", "-m", "x", "--mode", "turbo", "hi"])
+                .unwrap_err()
+                .contains("sandbox")
+        );
+        assert!(parse(&["run", "-m", "x", "--mode", "auto", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--output", "yaml", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--tools", "browser_click", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--max-turns", "0", "hi"]).is_err());
+    }
+
+    #[test]
+    fn model_falls_back_to_the_environment_and_is_required() {
+        let env = |name: &str| (name == "DRAGGY_MODEL").then(|| "llama3".to_owned());
+        let parsed = parse_args(&strings(&["run", "hi"]), &env, &mut || Ok(String::new()));
+        assert!(matches!(parsed, Ok(Command::Run(ref o)) if o.model == "llama3"));
+        assert!(parse(&["run", "hi"]).unwrap_err().contains("No model"));
+    }
+
+    #[test]
+    fn dash_reads_stdin_and_double_dash_ends_options() {
+        assert_eq!(options(&["run", "-m", "x", "-"]).prompt, "from stdin\n");
+        assert_eq!(
+            options(&["run", "-m", "x", "--", "--json"]).prompt,
+            "--json"
+        );
+        assert!(parse(&["run", "-m", "x", "-", "extra"]).is_err());
+    }
+
+    #[test]
+    fn empty_prompts_are_refused() {
+        assert!(parse(&["run", "-m", "x"]).unwrap_err().contains("empty"));
+        let blank = parse_args(&strings(&["run", "-m", "x", "-"]), &no_env, &mut || {
+            Ok("  \n".to_owned())
+        });
+        assert!(blank.unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn bad_values_and_unknown_flags_are_usage_errors() {
+        assert!(parse(&["run", "-m", "x", "--max-tokens", "0", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--temperature", "3", "hi"]).is_err());
+        assert!(parse(&["run", "-m", "x", "--timeout", "abc", "hi"]).is_err());
+        assert!(
+            parse(&["run", "-m", "x", "--bogus", "hi"])
+                .unwrap_err()
+                .contains("--bogus")
+        );
+        assert!(
+            parse(&["run", "-m", "x", "hi", "--model"])
+                .unwrap_err()
+                .contains("needs a value")
+        );
+        assert!(
+            parse(&["run", "-m", "x", "--allow-commands", "hi"])
+                .unwrap_err()
+                .contains("--mode yolo")
+        );
+        assert!(parse(&["frobnicate"]).is_err());
+        assert!(parse(&[]).is_err());
+    }
+
+    #[test]
+    fn help_and_version_win() {
+        assert_eq!(parse(&["--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["run", "--version"]), Ok(Command::Version));
+        assert!(usage().contains("read_file, write_file"));
+        assert!(usage().contains("130"));
     }
 }

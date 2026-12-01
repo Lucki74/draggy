@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use draggy_agent::agent_loop::{
-    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, Engine, FixedContext, IdSource,
-    MessageRefs, PlanItem, ToolCall, TurnEvent, TurnHost, TurnObserver,
+    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, Engine, FixedContext, IdSource, MessageRefs,
+    PlanItem, ToolCall, TurnEvent, TurnHost, TurnObserver,
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
@@ -30,8 +30,26 @@ impl Host {
         }
     }
 
+    /// Puts the call on stderr and reads one line. Anything but `y` or `a`, end of input included, is a no.
     fn ask(&self, request: &ApprovalRequest) -> ApprovalAnswer {
-        todo!("{request:?} {:?}", io::stderr().flush())
+        let target = request
+            .target
+            .as_deref()
+            .map_or_else(String::new, |target| format!(" {target}"));
+        eprint!(
+            "draggy: {}{target}\n  {}\n  Allow? [y] once, [a] for this run, [N] no: ",
+            request.tool, request.reason
+        );
+        let _ = io::stderr().flush();
+        let mut line = String::new();
+        if io::stdin().lock().read_line(&mut line).is_err() {
+            return ApprovalAnswer::No;
+        }
+        match line.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => ApprovalAnswer::Once,
+            "a" | "always" => ApprovalAnswer::Task,
+            _ => ApprovalAnswer::No,
+        }
     }
 }
 
@@ -46,10 +64,19 @@ impl TurnHost for Host {
     }
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
-        let _ = (Decision::Deny, &self.sink, self.interactive);
-        let _ = io::stdin().lock().lines();
-        let _ = Self::ask;
-        todo!("{request:?}")
+        let answer = self.interactive.then(|| self.ask(request));
+        let decision = match answer {
+            Some(ApprovalAnswer::Once) => Decision::AllowOnce,
+            Some(ApprovalAnswer::Task | ApprovalAnswer::Workspace) => Decision::AllowForRun,
+            Some(ApprovalAnswer::No) | None => Decision::Deny,
+        };
+        self.sink.emit(&Event::PermissionRequest {
+            tool: request.tool.clone(),
+            target: request.target.clone(),
+            reason: request.reason.clone(),
+            decision,
+        });
+        answer
     }
 
     fn on_grant(&mut self, _grant: &Grant) {}

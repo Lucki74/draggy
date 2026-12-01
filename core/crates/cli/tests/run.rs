@@ -1,0 +1,356 @@
+//! `draggy run` end to end: the built binary against the scripted provider, in a scratch project folder.
+//! Goldens pin the stream-json transcript; set DRAGGY_BLESS=1 to rewrite them after a deliberate change.
+
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use draggy_testkit::provider::{MockProvider, Reply};
+use draggy_tools::spawn::{StdChild, spawn_piped_blocking};
+use serde_json::{Value, json};
+
+const PROMPT: &str = "Check the notes for me";
+
+struct Project {
+    dir: tempfile::TempDir,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("notes.txt"), "remember the milk\n").expect("write notes");
+        Self { dir }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// The folder as the CLI prints it: canonical, without the Windows `\\?\` prefix.
+    fn shown(&self) -> String {
+        let real = std::fs::canonicalize(self.path()).expect("canonical");
+        let text = real.to_string_lossy().into_owned();
+        text.strip_prefix(r"\\?\")
+            .map_or(text.clone(), str::to_owned)
+    }
+}
+
+fn start(project: &Project, provider: &MockProvider, extra: &[&str]) -> StdChild {
+    let mut args: Vec<String> = [
+        "run",
+        "-p",
+        "custom",
+        "--base-url",
+        provider.url(),
+        "-m",
+        "mock-model",
+        "--output",
+        "stream-json",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+    args.push(PROMPT.to_owned());
+    spawn_piped_blocking(
+        Path::new(env!("CARGO_BIN_EXE_draggy")),
+        &args,
+        Some(project.path()),
+    )
+    .expect("start draggy")
+}
+
+struct Finished {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Finished {
+    fn lines(&self) -> Vec<Value> {
+        self.stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+            .collect()
+    }
+
+    fn result(&self) -> Value {
+        self.lines().pop().expect("a result line")
+    }
+}
+
+fn run(project: &Project, script: Vec<Reply>, extra: &[&str]) -> (Finished, MockProvider) {
+    let provider = MockProvider::start(script);
+    let child = start(project, &provider, extra);
+    let output = child.wait_with_output().expect("draggy ran");
+    let finished = Finished {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    };
+    (finished, provider)
+}
+
+/// Paths become `<cwd>/...` with forward slashes, and the sandbox, which differs by platform, a placeholder.
+fn normalize(value: Value, root: &str) -> Value {
+    match value {
+        Value::String(text) => {
+            let replaced = text
+                .replace(&format!(r"\\?\{root}"), "<cwd>")
+                .replace(root, "<cwd>");
+            Value::String(if replaced.contains("<cwd>") {
+                replaced.replace('\\', "/")
+            } else {
+                replaced
+            })
+        }
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(|v| normalize(v, root)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, v)| {
+                    let v = if key == "sandbox" {
+                        json!("<sandbox>")
+                    } else {
+                        normalize(v, root)
+                    };
+                    (key, v)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
+        .join(format!("{name}.jsonl"))
+}
+
+fn assert_golden(name: &str, finished: &Finished, project: &Project) {
+    let root = project.shown();
+    let actual: String = finished
+        .lines()
+        .into_iter()
+        .map(|line| format!("{}\n", normalize(line, &root)))
+        .collect();
+    let path = golden_path(name);
+    if std::env::var_os("DRAGGY_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().expect("golden folder")).expect("golden folder");
+        std::fs::write(&path, &actual).expect("write golden");
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; run with DRAGGY_BLESS=1", path.display()));
+    assert_eq!(
+        actual,
+        expected.replace("\r\n", "\n"),
+        "stream-json for {name} changed; stderr:\n{}",
+        finished.stderr
+    );
+    assert!(
+        !finished.stdout.contains(PROMPT),
+        "the prompt leaked into the stream"
+    );
+}
+
+#[test]
+fn a_tool_call_streams_the_call_its_result_and_the_answer() {
+    let project = Project::new();
+    let (finished, provider) = run(
+        &project,
+        vec![
+            Reply::tool_call("read_file", json!({"path": "notes.txt"})),
+            Reply::text("The note says to remember the milk."),
+        ],
+        &[],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert_golden("tool_call", &finished, &project);
+    let second = &provider.requests()[1];
+    let tool_turn = second["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().find(|m| m["role"] == "tool"))
+        .expect("the tool result went back to the model");
+    assert!(
+        tool_turn["content"]
+            .as_str()
+            .unwrap()
+            .contains("remember the milk")
+    );
+}
+
+#[test]
+fn a_write_without_a_terminal_to_ask_is_refused() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x"})),
+            Reply::text("I was not allowed to write the file."),
+        ],
+        &["--mode", "ask"],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert!(!project.path().join("out.txt").exists());
+    assert_golden("denied_permission", &finished, &project);
+}
+
+#[test]
+fn accept_edits_writes_without_asking() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+            Reply::text("Done."),
+        ],
+        &["--mode", "accept-edits"],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let written = std::fs::read_to_string(project.path().join("out.txt")).expect("written");
+    assert_eq!(written, "x\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_the_turn_and_exits_130() {
+    let project = Project::new();
+    let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
+    let mut child = start(&project, &provider, &[]);
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut seen = String::new();
+    while !seen.contains("message_delta") {
+        let mut line = String::new();
+        assert!(
+            stdout.read_line(&mut line).expect("read") > 0,
+            "no delta came"
+        );
+        seen.push_str(&line);
+    }
+    let pid = child.id().to_string();
+    draggy_tools::spawn::output_blocking("kill", &["-INT".to_owned(), pid]).expect("kill");
+    stdout.read_to_string(&mut seen).expect("read the rest");
+    let status = child.wait().expect("draggy ended");
+    let finished = Finished {
+        code: status.code(),
+        stdout: seen,
+        stderr: String::new(),
+    };
+    assert_eq!(finished.code, Some(130));
+    assert_golden("cancelled", &finished, &project);
+}
+
+#[test]
+fn the_deadline_stops_a_stalled_stream_with_exit_4() {
+    let project = Project::new();
+    let started = Instant::now();
+    let (finished, _provider) = run(&project, vec![Reply::hang_after("a")], &["--timeout", "1"]);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(finished.code, Some(4), "{}", finished.stderr);
+    assert_eq!(finished.result()["stop_reason"], "timeout");
+}
+
+#[test]
+fn running_out_of_turns_exits_5() {
+    let project = Project::new();
+    let call = || Reply::tool_call("read_file", json!({"path": "notes.txt"}));
+    let (finished, provider) = run(
+        &project,
+        vec![call(), call(), call()],
+        &["--max-turns", "2"],
+    );
+    assert_eq!(finished.code, Some(5), "{}", finished.stderr);
+    assert_eq!(finished.result()["stop_reason"], "max_turns");
+    assert_eq!(finished.result()["turns"], 2);
+    assert_eq!(provider.requests().len(), 2);
+}
+
+#[test]
+fn a_tool_error_the_model_recovers_from_still_exits_0() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::tool_call("read_file", json!({"path": "missing.txt"})),
+            Reply::text("There is no such file."),
+        ],
+        &[],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let lines = finished.lines();
+    let result = lines
+        .iter()
+        .find(|line| line["type"] == "tool_result")
+        .expect("a tool result");
+    assert!(
+        result["output"]
+            .as_str()
+            .unwrap()
+            .starts_with("TOOL RESULT (read_file): ")
+    );
+    assert_eq!(finished.result()["text"], "There is no such file.");
+}
+
+#[test]
+fn a_rejected_key_names_the_provider_and_exits_1() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![Reply::status(
+            401,
+            r#"{"error":{"message":"bad key sk-123"}}"#,
+        )],
+        &[],
+    );
+    assert_eq!(finished.code, Some(1));
+    let result = finished.result();
+    assert_eq!(result["error"], "Invalid API key for custom.");
+    assert!(!finished.stdout.contains("sk-123"));
+}
+
+#[test]
+fn json_prints_only_the_result_and_text_prints_the_answer() {
+    let project = Project::new();
+    let (json_run, _provider) = run(
+        &project,
+        vec![Reply::text("Hello there.")],
+        &["--output", "json"],
+    );
+    assert_eq!(json_run.code, Some(0), "{}", json_run.stderr);
+    assert_eq!(json_run.lines().len(), 1);
+    assert_eq!(json_run.result()["stop_reason"], "done");
+    assert_eq!(json_run.result()["text"], "Hello there.");
+    let (text_run, _provider) = run(
+        &project,
+        vec![Reply::text("Hello there.")],
+        &["--output", "text"],
+    );
+    assert_eq!(text_run.code, Some(0), "{}", text_run.stderr);
+    assert_eq!(text_run.stdout, "Hello there.\n");
+}
+
+#[test]
+fn an_answer_spent_on_reasoning_is_explained_and_counted() {
+    let project = Project::new();
+    let (finished, _provider) = run(
+        &project,
+        vec![
+            Reply::only_reasoning("Let me think"),
+            Reply::only_reasoning("Still thinking"),
+        ],
+        &["--max-tokens", "16"],
+    );
+    assert_eq!(finished.code, Some(3), "{}", finished.stderr);
+    let result = finished.result();
+    assert_eq!(result["stop_reason"], "length");
+    assert_eq!(result["usage"]["reasoning"], 2);
+    assert!(
+        result["notice"]
+            .as_str()
+            .unwrap()
+            .contains("whole output budget reasoning")
+    );
+}

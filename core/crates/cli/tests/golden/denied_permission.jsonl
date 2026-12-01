@@ -1,0 +1,13 @@
+{"type":"start","version":1,"provider":"custom","model":"mock-model","mode":"ask","cwd":"<cwd>","sandbox":"<sandbox>","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
+{"type":"tool_call","id":"call_0","name":"write_file","arguments":{"path":"out.txt","content":"x"}}
+{"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
+{"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
+{"type":"message_delta","text":"I "}
+{"type":"message_delta","text":"was "}
+{"type":"message_delta","text":"not "}
+{"type":"message_delta","text":"allowed "}
+{"type":"message_delta","text":"to "}
+{"type":"message_delta","text":"write "}
+{"type":"message_delta","text":"the "}
+{"type":"message_delta","text":"file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
