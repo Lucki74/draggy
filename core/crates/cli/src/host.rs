@@ -15,7 +15,7 @@ use draggy_agent::permissions::Grant;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
 use draggy_agent::task_manager::{CancelSignal, Message};
 
-use crate::stream::{Decision, Event, Sink};
+use crate::stream::{Decision, Event, Sink, printable};
 
 /// How often a question waiting on the terminal looks for Ctrl-C or the deadline.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -45,7 +45,7 @@ impl Host {
         let target = request
             .target
             .as_deref()
-            .map_or_else(String::new, |target| format!(" {target}"));
+            .map_or_else(String::new, |target| format!(" {}", printable(target)));
         let remembers = !self.commands.contains(&request.tool);
         let always = if remembers {
             "[a] this path for the rest of the run, "
@@ -54,7 +54,8 @@ impl Host {
         };
         eprint!(
             "draggy: {}{target}\n  {}\n  Allow? [y] once, {always}[N] no: ",
-            request.tool, request.reason
+            printable(&request.tool),
+            request.reason
         );
         let _ = io::stderr().flush();
         // The read blocks and cannot see a stop, so it runs aside and the wait gives up with a no when the run stops.

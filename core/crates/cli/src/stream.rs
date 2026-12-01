@@ -209,7 +209,7 @@ impl Sink {
             }
             (Format::Text, Event::Result(summary)) => self.finish_text(summary),
             (Format::Text, Event::ToolCall { name, .. }) => {
-                eprintln!("draggy: {name}");
+                eprintln!("draggy: {}", printable(name));
                 Ok(())
             }
             _ => Ok(()),
@@ -287,5 +287,33 @@ impl Sink {
             Printed::Nothing if summary.text.ends_with('\n') => self.write(&summary.text),
             Printed::Nothing => self.write(&format!("{}\n", summary.text)),
         }
+    }
+}
+
+/// Model text bound for the terminal. Escaping control and bidi characters keeps the approved text the text that runs.
+pub fn printable(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printable_shows_the_whole_command_on_one_line() {
+        let command = "touch pwned.txt #\r\u{1b}[Kdraggy: run_command ls";
+        let shown = printable(command);
+        assert_eq!(shown, r"touch pwned.txt #\r\u{1b}[Kdraggy: run_command ls");
+        assert!(shown.contains("touch pwned.txt"));
+        assert!(!shown.chars().any(char::is_control));
+        assert_eq!(printable("ls\n\u{202e}txt.exe"), r"ls\n\u{202e}txt.exe");
     }
 }
