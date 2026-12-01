@@ -2,10 +2,9 @@ import { TOOL_SEARCH, allTools, availableTools, toolOk } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
 import type { SearchStep } from "../types";
 
-/** Loads external tools that were held back from the request, once the model has picked them from
- * the names in the prompt. A loaded tool stays declared for the rest of the conversation. */
+/** Loads held-back external tools the model picks from MORE TOOLS. A loaded tool stays declared for the conversation. */
 
-/** Most tools one search loads, so a vague query cannot bring the whole list back. */
+/** Most tools one word search loads, so a vague query cannot bring the whole list back. */
 export const MAX_FOUND_TOOLS = 5;
 
 /** The tools loaded anywhere in these steps. Folded messages keep their steps, so compaction does not unload a tool. */
@@ -13,11 +12,11 @@ export function loadedToolNames(steps: SearchStep[]): string[] {
   return [...new Set(steps.flatMap((step) => step.loadedTools ?? []))];
 }
 
-/** Every name in the query, when it is a list of names; else the tools whose name and description share its words. */
-export function findTools(query: string, pool: ToolSpec[]): ToolSpec[] {
+/** Every name in the query, when it is a list of names; else the unloaded tools whose name and description share its words. */
+export function findTools(query: string, pool: ToolSpec[], loaded: string[] = []): ToolSpec[] {
   const terms = query.split(/[\s,]+/).filter(Boolean);
   const named = terms.map((term) => pool.find((spec) => spec.name === term));
-  if (terms.length > 0 && named.every(Boolean)) return (named as ToolSpec[]).slice(0, MAX_FOUND_TOOLS);
+  if (terms.length > 0 && named.every(Boolean)) return named as ToolSpec[];
 
   const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1);
   const score = (spec: ToolSpec) => {
@@ -27,6 +26,7 @@ export function findTools(query: string, pool: ToolSpec[]): ToolSpec[] {
   };
 
   return pool
+    .filter((spec) => !loaded.includes(spec.name))
     .map((spec) => ({ spec, score: score(spec) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
@@ -63,7 +63,7 @@ export const toolSearch: ToolSpec = {
     openWorldHint: false,
   },
   run: async (args, ctx) => {
-    const found = findTools(String(args.query), searchable(ctx));
+    const found = findTools(String(args.query), searchable(ctx), ctx.environment?.loadedTools);
     if (found.length === 0) {
       return toolOk(`TOOL RESULT (${TOOL_SEARCH}): No tool matched. Try a tool name from the list, or other words.`);
     }

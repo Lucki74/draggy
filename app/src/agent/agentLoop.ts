@@ -525,7 +525,6 @@ export interface PreparedTurn {
   /** Served by a colibri engine, whose replies feed the speed history. */
   colibri: boolean;
   cleanStream: boolean;
-  definitions: ToolDefinition[];
   /** The declarations once this turn's own steps have loaded more tools through tool_search. */
   definitionsAfter: (steps: SearchStep[]) => ToolDefinition[];
   promptParts: PromptParts;
@@ -804,7 +803,6 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     slow,
     colibri,
     cleanStream,
-    definitions,
     definitionsAfter: (steps) => declare(loadedToolNames(steps)),
     promptParts,
     wire,
@@ -844,7 +842,8 @@ export async function measureTurn(
   if (isRemote(input.model) || llamaIsBusy()) return null;
 
   const turn = await prepareTurn(input);
-  const toolChars = turn.nativeTools ? JSON.stringify(turn.definitions).length : 0;
+  const definitions = turn.definitionsAfter([]);
+  const toolChars = turn.nativeTools ? JSON.stringify(definitions).length : 0;
   const chars = estimateChars(turn.wire, toolChars);
   const windowChars = chars;
 
@@ -888,7 +887,7 @@ export async function measureTurn(
         max_tokens: 1,
         messages: toLlamaMessages(turn.wire, input.model),
         ...(!isRemote(input.model) ? { cache_prompt: true } : {}),
-        ...(turn.nativeTools ? { tools: turn.definitions } : {}),
+        ...(turn.nativeTools ? { tools: definitions } : {}),
       }),
       signal: controller.signal,
     });
@@ -1377,7 +1376,6 @@ async function runTurn(
     slow,
     colibri,
     cleanStream,
-    definitions: firstDefinitions,
     definitionsAfter,
     promptParts,
     wire,
@@ -1391,13 +1389,15 @@ async function runTurn(
   toolContext.images = trackImages(request.messages);
   toolContext.videos = trackVideos(request.messages);
   environment.hasVideos = toolContext.videos.length > 0;
+  // tool_search leaves tools loaded in earlier turns out of a word search.
+  environment.loadedTools = loadedToolNames(request.messages.flatMap((message) => message.steps ?? []));
   // A parent waits on its subagent, so only a subagent keeps the pass cap; a turn runs until it ends or is stopped.
   const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimitFor(activeRun(toolContext), baseLimit);
   const turnStartedAt = Date.now();
 
-  let definitions = firstDefinitions;
+  let definitions = definitionsAfter([]);
   let toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
   const autoWindow = settings.fixedContextSize == null && !isRemote(model);
