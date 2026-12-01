@@ -7,12 +7,14 @@ on:
     paths:
       - "core/**"
       - "shared/fixtures/**"
+      - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
   pull_request:
     paths:
       - "core/**"
       - "shared/fixtures/**"
+      - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
   workflow_dispatch:

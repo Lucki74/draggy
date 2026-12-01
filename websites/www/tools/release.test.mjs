@@ -17,14 +17,15 @@ const API = "https://api.github.com/repos/Lucki74/draggy";
 /** One fake build: its installers, and the manifests that list some of them. */
 const TAG = "b-2";
 const VERSION = "3.0.2";
+const EXE = "draggy_3.0.2_setup.exe";
 const FILES = {
-  "draggy_setup.exe": "windows bytes",
+  [EXE]: "windows bytes",
   "Draggy-3.0.2-macos-arm64.zip": "mac bytes",
   "draggy-3.0.2-1.x86_64.rpm": "rpm bytes",
   "draggy_3.0.2-1_amd64.deb": "deb bytes",
 };
 const MANIFESTS = {
-  "latest.yml": ["draggy_setup.exe"],
+  "latest.yml": [EXE],
 };
 
 const digest = (text) => createHash("sha512").update(text).digest("base64");
@@ -112,9 +113,26 @@ test("fetchRelease links each file to the new tag and takes its checksum from th
   assert.equal(release.tag, TAG);
   assert.equal(release.build, 2);
   assert.equal(release.version, VERSION);
-  assert.equal(release.assets["windows-exe"].url, `${REPO}/releases/download/${TAG}/draggy_setup.exe`);
+  assert.equal(release.assets["windows-exe"].url, `${REPO}/releases/download/${TAG}/${EXE}`);
   // Listed in a manifest: the checksum is the manifest's, converted from base64 to hex.
-  assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES["draggy_setup.exe"]).digest("hex"));
+  assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES[EXE]).digest("hex"));
+});
+
+test("a build from before the version was in the setup's name still links draggy_setup.exe", async (t) => {
+  const old = "draggy_setup.exe";
+  FILES[old] = FILES[EXE];
+  delete FILES[EXE];
+  MANIFESTS["latest.yml"] = [old];
+  t.after(() => {
+    FILES[EXE] = FILES[old];
+    delete FILES[old];
+    MANIFESTS["latest.yml"] = [EXE];
+  });
+  stubGitHub(t);
+  const release = await fetchRelease();
+
+  assert.equal(release.assets["windows-exe"].url, `${REPO}/releases/download/${TAG}/${old}`);
+  assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES[old]).digest("hex"));
 });
 
 test("manifest entries are read by key, so the order of the keys does not matter", () => {
@@ -167,7 +185,7 @@ test("a fetched release reads its checksums from the manifests whatever order th
   const fetches = stubGitHub(t, { order: ["size", "sha512", "url"] });
   const release = await fetchRelease();
 
-  assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES["draggy_setup.exe"]).digest("hex"));
+  assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES[EXE]).digest("hex"));
   // Only Windows is fetched; its checksum is read from latest.yml rather than downloading the installer.
   const downloads = fetches.mock.calls
     .map((call) => call.arguments[0])

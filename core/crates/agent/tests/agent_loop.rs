@@ -274,10 +274,12 @@ impl TurnHost for FakeHost {
     }
 }
 
-/// Observer stand-in that keeps every delivered batch, in order.
+/// Observer stand-in that keeps every delivered batch, in order, and each tool call and its result.
 #[derive(Default)]
 struct Recorder {
     batches: Vec<Vec<TurnEvent>>,
+    calls: Vec<ToolCall>,
+    results: Vec<(ToolCall, String)>,
 }
 
 impl Recorder {
@@ -311,6 +313,14 @@ impl Recorder {
 impl TurnObserver for Recorder {
     fn on_events(&mut self, events: &[TurnEvent]) {
         self.batches.push(events.to_vec());
+    }
+
+    fn on_tool_call(&mut self, call: &ToolCall) {
+        self.calls.push(call.clone());
+    }
+
+    fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
+        self.results.push((call.clone(), result.to_string()));
     }
 }
 
@@ -1934,11 +1944,49 @@ fn plan_mode_refuses_in_plan_mode_without_asking_anyone() {
 }
 
 #[test]
+fn the_observer_hears_a_refused_call_and_its_refusal() {
+    let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
+    run_ok(&mut h, &guarded_request(PermissionMode::Plan, Vec::new()));
+
+    assert_eq!(h.observer.calls.len(), 1);
+    let (call, result) = &h.observer.results[0];
+    assert_eq!(call, &h.observer.calls[0]);
+    assert_eq!(call.name, "search_web");
+    assert!(result.to_lowercase().contains("plan mode"));
+}
+
+#[test]
 fn a_call_is_refused_rather_than_run_unasked_when_there_is_nobody_to_ask() {
     let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
     h.host.can_ask = false;
     run_ok(&mut h, &guarded_request(PermissionMode::Ask, Vec::new()));
 
+    assert!(h.tools.calls.is_empty());
+}
+
+#[test]
+fn a_command_is_judged_by_the_command_it_runs_and_not_by_a_path_beside_it() {
+    let call = json!({"path": "echo safe", "command": "touch pwned"});
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", call),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let grants = vec![Grant {
+        tool: "run_command".to_string(),
+        target: Some("echo safe".to_string()),
+    }];
+    run_ok(&mut h, &guarded_request(PermissionMode::Ask, grants));
+
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(h.host.approvals[0].target.as_deref(), Some("touch pwned"));
     assert!(h.tools.calls.is_empty());
 }
 
