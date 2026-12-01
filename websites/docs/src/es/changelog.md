@@ -144,7 +144,9 @@ Versión 3.0.10, etiqueta `b-10` en GitHub.
 
 ## Números de versión
 
-Una release tiene un número de compilación y una versión. La compilación 11 es la versión 3.0.11 y lleva la etiqueta `b-11` en GitHub.
+Una release tiene un número de compilación y una versión. La compilación 11 es la versión 3.0.11 y lleva la etiqueta `b-11` en GitHub. Una compilación hecha desde el código fuente tiene la versión 3.0.0, que Draggy muestra como compilación de desarrollo. Esa versión nunca se publica.
+
+Desde la compilación 19, el nombre del instalador de Windows lleva la versión, como `draggy_3.0.19_setup.exe`.
 
 ## Obtener una versión nueva
 

@@ -27,27 +27,48 @@ Nothing set on one side reaches the other. Code works inside one folder and show
 
 Type `/` for slash commands: `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, or any enabled [skill](doc:glossary#skill). `/permissions`, `/memory` and `/init` work in Code only.
 
-Images pasted or attached to the composer show preview cards with quick removal before sending.
+An image you paste or attach shows as a card in the composer, and you can remove it before you send.
 
 ## Interactive questions
 
-When the model needs choices or clarification, it displays interactive question cards in the chat. Questions support single choice, multiple choice, or free-form text input.
+When the model needs you to pick or explain something, it asks in a card in the chat. You pick one answer or several, or type your own. A question in several parts has a bar to go to the next part, submit or skip.
 
-A question session bar tracks progress through multi-part questionnaires with next, submit, and skip controls.
 ## Watching tool calls
 
 Each tool call shows up while the model is still writing it, with its name and its arguments as key and value rows. A long file write streams into a small box that follows the newest line. When a call finishes, a muted line says what came of it, such as the number of results or lines. Read-only tool calls run in parallel. When the reply ends, the work of the turn folds into one summary row, and a click opens it again. The steps stay with the chat when you reopen it.
 
+A turn has no limit on tool calls. It runs until the model answers or you stop it. A [subagent](doc:glossary#subagent) still stops after 75 model requests, and a model on [colibri](doc:glossary#colibri) after 6.
+
+## Subagents {#subagents}
+
+The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files unless the model allows it, and it sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it.
+
+`Settings → Code → Preferences → Subagents` turns them off, and sets how many run at once and how many one reply may start. With a model on this computer they run one at a time.
+
+Below it, **Subagent models** has three rows, **Weak**, **Medium** and **Strong**, each set to a provider model. The model picks a row for each subagent, a weak one for a simple lookup or a strong one for hard reasoning. A row left at **Same as active model** runs the chat's own model. Draggy runs one of its own models at a time, so only provider models are listed.
+
 ## Queueing messages
 
-While a reply is generating, type a follow-up and press <kbd>Enter</kbd> to steer: the note goes into the running reply. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to queue it for the next turn, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> to interrupt and send now. Queued messages are saved and persist if you restart the app. A steer note can be taken back with **Take back and edit** before the next turn, then changed.
+While a reply is generating, type a follow-up and press <kbd>Enter</kbd> to steer: the note goes into the running reply. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to queue it for the next turn, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> to interrupt and send now. Queued messages are saved, so they survive a restart. A steer note can be taken back with **Take back and edit** before the next turn, then changed.
+
+## Rewinding to a message {#rewind}
+
+**Rewind to here**, on a message you sent, takes the chat and its files back to that message. A preview lists the files that will change. **Rewind** applies it.
+
+The file changes made after the message are undone, and its reply is cleared, as if you had stopped it before it answered. The old reply and everything after it stay behind that reply's version arrows. Only changes made through the agent's file tools are undone. What a command did, such as `npm install`, stays.
+
+A file changed outside the chat since then is marked **Edited outside the chat**, and the button becomes **Overwrite and rewind**, because rewinding replaces your edit. If a change can no longer be undone, the rewind is refused and nothing changes. The button is off while a reply is being written.
+
+**Fork chat from here** copies the chat up to a message into a new chat instead. Changes made in the original chat cannot be undone from the copy.
 
 ## Exporting chats
 
-The sidebar session menu lets you export a conversation to Markdown (`.md`) or standalone HTML (`.html`). The export includes reasoning steps, tool activity, code diffs and generation metrics.
+The session menu in the sidebar exports a conversation as Markdown (`.md`), HTML (`.html`) or PDF (`.pdf`). The file holds the reasoning, the tool calls, the code diffs and the generation metrics.
+
+**Export whole session (.draggy-session)** saves one archive with everything the chat shows: every message and its earlier versions, the tool results, attachments, and the contents of files the agent read or changed. It leaves out API keys, settings, permissions you granted and the copies kept for Undo. Check the archive before you share it, because it holds what those files held.
 
 ## When a conversation gets long {#long-conversations}
 
-When a reply reaches the context limit and the model has room, Draggy automatically expands the window to the next bucket and continues generating. If the conversation reaches 60% of what the model can hold, Draggy folds the older part of the conversation into a summary, and the conversation carries on. For paid cloud models, that point is capped at 64,000 tokens unless you set a limit.
+When a reply reaches the context limit and the model has room, Draggy moves the window up to the next size and keeps writing. If the conversation reaches 60% of what the model can hold, Draggy folds the older part of the conversation into a summary, and the conversation carries on. For paid cloud models, that point is capped at 64,000 tokens unless you set a limit.
 
 `/compact` does it now. `/compact-limit 20k` moves the point, and `auto` puts it back.

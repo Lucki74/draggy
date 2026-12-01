@@ -34,6 +34,10 @@ The amount of text, counted in tokens, that a model can hold at once. The contex
 
 Folding the older part of a long conversation into a summary, so the conversation can carry on. It happens at the compaction limit: 60% of the context window by default, and at most 64,000 tokens for paid cloud models unless you set a limit. See [Chat and Code](doc:chat-and-code#long-conversations).
 
+### Subagent {#subagent}
+
+A second agent that the model starts for one task, with an empty context and only the tools it is given. It sends a summary back to the reply that started it. See [Chat and Code](doc:chat-and-code#subagents).
+
 ### MCP server {#mcp-server}
 
 A program that gives Draggy more tools, through the Model Context Protocol. `Settings → Extensions` lists them. See [Extensions and skills](doc:extensions#what-a-server-is).
