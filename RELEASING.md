@@ -6,7 +6,7 @@ Draggy updates itself from GitHub Releases. A build is one run of the Release wo
 
 Builds are numbered. The Release workflow takes the next number N from the highest `b-N` tag and
 builds the app as version `3.0.N`. The release is named `build-N`, the tag is `b-N`, and the app
-shows it as "build N". Version `3.0.5` in `package.json` is the development build and is never
+shows it as "build N". Version `3.0.0` in `package.json` is the development build and is never
 released.
 
 1. Check that `main` is green on Windows, macOS and Linux.
