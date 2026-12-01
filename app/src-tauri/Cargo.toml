@@ -4,7 +4,7 @@ version = "3.0.0"
 description = "Draggy for Windows: Tauri shell around the React renderer"
 license = "Apache-2.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.94"
 publish = false
 
 # Standalone on purpose: core/ keeps its own workspace and lockfile.
@@ -22,7 +22,7 @@ path = "src/main.rs"
 all = { level = "warn", priority = -1 }
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 adblock = { version = "0.13.5", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
@@ -50,11 +50,11 @@ draggy-tools = { path = "../../core/crates/tools" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tauri = { version = "2", features = ["unstable", "tray-icon"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
+tauri = { version = "2.13", features = ["unstable", "tray-icon"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-notification = "2.8"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2.5"
 portable-pty = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -63,7 +63,7 @@ tokio-util = "0.7"
 zeroize = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"

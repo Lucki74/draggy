@@ -1,17 +1,9 @@
 use tauri_build::{AppManifest, Attributes};
 
 fn main() {
-    // Test binaries link Tauri but get no application manifest, so Windows loads comctl32 v5 and the
-    // binary fails to start (STATUS_ENTRYPOINT_NOT_FOUND). Ask the MSVC linker for the v6 dependency.
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-tests=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
-        );
-        // The lib's unit-test binary gets no manifest; delay-loading comctl32 keeps it starting.
-        println!("cargo:rustc-link-arg=/DELAYLOAD:comctl32.dll");
-        println!("cargo:rustc-link-lib=delayimp");
-    }
+    // tauri-build 2.8 links the app manifest (with its comctl32 v6 dependency) into every target,
+    // test binaries included, so the manifest link args this file used to add are gone: adding them
+    // as well embeds the manifest twice and the MSVC linker stops with CVT1100, duplicate resource.
     // Listing the commands makes Tauri generate `allow-ipc-invoke`, `allow-ipc-send` and `allow-ipc-stage`, which the
     // capability file grants to the main window only.
     let manifest =
