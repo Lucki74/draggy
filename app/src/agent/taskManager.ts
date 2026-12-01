@@ -41,7 +41,8 @@ import type {
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
-import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, shownMessage, switchAt } from "./turnHistory";
+import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
+import { rewindCut } from "../chat/rewind";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import type { AgentTurn } from "../chat/agentPolicy";
@@ -144,8 +145,8 @@ export interface TaskManager {
     messageIndex: number,
     versionIndex: number,
   ) => void;
-  /** Cuts the chat after the user message at `messageIndex`, as an edit would, without sending it again. */
-  rewindTo: (chatId: string, messageIndex: number) => void;
+  /** Cuts the chat at the user message at `messageIndex` as `rewindCut` lays it out. False while a turn runs or waits. */
+  rewindTo: (chatId: string, messageIndex: number) => boolean;
   continueGeneration: (chatId: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
@@ -1274,17 +1275,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     void run(chatId, msgs, { agent: chatAgent.get(chatId) });
   }
 
-  function rewindTo(chatId: string, messageIndex: number) {
+  function rewindTo(chatId: string, messageIndex: number): boolean {
     const session = host.getSession(chatId);
-    const target = session?.messages[messageIndex];
-    if (!session || runs.has(chatId) || target?.role !== "user") return;
-    const msgs = editAt(session.messages, messageIndex, shownMessage(target).content);
-    if (!msgs) return;
+    if (!session || runs.has(chatId) || parked.has(chatId)) return false;
+    const msgs = rewindCut(session.messages, messageIndex);
+    if (!msgs) return false;
     host.updateSession(chatId, (s) => ({
       ...s,
       messages: msgs,
-      compaction: compactionSurvives(s.compaction, msgs, messageIndex),
+      compaction: compactionSurvives(s.compaction, msgs, messageIndex + 1),
     }));
+    return true;
   }
 
   function switchVersion(

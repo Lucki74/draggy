@@ -183,10 +183,19 @@ pub fn content_hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The hash of what is on disk at `path` now, without storing it. None when no regular file is there.
-fn disk_hash(path: &Path) -> Option<String> {
-    fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
-    fs::read(path).ok().map(|bytes| content_hash(&bytes))
+/// The content hash of a file, read in pieces since a moved file can be large. Nothing is stored.
+fn file_hash(path: &Path) -> Option<String> {
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path).ok()?, &mut hasher).ok()?;
+    Some(hex::encode(hasher.finalize()))
+}
+
+fn on_disk(path: &Path) -> OnDisk {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => OnDisk::Folder,
+        Ok(_) => OnDisk::File(file_hash(path).unwrap_or_default()),
+        Err(_) => OnDisk::Missing,
+    }
 }
 
 /// The hash of a file's bytes before a change. None for anything that is not a regular file, or cannot be read.
@@ -371,7 +380,15 @@ pub struct Search {
     pub truncated: bool,
 }
 
-/// A recorded change and whether the file on disk still holds what the change left there.
+/// What a path holds now: nothing, a folder, or a file with its content hash (empty when unreadable).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnDisk {
+    Missing,
+    Folder,
+    File(String),
+}
+
+/// A recorded change beside what its paths hold now, so a rewind can tell whose edits it would overwrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckpointState {
     pub id: i64,
@@ -379,7 +396,14 @@ pub struct CheckpointState {
     pub action: Action,
     /// For a move, the path it came from.
     pub from: Option<String>,
-    pub changed_outside: bool,
+    pub before_hash: Option<String>,
+    /// For a move, the moved file's hash; None for a folder and for moves recorded before hashes were kept.
+    pub after_hash: Option<String>,
+    pub disk: OnDisk,
+    /// For a move, what its source path holds now.
+    pub from_disk: Option<OnDisk>,
+    /// Why undoing this change would fail before it starts: its folder is out of reach or its old bytes are gone.
+    pub blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -595,27 +619,48 @@ where
         )
     }
 
-    /// Each change that still has a row, compared with the disk, so a rewind can warn before it overwrites. Unknown ids are left out.
+    /// Each change that still has a row, with what its paths hold now and whether it can be undone. Unknown ids are left out.
     pub fn status(&self, ids: &[i64]) -> Result<Vec<CheckpointState>, FileError> {
         let mut states = Vec::with_capacity(ids.len());
         for &id in ids {
             let Some(Checkpoint { entry, .. }) = self.store.get(id)? else {
                 continue;
             };
-            // A move left a file at its target; a write or delete left the after hash, None meaning absent.
-            let changed_outside = match entry.action {
-                Action::Move => !entry.path.is_file(),
-                Action::Write | Action::Delete => disk_hash(&entry.path) != entry.after_hash,
-            };
+            let blocked = self.undo_ready(&entry).err().map(|error| error.to_string());
+            let from = entry.detail.filter(|_| entry.action == Action::Move);
             states.push(CheckpointState {
                 id,
+                disk: on_disk(&entry.path),
+                from_disk: from.as_deref().map(|from| on_disk(Path::new(from))),
                 path: entry.path,
                 action: entry.action,
-                from: entry.detail.filter(|_| entry.action == Action::Move),
-                changed_outside,
+                from,
+                before_hash: entry.before_hash,
+                after_hash: entry.after_hash,
+                blocked,
             });
         }
         Ok(states)
+    }
+
+    /// Checks what an undo needs before any file is touched: its folders in reach and its earlier bytes still stored.
+    fn undo_ready(&self, entry: &NewCheckpoint) -> Result<(), FileError> {
+        let workspace = &entry.workspace_id;
+        let path = entry.path.to_string_lossy();
+        self.resolve(workspace, &path, with_op(MAY_CREATE, "revert"))?;
+        if entry.action == Action::Move {
+            let back = entry.detail.as_deref().unwrap_or("");
+            self.resolve(workspace, back, with_op(MAY_CREATE, "revert"))?;
+        } else if let Some(hash) = entry.before_hash.as_deref().filter(|hash| !hash.is_empty()) {
+            self.earlier(hash)?;
+        }
+        Ok(())
+    }
+
+    fn earlier(&self, hash: &str) -> Result<Vec<u8>, FileError> {
+        self.store
+            .read(hash)
+            .ok_or_else(|| refused("The earlier version is no longer stored."))
     }
 
     /// The full path of an existing file or folder, for handing to the system shell.
@@ -884,6 +929,8 @@ where
         fs::rename(&source, &target)?;
 
         let from_text = source.to_string_lossy().into_owned();
+        // The moved file's hash lets a rewind see a later hand edit; a folder keeps none and is checked by existence.
+        let after_hash = target.is_file().then(|| file_hash(&target)).flatten();
         let checkpoint_id = self.record(
             NewCheckpoint {
                 workspace_id: workspace.to_owned(),
@@ -892,7 +939,7 @@ where
                 action: Action::Move,
                 detail: Some(from_text),
                 before_hash: None,
-                after_hash: None,
+                after_hash,
             },
             0,
         )?;
@@ -1002,10 +1049,7 @@ where
         let resolved = self.resolve(&workspace, &path_text, with_op(MAY_CREATE, "revert"))?;
         match entry.before_hash.as_deref().filter(|hash| !hash.is_empty()) {
             Some(hash) => {
-                let previous = self
-                    .store
-                    .read(hash)
-                    .ok_or_else(|| refused("The earlier version is no longer stored."))?;
+                let previous = self.earlier(hash)?;
                 make_parent(&resolved)?;
                 fs::write(&resolved, previous)?;
             }
@@ -1366,42 +1410,111 @@ mod tests {
         assert!(!fx.root.join("docs/notes.md").exists());
     }
 
+    fn hash_of(root: &Path, name: &str) -> OnDisk {
+        OnDisk::File(content_hash(
+            &fs::read(root.join(name)).expect("file reads"),
+        ))
+    }
+
     #[test]
-    fn status_flags_files_changed_since_the_checkpoint() {
+    fn status_reports_each_row_hashes_beside_the_disk() {
         let fx = fixture();
         let ops = ops(&fx.root);
         let edited = ops
             .edit("w1", "notes.md", "second", "third", 0, None)
             .expect("edit");
-        let written = ops.write("w1", "new.md", "hi\n", None).expect("write");
         let moved = ops
-            .move_path("w1", "new.md", "moved.md", None)
+            .move_path("w1", "notes.md", "moved.md", None)
             .expect("move");
+        let folder = ops.move_path("w1", "src", "lib", None).expect("move");
 
         let ids = [
             edited.checkpoint_id,
-            written.checkpoint_id,
             moved.checkpoint_id,
+            folder.checkpoint_id,
             999,
         ];
-        let clean: Vec<bool> = ops
-            .status(&ids)
-            .expect("status")
-            .iter()
-            .map(|s| s.changed_outside)
-            .collect();
-        // The write's file was moved away, which the write's own row sees as changed.
-        assert_eq!(clean, [false, true, false]);
+        let states = ops.status(&ids).expect("status");
+        assert_eq!(states.len(), 3, "an unknown id is left out");
+        let [edit, file_move, folder_move] = &states[..] else {
+            unreachable!()
+        };
+        assert_eq!(edit.disk, OnDisk::Missing, "the edited file moved away");
+        assert_eq!(
+            file_move.after_hash, edit.after_hash,
+            "a move keeps the moved file's hash"
+        );
+        assert_eq!(file_move.disk, hash_of(&fx.root, "moved.md"));
+        assert_eq!(file_move.from_disk, Some(OnDisk::Missing));
+        assert_eq!(folder_move.after_hash, None);
+        assert_eq!(folder_move.disk, OnDisk::Folder);
+        assert!(states.iter().all(|state| state.blocked.is_none()));
 
-        fs::write(fx.root.join("notes.md"), "edited by hand\n").expect("hand edit");
-        fs::remove_file(fx.root.join("moved.md")).expect("hand delete");
-        let after: Vec<bool> = ops
-            .status(&ids)
-            .expect("status")
-            .iter()
-            .map(|s| s.changed_outside)
-            .collect();
-        assert_eq!(after, [true, true, true]);
+        fs::write(fx.root.join("moved.md"), "edited by hand\n").expect("hand edit");
+        let states = ops.status(&ids).expect("status");
+        assert_ne!(
+            states[1].disk,
+            OnDisk::File(states[1].after_hash.clone().expect("hash"))
+        );
+    }
+
+    #[test]
+    fn status_blocks_a_row_whose_folder_or_old_bytes_are_gone() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let edited = ops
+            .edit("w1", "notes.md", "second", "third", 0, None)
+            .expect("edit");
+        let before = ops.status(&[edited.checkpoint_id]).expect("status")[0]
+            .before_hash
+            .clone()
+            .expect("hash");
+        ops.store.blobs.borrow_mut().remove(&before);
+        let states = ops.status(&[edited.checkpoint_id]).expect("status");
+        assert!(
+            states[0]
+                .blocked
+                .as_deref()
+                .is_some_and(|why| why.contains("no longer stored"))
+        );
+
+        let elsewhere = ops.write("w1", "new.md", "hi\n", None).expect("write");
+        ops.store
+            .rows
+            .borrow_mut()
+            .get_mut(&elsewhere.checkpoint_id)
+            .expect("row")
+            .workspace_id = "gone".to_owned();
+        assert!(
+            ops.status(&[elsewhere.checkpoint_id]).expect("status")[0]
+                .blocked
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn undoing_a_moved_file_overwrites_a_later_hand_edit_which_status_shows() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let edited = ops
+            .edit("w1", "notes.md", "second", "third", 0, None)
+            .expect("edit");
+        let moved = ops.move_path("w1", "notes.md", "b.md", None).expect("move");
+        fs::write(fx.root.join("b.md"), "hand edit\n").expect("hand edit");
+
+        let states = ops.status(&[moved.checkpoint_id]).expect("status");
+        assert_ne!(
+            states[0].disk,
+            OnDisk::File(states[0].after_hash.clone().expect("hash"))
+        );
+
+        ops.revert(moved.checkpoint_id).expect("undo move");
+        ops.revert(edited.checkpoint_id).expect("undo edit");
+        assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+        assert!(
+            !fx.root.join("b.md").exists(),
+            "the hand edit is gone, so the plan must warn first"
+        );
     }
 
     #[test]

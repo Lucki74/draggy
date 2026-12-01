@@ -39,6 +39,7 @@ vi.mock("../logger", async (original) => {
 });
 
 const { createTaskManager } = await import("../agent/taskManager");
+import { MAX_VERSIONS } from "../agent/turnHistory";
 import type { MetricRow } from "../types";
 import type { TaskHost } from "../agent/taskManager";
 
@@ -141,6 +142,41 @@ describe("the task manager", () => {
     manager.send("chat-1", "hello");
 
     expect(sessions.get("chat-1")?.workspaceId).toBe("project-7");
+  });
+
+  it("rewinds only while no turn runs, to a blank stopped reply the next send follows", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    manager.send("chat-1", "question");
+    expect(manager.rewindTo("chat-1", 0)).toBe(false);
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+
+    const answered = sessions.get("chat-1")!.messages[1];
+    expect(manager.rewindTo("chat-1", 0)).toBe(true);
+    const [question, reply] = sessions.get("chat-1")!.messages;
+    expect(question.versions).toBeUndefined();
+    expect(reply).toMatchObject({ id: answered.id, role: "assistant", content: "", stopped: true });
+    expect(reply.versions).toHaveLength(1);
+    expect(reply.versions?.[0]).toMatchObject({ textContent: answered.textContent, steps: answered.steps });
+
+    expect(manager.rewindTo("chat-1", 0)).toBe(true);
+    expect(sessions.get("chat-1")!.messages[1].versions).toHaveLength(1);
+
+    manager.send("chat-1", "again");
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1].request.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+  });
+
+  it("refuses a rewind that would drop the reply's oldest version", () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    const session = seed(sessions, "chat-1");
+    const versions = Array.from({ length: MAX_VERSIONS }, (_, at) => ({ content: `v${at}` }));
+    session.messages = [{ id: "u", role: "user", content: "q" }, { id: "a", role: "assistant", content: "a", versions }];
+
+    expect(manager.rewindTo("chat-1", 0)).toBe(false);
+    expect(sessions.get("chat-1")!.messages[1].versions).toHaveLength(MAX_VERSIONS);
   });
 
   it("holds a second conversation in a chat of its own until the first one's turn ends", async () => {

@@ -440,8 +440,15 @@ export interface CheckpointState {
   action: Checkpoint["action"];
   /** For a move, where the file came from. */
   from: string | null;
-  /** The file on disk no longer matches what the change left there. */
-  changedOutside: boolean;
+  beforeHash: string | null;
+  /** For a move, the moved file's hash: null for a folder, or a move recorded before moves kept one. */
+  afterHash: string | null;
+  /** What the path holds now: a file's hash, "folder", or null for nothing. */
+  disk: string | null;
+  /** For a move, what its source path holds now. */
+  fromDisk: string | null;
+  /** Why undoing this change would fail before it starts. */
+  blocked: string | null;
 }
 
 export interface CreatedFile {
@@ -1940,7 +1947,7 @@ declare global {
         revert: (
           id: number,
         ) => Promise<{ success: boolean; path?: string; error?: string }>;
-        /** Whether each change's file still holds what the change left. Rows already undone are missing. */
+        /** Each change's hashes beside what its paths hold now. Rows already undone are missing. */
         checkpointStatus: (ids: number[]) => Promise<{ success: boolean; states?: CheckpointState[]; error?: string }>;
         /** Something wrote, moved, removed or restored a file in a workspace. */
         onChanged: (

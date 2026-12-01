@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
-use draggy_tools::files::FileOps;
+use draggy_tools::files::{FileOps, OnDisk};
 use draggy_tools::fs_guard::Guard;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
@@ -432,7 +432,7 @@ async fn checkpoint_revert(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     }
 }
 
-/// Whether each change's file still holds what the change left, for the rewind preview. Rows already undone are left out.
+/// Each change's hashes beside what its paths hold now, for the rewind preview. Rows already undone are left out.
 async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let db = Arc::clone(&app.state::<AppState>().storage);
     let Some(storage) = db.handle() else {
@@ -450,11 +450,15 @@ async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         .unwrap_or_default();
     let outcome = blocking(move || {
         let data_dir = db.data_dir().to_path_buf();
+        let roots = {
+            let (storage, db) = (Arc::clone(&storage), Arc::clone(&db));
+            move |workspace: &str| roots_for(&storage, &db, workspace)
+        };
         let ops = FileOps::new(
             Guard::new([data_dir.clone()]),
             Store::new(Arc::clone(&storage), &data_dir),
             RecycleBin,
-            |_: &str| Vec::new(),
+            roots,
         );
         ops.status(&ids)
     })
@@ -469,7 +473,11 @@ async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
                         "path": state.path.to_string_lossy(),
                         "action": state.action.as_str(),
                         "from": state.from,
-                        "changedOutside": state.changed_outside,
+                        "beforeHash": state.before_hash,
+                        "afterHash": state.after_hash,
+                        "disk": disk_json(&state.disk),
+                        "fromDisk": state.from_disk.as_ref().map(disk_json),
+                        "blocked": state.blocked,
                     })
                 })
                 .collect();
@@ -477,6 +485,15 @@ async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         }
         Err(error) => refused(&error.to_string()),
     })
+}
+
+/// A file's hash, "folder", or null for nothing there.
+fn disk_json(disk: &OnDisk) -> Value {
+    match disk {
+        OnDisk::Missing => Value::Null,
+        OnDisk::Folder => json!("folder"),
+        OnDisk::File(hash) => json!(hash),
+    }
 }
 
 /// The first folder of a workspace, for terminals and commands. None when the store is closed or there is none.

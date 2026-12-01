@@ -1413,10 +1413,12 @@ export default function AppShell({
           <RewindDialog
             request={rewind}
             t={t}
+            busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
             onRewound={(cutAt) => {
-              runs.rewindTo(rewind.chatId, cutAt);
-              setRewind(null);
+              const cut = runs.rewindTo(rewind.chatId, cutAt);
+              if (cut) setRewind(null);
+              return cut;
             }}
           />
         )}
