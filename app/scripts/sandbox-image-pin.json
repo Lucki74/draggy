@@ -1,0 +1,8 @@
+{
+  "snapshot": "20261130T000000Z",
+  "suite": "trixie",
+  "builder": "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2",
+  "packages": ["ca-certificates", "git", "build-essential", "python3", "nodejs", "npm"],
+  "amd64": { "file": "", "size": 0, "sha256": "" },
+  "arm64": { "file": "", "size": 0, "sha256": "" }
+}

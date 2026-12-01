@@ -1,0 +1,125 @@
+name: Sandbox image
+
+# Builds the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
+on:
+  pull_request:
+    paths:
+      - "scripts/sandbox-image/**"
+      - "app/scripts/sandbox-image-pin.json"
+      - ".github/workflows/sandbox-image.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the image as a release named after the snapshot (main only)
+        type: boolean
+        default: false
+
+permissions: {}
+
+# A newer push to the same ref makes the older run pointless.
+concurrency:
+  group: sandbox-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }} (${{ matrix.run }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        run: [1, 2]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/sandbox-image/build.sh "$ARCH" "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out" && sha256sum -- *.tar.zst > "$ARCH.sha256"
+
+      # The second build only proves reproducibility, so only its hash is kept.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.arch }}-${{ matrix.run }}
+          path: ${{ matrix.run == 1 && format('{0}/out/*', runner.temp) || format('{0}/out/*.sha256', runner.temp) }}
+          compression-level: 0
+          retention-days: 7
+
+  compare:
+    name: Compare builds and the pin
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/builds
+
+      # An empty pin hash means the pin is being bumped; the run then prints the values to record.
+      - name: Compare
+        run: |
+          builds="$RUNNER_TEMP/builds"
+          mkdir -p "$RUNNER_TEMP/image"
+          for arch in amd64 arm64; do
+            cmp "$builds/build-$arch-1/$arch.sha256" "$builds/build-$arch-2/$arch.sha256"
+            (cd "$builds/build-$arch-1" && sha256sum -c "$arch.sha256")
+            read -r sha file < "$builds/build-$arch-1/$arch.sha256"
+            echo "$arch $file size $(stat -c %s "$builds/build-$arch-1/$file") sha256 $sha"
+            pinned="$(node -p "require('./app/scripts/sandbox-image-pin.json').$arch.sha256")"
+            if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
+              echo "$arch sha256 $sha does not match pin $pinned" >&2
+              exit 1
+            fi
+            mv "$builds/build-$arch-1/$file" "$RUNNER_TEMP/image/"
+            cat "$builds/build-$arch-1/$arch.sha256" >> "$RUNNER_TEMP/image/SHA256SUMS.txt"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-image
+          path: ${{ runner.temp }}/image/*
+          compression-level: 0
+
+  publish:
+    name: Publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: compare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # creates the release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-image
+          path: ${{ runner.temp }}/image
+
+      # Installed apps read their update feeds from the latest release, so this one must never become Latest.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="sandbox-image-$(node -p "require('./app/scripts/sandbox-image-pin.json').snapshot")"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
+            --notes "Debian guest image for the command sandbox. See scripts/sandbox-image/README.md." \
+            "$RUNNER_TEMP"/image/*
