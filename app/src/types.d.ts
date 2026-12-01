@@ -549,6 +549,8 @@ export interface SearchStep {
   url?: string;
   /** For a skill step whose instructions loaded, the skill's id, which keeps it loaded afterwards. */
   skill?: string;
+  /** For a tool_search step, the external tools it loaded, which stay declared afterwards. */
+  loadedTools?: string[];
   results?: SearchResult[];
   /** Lines the file had, for the result line under a finished read. */
   lines?: number;
@@ -1586,6 +1588,8 @@ export interface AppSettings {
   planModel: string;
   /** Whether a local model's text tool calls are decoded against a grammar of the tools. Off reads them loosely. */
   constrainedToolCalls: boolean;
+  /** Past this many extension tools, a turn declares only loaded ones and tool_search finds the rest. 0 never defers. */
+  toolSearchThreshold?: number;
   /** Cloud model that folds a long conversation. Blank means the active model. */
   summaryModel: string;
   /** Instructions for every project, kept apart from the chat ones. */

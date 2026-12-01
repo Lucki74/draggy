@@ -68,6 +68,10 @@ export interface ToolEnvironment {
   subagentDepth?: number;
   /** A small model gets the short tool list: tools marked `extended` are left out. */
   compactTools?: boolean;
+  /** Past this many external tools, only loaded ones are declared and tool_search finds the rest. 0 or unset never defers. */
+  deferToolsAbove?: number;
+  /** External tools that tool_search loaded earlier in this conversation. */
+  loadedTools?: string[];
 }
 
 export interface ToolContext {
@@ -225,7 +229,10 @@ export function allToolNames(): string[] {
   return [...registry.keys()];
 }
 
-export function availableTools(environment: ToolEnvironment): ToolSpec[] {
+/** The tool that loads deferred external tools by name or description. */
+export const TOOL_SEARCH = "tool_search";
+
+function offeredTools(environment: ToolEnvironment): ToolSpec[] {
   return allTools().filter((spec) => {
     // A read-only run gets the tools that say so and nothing else: an annotation missing is treated
     // as "not safe", which is the cautious way round.
@@ -235,6 +242,41 @@ export function availableTools(environment: ToolEnvironment): ToolSpec[] {
 
     return !spec.available || spec.available(environment);
   });
+}
+
+/** External tools held back from this turn until tool_search loads them. None while they fit under the threshold. */
+export function deferredTools(environment: ToolEnvironment): ToolSpec[] {
+  const external = offeredTools(environment).filter((spec) => spec.group === "external" && spec.name !== TOOL_SEARCH);
+  const above = environment.deferToolsAbove ?? 0;
+  if (above <= 0 || external.length <= above) return [];
+  const loaded = new Set(environment.loadedTools);
+  return external.filter((spec) => !loaded.has(spec.name));
+}
+
+export function availableTools(environment: ToolEnvironment): ToolSpec[] {
+  const deferred = new Set(deferredTools(environment));
+  return offeredTools(environment).filter((spec) =>
+    spec.name === TOOL_SEARCH ? deferred.size > 0 : !deferred.has(spec),
+  );
+}
+
+/** The deferred tools by name and first line, so the model knows what tool_search can load. */
+export function describeDeferredTools(environment: ToolEnvironment): string {
+  const deferred = deferredTools(environment);
+  if (deferred.length === 0) return "";
+
+  const lines = deferred.map((spec) => `- ${spec.name}: ${summaryLine(spec.description)}`);
+  return `MORE TOOLS
+These tools are installed but not loaded yet. To use one, call ${TOOL_SEARCH} with its name or a few words about the job. It returns the full description, and the tool stays callable for the rest of the conversation.
+${lines.join("\n")}`;
+}
+
+/** Longest summary kept per deferred tool, so a server with long descriptions cannot refill the prompt. */
+const SUMMARY_CHARS = 80;
+
+function summaryLine(description: string): string {
+  const first = description.split("\n")[0].split(/(?<=\.)\s/)[0].trim();
+  return first.length > SUMMARY_CHARS ? `${first.slice(0, SUMMARY_CHARS - 1).trimEnd()}…` : first;
 }
 
 export function annotationsFor(name: string): ToolAnnotations {

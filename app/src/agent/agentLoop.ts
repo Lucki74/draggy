@@ -79,6 +79,7 @@ import { TransientError, isTransientStatus, openStream, withRetries } from "./re
 import {
   annotationsFor,
   availableTools,
+  describeDeferredTools,
   describeToolsForPrompt,
   runTool,
   toolDefinitions,
@@ -87,6 +88,7 @@ import {
 } from "../tools/registry";
 import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { loadedToolNames } from "../tools/toolSearch";
 import { trackSubagent } from "./subagentStop";
 import {
   chooseChannel,
@@ -524,6 +526,8 @@ export interface PreparedTurn {
   colibri: boolean;
   cleanStream: boolean;
   definitions: ToolDefinition[];
+  /** The declarations once this turn's own steps have loaded more tools through tool_search. */
+  definitionsAfter: (steps: SearchStep[]) => ToolDefinition[];
   promptParts: PromptParts;
   wire: WireMessage[];
   /** The skill this message started with a slash command, once it has loaded. */
@@ -550,6 +554,9 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     compactTools: (info?.promptProfile ?? "compact") === "compact",
     vision: hasCapability(info, "vision"),
     hasVideos: trackVideos(messages).length > 0,
+    // An agent that names its tools gets exactly those, so none of them waits behind tool_search.
+    deferToolsAbove: request.agent?.tools ? 0 : settings.toolSearchThreshold,
+    loadedTools: loadedToolNames(messages.flatMap((message) => message.steps ?? [])),
   };
   const withResearch = {
     ...sized,
@@ -650,9 +657,11 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     .filter(Boolean)
     .join("\n\n");
   const agentTools = request.agent?.tools;
-  const definitions = toolDefinitions(environment)
-    .filter((one) => !agentTools || agentTools.includes(one.function.name))
-    .map((one) => offerTier(one, settings, model));
+  const declare = (loaded: string[]) =>
+    toolDefinitions({ ...environment, loadedTools: [...(environment.loadedTools ?? []), ...loaded] })
+      .filter((one) => !agentTools || agentTools.includes(one.function.name))
+      .map((one) => offerTier(one, settings, model));
+  const definitions = declare([]);
 
   const prefill = request.isContinuation
     ? (request.seed?.textContent ?? "")
@@ -687,14 +696,14 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const memoryChars = memory ? renderMemory(memory).length : 0;
   const skillChars = describeSkills(skills).length;
   const loadedSkillChars = loadedSection.length;
-  const catalogueChars = nativeTools ? 0 : describeToolsForPrompt(environment).length;
+  const catalogueChars = (nativeTools ? 0 : describeToolsForPrompt(environment).length) + describeDeferredTools(environment).length;
 
   const promptParts: PromptParts = {
     systemChars: Math.max(
       0,
       systemPrompt.length - memoryChars - skillChars - loadedSkillChars - catalogueChars,
     ),
-    toolChars: nativeTools ? JSON.stringify(definitions).length : catalogueChars,
+    toolChars: (nativeTools ? JSON.stringify(definitions).length : 0) + catalogueChars,
     memoryChars,
     skillChars,
     summaryChars: compaction ? renderCompactionBlock(compaction).length : 0,
@@ -796,6 +805,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     colibri,
     cleanStream,
     definitions,
+    definitionsAfter: (steps) => declare(loadedToolNames(steps)),
     promptParts,
     wire,
     invokedSkill: invokedSkill ? { id: invokedSkill.id, name: invokedSkill.name } : null,
@@ -1367,7 +1377,8 @@ async function runTurn(
     slow,
     colibri,
     cleanStream,
-    definitions,
+    definitions: firstDefinitions,
+    definitionsAfter,
     promptParts,
     wire,
     invokedSkills,
@@ -1386,7 +1397,8 @@ async function runTurn(
   const currentLimit = () => loopLimitFor(activeRun(toolContext), baseLimit);
   const turnStartedAt = Date.now();
 
-  const toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
+  let definitions = firstDefinitions;
+  let toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
   const autoWindow = settings.fixedContextSize == null && !isRemote(model);
   // Wire entries from here on are this turn's own work; the one before is the user's request.
@@ -1546,6 +1558,9 @@ ${report}` });
     }
 
     loopCount++;
+    // A tool_search earlier in this turn declares what it loaded from this request on.
+    definitions = definitionsAfter(steps);
+    toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
 
     /** The plan, if any. First pass it catches the model up, which is also how a resumed task
      * restarts; after that only the user's edits are sent. */
