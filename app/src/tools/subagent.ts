@@ -1,5 +1,5 @@
 import { registerTools } from "./registry";
-import type { SubagentTier, ToolEnvironment, ToolGroup, ToolSpec } from "./registry";
+import type { SubagentTier, ToolDefinition, ToolEnvironment, ToolGroup, ToolParameter, ToolSpec } from "./registry";
 import type { AppSettings, SearchStep } from "../types";
 import { isRemote } from "../ai/providers";
 
@@ -119,11 +119,6 @@ const runSubagent: ToolSpec = {
       type: "boolean",
       description: "Set true only when the child must change files. Default false.",
     },
-    tier: {
-      type: "string",
-      enum: SUBAGENT_TIERS,
-      description: "Which model runs the child: weak for simple lookups, medium, or strong for hard reasoning. Default: your own model.",
-    },
   },
   required: ["task"],
   usage:
@@ -156,6 +151,19 @@ const runSubagent: ToolSpec = {
     return `TOOL RESULT (run_subagent): ${header}\n${outcome.summary}`;
   },
 };
+
+const TIER_PARAMETER: ToolParameter = {
+  type: "string",
+  enum: SUBAGENT_TIERS,
+  description: "Which model runs the child: weak for simple lookups, medium, or strong for hard reasoning. Default: your own model.",
+};
+
+/** Offers `tier` only when some tier runs another model: a fifth key loosens the call's grammar for nothing. */
+export function offerTier(definition: ToolDefinition, settings: AppSettings, parent: string): ToolDefinition {
+  if (definition.function.name !== runSubagent.name || SUBAGENT_TIERS.every((tier) => subagentModel(settings, tier, parent) === parent)) return definition;
+  const parameters = definition.function.parameters;
+  return { ...definition, function: { ...definition.function, parameters: { ...parameters, properties: { ...parameters.properties, tier: TIER_PARAMETER } } } };
+}
 
 export function registerSubagentTools(): void {
   registerTools([runSubagent]);

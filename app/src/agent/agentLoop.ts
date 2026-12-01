@@ -86,7 +86,7 @@ import {
   withoutTools,
 } from "../tools/registry";
 import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
-import { capNestedSteps, capSummary, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
 import { trackSubagent } from "./subagentStop";
 import {
   chooseChannel,
@@ -648,9 +648,9 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     .filter(Boolean)
     .join("\n\n");
   const agentTools = request.agent?.tools;
-  const definitions = toolDefinitions(environment).filter(
-    (one) => !agentTools || agentTools.includes(one.function.name),
-  );
+  const definitions = toolDefinitions(environment)
+    .filter((one) => !agentTools || agentTools.includes(one.function.name))
+    .map((one) => offerTier(one, settings, model));
 
   const prefill = request.isContinuation
     ? (request.seed?.textContent ?? "")

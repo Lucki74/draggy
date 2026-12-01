@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { availableTools, resetRegistry, runTool } from "../tools/registry";
+import { availableTools, resetRegistry, runTool, toolDefinitions } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
-import { capNestedSteps, capSummary, parseSubagentGroups, parseSubagentTier, registerSubagentTools, runLabel, subagentModel, subagentSlots } from "../tools/subagent";
+import { capNestedSteps, capSummary, offerTier, parseSubagentGroups, parseSubagentTier, registerSubagentTools, runLabel, subagentModel, subagentSlots } from "../tools/subagent";
+import { toolGrammar } from "../agent/toolGrammar";
+import type { AppSettings } from "../types";
+import { grammarAccepts } from "./support/gbnf";
 
 /** The subagent tool: offered to a top-level turn only, asks for named groups, and returns the
  * child's summary with its tool count. */
@@ -155,5 +158,31 @@ describe("subagent tiers", () => {
     expect(subagentModel(settings, "medium", "local.gguf")).toBe("local.gguf");
     expect(subagentModel(settings, "strong", "parent.gguf")).toBe("parent.gguf");
     expect(subagentModel(settings, undefined, "parent.gguf")).toBe("parent.gguf");
+  });
+});
+
+describe("the tier argument", () => {
+  beforeEach(() => {
+    resetRegistry();
+    registerSubagentTools();
+  });
+
+  const definition = () => toolDefinitions(TURN).find((one) => one.function.name === "run_subagent")!;
+  const call = (args: string) => `<tool>{"name": "run_subagent", "args": ${args}}</tool>`;
+
+  it("is left out when no tier runs another model, so every call still needs its task", () => {
+    const untiered = { subagentModelWeak: "", subagentModelMedium: "other-local.gguf", subagentModelStrong: "parent.gguf" } as AppSettings;
+    const offered = offerTier(definition(), untiered, "parent.gguf");
+    expect(offered).toEqual(definition());
+    expect(Object.keys(offered.function.parameters.properties)).toEqual(["task", "label", "tools", "allow_edits"]);
+    const grammar = toolGrammar([offered]);
+    expect(grammarAccepts(grammar, call('{"task": "Look"}'))).toBe(true);
+    expect(grammarAccepts(grammar, call("{}"))).toBe(false);
+    expect(grammarAccepts(grammar, call('{"task": "a", "task": "b"}'))).toBe(false);
+  });
+
+  it("is offered once a tier runs a cloud model", () => {
+    const offered = offerTier(definition(), { subagentModelStrong: "@cloud-1/big" } as AppSettings, "parent.gguf");
+    expect(offered.function.parameters.properties.tier?.enum).toEqual(["weak", "medium", "strong"]);
   });
 });
