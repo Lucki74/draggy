@@ -22,9 +22,8 @@ use crate::stream::{Event, Format, Outcome, SCHEMA_VERSION, Sink, Summary};
 use crate::tools::{self, CliTools, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT};
 
-/// Told to the model when commands run without a sandbox, since the shared tool description promises one.
-const UNBOXED_NOTE: &str =
-    "Commands run directly on this machine, not in a sandbox, with the user's own access.";
+/// Told to the model whenever it may run commands, since the shared tool description promises a sandbox.
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -97,8 +96,6 @@ pub fn run(options: &RunOptions) -> u8 {
         .into_iter()
         .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
         .collect();
-    let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
-    let sandbox = tools::host_sandbox(&cwd).filter(|_| runs_commands);
     let sink = Rc::new(Sink::new(options.format, Box::new(io::stdout())));
     sink.emit(&Event::Start {
         version: SCHEMA_VERSION,
@@ -106,10 +103,9 @@ pub fn run(options: &RunOptions) -> u8 {
         model: options.model.clone(),
         mode: options.mode_name(),
         cwd: cwd.display().to_string(),
-        sandbox: sandbox.as_ref().map_or("none", |(_, name)| name),
         tools: offered.iter().map(|tool| tool.name().to_owned()).collect(),
     });
-    let request = turn_request(options, &offered, &cwd, sandbox.is_none());
+    let request = turn_request(options, &offered, &cwd);
 
     let mut client = HttpModel {
         target,
@@ -122,11 +118,7 @@ pub fn run(options: &RunOptions) -> u8 {
         cancel: halt.cancel.clone(),
         sink: Rc::clone(&sink),
     };
-    let workspace = Workspace::new(
-        cwd,
-        sandbox.map(|(boxed, _)| boxed),
-        runtime.handle().clone(),
-    );
+    let workspace = Workspace::new(cwd, runtime.handle().clone());
     let mut runtime_tools = CliTools::new(offered, workspace);
     let mut host = Host::new(Rc::clone(&sink));
     let mut observer = Observer {
@@ -190,10 +182,10 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 }
 
 /// The turn as the app would start it for a provider's model in a project folder.
-fn turn_request(options: &RunOptions, offered: &[Tool], cwd: &Path, unboxed: bool) -> TurnRequest {
+fn turn_request(options: &RunOptions, offered: &[Tool], cwd: &Path) -> TurnRequest {
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
-    if runs_commands && unboxed {
+    if runs_commands {
         instructions.push(UNBOXED_NOTE.to_owned());
     }
     let (date, now) = utc_now();

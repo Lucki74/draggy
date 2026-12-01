@@ -17,7 +17,6 @@ use draggy_tools::files::{
 };
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
-use draggy_tools::sandbox::Boxed;
 use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
 use draggy_tools::spawn::CancelToken;
 use serde::Deserialize;
@@ -137,43 +136,6 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
     Ok(chosen)
 }
 
-/// The host sandbox for commands, when this system has one and its launcher is installed, with its name.
-pub fn host_sandbox(root: &Path) -> Option<(Boxed, &'static str)> {
-    let name = if cfg!(target_os = "linux") && on_path("bwrap") {
-        "bwrap"
-    } else if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file() {
-        "seatbelt"
-    } else {
-        return None;
-    };
-    Some((
-        Boxed {
-            project: root.to_path_buf(),
-            read_only: toolchains(),
-            read_write: vec![root.to_path_buf()],
-            network: true,
-        },
-        name,
-    ))
-}
-
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
-}
-
-/// The folders on PATH, so toolchains installed outside the system folders start. The home folder itself stays out.
-fn toolchains() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let Some(path) = std::env::var_os("PATH") else {
-        return Vec::new();
-    };
-    std::env::split_paths(&path)
-        .filter(|dir| dir.is_dir() && dir.parent().is_some())
-        .filter(|dir| home.as_deref() != Some(dir.as_path()))
-        .collect()
-}
-
 /// The folders a workspace id may reach: always the one project folder.
 type Roots = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 
@@ -183,12 +145,11 @@ pub struct Workspace {
     files: FileOps<Checkpoints, NoRecycler, Roots>,
     guard: Guard,
     git: Git,
-    sandbox: Option<Boxed>,
     runtime: Handle,
 }
 
 impl Workspace {
-    pub fn new(root: PathBuf, sandbox: Option<Boxed>, runtime: Handle) -> Self {
+    pub fn new(root: PathBuf, runtime: Handle) -> Self {
         let folder = root.clone();
         Self {
             files: FileOps::new(
@@ -199,7 +160,6 @@ impl Workspace {
             ),
             guard: Guard::new([]),
             git: Git::default(),
-            sandbox,
             root,
             runtime,
         }
@@ -378,7 +338,7 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
     }
 }
 
-/// Runs one command in the project folder, inside the host sandbox when there is one, and stops it with the turn.
+/// Runs one command in the project folder, on this machine with no sandbox, and stops it with the turn.
 fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
     if flag(args, "background") {
         return "TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.".to_owned();
@@ -395,7 +355,7 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> String {
         timeout_ms: asked,
         base_env: None,
         cancel: token.clone(),
-        sandbox: ws.sandbox.clone(),
+        sandbox: None,
     };
     let stop = cancel.clone();
     let result = ws.runtime.block_on(async move {

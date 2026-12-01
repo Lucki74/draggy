@@ -44,12 +44,8 @@ The modes match the app's [permissions](doc:permissions), with one difference: t
 
 A question is asked on the terminal: `y` allows the call once, `a` allows it for the rest of the run, anything else refuses it. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
 
-> [!PLATFORMS]
-> - Linux: commands run inside bubblewrap (`bwrap`) when it is installed: the project folder can be written, the system folders and the folders on `PATH` can be read, and the network is on.
-> - macOS: commands run inside `sandbox-exec` with the same rules.
-> - Windows: commands run directly on the computer, as you. The `start` event says `"sandbox": "none"`.
-
-Without a sandbox, the model is told that commands run on the computer directly.
+> [!WARNING]
+> Commands are not sandboxed yet. `run_command` runs them directly on your computer, as you, on every system. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed.
 
 ## Exit codes
 
@@ -75,7 +71,7 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 
 | `type` | Fields |
 | --- | --- |
-| `start` | `version`, `provider`, `model`, `mode`, `cwd`, `sandbox` (`bwrap`, `seatbelt` or `none`), `tools` |
+| `start` | `version`, `provider`, `model`, `mode`, `cwd`, `tools` |
 | `message_delta` | `text`: the next piece of the answer |
 | `reasoning_delta` | `text`: the next piece of the model's reasoning |
 | `tool_call` | `id`, `name`, `arguments` |
@@ -86,7 +82,7 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 `stop_reason` is one of `done`, `failed`, `length`, `timeout`, `max_turns` and `cancelled`, matching the exit codes. `turns` counts model requests. `usage` adds up every request: `input`, `output`, `reasoning`, `cache_read` and `cache_write` tokens, each counted once. A provider that does not report a split counts reasoning as output. `notice` explains an empty or cut answer, such as a model that spent its whole budget reasoning.
 
 ```json
-{"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","sandbox":"bwrap","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
+{"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
 {"type":"tool_call","id":"call_0","name":"write_file","arguments":{"path":"out.txt","content":"x"}}
 {"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
 {"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}

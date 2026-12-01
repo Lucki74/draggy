@@ -91,7 +91,7 @@ fn run(project: &Project, script: Vec<Reply>, extra: &[&str]) -> (Finished, Mock
     (finished, provider)
 }
 
-/// Paths become `<cwd>/...` with forward slashes, and the sandbox, which differs by platform, a placeholder.
+/// Paths become `<cwd>/...` with forward slashes, whatever the platform wrote.
 fn normalize(value: Value, root: &str) -> Value {
     match value {
         Value::String(text) => {
@@ -109,14 +109,7 @@ fn normalize(value: Value, root: &str) -> Value {
         }
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(key, v)| {
-                    let v = if key == "sandbox" {
-                        json!("<sandbox>")
-                    } else {
-                        normalize(v, root)
-                    };
-                    (key, v)
-                })
+                .map(|(key, v)| (key, normalize(v, root)))
                 .collect(),
         ),
         other => other,
@@ -169,6 +162,8 @@ fn a_tool_call_streams_the_call_its_result_and_the_answer() {
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
     assert_golden("tool_call", &finished, &project);
+    let system = provider.requests()[0]["messages"][0]["content"].clone();
+    assert!(system.as_str().unwrap().contains("not in a sandbox"));
     let second = &provider.requests()[1];
     let tool_turn = second["messages"]
         .as_array()

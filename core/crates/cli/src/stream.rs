@@ -107,8 +107,6 @@ pub enum Event {
         model: String,
         mode: &'static str,
         cwd: String,
-        /// `bwrap`, `seatbelt` or `none`: where `run_command` runs.
-        sandbox: &'static str,
         tools: Vec<String>,
     },
     MessageDelta {
