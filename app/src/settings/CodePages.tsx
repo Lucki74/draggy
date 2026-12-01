@@ -5,7 +5,7 @@ import { SUBAGENT_TIERS, TIER_SETTING, subagentLimit, subagentTurnCap } from "..
 import InstructionsEditor from "./InstructionsEditor";
 import PermissionChoice from "./PermissionChoice";
 import { selectableModels } from "../modelKinds";
-import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
+import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { effortOptions, webOptions } from "./pages";
 import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
@@ -29,17 +29,8 @@ interface CodePreferencesProps {
 
 export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
-  const modelOptions = withProviderModels(
-    selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
-    providerGroups,
-    t("draggyEngine"),
-  );
-  const tierOptions = (saved: string) => [
-    { id: "", label: t("sameAsActiveModel") },
-    ...modelOptions,
-    // A saved model that is gone or signed out stays listed, so the user can see and replace it.
-    ...(saved && !modelOptions.some((option) => option.id === saved) ? [{ id: saved, label: saved }] : []),
-  ];
+  // Cloud models only: a local model other than the turn's own never runs a child, see subagentModel.
+  const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
   return (
     <Page title={t("preferences")}>
       <Group>
@@ -47,7 +38,17 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
           <Select
             label={t("model")}
             value={settings.codeModel || chatModel}
-            options={modelOptions}
+            options={[
+              ...withProviderModels(
+                selectableModels(manager.installed).map((entry) => ({
+                  id: entry.name,
+                  label: entry.name,
+                  hint: entry.parameterSize,
+                })),
+                providerGroups,
+                t("draggyEngine"),
+              ),
+            ]}
             onChange={(codeModel) => onUpdate({ codeModel })}
           />
         </Row>
