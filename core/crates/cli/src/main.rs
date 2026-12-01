@@ -1,6 +1,5 @@
-//! `draggy run`: runs the agent loop on one prompt against any provider in the bundled catalog, with the file tools,
-//! commands and read-only git in a project folder, and prints the answer, one JSON result, or a stream of events.
-//! `draggy acp` serves the same loop to an editor over the Agent Client Protocol.
+//! `draggy run` runs the agent loop on one prompt with a catalog provider, the file tools, commands and read-only git,
+//! and prints the answer, one JSON result or a stream of events. `draggy acp` serves the same loop to an editor.
 
 mod acp;
 mod host;
@@ -462,6 +461,31 @@ mod tests {
         );
         assert!(parse(&["frobnicate"]).is_err());
         assert!(parse(&[]).is_err());
+    }
+
+    #[test]
+    fn acp_takes_the_agent_flags_and_no_prompt() {
+        match parse(&[
+            "acp",
+            "-m",
+            "x",
+            "--mode",
+            "accept-edits",
+            "--timeout",
+            "30",
+        ]) {
+            Ok(Command::Acp(options)) => {
+                assert_eq!(options.mode, PermissionMode::AcceptEdits);
+                assert_eq!(options.timeout_secs, 30);
+                assert!(options.prompt.is_empty());
+            }
+            other => panic!("expected acp, got {other:?}"),
+        }
+        assert!(parse(&["acp", "-m", "x", "hi"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "-"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--json"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--cwd", "proj"]).is_err());
+        assert!(parse(&["acp"]).unwrap_err().contains("No model"));
     }
 
     #[test]

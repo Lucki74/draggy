@@ -91,17 +91,31 @@ impl Editor {
     }
 
     /// Reads until a message matches, and returns it.
+    /// A response on the way means the awaited message will never come, so it fails instead of waiting forever.
     fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
         loop {
             let message = self.next();
             if wanted(&message) {
                 return message;
             }
+            assert!(
+                message.get("method").is_some(),
+                "unexpected response: {message}"
+            );
         }
     }
 
+    /// The answer to our request. A request from the agent on the way is a failure, since this test would never answer it.
     fn response(&mut self, id: u64) -> Value {
-        self.until(|m| m["id"] == id && m.get("method").is_none())
+        loop {
+            let message = self.next();
+            if message.get("method").is_some() && message.get("id").is_some() {
+                panic!("unexpected request from the agent: {message}");
+            }
+            if message["id"] == id && message.get("method").is_none() {
+                return message;
+            }
+        }
     }
 
     fn call(&mut self, method: &str, params: Value) -> Value {
