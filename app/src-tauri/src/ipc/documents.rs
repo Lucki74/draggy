@@ -114,12 +114,16 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     if let Ok(documents) = app.path().document_dir() {
         dialog = dialog.set_directory(documents);
     }
-    dialog.save_file(move |picked| {
-        let _ = tx.send(picked);
-    });
-    let picked = match rx.await {
-        Ok(Some(picked)) => picked.into_path().ok(),
-        _ => None,
+    let picked = if let Some(path) = super::e2e_dialog::answer() {
+        Some(path)
+    } else {
+        dialog.save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+        match rx.await {
+            Ok(Some(picked)) => picked.into_path().ok(),
+            _ => None,
+        }
     };
     let Some(picked) = picked else {
         return Ok(json!({ "saved": false }));

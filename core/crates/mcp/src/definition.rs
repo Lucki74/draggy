@@ -31,6 +31,9 @@ pub struct ServerConfig {
     pub env_declarations: Option<Vec<EnvVar>>,
     pub env: Map<String, Value>,
     pub arguments: Map<String, Value>,
+    /// A program on this machine, started as is, for a server that is not an npm package.
+    pub command: Option<String>,
+    pub cwd: Option<String>,
 }
 
 /// The environment values are credentials, so only their names are printed.
@@ -47,6 +50,8 @@ impl fmt::Debug for ServerConfig {
             .field("env_declarations", &self.env_declarations)
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("arguments", &self.arguments)
+            .field("command", &self.command)
+            .field("cwd", &self.cwd)
             .finish()
     }
 }
@@ -85,12 +90,23 @@ pub struct RemoteDefinition {
     pub remote: bool,
 }
 
-/// The three kinds of server, in the order they are looked up.
+/// A program the user pointed at by hand, started with its own arguments and folder.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LocalDefinition {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+}
+
+/// The four kinds of server, in the order they are looked up.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Definition {
     Catalogue(Entry),
     Package(PackageDefinition),
+    Local(LocalDefinition),
     Remote(RemoteDefinition),
 }
 
@@ -111,6 +127,12 @@ impl Definition {
                 source: Some(package.source.clone()),
                 ..Entry::default()
             },
+            Self::Local(local) => Entry {
+                id: local.id.clone(),
+                name: Some(local.name.clone()),
+                transport: Some("stdio".to_owned()),
+                ..Entry::default()
+            },
             Self::Remote(remote) => Entry {
                 id: remote.id.clone(),
                 name: Some(remote.name.clone()),
@@ -126,7 +148,7 @@ impl Definition {
     pub fn url(&self) -> Option<String> {
         match self {
             Self::Catalogue(entry) => entry.url.clone(),
-            Self::Package(_) => None,
+            Self::Package(_) | Self::Local(_) => None,
             Self::Remote(remote) => Some(remote.url.clone()),
         }
     }
@@ -143,7 +165,9 @@ pub fn definition_for(id: &str, config: &ServerConfig) -> Option<Definition> {
         return Some(Definition::Catalogue(entry));
     }
 
-    package_definition(id, config).or_else(|| remote_definition(id, config))
+    package_definition(id, config)
+        .or_else(|| local_definition(id, config))
+        .or_else(|| remote_definition(id, config))
 }
 
 /// Whether a server is one Draggy reaches over the network.
@@ -253,6 +277,18 @@ fn package_definition(id: &str, config: &ServerConfig) -> Option<Definition> {
         arguments: config.arguments_list.clone().unwrap_or_default(),
         env: config.env_declarations.clone().unwrap_or_default(),
         source: "registry".to_owned(),
+    }))
+}
+
+fn local_definition(id: &str, config: &ServerConfig) -> Option<Definition> {
+    let command = non_empty(config.command.as_deref().map(str::trim))?;
+
+    Some(Definition::Local(LocalDefinition {
+        id: id.to_owned(),
+        name: non_empty(config.name.as_deref()).unwrap_or(id).to_owned(),
+        command: command.to_owned(),
+        args: config.args.clone().unwrap_or_default(),
+        cwd: non_empty(config.cwd.as_deref().map(str::trim)).map(str::to_owned),
     }))
 }
 

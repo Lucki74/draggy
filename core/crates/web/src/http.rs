@@ -75,17 +75,18 @@ impl ReqwestClient {
         // Node's fetch and the hidden browser both follow 20 redirects; reqwest's default stops at 10.
         Ok(Self {
             api: build(
-                reqwest::Client::builder()
+                crate::tls::platform_roots(reqwest::Client::builder())
                     .redirect(reqwest::redirect::Policy::limited(REDIRECT_LIMIT)),
             )?,
             page: build(
-                reqwest::Client::builder()
+                crate::tls::platform_roots(reqwest::Client::builder())
                     .cookie_store(true)
                     .dns_resolver(Arc::new(PublicResolver))
                     .redirect(page_redirects()),
             )?,
             no_redirects: build(
-                reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()),
+                crate::tls::platform_roots(reqwest::Client::builder())
+                    .redirect(reqwest::redirect::Policy::none()),
             )?,
         })
     }

@@ -37,4 +37,16 @@ pub trait Launcher {
 
     /// Starts the server with its arguments and environment.
     fn spawn(&self, args: &[String], env: &Map<String, Value>) -> Result<Self::Process, String>;
+
+    /// Starts a program the user named, in its folder. Launchers that only run packages refuse.
+    fn spawn_program(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &Map<String, Value>,
+        cwd: Option<&str>,
+    ) -> Result<Self::Process, String> {
+        let _ = (program, args, env, cwd);
+        Err("This build cannot start a local server.".to_owned())
+    }
 }

@@ -333,6 +333,62 @@ impl Launcher for RecordingLauncher {
             .push(args.to_vec());
         self.inner.spawn(args, env)
     }
+
+    fn spawn_program(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &Map<String, Value>,
+        _cwd: Option<&str>,
+    ) -> Result<ScriptedProcess, String> {
+        let mut line = vec![program.to_owned()];
+        line.extend(args.iter().cloned());
+        self.started_with
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+        self.inner.spawn(args, env)
+    }
+}
+
+#[test]
+fn a_local_server_runs_its_own_command_without_npm() {
+    run(async {
+        let fake = Fake::new(vec![session(json!({"replies": [init(), list(&[])]}))]);
+        let provisioner = FakeProvisioner::new(true, true, &[]);
+        let (launcher, started_with) = recording(&fake);
+        let mut servers = Servers::new(
+            FakeHttp { fake: fake.clone() },
+            launcher,
+            Arc::new(Recorder::default()),
+            ports(provisioner.clone()),
+        );
+        fake.begin_session();
+        let config = ServerConfig {
+            command: Some("/opt/tool/serve".to_owned()),
+            args: Some(vec!["--stdio".to_owned()]),
+            ..Default::default()
+        };
+
+        let state = servers.start("tool", &config).await;
+
+        assert_eq!(state.status, "ready", "{state:?}");
+        let started = started_with
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            started,
+            vec![vec!["/opt/tool/serve".to_owned(), "--stdio".to_owned()]]
+        );
+        let installs = provisioner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .installs
+            .clone();
+        assert!(installs.is_empty());
+    });
 }
 
 fn recording(fake: &Fake) -> (RecordingLauncher, Arc<Mutex<Vec<Vec<String>>>>) {

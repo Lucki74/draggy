@@ -49,4 +49,28 @@ describe("the preferences' model options", () => {
     const { result } = renderHook(() => useProviderGroups());
     await waitFor(() => expect(result.current.map((group) => group.label)).toEqual(["OpenAI"]));
   });
+
+  it("offer a keyed provider's listed chat models during setup while none is ticked", async () => {
+    (window as unknown as { draggy: unknown }).draggy = {
+      providers: {
+        list: async () => [{ id: "relay", label: "Relay", kind: "cloud", enabled: true, pinnedModels: [] }],
+        models: async () => ({
+          success: true,
+          models: [
+            { id: "a", ref: "@relay/a", noise: false },
+            { id: "embed", ref: "@relay/embed", noise: true },
+          ],
+        }),
+      },
+    };
+    const setup = renderHook(() => useProviderGroups(true));
+    await waitFor(() => expect(setup.result.current[0]?.models.map((m) => m.id)).toEqual(["a"]));
+    const settings = renderHook(() => useProviderGroups());
+    await waitFor(() => expect(settings.result.current).toEqual([]));
+  });
+
+  it("show the saved value while the options are still loading", () => {
+    render(<Select label="Model" value="@relay/a" options={[]} onChange={() => {}} />);
+    expect(screen.getByRole("button", { name: "Model" }).textContent).toContain("@relay/a");
+  });
 });

@@ -50,6 +50,12 @@ export interface FlowState {
   providerModel?: string | null;
 }
 
+/** The model the provider step shows: the user's pick stays while the list reloads, else the first one listed. */
+export function startModel(options: string[], current: string | null, picked: boolean): string | null {
+  if (current && (picked || options.includes(current))) return current;
+  return options[0] ?? null;
+}
+
 export function canContinue(step: StepId, state: FlowState): boolean {
   switch (step) {
     case "welcome":

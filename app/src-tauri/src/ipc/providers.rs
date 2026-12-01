@@ -14,7 +14,9 @@ use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::Discovery;
 use draggy_providers::models::{ListError, ModelLister};
-use draggy_providers::registry::{AddArgs, Keystore, Patch, Registry as Providers, RegistryError};
+use draggy_providers::registry::{
+    AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
+};
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -41,7 +43,10 @@ type Lister = ModelLister<AppHttp>;
 type Store = Providers<AppKv, AppKeys>;
 
 /// One lister for the run, so the 6h listing cache serves every window and the refresh.
-static LISTER: OnceLock<Mutex<Lister>> = OnceLock::new();
+/// One lister per instance, so a slow provider never holds up another's models.
+static LISTERS: OnceLock<Mutex<HashMap<String, Arc<Mutex<Lister>>>>> = OnceLock::new();
+/// How long a listing may take before the last saved one answers in its place.
+const LISTING_WAIT: Duration = Duration::from_secs(3);
 /// The ids each instance listed last round. The first round only seeds this.
 static LAST_IDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 /// The bundled catalog with the signed remote file laid over it, once one has been accepted.
@@ -138,7 +143,44 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     blocking(move || {
-        match with_lister(|lister| lister.list(&store(&app), &id, refresh, now_ms())) {
+        let saved_key = format!("providers.models.{id}");
+        let (sender, answer) = std::sync::mpsc::channel();
+        let (worker, worker_id, worker_key) = (app.clone(), id.clone(), saved_key.clone());
+        std::thread::spawn(move || {
+            let result = with_lister(&worker_id, |lister| {
+                lister.list(&store(&worker), &worker_id, refresh, now_ms())
+            });
+            if let Ok(infos) = &result
+                && let Ok(text) = serde_json::to_string(infos)
+            {
+                kv(&worker).set(&worker_key, &text);
+            }
+            // The renderer got the saved list, so the fresh one is announced when it lands.
+            if sender.send(result).is_err() {
+                emit(
+                    &worker,
+                    MODELS_CHANGED,
+                    json!({ "id": worker_id, "added": [] }),
+                );
+            }
+        });
+        let result = match answer.recv_timeout(LISTING_WAIT) {
+            Ok(result) => result,
+            Err(_) => {
+                let saved = (!refresh)
+                    .then(|| kv(&app).get(&saved_key))
+                    .flatten()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+                if let Some(models) = saved {
+                    return json!({ "success": true, "models": models, "stale": true });
+                }
+                match answer.recv() {
+                    Ok(result) => result,
+                    Err(_) => return json!({ "success": false, "error": "The listing stopped." }),
+                }
+            }
+        };
+        match result {
             Ok(infos) => json!({ "success": true, "models": infos }),
             Err(error) => failed(&app, &error),
         }
@@ -149,8 +191,8 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 /// A fresh listing is the test: it proves the address, the key and the network in one request.
 async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
-    blocking(
-        move || match with_lister(|lister| lister.list(&store(&app), &id, true, now_ms())) {
+    blocking(move || {
+        match with_lister(&id, |lister| lister.list(&store(&app), &id, true, now_ms())) {
             Ok(infos) => {
                 diag(&app).info(
                     "providers.ipc",
@@ -160,8 +202,8 @@ async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                 json!({ "success": true, "count": infos.len() })
             }
             Err(error) => failed(&app, &error),
-        },
-    )
+        }
+    })
     .await
 }
 
@@ -327,7 +369,7 @@ fn set_active_catalog(catalog: Catalog) {
 }
 
 fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
-    let listed = with_lister(|lister| lister.list(&*providers, id, true, now_ms())).ok()?;
+    let listed = with_lister(id, |lister| lister.list(&*providers, id, true, now_ms())).ok()?;
     let ids: Vec<String> = listed.into_iter().map(|model| model.id).collect();
     let stored = providers.get(id)?;
     let conn = providers.connection_for(id)?;
@@ -454,14 +496,20 @@ fn log_failure(app: &AppHandle, kind: &str) {
     );
 }
 
-fn with_lister<T>(work: impl FnOnce(&mut Lister) -> T) -> T {
-    let lister = LISTER.get_or_init(|| {
-        Mutex::new(
-            ModelLister::new(AppHttp)
-                .with_account("claude", Box::new(account::Claude))
-                .with_account("codex", Box::new(account::Codex)),
-        )
-    });
+fn with_lister<T>(id: &str, work: impl FnOnce(&mut Lister) -> T) -> T {
+    let lister = {
+        let mut all = LISTERS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(all.entry(id.to_owned()).or_insert_with(|| {
+            Arc::new(Mutex::new(
+                ModelLister::new(AppHttp)
+                    .with_account("claude", Box::new(account::Claude))
+                    .with_account("codex", Box::new(account::Codex)),
+            ))
+        }))
+    };
     let mut guard = lister.lock().unwrap_or_else(PoisonError::into_inner);
     work(&mut guard)
 }
@@ -533,12 +581,12 @@ pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
         })
         .collect();
     routable_cloud_models(&sources, |id| {
-        with_lister(|lister| lister.list(&providers, id, false, now_ms())).unwrap_or_default()
+        with_lister(id, |lister| lister.list(&providers, id, false, now_ms())).unwrap_or_default()
     })
 }
 
 fn forget(id: &str) {
-    with_lister(|lister| lister.forget(Some(id)));
+    with_lister(id, |lister| lister.forget(Some(id)));
 }
 
 fn last_ids() -> &'static Mutex<HashMap<String, String>> {

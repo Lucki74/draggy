@@ -1142,7 +1142,9 @@ export interface McpCatalogueEntry {
   env: McpRequirement[];
   /** Shown next to the switch when a server can do something irreversible. */
   caution?: string;
-  source?: "registry";
+  source?: "registry" | "local";
+  /** The program a local server runs, shown in place of a package. */
+  command?: string;
 }
 
 /** A skill on disk, as it appears in the prompt: no body, just the offer. */
@@ -1218,7 +1220,11 @@ export interface McpServerConfig {
   package?: string;
   description?: string;
   docs?: string;
-  source?: "registry";
+  source?: "registry" | "local";
+  /** A program on this machine that is not an npm package, with its arguments and folder. */
+  command?: string;
+  args?: string[];
+  cwd?: string;
   /** Whether this server may answer with an interface rather than with text. */
   apps?: boolean;
 }

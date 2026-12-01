@@ -531,6 +531,9 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    if let Some(path) = super::e2e_dialog::answer() {
+        return Ok(json!({ "success": true, "path": path.to_string_lossy() }));
+    }
     let picker = app.clone();
     let chosen = blocking(move || {
         let mut dialog = picker.dialog().file().set_title("Choose a project folder");

@@ -80,7 +80,7 @@ pub struct AppHttp;
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        draggy_web::tls::platform_roots(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default()

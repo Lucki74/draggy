@@ -30,6 +30,7 @@ pub(crate) mod code_runner;
 mod colibri;
 mod commands;
 mod documents;
+mod e2e_dialog;
 pub(crate) mod files;
 mod gguf;
 mod git;

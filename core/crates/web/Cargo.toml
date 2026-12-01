@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "cookies"] }
 encoding_rs = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-platform-verifier = "0.7"
 scraper = "0.27"
 serde_json = "1"
 thiserror = "2"

@@ -120,7 +120,7 @@ pub fn parse(protocol: Protocol, body: &[u8]) -> Result<Vec<u8>, CloudError> {
 /// Sends one picture request and returns the picture bytes.
 pub async fn generate(protocol: Protocol, request: &Request<'_>) -> Result<Vec<u8>, CloudError> {
     let built = build(protocol, request)?;
-    let client = reqwest::Client::builder()
+    let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
         .build()
         .map_err(|_| CloudError::Transport)?;
     let mut sent = client

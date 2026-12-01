@@ -28,6 +28,7 @@ import {
   decide,
   deniedByUser,
   grantCovers,
+  modeChangeNote,
   grantsFor,
   refusalFor,
   targetFromArgs,
@@ -193,6 +194,8 @@ function runPermissions(input: Fixture): unknown {
       return refusalFor(tool, input.verdict as Verdict);
     case "denied":
       return deniedByUser(tool);
+    case "modeNote":
+      return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
     default:
       throw new Error(`unknown permissions op ${input.op}`);
   }

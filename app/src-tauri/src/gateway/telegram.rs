@@ -709,7 +709,7 @@ pub struct HttpTransport {
 
 impl HttpTransport {
     pub fn new(token: &str) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
+        let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .build()
             .map_err(|error| error.without_url().to_string())?;
         Ok(Self {

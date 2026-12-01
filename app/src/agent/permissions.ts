@@ -396,6 +396,20 @@ export function targetFromArgs(args: Record<string, unknown>): string | null {
   return null;
 }
 
+const MODE_NAMES: Record<PermissionMode, string> = {
+  plan: "Plan",
+  ask: "Ask",
+  acceptEdits: "Accept edits",
+  turbo: "Turbo",
+  auto: "Auto",
+};
+
+/** Told to the model on the first turn after the user switched mode, since earlier replies still speak of the old one. */
+export function modeChangeNote(previous: PermissionMode | undefined, current: PermissionMode): string | null {
+  if (!previous || previous === current) return null;
+  return `[The permission mode changed from ${MODE_NAMES[previous]} to ${MODE_NAMES[current]}. Work by ${MODE_NAMES[current]} mode from now on; what earlier messages say about ${MODE_NAMES[previous]} mode no longer applies.]`;
+}
+
 /** What a refusal reads like to the model, in the shape tools answer in. */
 export function refusalFor(tool: string, verdict: Verdict): string {
   return `TOOL RESULT (${tool}): Not allowed. ${verdict.reason}`;

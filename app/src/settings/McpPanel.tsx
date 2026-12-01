@@ -13,6 +13,7 @@ import { ConfirmDialog, Toggle } from "./Controls";
 import { hostnameOf, hueFor, siteLabel } from "./../utils";
 import { iconMissing, markIconMissing } from "../favicon";
 import { swallowed } from "../logger";
+import { readLocalServer, type LocalServer } from "./localServer";
 import type {
   RegistryEntry,
   McpCatalogueEntry,
@@ -112,6 +113,8 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   const [enabled, setEnabled] = useState<string[]>([]);
   /** The registry dialog: whether it is open, what it searches for, and what it found. */
   const [registryOpen, setRegistryOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [words, setWords] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState<McpCatalogueEntry | null>(null);
   const [found, setFound] = useState<RegistryEntry[] | null>(null);
@@ -255,6 +258,25 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     setRegistryOpen(false);
   };
 
+  const addLocal = async (server: LocalServer) => {
+    const slug = server.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "server";
+    const saved = await api?.save(`local-${slug}`, {
+      enabled: false,
+      env: server.env,
+      arguments: {},
+      name: server.name,
+      command: server.command,
+      args: server.args,
+      cwd: server.cwd,
+    });
+    if (saved && !saved.success) {
+      setLocalError(saved.error || t("couldNotAddServer"));
+      return;
+    }
+    await reload();
+    setLocalOpen(false);
+  };
+
   const wanted = filter.trim().toLowerCase();
 
   const visible = catalogue.filter((entry) => {
@@ -298,6 +320,9 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
         <Button variant="secondary" size="dense" icon={<Icon name="plus" size={14} />} onClick={() => openRegistry(wanted)}>
           {t("addFromRegistry")}
         </Button>
+        <Button variant="ghost" size="dense" icon={<Icon name="plus" size={14} />} onClick={() => { setLocalError(null); setLocalOpen(true); }}>
+          {t("addLocalServer")}
+        </Button>
       </div>
 
       {visible.length === 0 ? (
@@ -328,11 +353,13 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
               ...(hasConfig
                 ? [{ id: "configure", label: t("mcpConfigure"), icon: <Icon name="sliders-horizontal" size={16} />, onSelect: () => setExpanded(open ? null : entry.id) }]
                 : []),
-              { id: "docs", label: t("mcpPackageDocs"), icon: <Icon name="arrow-square-out" size={16} />, onSelect: () => window.open(entry.docs, "_blank", "noreferrer") },
+              ...(entry.docs
+                ? [{ id: "docs", label: t("mcpPackageDocs"), icon: <Icon name="arrow-square-out" size={16} />, onSelect: () => window.open(entry.docs, "_blank", "noreferrer") }]
+                : []),
               ...(entry.site
                 ? [{ id: "site", label: t("mcpWebsite"), icon: <Icon name="arrow-square-out" size={16} />, onSelect: () => window.open(entry.site, "_blank", "noreferrer") }]
                 : []),
-              ...(entry.source === "registry"
+              ...(entry.source === "registry" || entry.source === "local"
                 ? [
                     { type: "separator" as const, id: "sep" },
                     { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => setConfirmingDelete(entry) },
@@ -347,7 +374,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                 name={entry.name}
                 status={statusOf(current.enabled, live, busy === entry.id, missing, t)}
                 meta={entry.package}
-                description={entry.source === "registry" ? entry.description : localDescription(t, "mcp", entry.id, entry.description)}
+                description={entry.source ? entry.description : localDescription(t, "mcp", entry.id, entry.description)}
                 note={
                   <>
                     {entry.caution && <p className="mt-1.5 text-[12px] leading-4 text-warn">{entry.caution}</p>}
@@ -468,6 +495,8 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
         onAdd={(entry) => void addFromRegistry(entry)}
         t={t}
       />
+
+      <LocalServerDialog open={localOpen} onClose={() => setLocalOpen(false)} problem={localError} onAdd={(server) => void addLocal(server)} t={t} />
     </div>
   );
 }
@@ -552,6 +581,74 @@ function RegistryDialog({
           ))}
         </div>
       )}
+    </Dialog>
+  );
+}
+
+const FIELD =
+  "mt-1 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+
+/** Adds a program on this machine as a server, saved switched off like a registry one. */
+function LocalServerDialog({
+  open,
+  onClose,
+  problem,
+  onAdd,
+  t,
+}: {
+  open: boolean;
+  onClose: () => void;
+  problem: string | null;
+  onAdd: (server: LocalServer) => void;
+  t: (key: string) => string;
+}) {
+  const [name, setName] = useState("");
+  const [command, setCommand] = useState("");
+  const [args, setArgs] = useState("");
+  const [env, setEnv] = useState("");
+  const [cwd, setCwd] = useState("");
+  const ready = name.trim() !== "" && command.trim() !== "";
+
+  return (
+    <Dialog open={open} onClose={onClose} title={t("addLocalServer")} description={t("localServerHint")} closeLabel={t("closeDialog")} width={520}>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (ready) onAdd(readLocalServer(name, command, args, env, cwd));
+        }}
+      >
+        <label className="block text-[12px] text-text-secondary">
+          {t("localServerName")}
+          <input data-autofocus value={name} onChange={(event) => setName(event.target.value)} className={`h-8 ${FIELD}`} />
+        </label>
+        <label className="block text-[12px] text-text-secondary">
+          {t("localServerCommand")}
+          <input value={command} onChange={(event) => setCommand(event.target.value)} className={`h-8 ${FIELD}`} />
+        </label>
+        <label className="block text-[12px] text-text-secondary">
+          {t("localServerArgs")}
+          <textarea rows={3} value={args} onChange={(event) => setArgs(event.target.value)} className={`py-1.5 ${FIELD}`} />
+        </label>
+        <label className="block text-[12px] text-text-secondary">
+          {t("localServerEnv")}
+          <textarea rows={3} value={env} onChange={(event) => setEnv(event.target.value)} placeholder="API_KEY=..." className={`py-1.5 ${FIELD}`} />
+        </label>
+        <label className="block text-[12px] text-text-secondary">
+          {t("localServerFolder")}
+          <input value={cwd} onChange={(event) => setCwd(event.target.value)} className={`h-8 ${FIELD}`} />
+        </label>
+        {problem && (
+          <p role="alert" className="text-[12px] text-danger">
+            {problem}
+          </p>
+        )}
+        <div className="flex justify-end">
+          <Button type="submit" variant="secondary" size="dense" disabled={!ready}>
+            {t("addServer")}
+          </Button>
+        </div>
+      </form>
     </Dialog>
   );
 }

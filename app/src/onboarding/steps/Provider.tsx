@@ -6,6 +6,7 @@ import { AccountRow, AddProvider, DiscoveredRow, InstanceRow } from "../../provi
 import { VENDOR_NAMES } from "../../providers/vendors";
 import { useProviderGroups } from "../../providers/modelOptions";
 import type { Providers } from "../../providers/useProviders";
+import { startModel } from "../flow";
 import { fill } from "../text";
 import StepHeader from "./StepHeader";
 
@@ -41,16 +42,27 @@ export default function Provider({
   const runningHosts = new Set(servers.map((server) => hostOf(server.baseUrl)));
   const found = servers.filter((server) => !addedHosts.has(hostOf(server.baseUrl)));
 
-  const groups = useProviderGroups();
+  const groups = useProviderGroups(true);
   const options = useMemo(
     () => groups.flatMap((group) => group.models.map((entry) => ({ id: entry.ref, label: entry.name || entry.id, group: group.label }))),
     [groups],
   );
-  // The first ticked model until the user picks one; none once nothing is ticked.
+  const picked = useRef(false);
   useEffect(() => {
-    if (options.some((option) => option.id === model)) return;
-    onModel(options[0]?.id ?? null);
+    const next = startModel(options.map((option) => option.id), model, picked.current);
+    if (next !== model) onModel(next);
   }, [options, model, onModel]);
+  const choose = (ref: string) => {
+    picked.current = true;
+    onModel(ref);
+    // The picked model is ticked, so every later picker lists it too.
+    const group = groups.find((entry) => entry.models.some((m) => m.ref === ref));
+    const instance = providers.instances.find((entry) => entry.id === group?.instanceId);
+    const id = group?.models.find((m) => m.ref === ref)?.id;
+    if (instance && id && !instance.pinnedModels.includes(id)) {
+      void providers.update(instance.id, { pinnedModels: [...instance.pinnedModels, id] });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -131,7 +143,7 @@ export default function Provider({
       <div className="space-y-2">
         <p className="text-[13px] font-medium text-text-primary">{t("onbProviderStart")}</p>
         {options.length > 0 ? (
-          <Select value={model ?? ""} options={options} onChange={onModel} label={t("onbProviderStart")} />
+          <Select value={model ?? ""} options={options} onChange={choose}label={t("onbProviderStart")} />
         ) : (
           <p className="text-[13px] leading-5 text-text-secondary">{t("onbProviderPick")}</p>
         )}
