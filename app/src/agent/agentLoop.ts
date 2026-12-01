@@ -87,6 +87,7 @@ import {
 } from "../tools/registry";
 import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { trackSubagent } from "./subagentStop";
 import {
   chooseChannel,
   looksLikeCall,
@@ -1089,19 +1090,24 @@ async function runTurn(
       syncSteps();
     };
     const slots = subagentSlots(isRemote(childModel), settings.subagentConcurrency);
-    const release = await acquireSubagent(!child.allowEdits, slots, signal);
-    if (!release) {
-      const outcome: SubagentOutcome = { summary: "The subagent was stopped before it started.", toolCount: 0, status: "stopped" };
-      publish({ status: "stopped", summary: outcome.summary });
-      patchStep(stepId, { isComplete: true });
-      syncSteps();
-      return outcome;
-    }
-    publish({ status: "running" });
+    const own = trackSubagent(stepId, signal);
     try {
-      return await runChild(child, childGroups, stepId, publish, childModel);
+      const release = await acquireSubagent(!child.allowEdits, slots, own.signal);
+      if (!release) {
+        const outcome: SubagentOutcome = { summary: "The subagent was stopped before it started.", toolCount: 0, status: "stopped" };
+        publish({ status: "stopped", summary: outcome.summary });
+        patchStep(stepId, { isComplete: true });
+        syncSteps();
+        return outcome;
+      }
+      publish({ status: "running" });
+      try {
+        return await runChild(child, childGroups, stepId, publish, childModel, own.signal);
+      } finally {
+        release();
+      }
     } finally {
-      release();
+      own.done();
     }
   };
 
@@ -1111,6 +1117,7 @@ async function runTurn(
     stepId: string,
     publish: (patch: Partial<SubagentStepState>) => void,
     childModel: string,
+    childSignal: AbortSignal,
   ): Promise<SubagentOutcome> => {
     const childEnvironment: ToolEnvironment = {
       ...environment,
@@ -1148,7 +1155,7 @@ async function runTurn(
           seed: null,
           compaction: null,
           contextBase: null,
-          signal,
+          signal: childSignal,
         },
         childHost,
       );
@@ -1166,7 +1173,10 @@ async function runTurn(
       outcome = { summary: text || "The subagent gave no answer.", toolCount, status };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      outcome = { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
+      // A stop mid-request surfaces as the request's abort error, which is a stop, not a failure.
+      outcome = childSignal.aborted
+        ? { summary: "The subagent was stopped.", toolCount: 0, status: "stopped" }
+        : { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
     }
     publish({ status: outcome.status, toolCount: outcome.toolCount, summary: outcome.summary });
     patchStep(stepId, { isComplete: true });

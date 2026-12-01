@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireSubagent, resetTailNotesForTests, runAgentTurn } from "../agent/agentLoop";
 import { forgetContextSize, forgetModelInfo } from "../llama";
 import { registerSubagentTools } from "../tools/subagent";
+import { stopSubagent } from "../agent/subagentStop";
 import type { ToolEnvironment } from "../tools/registry";
 import { registerTools, resetRegistry } from "../tools/registry";
 import type { AgentHost } from "../agent/agentLoop";
@@ -493,5 +494,33 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const weak = scriptModel([call("weak"), { content: "Seen." }, { content: "Done." }]) as unknown as { model: string }[];
     await runTurn(tiered);
     expect(weak.map((request) => request.model)).toEqual([MODEL, MODEL, MODEL]);
+  });
+
+  it("stops one child from its card while the parent turn carries on", async () => {
+    let next = 0;
+    let host: ReturnType<typeof makeHost> | null = null;
+    const turns: Turn[] = [{ toolCall: { name: "run_subagent", arguments: { task: "Find the config file", tools: "files" } } }, { content: "unused" }, { content: "Carried on without it." }];
+    scriptModel([]);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      const index = next++;
+      if (index !== 1) return sse(turns[Math.min(index, turns.length - 1)]);
+      // The child's request waits until its own signal fires, then the card's stop is pressed.
+      const id = host?.steps.find((step) => step.type === "subagent")?.id ?? "";
+      setTimeout(() => expect(stopSubagent(id)).toBe(true), 0);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }));
+    host = makeHost();
+    const parent = new AbortController();
+    const result = await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: parent.signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("stopped");
+    expect(parent.signal.aborted).toBe(false);
+    expect(result.aborted).toBeFalsy();
+    expect(result.content).toContain("Carried on without it.");
   });
 });
