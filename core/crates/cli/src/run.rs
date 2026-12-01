@@ -444,7 +444,7 @@ fn summarize(
         )),
         Outcome::MaxTurns => Some(format!(
             "Stopped after {} model requests (--max-turns).",
-            options.max_turns
+            options.max_turns.unwrap_or_default()
         )),
         Outcome::Cancelled => Some("Stopped by Ctrl-C.".to_owned()),
         Outcome::Length => sink

@@ -23,7 +23,7 @@ Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`
 | `--cwd <dir>` | The project folder the tools work in | the current folder |
 | `--tools <list>` | `all`, `none`, or tool names joined by commas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` or `yolo` | `ask` |
-| `--max-turns <n>` | Most model requests in one run | 75 |
+| `--max-turns <n>` | Most model requests in one run | |
 | `--output <format>` | `text`, `json` or `stream-json` | `text` |
 | `--json` | Same as `--output json` | |
 | `--system <text>` | Extra instructions, added to Draggy's own | |

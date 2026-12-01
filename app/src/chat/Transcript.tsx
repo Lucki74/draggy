@@ -21,6 +21,7 @@ export interface TranscriptProps {
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;
+  onRewind?: (index: number) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
   copyToClipboard: (text: string, idx: number) => Promise<void>;
@@ -37,6 +38,7 @@ export function Transcript({
   onSwitchVersion,
   onEditMessage,
   onFork,
+  onRewind,
   onApproval,
   onRevert,
   copyToClipboard,
@@ -245,6 +247,7 @@ export function Transcript({
                 settings={settings}
                 onEditMessage={onEditMessage}
                 onFork={onFork}
+                onRewind={onRewind}
                 onApproval={onApproval}
                 onRevert={onRevert}
               />

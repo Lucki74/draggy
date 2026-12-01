@@ -25,6 +25,7 @@ export interface MessageItemProps {
   settings: AppSettings;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;
+  onRewind?: (index: number) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
   chatId?: string;
@@ -45,6 +46,7 @@ const MessageItem = memo(
     settings,
     onEditMessage,
     onFork,
+    onRewind,
     onApproval,
     onRevert,
     chatId,
@@ -94,6 +96,7 @@ const MessageItem = memo(
               onEditMessage={onEditMessage}
               onSwitchVersion={onSwitchVersion}
               onFork={onFork}
+              onRewind={onRewind}
               forkDisabled={forkDisabled}
               totalVersions={totalVersions}
               currentVersionIndex={currentVersionIndex}
@@ -138,6 +141,7 @@ const MessageItem = memo(
       prev.copiedIndex === next.copiedIndex &&
       prev.chatId === next.chatId &&
       prev.onFork === next.onFork &&
+      prev.onRewind === next.onRewind &&
       // Only what a message reads, avoiding re-renders when unrelated settings change.
       prev.settings.language === next.settings.language &&
       prev.settings.showMetrics === next.settings.showMetrics

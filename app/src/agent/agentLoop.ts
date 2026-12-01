@@ -86,7 +86,8 @@ import {
   withoutTools,
 } from "../tools/registry";
 import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
-import { capNestedSteps, capSummary, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { trackSubagent } from "./subagentStop";
 import {
   chooseChannel,
   looksLikeCall,
@@ -409,6 +410,8 @@ export interface AgentHost {
   getPlan?: () => PlanItem[] | null;
   /** The budget check, asked again before each child run starts, since a child spends on the same account. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
+  onChildMetrics?: (metrics: GenerationMetrics) => void;
   /** Speed and context as the turn runs, a few times a second. */
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
@@ -647,9 +650,9 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     .filter(Boolean)
     .join("\n\n");
   const agentTools = request.agent?.tools;
-  const definitions = toolDefinitions(environment).filter(
-    (one) => !agentTools || agentTools.includes(one.function.name),
-  );
+  const definitions = toolDefinitions(environment)
+    .filter((one) => !agentTools || agentTools.includes(one.function.name))
+    .map((one) => offerTier(one, settings, model));
 
   const prefill = request.isContinuation
     ? (request.seed?.textContent ?? "")
@@ -995,6 +998,7 @@ async function runTurn(
   };
 
   let imagesThisTurn = 0;
+  const ask = host.requestAnswer;
   const toolContext: ToolContext = {
     t: host.t,
     settings,
@@ -1010,7 +1014,8 @@ async function runTurn(
       lastSeenPlan = items;
       host.onPlan?.(items);
     },
-    askUser: host.requestAnswer,
+    // Stopping a child alone leaves the parent's prompts open, so its stop dismisses the question.
+    askUser: ask && ((question) => raceAbort(signal, ask(question), null)),
     pushStep,
     patchStep,
     findStep: (predicate) => steps.find(predicate),
@@ -1059,7 +1064,8 @@ async function runTurn(
     if (lacking.length > 0) {
       return { summary: `TOOL ERROR (run_subagent): this chat has no ${lacking.join(" or ")} tools enabled right now, so the subagent was not started. Ask again without them.`, toolCount: 0, status: "failed" };
     }
-    const overBudget = host.checkBudget ? await host.checkBudget(model).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
+    const childModel = subagentModel(settings, child.tier, model);
+    const overBudget = host.checkBudget ? await host.checkBudget(childModel).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
     if (overBudget) {
       return { summary: `TOOL ERROR (run_subagent): ${overBudget} The subagent was not started.`, toolCount: 0, status: "failed" };
     }
@@ -1087,20 +1093,25 @@ async function runTurn(
       patchStep(stepId, { subagent: current });
       syncSteps();
     };
-    const slots = subagentSlots(isRemote(model), settings.subagentConcurrency);
-    const release = await acquireSubagent(!child.allowEdits, slots, signal);
-    if (!release) {
-      const outcome: SubagentOutcome = { summary: "The subagent was stopped before it started.", toolCount: 0, status: "stopped" };
-      publish({ status: "stopped", summary: outcome.summary });
-      patchStep(stepId, { isComplete: true });
-      syncSteps();
-      return outcome;
-    }
-    publish({ status: "running" });
+    const slots = subagentSlots(isRemote(childModel), settings.subagentConcurrency);
+    const own = trackSubagent(stepId, signal);
     try {
-      return await runChild(child, childGroups, stepId, publish);
+      const release = await acquireSubagent(!child.allowEdits, slots, own.signal);
+      if (!release) {
+        const outcome: SubagentOutcome = { summary: "The subagent was stopped before it started.", toolCount: 0, status: "stopped" };
+        publish({ status: "stopped", summary: outcome.summary });
+        patchStep(stepId, { isComplete: true });
+        syncSteps();
+        return outcome;
+      }
+      publish({ status: "running" });
+      try {
+        return await runChild(child, childGroups, stepId, publish, childModel, own.signal);
+      } finally {
+        release();
+      }
     } finally {
-      release();
+      own.done();
     }
   };
 
@@ -1109,6 +1120,8 @@ async function runTurn(
     childGroups: ToolGroup[],
     stepId: string,
     publish: (patch: Partial<SubagentStepState>) => void,
+    childModel: string,
+    childSignal: AbortSignal,
   ): Promise<SubagentOutcome> => {
     const childEnvironment: ToolEnvironment = {
       ...environment,
@@ -1135,7 +1148,7 @@ async function runTurn(
     try {
       const result = await runAgentTurn(
         {
-          model,
+          model: childModel,
           settings,
           environment: childEnvironment,
           messages: [{ id: generateId(), role: "user", content: child.task }],
@@ -1146,15 +1159,16 @@ async function runTurn(
           seed: null,
           compaction: null,
           contextBase: null,
-          signal,
+          signal: childSignal,
         },
         childHost,
       );
       const toolCount = Object.values(result.toolCalls).reduce((sum, count) => sum + count, 0);
       // The child's calls count in this turn's statistics too.
       for (const [name, count] of Object.entries(result.toolCalls)) toolCalls[name] = (toolCalls[name] ?? 0) + count;
-      // Its tokens are spent on the same account, so they count in this turn's usage and the budget.
-      if (result.metrics) {
+      // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
+      if (result.metrics && childModel !== model && host.onChildMetrics) host.onChildMetrics({ ...result.metrics, model: childModel });
+      else if (result.metrics) {
         const merged = mergeMetrics(metrics, result.metrics);
         if (merged) metrics = { ...merged, promptTokens: (metrics?.promptTokens ?? 0) + result.metrics.promptTokens };
       }
@@ -1164,7 +1178,10 @@ async function runTurn(
       outcome = { summary: text || "The subagent gave no answer.", toolCount, status };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      outcome = { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
+      // A stop mid-request surfaces as the request's abort error, which is a stop, not a failure.
+      outcome = childSignal.aborted
+        ? { summary: "The subagent was stopped.", toolCount: 0, status: "stopped" }
+        : { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
     }
     publish({ status: outcome.status, toolCount: outcome.toolCount, summary: outcome.summary });
     patchStep(stepId, { isComplete: true });
@@ -1268,12 +1285,8 @@ async function runTurn(
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
-    const answer = await host.requestApproval({
-      id: stepId,
-      tool: name,
-      target,
-      reason: verdict.reason,
-    });
+    // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
+    const answer = await raceAbort(signal, host.requestApproval({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
     logRendererEvent(
       "agent",
       "INFO",
@@ -1367,7 +1380,8 @@ async function runTurn(
   toolContext.images = trackImages(request.messages);
   toolContext.videos = trackVideos(request.messages);
   environment.hasVideos = toolContext.videos.length > 0;
-  const baseLimit = toolLoopLimit(slow, MAX_TOOL_LOOPS);
+  // A parent waits on its subagent, so only a subagent keeps the pass cap; a turn runs until it ends or is stopped.
+  const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimitFor(activeRun(toolContext), baseLimit);
   const turnStartedAt = Date.now();

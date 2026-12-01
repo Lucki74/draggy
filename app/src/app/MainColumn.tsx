@@ -58,6 +58,7 @@ export interface MainColumnProps {
     onSwitchVersionChat: (mIdx: number, vIdx: number) => void;
     onEditMessageChat: (mIdx: number, content: string) => void;
     onForkChat?: (index: number) => void;
+    onRewindChat?: (index: number) => void;
     onStopGeneration: () => void;
     onContinueGeneration: () => void;
     onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
@@ -115,6 +116,7 @@ export function MainColumn({
     onSwitchVersionChat,
     onEditMessageChat,
     onForkChat,
+    onRewindChat,
     onStopGeneration,
     onContinueGeneration,
     onApproval,
@@ -201,6 +203,7 @@ export function MainColumn({
                             onSwitchVersion={onSwitchVersionChat}
                             onEditMessage={onEditMessageChat}
                             onFork={onForkChat}
+                            onRewind={onRewindChat}
                             onStopGeneration={onStopGeneration}
                             onContinueGeneration={onContinueGeneration}
                             onApproval={onApproval}

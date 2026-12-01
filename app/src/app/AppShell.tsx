@@ -37,6 +37,7 @@ import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
 import { forkAt } from "../chat/fork";
+import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
 import { canSwitchVersions } from "../agent/turnHistory";
 import { generateId, titleFromContent } from "../utils";
 import type { Utterance } from "../voice/conversation";
@@ -783,6 +784,14 @@ export default function AppShell({
     },
     [chatId, store, active.id, selectChat, t],
   );
+  const [rewind, setRewind] = useState<(RewindRequest & { chatId: string }) | null>(null);
+  const onRewindChat = useCallback(
+    (index: number) => {
+      const session = chatId ? store.getSession(chatId) : undefined;
+      if (chatId && session && !session.isGenerating) setRewind({ chatId, messages: () => store.getSession(chatId)?.messages ?? [], index });
+    },
+    [chatId, store],
+  );
   const onEditMessageChat = useCallback(
     (mIdx: number, content: string) => {
       if (chatId) editMessage(chatId, mIdx, content);
@@ -1400,6 +1409,20 @@ export default function AppShell({
           </div>
         )}
 
+        {rewind && (
+          <RewindDialog
+            request={rewind}
+            t={t}
+            busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
+            onClose={() => setRewind(null)}
+            onRewound={(cutAt) => {
+              const cut = runs.rewindTo(rewind.chatId, cutAt);
+              if (cut) setRewind(null);
+              return cut;
+            }}
+          />
+        )}
+
         {memoryDraft && (
           <MemoryEditor
             tabs={memoryDraft.tabs}
@@ -1483,6 +1506,15 @@ export default function AppShell({
           onExportChat={(id, format) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
+            if (format === "session") {
+              window.draggy
+                ?.exportSession({ chatId: id, defaultName: session.title })
+                ?.catch((error: unknown) => {
+                  logSwallow("chat", error, "the session archive was not saved");
+                  store.setStorageWarning(String(error));
+                });
+              return;
+            }
             const now = new Date();
             const content = format === "md" ? chatToMarkdown(session, { now }) : chatToHtml(session, { now });
             window.draggy
@@ -1536,6 +1568,7 @@ export default function AppShell({
           onRegenerateChat={onRegenerateChat}
           onSwitchVersionChat={onSwitchVersionChat}
           onForkChat={onForkChat}
+          onRewindChat={onRewindChat}
           onEditMessageChat={onEditMessageChat}
           onStopGeneration={() => runs.stop(currentChatId!)}
           onContinueGeneration={() => runs.continueGeneration(currentChatId!)}

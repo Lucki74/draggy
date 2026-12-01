@@ -32,10 +32,10 @@ function ownVersion(message: Message): MessageVersion {
   return version;
 }
 
-/** A failed attempt that wrote nothing is not worth a version of its own. */
+/** A failed or stopped attempt that wrote nothing is not worth a version of its own, such as the blank reply a rewind leaves. */
 function isEmptyFailure(version: MessageVersion): boolean {
   return Boolean(
-    version.failed &&
+    (version.failed || version.stopped) &&
       !version.content?.trim() &&
       !version.textContent?.trim() &&
       !(version.steps && version.steps.length > 0) &&

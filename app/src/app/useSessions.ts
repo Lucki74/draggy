@@ -106,6 +106,8 @@ export function useSessions(): SessionStore {
 
   const updateSession = useCallback(
     (chatId: string, updater: (session: ChatSession) => ChatSession) => {
+      // Visible to getSession at once: a queued turn starts in the tick the reply lands, before any render.
+      sessionsRef.current = sessionsRef.current.map((s) => (s.id === chatId ? updater(s) : s));
       setSessions((prev) => {
         const idx = prev.findIndex((s) => s.id === chatId);
         if (idx === -1) return prev;

@@ -40,8 +40,6 @@ use crate::tool_channel::{
 };
 use crate::video_handle::{TrackedVideo, track_videos, video_handle_line, video_ref_of};
 
-/// A turn stops after this many passes unless the model's profile lowers it.
-pub const MAX_TOOL_LOOPS: usize = 75;
 /// How often a streamed pass may repaint the timeline, in milliseconds.
 pub const STREAM_UI_INTERVAL_MS: f64 = 50.0;
 /// How often the speed line and the context meter hear from a running pass, in milliseconds.
@@ -884,8 +882,8 @@ pub struct ModelProfile {
     pub thinking_allowed: bool,
     pub native_vision: bool,
     pub prompt_profile: PromptProfile,
-    /// The most passes a turn may make.
-    pub loop_limit: usize,
+    /// The most passes a turn may make; none lets it run until the model answers or it is stopped.
+    pub loop_limit: Option<usize>,
     /// The largest window the model reports, when it reports one.
     pub max_context: Option<i64>,
     pub fixed_context: Option<FixedContext>,
@@ -1424,8 +1422,8 @@ struct Pass {
 struct Turn<'a> {
     model: String,
     remote: bool,
-    loop_limit: usize,
-    base_limit: usize,
+    loop_limit: Option<usize>,
+    base_limit: Option<usize>,
     max_context: Option<i64>,
     fixed_context: Option<FixedContext>,
     ports: Ports<'a>,
@@ -1562,7 +1560,7 @@ impl<'a> Turn<'a> {
             return Ok(self.result(false));
         }
 
-        let exhausted = !self.finished && self.loop_count >= self.loop_limit;
+        let exhausted = !self.finished && !self.passes_left();
         if exhausted {
             self.drop_live();
             for step in &mut self.steps {
@@ -1608,8 +1606,12 @@ impl<'a> Turn<'a> {
         Ok(self.result(exhausted))
     }
 
+    fn passes_left(&self) -> bool {
+        self.loop_limit.is_none_or(|limit| self.loop_count < limit)
+    }
+
     fn passes(&mut self) -> Result<(), TurnError> {
-        while !self.finished && self.loop_count < self.loop_limit {
+        while !self.finished && self.passes_left() {
             if self.ports.cancel.is_aborted() {
                 self.aborted = true;
                 return Ok(());
@@ -1658,7 +1660,9 @@ impl<'a> Turn<'a> {
             let result = self.pass(&mut pass);
             self.done_loading(&mut pass);
             result?;
-            self.loop_limit = self.ports.tools.loop_limit(self.base_limit);
+            self.loop_limit = self
+                .base_limit
+                .map(|base| self.ports.tools.loop_limit(base));
             if self.aborted {
                 return Ok(());
             }
@@ -2111,7 +2115,7 @@ impl<'a> Turn<'a> {
 
         if trim_js(&pass.text_content).is_empty()
             && !self.answer_asked
-            && self.loop_count < self.loop_limit
+            && self.passes_left()
             && (!trim_js(&pass.thinking_text).is_empty()
                 || self.tools_ran
                 || self.wire.iter().any(|entry| entry.role == "tool"))
@@ -2136,7 +2140,7 @@ impl<'a> Turn<'a> {
 
         if !self.action_asked
             && !self.prepared.definitions.is_empty()
-            && self.loop_count < self.loop_limit
+            && self.passes_left()
             && announces_action(&pass.text_content)
         {
             self.action_asked = true;

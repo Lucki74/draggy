@@ -2,6 +2,7 @@ import { useState } from "react";
 import { StepLine } from "./StepLine";
 import { RailContext } from "./railContext";
 import WorkBlock from "./WorkBlock";
+import { isSubagentRunning, stopSubagent } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
 const VERB_KEY: Record<string, string> = {
@@ -58,6 +59,17 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
         open={open}
         onToggle={() => setClicked(!open)}
         hoverCaret
+        actions={
+          active && isSubagentRunning(step.id) ? (
+            <button
+              type="button"
+              onClick={() => stopSubagent(step.id)}
+              className="text-[12px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline"
+            >
+              {t("subagentStop")}
+            </button>
+          ) : undefined
+        }
         details={details}
         t={t}
       />

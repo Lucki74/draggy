@@ -51,7 +51,7 @@ pub struct Checkpoint {
     pub created_at: f64,
 }
 
-const COLUMNS: &str =
+pub(crate) const COLUMNS: &str =
     "id, workspace_id, chat_id, path, action, detail, before_hash, after_hash, created_at";
 
 impl Storage {
@@ -151,7 +151,7 @@ fn de_hash<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>,
     }
 }
 
-fn checkpoint_from_row(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
+pub(crate) fn checkpoint_from_row(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
     Ok(Checkpoint {
         id: row.get(0)?,
         workspace_id: row.get(1)?,

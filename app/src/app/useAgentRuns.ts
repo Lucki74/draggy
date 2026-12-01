@@ -60,6 +60,7 @@ export interface AgentRuns {
     messageIndex: number,
     versionIndex: number,
   ) => void;
+  rewindTo: TaskManager["rewindTo"];
   continueGeneration: (chatId: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
@@ -131,6 +132,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       regenerate: manager.regenerate,
       editMessage: manager.editMessage,
       switchVersion: manager.switchVersion,
+      rewindTo: manager.rewindTo,
       continueGeneration: manager.continueGeneration,
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,

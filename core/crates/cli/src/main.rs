@@ -12,7 +12,6 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use draggy_agent::agent_loop::MAX_TOOL_LOOPS;
 use draggy_agent::permissions::PermissionMode;
 
 use crate::stream::Format;
@@ -33,7 +32,7 @@ Options:
       --cwd <dir>        The project folder the tools work in (default: the current folder)
       --tools <list>     all, none, or names joined by commas (default: all)
       --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
-      --max-turns <n>    Most model requests in one run (default: 75)
+      --max-turns <n>    Most model requests in one run
       --output <format>  text, json or stream-json (default: text)
       --json             Same as --output json
       --system <text>    Extra instructions for the model
@@ -84,7 +83,7 @@ struct RunOptions {
     tools: Vec<String>,
     mode: PermissionMode,
     cwd: Option<PathBuf>,
-    max_turns: usize,
+    max_turns: Option<usize>,
     prompt: String,
 }
 
@@ -185,7 +184,7 @@ fn parse_args(
     let mut tools = None;
     let mut mode = PermissionMode::Ask;
     let mut cwd = None;
-    let mut max_turns = MAX_TOOL_LOOPS;
+    let mut max_turns = None;
     let mut words: Vec<&str> = Vec::new();
     let mut from_stdin = false;
     let mut options_done = false;
@@ -214,11 +213,11 @@ fn parse_args(
                 "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
                 "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
                 "--max-turns" => {
-                    max_turns = positive(
+                    max_turns = Some(positive(
                         arg,
                         value_of(arg, args, &mut index)?,
                         "a positive whole number",
-                    )?;
+                    )?);
                 }
                 "--max-tokens" => {
                     max_tokens = Some(positive(
@@ -365,7 +364,7 @@ mod tests {
         assert_eq!(parsed.tools, tools::choose("all").unwrap());
         assert_eq!(parsed.mode, PermissionMode::Ask);
         assert_eq!(parsed.format, Format::Text);
-        assert_eq!(parsed.max_turns, MAX_TOOL_LOOPS);
+        assert_eq!(parsed.max_turns, None);
         assert_eq!(parsed.cwd, None);
     }
 
@@ -391,7 +390,7 @@ mod tests {
         assert_eq!(parsed.mode, PermissionMode::Auto);
         assert_eq!(parsed.mode_name(), "yolo");
         assert_eq!(parsed.cwd, Some(PathBuf::from("proj")));
-        assert_eq!(parsed.max_turns, 3);
+        assert_eq!(parsed.max_turns, Some(3));
         assert_eq!(parsed.format, Format::StreamJson);
         assert_eq!(
             options(&["run", "-m", "x", "--mode", "accept-edits", "hi"]).mode,
