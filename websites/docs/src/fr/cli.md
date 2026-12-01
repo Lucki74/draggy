@@ -77,9 +77,9 @@ Voici la version 1 du schéma. La version figure sur la ligne `start` et augment
 | `tool_call` | `id`, `name`, `arguments` |
 | `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` ou `deny`) |
 | `tool_result` | `id`, `name`, `output` : ce que le modèle relit, refus compris |
-| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, et `error` ou `notice` le cas échéant |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `cost`, `text`, et `error` ou `notice` le cas échéant |
 
-`stop_reason` vaut `done`, `failed`, `length`, `timeout`, `max_turns` ou `cancelled`, comme les codes de sortie. `turns` compte les requêtes au modèle. `usage` additionne toutes les requêtes : les tokens `input`, `output`, `reasoning`, `cache_read` et `cache_write`, chacun compté une fois. Un fournisseur qui ne détaille pas ses chiffres compte le raisonnement dans `output`. `notice` explique une réponse vide ou coupée, par exemple un modèle qui a dépensé tout son budget à raisonner.
+`stop_reason` vaut `done`, `failed`, `length`, `timeout`, `max_turns` ou `cancelled`, comme les codes de sortie. `turns` compte les requêtes au modèle. `usage` additionne toutes les requêtes : les tokens `input`, `output`, `reasoning`, `cache_read` et `cache_write`, chacun compté une fois. Un fournisseur qui ne détaille pas ses chiffres compte le raisonnement dans `output`. `cost` contient `micros` (millionièmes de dollar), `currency` et `source`, qui vaut `table`, `reported` ou `estimated`. Le prix vient de la grille tarifaire livrée avec Draggy, et `cost` vaut `null` quand le prix est inconnu, par exemple pour un serveur local ou un modèle absent de la grille. `notice` explique une réponse vide ou coupée, par exemple un modèle qui a dépensé tout son budget à raisonner.
 
 ```json
 {"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
@@ -87,5 +87,5 @@ Voici la version 1 du schéma. La version figure sur la ligne `start` et augment
 {"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
 {"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
 {"type":"message_delta","text":"I was not allowed to write the file."}
-{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"cost":null,"text":"I was not allowed to write the file."}
 ```

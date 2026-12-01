@@ -8,6 +8,7 @@ pub mod autopin;
 pub mod catalog;
 pub mod claude;
 pub mod codex;
+pub mod cost;
 pub mod discovery;
 pub mod errors;
 pub mod gateway;

@@ -349,6 +349,25 @@ fn json_prints_only_the_result_and_text_prints_the_answer() {
 }
 
 #[test]
+fn a_priced_model_reports_its_cost_and_a_custom_server_reports_null() {
+    let project = Project::new();
+    let (priced, _provider) = run_with(
+        &project,
+        vec![Reply::text("Hello there.")],
+        &["-p", "openai", "-m", "gpt-5", "--output", "json"],
+        &[("OPENAI_API_KEY", "sk-test")],
+    );
+    assert_eq!(priced.code, Some(0), "{}", priced.stderr);
+    // 100 prompt tokens at $1.25 and 10 output tokens at $10 per million.
+    assert_eq!(
+        priced.result()["cost"],
+        json!({"micros": 225, "currency": "USD", "source": "table"})
+    );
+    let (custom, _provider) = run(&project, vec![Reply::text("Hello there.")], &[]);
+    assert_eq!(custom.result()["cost"], Value::Null);
+}
+
+#[test]
 fn an_answer_spent_on_reasoning_is_explained_and_counted() {
     let project = Project::new();
     let (finished, _provider) = run(

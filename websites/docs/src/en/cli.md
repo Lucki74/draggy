@@ -77,9 +77,9 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 | `tool_call` | `id`, `name`, `arguments` |
 | `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` or `deny`) |
 | `tool_result` | `id`, `name`, `output`: what the model reads back, refusals included |
-| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, and `error` or `notice` when there is one |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `cost`, `text`, and `error` or `notice` when there is one |
 
-`stop_reason` is one of `done`, `failed`, `length`, `timeout`, `max_turns` and `cancelled`, matching the exit codes. `turns` counts model requests. `usage` adds up every request: `input`, `output`, `reasoning`, `cache_read` and `cache_write` tokens, each counted once. A provider that does not report a split counts reasoning as output. `notice` explains an empty or cut answer, such as a model that spent its whole budget reasoning.
+`stop_reason` is one of `done`, `failed`, `length`, `timeout`, `max_turns` and `cancelled`, matching the exit codes. `turns` counts model requests. `usage` adds up every request: `input`, `output`, `reasoning`, `cache_read` and `cache_write` tokens, each counted once. A provider that does not report a split counts reasoning as output. `cost` holds `micros` (millionths of a dollar), `currency` and `source`, which is `table`, `reported` or `estimated`. It is priced from the rate card that ships with Draggy, and is `null` when the price is unknown, as for a local server or a model the card does not list. `notice` explains an empty or cut answer, such as a model that spent its whole budget reasoning.
 
 ```json
 {"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
@@ -87,5 +87,5 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 {"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
 {"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
 {"type":"message_delta","text":"I was not allowed to write the file."}
-{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"cost":null,"text":"I was not allowed to write the file."}
 ```

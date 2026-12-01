@@ -77,9 +77,9 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 | `tool_call` | `id`, `name`, `arguments` |
 | `permission_request` | `tool`, `target`, `reason`, `decision` (`allow_once`, `allow_for_run` или `deny`) |
 | `tool_result` | `id`, `name`, `output`: то, что модель получает обратно, включая отказы |
-| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `text`, а также `error` или `notice`, если они есть |
+| `result` | `stop_reason`, `exit_code`, `turns`, `usage`, `cost`, `text`, а также `error` или `notice`, если они есть |
 
-`stop_reason` принимает значения `done`, `failed`, `length`, `timeout`, `max_turns` и `cancelled`, по кодам выхода. `turns` считает запросы к модели. `usage` суммирует все запросы: токены `input`, `output`, `reasoning`, `cache_read` и `cache_write`, каждый учтён один раз. Если провайдер не даёт разбивку, рассуждения считаются как `output`. `notice` объясняет пустой или обрезанный ответ, например если модель потратила весь бюджет на рассуждения.
+`stop_reason` принимает значения `done`, `failed`, `length`, `timeout`, `max_turns` и `cancelled`, по кодам выхода. `turns` считает запросы к модели. `usage` суммирует все запросы: токены `input`, `output`, `reasoning`, `cache_read` и `cache_write`, каждый учтён один раз. Если провайдер не даёт разбивку, рассуждения считаются как `output`. `cost` содержит `micros` (миллионные доли доллара), `currency` и `source`, равный `table`, `reported` или `estimated`. Цена берётся из тарифной таблицы, которая поставляется с Draggy, а `cost` равен `null`, если цена неизвестна, например для локального сервера или модели, которой нет в таблице. `notice` объясняет пустой или обрезанный ответ, например если модель потратила весь бюджет на рассуждения.
 
 ```json
 {"type":"start","version":1,"provider":"custom","model":"my-model","mode":"ask","cwd":"/home/me/project","tools":["read_file","write_file","edit_file","run_command","git_status","git_diff"]}
@@ -87,5 +87,5 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 {"type":"permission_request","tool":"write_file","target":"out.txt","reason":"This changes something outside Draggy, so the user is asked first.","decision":"deny"}
 {"type":"tool_result","id":"call_0","name":"write_file","output":"TOOL RESULT (write_file): Not allowed. This changes something outside Draggy, so the user is asked first."}
 {"type":"message_delta","text":"I was not allowed to write the file."}
-{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
+{"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"cost":null,"text":"I was not allowed to write the file."}
 ```

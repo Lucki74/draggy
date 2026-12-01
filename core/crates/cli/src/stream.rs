@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 
 use draggy_agent::task_manager::CancelSignal;
-use draggy_providers::types::{FinishReason, Usage};
+use draggy_providers::types::{FinishReason, TokenUsage, Usage, UsageSource};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -83,6 +83,14 @@ impl Tokens {
     }
 }
 
+/// What the run cost in whole micro-dollars. `source` is `table`, `reported` by the provider, or `estimated` from unsplit totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunCost {
+    pub micros: u64,
+    pub currency: &'static str,
+    pub source: &'static str,
+}
+
 /// The last line of a run, and the whole output of `--output json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -90,6 +98,8 @@ pub struct Summary {
     pub exit_code: u8,
     pub turns: usize,
     pub usage: Tokens,
+    /// Null when the model has no known price or runs locally: a guess would read as a bill.
+    pub cost: Option<RunCost>,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -145,6 +155,8 @@ pub struct Sink {
     broken: Cell<bool>,
     stop: CancelSignal,
     tokens: Cell<Tokens>,
+    /// Each request's usage, since a price tier applies per request.
+    usages: RefCell<Vec<TokenUsage>>,
     /// What text mode has printed of the answer: nothing, a line in progress, or whole lines.
     printed: Cell<Printed>,
     pass: Cell<Pass>,
@@ -174,6 +186,7 @@ impl Sink {
             broken: Cell::new(false),
             stop,
             tokens: Cell::new(Tokens::default()),
+            usages: RefCell::new(Vec::new()),
             printed: Cell::new(Printed::Nothing),
             pass: Cell::new(Pass::default()),
             passes: Cell::new(0),
@@ -245,6 +258,15 @@ impl Sink {
         let mut tokens = self.tokens.get();
         tokens.add(usage);
         self.tokens.set(tokens);
+        // Without a split the totals are all there is, so the price made from them is marked estimated.
+        self.usages
+            .borrow_mut()
+            .push(usage.tokens.unwrap_or(TokenUsage {
+                input: usage.prompt_tokens,
+                output: usage.output_tokens,
+                source: UsageSource::Estimated,
+                ..TokenUsage::default()
+            }));
         let mut pass = self.pass.get();
         pass.finish = Some(reason);
         self.pass.set(pass);
@@ -265,6 +287,10 @@ impl Sink {
 
     pub fn tokens(&self) -> Tokens {
         self.tokens.get()
+    }
+
+    pub fn usages(&self) -> Vec<TokenUsage> {
+        self.usages.borrow().clone()
     }
 
     fn line(&self, value: &impl Serialize) -> io::Result<()> {
