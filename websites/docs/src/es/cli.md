@@ -1,6 +1,6 @@
 ---
 title: "Línea de comandos"
-description: "Ejecutar el agente desde una terminal o un script con draggy run: opciones, códigos de salida y eventos stream-json."
+description: "Ejecutar el agente desde una terminal o un script con draggy run: opciones, códigos de salida y eventos stream-json. Ofrecerlo a un editor con draggy acp."
 section: reference
 ---
 
@@ -31,7 +31,7 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 | `--temperature <x>` | Temperatura de muestreo, de 0 a 2 | |
 | `--timeout <secs>` | Detiene toda la ejecución pasado este tiempo | 600 |
 
-Las herramientas son `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` y `git_diff`, con las mismas descripciones que la aplicación da al modelo. En Windows todavía no hay `run_command`: `--tools all` lo deja fuera, y nombrarlo es un error de uso.
+Las herramientas son `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` y `git_diff`, con las mismas descripciones que la aplicación da al modelo. En Windows todavía no hay `run_command`, así que `--tools all` lo deja fuera y nombrarlo es un error de uso.
 
 ## Modos
 
@@ -42,10 +42,10 @@ Los modos siguen los [permisos](doc:permissions) de la aplicación, con una dife
 - `accept-edits` (**Aceptar cambios**) hace las ediciones y pregunta antes de los comandos.
 - `yolo` (**YOLO**) no pregunta nada.
 
-La pregunta aparece en la terminal: `y` permite la llamada una vez, `a` permite la misma ruta durante el resto de la ejecución y cualquier otra respuesta la rechaza. Por cada comando se pregunta siempre: su pregunta solo ofrece `y` y no. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
+Draggy pregunta en la terminal. `y` permite la llamada una vez, `a` permite la misma ruta durante el resto de la ejecución y cualquier otra respuesta la rechaza. Por un comando pregunta siempre, y no hay `a`. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
 
 > [!WARNING]
-> Los comandos todavía no se ejecutan en un entorno aislado. En Linux y macOS, `run_command` los ejecuta directamente en tu ordenador, con tus permisos. En Windows todavía no está disponible. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. `DRAGGY_API_KEY` y la variable de clave del proveedor, como `OPENAI_API_KEY`, no se pasan a los comandos; las demás variables pasan tal cual.
+> Los comandos todavía no se ejecutan en un entorno aislado. En Linux y macOS, `run_command` los ejecuta directamente en tu ordenador, con tus permisos. En Windows todavía no está disponible. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. `DRAGGY_API_KEY` y la variable de clave del proveedor, como `OPENAI_API_KEY`, no se pasan a los comandos. Las demás variables pasan tal cual.
 
 ## Códigos de salida
 
@@ -67,7 +67,7 @@ Una herramienta que falla no cambia el código de salida. El modelo lee el fallo
 
 ## Eventos stream-json
 
-Esta es la versión 1 del esquema. La versión va en la línea `start` y sube cada vez que un campo cambia de sentido o desaparece. Cada evento tiene un `type`. Draggy no copia la petición ni la clave en el flujo; lo que lee una herramienta o escribe el modelo pasa tal cual.
+Esta es la versión 1 del esquema. La versión va en la línea `start` y sube cada vez que un campo cambia de sentido o desaparece. Cada evento tiene un `type`. Draggy no copia la petición ni la clave en el flujo. Lo que lee una herramienta o escribe el modelo pasa tal cual.
 
 | `type` | Campos |
 | --- | --- |
@@ -89,3 +89,31 @@ Esta es la versión 1 del esquema. La versión va en la línea `start` y sube ca
 {"type":"message_delta","text":"I was not allowed to write the file."}
 {"type":"result","stop_reason":"done","exit_code":0,"turns":2,"usage":{"input":200,"output":20,"reasoning":0,"cache_read":0,"cache_write":0},"text":"I was not allowed to write the file."}
 ```
+
+## Editores (ACP)
+
+`draggy acp` pone el mismo agente al servicio de un editor como Zed mediante el [Agent Client Protocol](https://agentclientprotocol.com) (ACP). El editor inicia Draggy, le envía mensajes JSON-RPC por la entrada estándar y lee las respuestas en la salida estándar. Draggy habla la versión 1 de ACP. Un editor que solo hable una versión posterior no se conectará.
+
+Acepta las opciones de `draggy run` que eligen el modelo y el agente: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` y `--timeout`, que aquí limita cada petición. La clave sale de las mismas variables. El editor envía las peticiones y la carpeta del proyecto de cada sesión, así que no hay petición, ni `--cwd`, ni `--output`.
+
+- El modo por defecto es `ask`: cada edición y cada comando se convierte en una pregunta de permiso en el editor. Puedes permitir la llamada una vez o rechazarla. Para las herramientas de archivos también puedes permitir esa ruta durante el resto de la sesión. Por un comando pregunta cada vez.
+- Cuando el editor indica que puede leer y escribir archivos, `read_file`, `write_file` y `edit_file` pasan por él: ven los cambios sin guardar y es el editor quien guarda el resultado. Si no, trabajan sobre el disco.
+- Detener la respuesta en el editor cancela el turno, incluida una pregunta de permiso que siga abierta.
+- Los comandos se ejecutan igual que con `draggy run`: directamente en tu ordenador, sin entorno aislado, y todavía no en Windows.
+
+En Zed, añade Draggy como agente personalizado en tu archivo de configuración y luego elígelo en el menú de nuevo hilo del panel del agente:
+
+```json
+{
+  "agent_servers": {
+    "Draggy": {
+      "type": "custom",
+      "command": "draggy",
+      "args": ["acp", "-p", "openai", "-m", "gpt-4.1"],
+      "env": { "OPENAI_API_KEY": "sk-..." }
+    }
+  }
+}
+```
+
+Todavía no se admite: imágenes, audio y archivos incrustados en las peticiones (solo texto y enlaces), cargar o reanudar sesiones anteriores, servidores MCP que envía el editor (se ignoran), los terminales del editor, los modos de sesión ni las llamadas a herramientas de peticiones anteriores. Una nueva petición solo ve las peticiones y respuestas anteriores, así que el modelo vuelve a leer un archivo cuando lo necesita. No se leen las claves guardadas en la aplicación.

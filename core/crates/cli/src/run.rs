@@ -1,5 +1,6 @@
 //! One headless turn: the request, the ports, the stop signals, and the summary that ends the output.
 
+use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,15 +12,20 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
+use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::Catalog;
 use draggy_providers::types::FinishReason;
 
-use crate::host::{Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
-use crate::model::{self, HttpModel, Sampling};
-use crate::stream::{Event, Format, Outcome, SCHEMA_VERSION, Sink, Summary};
-use crate::tools::{self, CliTools, Tool, Workspace};
+use tokio::runtime::Handle;
+
+use crate::host::{
+    Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs, Terminal,
+};
+use crate::model::{self, HttpModel, Sampling, Target};
+use crate::stream::{Event, Format, Outcome, Printer, SCHEMA_VERSION, Sink, Summary};
+use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT};
 
 /// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
@@ -53,38 +59,28 @@ impl Halt {
 
 /// Runs the turn and prints it. Returns the exit code.
 pub fn run(options: &RunOptions) -> u8 {
-    let env = |name: &str| std::env::var(name).ok();
-    let target = match model::resolve(
-        &options.provider,
-        options.base_url.as_deref(),
-        &Catalog::bundled(),
-        &env,
-    ) {
-        Ok(target) => target,
-        Err(message) => {
-            eprintln!("draggy: {message}");
-            return USAGE_EXIT;
-        }
-    };
-    let cwd = match project_folder(options.cwd.as_deref()) {
-        Ok(cwd) => cwd,
-        Err(message) => {
-            eprintln!("draggy: {message}");
-            return USAGE_EXIT;
-        }
-    };
     let limit = Duration::from_secs(options.timeout_secs);
-    let started = (|| {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|error| format!("Could not start the runtime: {}", model::chain(&error)))?;
-        Ok::<_, String>((runtime, model::client(limit)?))
-    })();
-    let (runtime, client) = match started {
-        Ok(started) => started,
-        Err(message) => {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!(
+                "draggy: Could not start the runtime: {}",
+                model::chain(&error)
+            );
+            return Outcome::Failed.code();
+        }
+    };
+    let session = match Session::open(options, options.cwd.as_deref(), runtime.handle().clone()) {
+        Ok(session) => session,
+        Err(Refused::Usage(message)) => {
+            eprintln!("draggy: {message}");
+            return USAGE_EXIT;
+        }
+        Err(Refused::Failed(message)) => {
             eprintln!("draggy: {message}");
             return Outcome::Failed.code();
         }
@@ -92,13 +88,8 @@ pub fn run(options: &RunOptions) -> u8 {
     let halt = Arc::new(Halt::new());
     watch(Arc::clone(&halt), limit, &runtime);
 
-    let offered: Vec<Tool> = tools::catalog()
-        .into_iter()
-        .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
-        .collect();
     let sink = Rc::new(Sink::new(
-        options.format,
-        Box::new(io::stdout()),
+        Box::new(Printer::new(options.format, Box::new(io::stdout()))),
         halt.cancel.clone(),
     ));
     sink.emit(&Event::Start {
@@ -106,56 +97,21 @@ pub fn run(options: &RunOptions) -> u8 {
         provider: options.provider.clone(),
         model: options.model.clone(),
         mode: options.mode_name(),
-        cwd: cwd.display().to_string(),
-        tools: offered.iter().map(|tool| tool.name().to_owned()).collect(),
+        cwd: session.cwd.display().to_string(),
+        tools: session.tool_names(),
     });
-    let request = turn_request(options, &offered, &cwd);
-
-    let mut client = HttpModel {
-        target,
-        model: options.model.clone(),
-        sampling: Sampling {
-            max_tokens: options.max_tokens,
-            temperature: options.temperature,
+    let summary = session.prompt(
+        &[],
+        &options.prompt,
+        Vec::new(),
+        Outside {
+            sink: Rc::clone(&sink),
+            asker: Box::new(Terminal::new(halt.cancel.clone())),
+            editor: None,
         },
-        client,
-        cancel: halt.cancel.clone(),
-        sink: Rc::clone(&sink),
-    };
-    let keys = vec![
-        "DRAGGY_API_KEY".to_owned(),
-        model::key_variable(&options.provider),
-    ];
-    let workspace = Workspace::new(cwd, keys, runtime.handle().clone());
-    let commands = offered
-        .iter()
-        .filter(|tool| tool.annotations.executes)
-        .map(|tool| tool.name().to_owned())
-        .collect();
-    let mut runtime_tools = CliTools::new(offered, workspace);
-    let mut host = Host::new(Rc::clone(&sink), halt.cancel.clone(), commands);
-    let mut observer = Observer {
-        sink: Rc::clone(&sink),
-    };
-    let clock = Elapsed(Instant::now());
-    let result = run_turn(
-        &request,
-        &mut TailNotes::default(),
-        Ports {
-            model: &mut client,
-            engine: &mut NoEngine,
-            skills: &mut NoSkills,
-            tools: &mut runtime_tools,
-            host: &mut host,
-            observer: &mut observer,
-            refs: &mut PlainRefs,
-            ids: &mut Counter::default(),
-            clock: &clock,
-            cancel: &halt.cancel,
-        },
+        &halt,
     );
-    let summary = summarize(result, &halt, &sink, options);
-    if sink.format() == Format::Text {
+    if options.format == Format::Text {
         if let Some(error) = &summary.error {
             eprintln!("draggy: {error}");
         }
@@ -170,6 +126,145 @@ pub fn run(options: &RunOptions) -> u8 {
         return Outcome::Failed.code();
     }
     summary.exit_code
+}
+
+/// Why a session could not be set up: a mistake in what was asked, or a failure to start.
+pub enum Refused {
+    Usage(String),
+    Failed(String),
+}
+
+/// What every prompt of a session shares: the provider, the model, the tools and the folder they work in.
+pub struct Session {
+    options: RunOptions,
+    target: Target,
+    client: reqwest::blocking::Client,
+    pub cwd: PathBuf,
+    offered: Vec<Tool>,
+    runtime: Handle,
+}
+
+/// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
+pub struct Outside {
+    pub sink: Rc<Sink>,
+    pub asker: Box<dyn Asker>,
+    pub editor: Option<Box<dyn EditorFiles>>,
+}
+
+impl Session {
+    /// Resolves the provider, the folder and the tools. Nothing is sent until the first prompt.
+    pub fn open(
+        options: &RunOptions,
+        cwd: Option<&Path>,
+        runtime: Handle,
+    ) -> Result<Self, Refused> {
+        let env = |name: &str| std::env::var(name).ok();
+        let target = model::resolve(
+            &options.provider,
+            options.base_url.as_deref(),
+            &Catalog::bundled(),
+            &env,
+        )
+        .map_err(Refused::Usage)?;
+        let cwd = project_folder(cwd).map_err(Refused::Usage)?;
+        let client =
+            model::client(Duration::from_secs(options.timeout_secs)).map_err(Refused::Failed)?;
+        let offered = tools::catalog()
+            .into_iter()
+            .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
+            .collect();
+        Ok(Self {
+            options: options.clone(),
+            target,
+            client,
+            cwd,
+            offered,
+            runtime,
+        })
+    }
+
+    pub fn tools(&self) -> &[Tool] {
+        &self.offered
+    }
+
+    pub fn tool_names(&self) -> Vec<String> {
+        self.offered
+            .iter()
+            .map(|tool| tool.name().to_owned())
+            .collect()
+    }
+
+    /// Runs one prompt after `history` to its end, or until `halt` stops it, and says how it ended.
+    pub fn prompt(
+        &self,
+        history: &[Message],
+        prompt: &str,
+        grants: Vec<Grant>,
+        outside: Outside,
+        halt: &Halt,
+    ) -> Summary {
+        let Outside {
+            sink,
+            asker,
+            editor,
+        } = outside;
+        let request = turn_request(
+            &self.options,
+            &self.offered,
+            &self.cwd,
+            history,
+            prompt,
+            grants,
+        );
+        let mut client = HttpModel {
+            target: self.target.clone(),
+            model: self.options.model.clone(),
+            sampling: Sampling {
+                max_tokens: self.options.max_tokens,
+                temperature: self.options.temperature,
+            },
+            client: self.client.clone(),
+            cancel: halt.cancel.clone(),
+            sink: Rc::clone(&sink),
+        };
+        let keys = vec![
+            "DRAGGY_API_KEY".to_owned(),
+            model::key_variable(&self.options.provider),
+        ];
+        let workspace =
+            Workspace::new(self.cwd.clone(), keys, self.runtime.clone()).with_editor(editor);
+        let commands = self
+            .offered
+            .iter()
+            .filter(|tool| tool.annotations.executes)
+            .map(|tool| tool.name().to_owned())
+            .collect();
+        let failed = Rc::new(Cell::new(false));
+        let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
+        let mut host = Host::new(Rc::clone(&sink), asker, commands);
+        let mut observer = Observer {
+            sink: Rc::clone(&sink),
+            failed,
+        };
+        let clock = Elapsed(Instant::now());
+        let result = run_turn(
+            &request,
+            &mut TailNotes::default(),
+            Ports {
+                model: &mut client,
+                engine: &mut NoEngine,
+                skills: &mut NoSkills,
+                tools: &mut runtime_tools,
+                host: &mut host,
+                observer: &mut observer,
+                refs: &mut PlainRefs,
+                ids: &mut Counter::default(),
+                clock: &clock,
+                cancel: &halt.cancel,
+            },
+        );
+        summarize(result, halt, &sink, &self.options)
+    }
 }
 
 /// The folder the tools work in: `--cwd`, or the current one. It has to exist.
@@ -188,7 +283,7 @@ fn project_folder(asked: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 /// Windows canonical paths start with `\\?\`, which shells and the model read badly; a plain drive path is the same.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
@@ -197,7 +292,14 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 }
 
 /// The turn as the app would start it for a provider's model in a project folder.
-fn turn_request(options: &RunOptions, offered: &[Tool], cwd: &Path) -> TurnRequest {
+fn turn_request(
+    options: &RunOptions,
+    offered: &[Tool],
+    cwd: &Path,
+    history: &[Message],
+    prompt: &str,
+    grants: Vec<Grant>,
+) -> TurnRequest {
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
     if runs_commands {
@@ -241,31 +343,40 @@ fn turn_request(options: &RunOptions, offered: &[Tool], cwd: &Path) -> TurnReque
         skills: Vec::new(),
         date,
         now,
-        messages: vec![Message {
-            id: "u1".to_owned(),
-            role: "user".to_owned(),
-            content: options.prompt.clone(),
-            attachments: None,
-            versions: None,
-            current_version_index: None,
-            steps: None,
-            text_content: None,
-            thinking_content: None,
-            thought_time: None,
-            metrics: None,
-            provider_state: None,
-            fold: None,
-            failed: None,
-            extra: serde_json::Map::new(),
-        }],
+        messages: history
+            .iter()
+            .cloned()
+            .chain([message("user", prompt, history.len())])
+            .collect(),
         is_continuation: false,
         seed: None,
         compaction: None,
         permission: Some(Permission {
             mode: options.mode,
-            grants: Vec::new(),
+            grants,
         }),
         context_base: None,
+    }
+}
+
+/// One message of the conversation, numbered by its place in it.
+pub fn message(role: &str, content: &str, index: usize) -> Message {
+    Message {
+        id: format!("{}{}", &role[..1], index + 1),
+        role: role.to_owned(),
+        content: content.to_owned(),
+        attachments: None,
+        versions: None,
+        current_version_index: None,
+        steps: None,
+        text_content: None,
+        thinking_content: None,
+        thought_time: None,
+        metrics: None,
+        provider_state: None,
+        fold: None,
+        failed: None,
+        extra: serde_json::Map::new(),
     }
 }
 
