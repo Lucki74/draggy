@@ -10,3 +10,4 @@ pub mod skills;
 pub mod spawn;
 pub mod task_text;
 pub mod tasks;
+pub mod vm;
