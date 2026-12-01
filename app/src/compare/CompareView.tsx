@@ -23,6 +23,8 @@ interface CompareViewProps {
 export function CompareView({ entries, getSession, label, t, onStart, onStop, onContinue, onClose }: CompareViewProps) {
   const [models, setModels] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
+  // Starting waits on the provider list, and a second click would start a second set of chats.
+  const [starting, setStarting] = useState(false);
   const toggle = (name: string) =>
     setModels((now) => (now.includes(name) ? now.filter((one) => one !== name) : now.length < MAX_COMPARED ? [...now, name] : now));
   const ready = models.length >= 2 && prompt.trim().length > 0;
@@ -48,7 +50,13 @@ export function CompareView({ entries, getSession, label, t, onStart, onStop, on
             className="w-full resize-none rounded-sm bg-surface-base px-2 py-1.5 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
           />
           <div className="flex justify-end">
-            <Button disabled={!ready} onClick={() => onStart(models, prompt.trim())}>
+            <Button
+              disabled={!ready || starting}
+              onClick={() => {
+                setStarting(true);
+                onStart(models, prompt.trim());
+              }}
+            >
               {t("compareStart").replace("{count}", String(models.length))}
             </Button>
           </div>

@@ -1,7 +1,7 @@
 import { providerOf } from "../ai/providers";
 import { forkAt } from "../chat/fork";
 import type { TaskManager } from "../agent/taskManager";
-import type { ChatSession, ProviderInstance } from "../types";
+import type { ChatSession, PermissionRule, ProviderInstance } from "../types";
 
 export interface CompareEntry {
   chatId: string;
@@ -25,6 +25,8 @@ export function startCompare(input: {
   models: string[];
   prompt: string;
   isCloud: (model: string) => boolean;
+  /** The user's permission rules, so a "Never allow" still holds in a column. */
+  rules: PermissionRule[];
   label: (model: string) => string;
   newId: () => string;
   addSession: (session: ChatSession) => void;
@@ -35,9 +37,17 @@ export function startCompare(input: {
     const chatId = input.newId();
     const title = `${from?.title || input.prompt.slice(0, 40)} · ${input.label(model)}`;
     const fork = from && from.messages.length > 0 ? forkAt(from, from.messages.length - 1, chatId, title, input.newId) : null;
-    const session = fork?.session ?? { id: chatId, title, messages: [], updatedAt: Date.now(), isGenerating: false };
-    input.addSession({ ...session, workspaceId: session.workspaceId ?? input.workspaceId });
-    input.runs.setChatContext(chatId, { model, cloud: input.isCloud(model) });
+    const session: ChatSession = fork?.session ?? { id: chatId, title, messages: [], updatedAt: Date.now(), isGenerating: false };
+    // Saved on the chat, so opening it later puts its own model back, not the one it was copied from.
+    input.addSession({ ...session, workspaceId: session.workspaceId ?? input.workspaceId, generation: { ...session.generation, model } });
+    input.runs.setChatContext(chatId, {
+      model,
+      cloud: input.isCloud(model),
+      // Up to four columns run at once with nobody watching, so they only read and never wait on the user.
+      permission: { mode: "plan", grants: [], rules: input.rules },
+      unattended: true,
+      onEnded: () => input.runs.setChatContext(chatId, null),
+    });
     input.runs.send(chatId, input.prompt);
     return { chatId, model };
   });

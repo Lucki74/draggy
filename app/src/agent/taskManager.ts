@@ -525,8 +525,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const active = context?.model || host.getModel();
     if (!active) return;
     const permission = context?.permission ?? host.getPermission();
-    // A plan turn runs on the plan model the host resolved, else the active model.
-    const planned = permission.mode === "plan" ? host.getRoleModel?.("plan") || active : active;
+    // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
+    const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
     const model = options.agent?.model ?? planned;
 
     runs.get(chatId)?.abort();
@@ -1007,7 +1007,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function releaseParked(chatId: string, replyId: string, agent?: AgentTurn) {
     const session = host.getSession(chatId);
     const messages = (session?.messages ?? []).filter((message) => message.id !== replyId);
-    if (!host.getModel()) {
+    if (!chatContexts.get(chatId)?.model && !host.getModel()) {
       host.updateSession(chatId, (s) => ({ ...s, messages, isGenerating: false }));
       return;
     }
@@ -1390,9 +1390,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // answered, so stopping answers it.
     refuseWaiting(chatId);
     setSteers(chatId, []);
+    const wasParked = parked.has(chatId);
     cancelParked(chatId);
 
     const controller = runs.get(chatId);
+    // The run's own ending is skipped once it leaves `runs`, so the context hears it here.
+    if (controller || wasParked) chatContexts.get(chatId)?.onEnded?.(chatId, { aborted: true, failed: false });
     if (controller) {
       controller.abort();
       runs.delete(chatId);

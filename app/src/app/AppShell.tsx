@@ -799,6 +799,7 @@ export default function AppShell({
         models,
         prompt,
         isCloud: (model) => isCloudModel(model, instances),
+        rules: rulesFor(settings.permissionRules, active),
         label: modelLabel,
         newId: generateId,
         addSession: store.addSession,
@@ -806,17 +807,15 @@ export default function AppShell({
       });
       setCompare(entries);
     },
-    [chatId, store, active.id, runs],
+    [chatId, store, active, settings.permissionRules, runs],
   );
   const onContinueCompare = useCallback(
     (entry: CompareEntry) => {
-      // The chosen chat goes on with the model on screen, which is now its model.
-      runs.setChatContext(entry.chatId, null);
-      selectModelHere(entry.model);
+      // The chat saved its model, which opening it puts back on screen.
       selectChat(entry.chatId);
       setCompare(undefined);
     },
-    [runs, selectModelHere, selectChat],
+    [selectChat],
   );
   const onRewindChat = useCallback(
     (index: number) => {

@@ -42,6 +42,7 @@ function started(models: string[], from: ChatSession | undefined = chat()) {
     models,
     prompt: "And in winter?",
     isCloud: (model) => model.startsWith("@cloud"),
+    rules: [],
     label: (model) => model,
     newId: () => `id-${next++}`,
     addSession: (session) => added.push(session),
@@ -61,12 +62,22 @@ describe("starting a compare", () => {
     expect(added).toHaveLength(3);
     for (const session of added) expect(session.messages.map((m) => m.content)).toEqual(["Plan a trip", "Where to?"]);
     expect(new Set(added.map((session) => session.id)).size).toBe(3);
-    expect(entries.map((entry) => contexts.get(entry.chatId))).toEqual([
+    expect(entries.map((entry) => contexts.get(entry.chatId))).toMatchObject([
       { model: "@cloud/a", cloud: true },
       { model: "qwen.gguf", cloud: false },
       { model: "@cloud/b", cloud: true },
     ]);
     expect(sends.map(([chatId, content]) => [chatId, content])).toEqual(entries.map((entry) => [entry.chatId, "And in winter?"]));
+  });
+
+  it("saves each column's model on its chat and leaves the original's alone", () => {
+    const from = chat({ generation: { model: "screen.gguf", effort: "high" } });
+    const { added } = started(["@cloud/a", "qwen.gguf"], from);
+    expect(added.map((session) => session.generation)).toEqual([
+      { model: "@cloud/a", effort: "high" },
+      { model: "qwen.gguf", effort: "high" },
+    ]);
+    expect(from.generation).toEqual({ model: "screen.gguf", effort: "high" });
   });
 
   it("starts empty chats when the current one has nothing yet", () => {
@@ -163,5 +174,10 @@ describe("the compare view", () => {
     fireEvent.click(screen.getByRole("button", { name: /beta/i }));
     fireEvent.click(start());
     expect(onStart).toHaveBeenCalledWith(["alpha.gguf", "beta.gguf"], "Hi");
+
+    // Starting waits on the provider list; a second click must not start a second set.
+    expect(start().disabled).toBe(true);
+    fireEvent.click(start());
+    expect(onStart).toHaveBeenCalledTimes(1);
   });
 });
