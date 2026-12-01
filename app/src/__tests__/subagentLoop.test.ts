@@ -507,6 +507,13 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     };
     expect(await run({ ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings)).toEqual({ children: ["@cloud-1/big:5"], responseTokens: 10 });
     expect(await run(SETTINGS)).toEqual({ children: [], responseTokens: 15 });
+
+    scriptModel([{ toolCall: { name: "run_subagent", arguments: { task: "Look", tier: "strong" } } }, { content: "Seen." }, { content: "Done." }]);
+    const unhosted = await runAgentTurn(
+      { model: MODEL, settings: { ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      makeHost().host,
+    );
+    expect(unhosted.metrics?.responseTokens).toBe(15);
   });
 
   it("stops one child from its card while the parent turn carries on", async () => {

@@ -796,6 +796,9 @@ describe("recording a finished turn for the statistics page", () => {
       expect(child).toMatchObject({ kind: "billed", providerId: "anthropic", costMicros: 10_500, loops: 0, tools: {} });
       expect(recorded.find((row) => row.model === parent)).toMatchObject(parent === "qwen3:8b" ? { kind: "local", costMicros: null } : { providerId: "openai", costMicros: 7_500 });
       expect(checkBudget(recorded, budgets, "anthropic", Date.now()).state).toBe("blocked");
+      // The reply's label adds the child's spend; the rows above stay one per model, so nothing counts twice.
+      expect(sessions.get("a")?.messages.at(-1)?.metrics?.cost).toMatchObject(parent === "qwen3:8b" ? { kind: "billed", costMicros: 10_500 } : { kind: "billed", costMicros: 18_000 });
+      expect(recorded).toHaveLength(2);
     }
   });
 

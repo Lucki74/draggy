@@ -43,6 +43,7 @@ import type {
 import type { GenerationMetrics } from "../llama";
 import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
+import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import type { AgentTurn } from "../chat/agentPolicy";
@@ -673,6 +674,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         signal: controller.signal,
       });
 
+      const childCosts: Promise<TurnCost | undefined>[] = [];
       const callbacks: AgentHost = {
         t: host.t,
         runHooks: hooks.runHooks,
@@ -723,10 +725,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         onMetrics: (metrics: TurnMetrics | null) => patch({ metrics }),
         checkBudget: host.checkBudget,
         // A child on another model gets its own row: one row has one model, provider and price.
-        onChildMetrics: async (child) => {
-          const cost = host.priceTurn ? await host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : undefined;
+        onChildMetrics: (child) => {
+          const priced = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
+          childCosts.push(priced);
           // Its tool calls already count in the parent's row, and its time is inside the parent's task.
-          host.recordMetrics?.({
+          void priced.then((cost) => host.recordMetrics?.({
             recordedAt: Date.now(),
             workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
             chatId,
@@ -740,7 +743,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             loops: 0,
             tools: {},
             ...cost,
-          });
+          }));
         },
         onLive: (liveTurn) => {
           if (live()) setLiveTurn(chatId, liveTurn);
@@ -830,7 +833,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           tools: result.toolCalls ?? {},
           ...cost,
         });
-        if (cost) patch({ metrics: { ...result.metrics, cost } });
+        // The reply shows its children's spend on other models too; only their own rows count toward Stats and the cap.
+        const shown = withChildCosts(cost, await Promise.all(childCosts));
+        if (shown) patch({ metrics: { ...result.metrics, cost: shown } });
       }
 
       // The closing text can be a fallback the stream never carried, so it is written on every finish.

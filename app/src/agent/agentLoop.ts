@@ -1167,7 +1167,7 @@ async function runTurn(
       // The child's calls count in this turn's statistics too.
       for (const [name, count] of Object.entries(result.toolCalls)) toolCalls[name] = (toolCalls[name] ?? 0) + count;
       // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
-      if (result.metrics && childModel !== model) host.onChildMetrics?.({ ...result.metrics, model: childModel });
+      if (result.metrics && childModel !== model && host.onChildMetrics) host.onChildMetrics({ ...result.metrics, model: childModel });
       else if (result.metrics) {
         const merged = mergeMetrics(metrics, result.metrics);
         if (merged) metrics = { ...merged, promptTokens: (metrics?.promptTokens ?? 0) + result.metrics.promptTokens };
