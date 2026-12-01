@@ -10,10 +10,10 @@ use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent::tool_channel::ToolDefinition;
 use draggy_tools::files::{
-    Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Recycler, StoreError,
-    content_hash,
+    Checkpoint, CheckpointStore, ContentKind, FileError, FileOps, NewCheckpoint, Recycler,
+    StoreError, apply_edit, content_hash,
 };
-use draggy_tools::fs_guard::Guard;
+use draggy_tools::fs_guard::{Guard, ResolveOptions};
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
 use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
 use draggy_tools::spawn::CancelToken;
@@ -152,6 +152,14 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
 /// The folders a workspace id may reach: always the one project folder.
 type Roots = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 
+/// Text files as an editor holds them, unsaved changes included. Paths are absolute and already checked.
+pub trait EditorFiles {
+    fn can_read(&self) -> bool;
+    fn can_write(&self) -> bool;
+    fn read(&self, path: &Path) -> Result<String, String>;
+    fn write(&self, path: &Path, text: &str) -> Result<(), String>;
+}
+
 /// The project folder, the key variables commands start without, and the services the tools run on.
 pub struct Workspace {
     root: PathBuf,
@@ -160,6 +168,8 @@ pub struct Workspace {
     guard: Guard,
     git: Git,
     runtime: Handle,
+    /// The editor's files, when it offers them; the file tools then read and write through it.
+    editor: Option<Box<dyn EditorFiles>>,
 }
 
 impl Workspace {
@@ -177,7 +187,35 @@ impl Workspace {
             root,
             keys,
             runtime,
+            editor: None,
         }
+    }
+
+    pub fn with_editor(mut self, editor: Option<Box<dyn EditorFiles>>) -> Self {
+        self.editor = editor;
+        self
+    }
+
+    /// The editor, when it can do everything `needs` asks of it.
+    fn editor(&self, needs: impl Fn(&dyn EditorFiles) -> bool) -> Option<&dyn EditorFiles> {
+        self.editor.as_deref().filter(|editor| needs(*editor))
+    }
+
+    /// A path the file tools may touch, checked as the local file tools check it.
+    fn resolve(
+        &self,
+        requested: &str,
+        must_exist: bool,
+        op: &'static str,
+    ) -> Result<PathBuf, FileError> {
+        let options = ResolveOptions {
+            must_exist,
+            create_parents: !must_exist,
+            op,
+        };
+        Ok(self
+            .guard
+            .resolve_within(std::slice::from_ref(&self.root), requested, options)?)
     }
 }
 
@@ -265,6 +303,18 @@ fn flag(args: &Value, key: &str) -> bool {
 }
 
 fn read_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
+    if let Some(editor) = ws.editor(|editor| editor.can_read()) {
+        let read = ws
+            .resolve(text(args, "path"), true, "read")
+            .map_err(|error| error.to_string())
+            .and_then(|path| Ok((editor.read(&path)?, path)));
+        return match read {
+            Ok((contents, path)) => {
+                format!("TOOL RESULT (read_file) {}:\n{contents}", path.display())
+            }
+            Err(error) => format!("TOOL RESULT (read_file): {error}"),
+        };
+    }
     match ws.files.read(WORKSPACE, text(args, "path")) {
         Ok(opened) if opened.kind == ContentKind::Text => format!(
             "TOOL RESULT (read_file) {}:\n{}",
@@ -281,6 +331,24 @@ fn read_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
 
 fn write_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
     let contents = text(args, "content");
+    if let Some(editor) = ws.editor(|editor| editor.can_write()) {
+        let written = ws
+            .resolve(text(args, "path"), false, "write")
+            .map_err(|error| error.to_string())
+            .and_then(|path| {
+                let created = !path.exists();
+                editor.write(&path, contents)?;
+                Ok((created, path))
+            });
+        return match written {
+            Ok((created, path)) => format!(
+                "TOOL RESULT (write_file): {} {}.",
+                if created { "Created" } else { "Replaced" },
+                path.display()
+            ),
+            Err(error) => format!("TOOL RESULT (write_file): {error}"),
+        };
+    }
     match ws
         .files
         .write(WORKSPACE, text(args, "path"), contents, None)
@@ -308,6 +376,30 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> String {
         })
         .filter(|count| *count != 0)
         .unwrap_or(1);
+    if let Some(editor) = ws.editor(|editor| editor.can_read() && editor.can_write()) {
+        let edited = ws
+            .resolve(text(args, "path"), true, "edit")
+            .map_err(|error| error.to_string())
+            .and_then(|path| {
+                let current = editor.read(&path)?;
+                let applied = apply_edit(
+                    &current,
+                    text(args, "find"),
+                    text(args, "replace"),
+                    expected,
+                )
+                .map_err(|error| error.to_string())?;
+                editor.write(&path, &applied.next)?;
+                Ok((applied.replaced, path))
+            });
+        return match edited {
+            Ok((replaced, path)) => format!(
+                "TOOL RESULT (edit_file): Replaced {replaced} occurrence(s) in {}.",
+                path.display()
+            ),
+            Err(error) => format!("TOOL RESULT (edit_file): {error}"),
+        };
+    }
     let edited = ws.files.edit(
         WORKSPACE,
         text(args, "path"),

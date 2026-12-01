@@ -1,0 +1,424 @@
+//! `draggy acp` end to end: the built binary speaks JSON-RPC on its stdio with this test as the editor, against the
+//! scripted provider. Every step waits for a message, never for time; run_command is left out so Windows runs it too.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+
+use draggy_testkit::provider::{MockProvider, Reply};
+use draggy_tools::spawn::{StdChild, StdChildStdin, spawn_task_blocking};
+use serde_json::{Value, json};
+
+struct Editor {
+    child: StdChild,
+    stdin: Option<StdChildStdin>,
+    stdout: BufReader<std::process::ChildStdout>,
+    next: u64,
+    /// Every message the agent sent, in order.
+    seen: Vec<Value>,
+}
+
+impl Editor {
+    fn start(provider: &MockProvider, dir: &Path) -> Self {
+        let args: Vec<String> = [
+            "acp",
+            "-p",
+            "custom",
+            "--base-url",
+            provider.url(),
+            "-m",
+            "mock-model",
+            "--tools",
+            "read_file,write_file,edit_file,git_status,git_diff",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
+        let mut child = spawn_task_blocking(
+            Path::new(env!("CARGO_BIN_EXE_draggy")),
+            &args,
+            dir,
+            std::env::vars_os(),
+        )
+        .expect("start draggy acp");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        Self {
+            child,
+            stdin,
+            stdout,
+            next: 0,
+            seen: Vec::new(),
+        }
+    }
+
+    fn line(&mut self, text: &str) {
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        writeln!(stdin, "{text}").expect("write to draggy");
+        stdin.flush().expect("flush");
+    }
+
+    fn send(&mut self, method: &str, params: Value) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        self.line(
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string(),
+        );
+        id
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.line(&json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string());
+    }
+
+    fn answer(&mut self, request: &Value, result: Value) {
+        let id = request["id"].clone();
+        self.line(&json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
+    }
+
+    /// The next message. Every line on stdout must be one JSON-RPC message.
+    fn next(&mut self) -> Value {
+        let mut line = String::new();
+        assert!(
+            self.stdout.read_line(&mut line).expect("read") > 0,
+            "draggy closed stdout; seen: {:#?}",
+            self.seen
+        );
+        let message: Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"));
+        assert_eq!(message["jsonrpc"], "2.0", "{message}");
+        self.seen.push(message.clone());
+        message
+    }
+
+    /// Reads until a message matches, and returns it.
+    fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let message = self.next();
+            if wanted(&message) {
+                return message;
+            }
+        }
+    }
+
+    fn response(&mut self, id: u64) -> Value {
+        self.until(|m| m["id"] == id && m.get("method").is_none())
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params);
+        self.response(id)
+    }
+
+    fn init(&mut self, fs: bool) -> Value {
+        self.call(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"fs": {"readTextFile": fs, "writeTextFile": fs}, "terminal": false},
+            }),
+        )
+    }
+
+    fn session(&mut self, dir: &Path) -> String {
+        let answer = self.call("session/new", json!({"cwd": dir, "mcpServers": []}));
+        answer["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no session id: {answer}"))
+            .to_owned()
+    }
+
+    fn prompt(&mut self, session: &str, text: &str) -> u64 {
+        self.send(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+        )
+    }
+
+    /// The `session/update` payloads seen so far of one kind.
+    fn updates(&self, kind: &str) -> Vec<Value> {
+        self.seen
+            .iter()
+            .filter(|m| {
+                m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == kind
+            })
+            .map(|m| m["params"]["update"].clone())
+            .collect()
+    }
+
+    /// Closes stdin, reads what is left, and waits for the exit code.
+    fn finish(mut self) -> Option<i32> {
+        self.close().0
+    }
+
+    fn close(&mut self) -> (Option<i32>, Vec<Value>) {
+        drop(self.stdin.take());
+        let mut rest = String::new();
+        let _ = std::io::Read::read_to_string(&mut self.stdout, &mut rest);
+        let rest = rest
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"))
+            })
+            .collect();
+        (self.child.wait().expect("draggy ended").code(), rest)
+    }
+}
+
+fn is_request(method: &'static str) -> impl Fn(&Value) -> bool {
+    move |m: &Value| m["method"] == method && m.get("id").is_some()
+}
+
+fn select(option: &str) -> Value {
+    json!({"outcome": {"outcome": "selected", "optionId": option}})
+}
+
+fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("notes.txt"), "remember the milk\n").expect("write notes");
+    dir
+}
+
+/// The folder as the agent names it: canonical, without the Windows `\\?\` prefix.
+fn shown(dir: &Path) -> std::path::PathBuf {
+    let real = std::fs::canonicalize(dir).expect("canonical");
+    let text = real.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map_or(real.clone(), Into::into)
+}
+
+#[test]
+fn a_write_asks_the_editor_then_runs_and_the_prompt_ends() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    let init = editor.init(false);
+    assert_eq!(init["result"]["protocolVersion"], 1, "{init}");
+    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Write out.txt");
+
+    let ask = editor.until(is_request("session/request_permission"));
+    let call = editor
+        .updates("tool_call")
+        .pop()
+        .expect("a tool_call update first");
+    assert_eq!(call["status"], "pending");
+    assert_eq!(call["kind"], "edit");
+    assert_eq!(call["title"], "write_file out.txt");
+    assert_eq!(ask["params"]["sessionId"], session.as_str());
+    assert_eq!(ask["params"]["toolCall"]["toolCallId"], call["toolCallId"]);
+    let kinds: Vec<&str> = ask["params"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|o| o["kind"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(kinds, ["allow_once", "allow_always", "reject_once"]);
+    editor.answer(&ask, select("allow_once"));
+
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let statuses: Vec<Value> = editor
+        .updates("tool_call_update")
+        .iter()
+        .map(|u| u["status"].clone())
+        .collect();
+    assert_eq!(statuses, ["in_progress", "completed"]);
+    let result = editor.updates("tool_call_update").pop().unwrap();
+    assert!(
+        result["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Created")
+    );
+    let text: String = editor
+        .updates("agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(text, "Done.");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "x\n"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn a_rejected_write_fails_the_call_and_changes_nothing() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+        Reply::text("Understood."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Write out.txt");
+    let ask = editor.until(is_request("session/request_permission"));
+    editor.answer(&ask, select("reject_once"));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let updates = editor.updates("tool_call_update");
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert_eq!(updates[0]["status"], "failed");
+    assert!(!dir.path().join("out.txt").exists());
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn always_is_remembered_for_the_session_and_history_carries_over() {
+    let dir = project();
+    let write = || Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"}));
+    let provider = MockProvider::start(vec![
+        write(),
+        Reply::text("One."),
+        write(),
+        Reply::text("Two."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "First prompt");
+    let ask = editor.until(is_request("session/request_permission"));
+    editor.answer(&ask, select("allow_always"));
+    assert_eq!(editor.response(first)["result"]["stopReason"], "end_turn");
+
+    let second = editor.prompt(&session, "Second prompt");
+    let done = editor.response(second);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let asked = editor
+        .seen
+        .iter()
+        .filter(|m| m["method"] == "session/request_permission")
+        .count();
+    assert_eq!(asked, 1, "the second write was asked about again");
+    let third = provider.requests()[2].to_string();
+    assert!(
+        third.contains("First prompt") && third.contains("One."),
+        "{third}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn cancel_during_a_reply_ends_the_prompt_as_cancelled() {
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Think");
+    editor.until(|m| m["params"]["update"]["sessionUpdate"] == "agent_message_chunk");
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn cancel_while_a_permission_request_waits_ends_the_prompt_unanswered() {
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::tool_call(
+        "write_file",
+        json!({"path": "out.txt", "content": "x\n"}),
+    )]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Write out.txt");
+    editor.until(is_request("session/request_permission"));
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    assert!(!dir.path().join("out.txt").exists());
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn file_tools_go_through_the_editor_when_it_offers_its_files() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "edit_file",
+            json!({"path": "notes.txt", "find": "milk", "replace": "bread"}),
+        ),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(true);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Change the notes");
+    let ask = editor.until(is_request("session/request_permission"));
+    editor.answer(&ask, select("allow_once"));
+    let notes = shown(dir.path()).join("notes.txt");
+
+    let read = editor.until(is_request("fs/read_text_file"));
+    assert_eq!(Path::new(read["params"]["path"].as_str().unwrap()), notes);
+    assert_eq!(read["params"]["sessionId"], session.as_str());
+    editor.answer(&read, json!({"content": "remember the milk, unsaved\n"}));
+    let write = editor.until(is_request("fs/write_text_file"));
+    assert_eq!(Path::new(write["params"]["path"].as_str().unwrap()), notes);
+    assert_eq!(write["params"]["content"], "remember the bread, unsaved\n");
+    editor.answer(&write, Value::Null);
+
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        "remember the milk\n",
+        "the disk copy is the editor's to save"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn malformed_lines_unknown_methods_and_unknown_sessions_get_errors() {
+    let dir = project();
+    let provider = MockProvider::start(vec![]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.line("this is not json");
+    let parse = editor.next();
+    assert_eq!(parse["error"]["code"], -32700, "{parse}");
+    assert_eq!(parse["id"], Value::Null);
+
+    editor.init(false);
+    let unknown = editor.call(
+        "session/load",
+        json!({"sessionId": "x", "cwd": "/", "mcpServers": []}),
+    );
+    assert_eq!(unknown["error"]["code"], -32601, "{unknown}");
+    // An unknown notification gets no answer: the next line is the answer to the next request.
+    editor.notify("$/cancel_request", json!({"requestId": 1}));
+    let missing = editor.call(
+        "session/prompt",
+        json!({"sessionId": "sess_nope", "prompt": [{"type": "text", "text": "hi"}]}),
+    );
+    assert_eq!(missing["error"]["code"], -32002, "{missing}");
+    let relative = editor.call("session/new", json!({"cwd": "relative", "mcpServers": []}));
+    assert_eq!(relative["error"]["code"], -32602, "{relative}");
+    assert_eq!(editor.seen.len(), 5, "{:#?}", editor.seen);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn a_second_prompt_while_one_runs_is_refused_and_eof_stops_the_first() {
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "Think");
+    editor.until(|m| m["params"]["update"]["sessionUpdate"] == "agent_message_chunk");
+    let second = editor.prompt(&session, "Again");
+    let refused = editor.response(second);
+    assert_eq!(refused["error"]["code"], -32600, "{refused}");
+    let (code, rest) = editor.close();
+    assert_eq!(code, Some(0));
+    let answer = rest
+        .iter()
+        .find(|m| m["id"] == first)
+        .expect("the first prompt is answered");
+    assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
+}

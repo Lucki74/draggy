@@ -24,7 +24,7 @@ use crate::host::{
 };
 use crate::model::{self, HttpModel, Sampling, Target};
 use crate::stream::{Event, Format, Outcome, Printer, SCHEMA_VERSION, Sink, Summary};
-use crate::tools::{self, CliTools, Tool, Workspace};
+use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT};
 
 /// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
@@ -106,6 +106,7 @@ pub fn run(options: &RunOptions) -> u8 {
         Outside {
             sink: Rc::clone(&sink),
             asker: Box::new(Terminal::new(halt.cancel.clone())),
+            editor: None,
         },
         &halt,
     );
@@ -142,10 +143,11 @@ pub struct Session {
     runtime: Handle,
 }
 
-/// The two things a prompt takes from its caller: where its events go and who answers its questions.
+/// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
     pub asker: Box<dyn Asker>,
+    pub editor: Option<Box<dyn EditorFiles>>,
 }
 
 impl Session {
@@ -180,6 +182,10 @@ impl Session {
         })
     }
 
+    pub fn tools(&self) -> &[Tool] {
+        &self.offered
+    }
+
     pub fn tool_names(&self) -> Vec<String> {
         self.offered
             .iter()
@@ -196,7 +202,11 @@ impl Session {
         outside: Outside,
         halt: &Halt,
     ) -> Summary {
-        let Outside { sink, asker } = outside;
+        let Outside {
+            sink,
+            asker,
+            editor,
+        } = outside;
         let request = turn_request(
             &self.options,
             &self.offered,
@@ -220,7 +230,8 @@ impl Session {
             "DRAGGY_API_KEY".to_owned(),
             model::key_variable(&self.options.provider),
         ];
-        let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone());
+        let workspace =
+            Workspace::new(self.cwd.clone(), keys, self.runtime.clone()).with_editor(editor);
         let commands = self
             .offered
             .iter()

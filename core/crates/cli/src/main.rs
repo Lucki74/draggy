@@ -1,6 +1,8 @@
 //! `draggy run`: runs the agent loop on one prompt against any provider in the bundled catalog, with the file tools,
 //! commands and read-only git in a project folder, and prints the answer, one JSON result, or a stream of events.
+//! `draggy acp` serves the same loop to an editor over the Agent Client Protocol.
 
+mod acp;
 mod host;
 mod model;
 mod run;
@@ -17,8 +19,13 @@ use draggy_agent::permissions::PermissionMode;
 use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
+       draggy acp [options]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
+
+`draggy acp` speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an editor such as Zed can run
+the agent. The editor sends the prompts and the project folder, and answers the permission questions. --output,
+--cwd and a prompt do not apply to it; --timeout limits each prompt.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
@@ -62,6 +69,7 @@ enum Command {
     Help,
     Version,
     Run(Box<RunOptions>),
+    Acp(Box<RunOptions>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +110,7 @@ fn usage() -> String {
         "Commands run on this computer as you, with no sandbox."
     };
     USAGE
+        .replace("{acp}", &acp::PROTOCOL_VERSION.to_string())
         .replace("{tools}", &names.join(", "))
         .replace("{commands}", commands)
 }
@@ -157,13 +166,14 @@ fn parse_args(
     env: &dyn Fn(&str) -> Option<String>,
     stdin: &mut dyn FnMut() -> io::Result<String>,
 ) -> Result<Command, String> {
-    match args.first().map(String::as_str) {
+    let acp = match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
-        Some("run") => {}
+        Some("run") => false,
+        Some("acp") => true,
         Some(other) => return Err(format!("Unknown command `{other}`. Try `draggy run`.")),
         None => return Err("Missing command. Try `draggy run \"your prompt\"`.".to_owned()),
-    }
+    };
 
     let mut provider = None;
     let mut model = None;
@@ -172,7 +182,7 @@ fn parse_args(
     let mut max_tokens = None;
     let mut temperature = None;
     let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
-    let mut format = Format::Text;
+    let mut format = None;
     let mut tools = None;
     let mut mode = PermissionMode::Ask;
     let mut cwd = None;
@@ -195,8 +205,8 @@ fn parse_args(
                 "--" => options_done = true,
                 "-h" | "--help" => return Ok(Command::Help),
                 "-V" | "--version" => return Ok(Command::Version),
-                "--json" => format = Format::Json,
-                "--output" => format = format_of(value_of(arg, args, &mut index)?)?,
+                "--json" => format = Some(Format::Json),
+                "--output" => format = Some(format_of(value_of(arg, args, &mut index)?)?),
                 "-p" | "--provider" => provider = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "-m" | "--model" => model = Some(value_of(arg, args, &mut index)?.to_owned()),
                 "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
@@ -242,6 +252,12 @@ fn parse_args(
         index += 1;
     }
 
+    if acp && (from_stdin || !words.is_empty() || format.is_some() || cwd.is_some()) {
+        return Err(
+            "`draggy acp` takes no prompt, --output or --cwd: the editor sends the prompts and the folder."
+                .to_owned(),
+        );
+    }
     if from_stdin && !words.is_empty() {
         return Err("Give the prompt as words or as `-`, not both.".to_owned());
     }
@@ -250,7 +266,7 @@ fn parse_args(
     } else {
         words.join(" ")
     };
-    if prompt.trim().is_empty() {
+    if prompt.trim().is_empty() && !acp {
         return Err("The prompt is empty. Pass it as words, or use `-` to read stdin.".to_owned());
     }
 
@@ -262,7 +278,7 @@ fn parse_args(
         None => tools::choose("all")?,
     };
 
-    Ok(Command::Run(Box::new(RunOptions {
+    let options = Box::new(RunOptions {
         provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
         model,
         base_url,
@@ -270,13 +286,18 @@ fn parse_args(
         max_tokens,
         temperature,
         timeout_secs,
-        format,
+        format: format.unwrap_or(Format::Text),
         tools,
         mode,
         cwd,
         max_turns,
         prompt,
-    })))
+    });
+    Ok(if acp {
+        Command::Acp(options)
+    } else {
+        Command::Run(options)
+    })
 }
 
 fn main() -> ExitCode {
@@ -297,6 +318,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
+        Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
         Err(message) => {
             eprintln!("draggy: {message}\n\n{}", usage());
             ExitCode::from(USAGE_EXIT)
