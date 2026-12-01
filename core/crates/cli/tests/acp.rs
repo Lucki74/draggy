@@ -3,15 +3,21 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use draggy_testkit::provider::{MockProvider, Reply};
 use draggy_tools::spawn::{StdChild, StdChildStdin, spawn_task_blocking};
 use serde_json::{Value, json};
 
+/// How long any one message or the exit may take. A silent agent fails the test instead of hanging it.
+const WAIT: Duration = Duration::from_secs(30);
+
 struct Editor {
     child: StdChild,
     stdin: Option<StdChildStdin>,
-    stdout: BufReader<std::process::ChildStdout>,
+    /// Stdout's lines, read on their own thread so every wait can give up.
+    lines: Receiver<String>,
     next: u64,
     /// Every message the agent sent, in order.
     seen: Vec<Value>,
@@ -42,10 +48,18 @@ impl Editor {
         .expect("start draggy acp");
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    return;
+                }
+            }
+        });
         Self {
             child,
             stdin,
-            stdout,
+            lines,
             next: 0,
             seen: Vec::new(),
         }
@@ -77,12 +91,15 @@ impl Editor {
 
     /// The next message. Every line on stdout must be one JSON-RPC message.
     fn next(&mut self) -> Value {
-        let mut line = String::new();
-        assert!(
-            self.stdout.read_line(&mut line).expect("read") > 0,
-            "draggy closed stdout; seen: {:#?}",
-            self.seen
-        );
+        let line = match self.lines.recv_timeout(WAIT) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("nothing from draggy in {WAIT:?}; seen: {:#?}", self.seen)
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("draggy closed stdout; seen: {:#?}", self.seen)
+            }
+        };
         let message: Value =
             serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"));
         assert_eq!(message["jsonrpc"], "2.0", "{message}");
@@ -166,15 +183,35 @@ impl Editor {
 
     fn close(&mut self) -> (Option<i32>, Vec<Value>) {
         drop(self.stdin.take());
-        let mut rest = String::new();
-        let _ = std::io::Read::read_to_string(&mut self.stdout, &mut rest);
-        let rest = rest
-            .lines()
-            .map(|line| {
-                serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"))
-            })
-            .collect();
-        (self.child.wait().expect("draggy ended").code(), rest)
+        let mut rest: Vec<Value> = Vec::new();
+        loop {
+            match self.lines.recv_timeout(WAIT) {
+                Ok(line) => rest.push(
+                    serde_json::from_str(&line)
+                        .unwrap_or_else(|e| panic!("not JSON ({e}): {line}")),
+                ),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    panic!("stdout still open {WAIT:?} after stdin closed; rest: {rest:#?}")
+                }
+            }
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("draggy status") {
+                return (status.code(), rest);
+            }
+            assert!(Instant::now() < deadline, "draggy did not exit in {WAIT:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A failed test must not leave draggy running.
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
