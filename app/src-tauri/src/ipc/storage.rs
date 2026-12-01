@@ -34,6 +34,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "chats:folder" => chats_folder);
     register!(registry, "checkpoint:list" => checkpoint_list);
     register!(registry, "checkpoint:revert" => checkpoint_revert);
+    register!(registry, "checkpoint:status" => checkpoint_status);
     register!(registry, "metrics:list" => metrics_list);
     register!(registry, "metrics:record" => metrics_record);
     register!(registry, "metrics:clear" => metrics_clear);
@@ -429,6 +430,53 @@ async fn checkpoint_revert(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
             Ok(refused(&error.to_string()))
         }
     }
+}
+
+/// Whether each change's file still holds what the change left, for the rewind preview. Rows already undone are left out.
+async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let db = Arc::clone(&app.state::<AppState>().storage);
+    let Some(storage) = db.handle() else {
+        return Ok(closed());
+    };
+    let ids: Vec<i64> = args
+        .first()
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| checkpoint_id(Some(item)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let outcome = blocking(move || {
+        let data_dir = db.data_dir().to_path_buf();
+        let ops = FileOps::new(
+            Guard::new([data_dir.clone()]),
+            Store::new(Arc::clone(&storage), &data_dir),
+            RecycleBin,
+            |_: &str| Vec::new(),
+        );
+        ops.status(&ids)
+    })
+    .await?;
+    Ok(match outcome {
+        Ok(states) => {
+            let states: Vec<Value> = states
+                .into_iter()
+                .map(|state| {
+                    json!({
+                        "id": state.id,
+                        "path": state.path.to_string_lossy(),
+                        "action": state.action.as_str(),
+                        "from": state.from,
+                        "changedOutside": state.changed_outside,
+                    })
+                })
+                .collect();
+            json!({ "success": true, "states": states })
+        }
+        Err(error) => refused(&error.to_string()),
+    })
 }
 
 /// The first folder of a workspace, for terminals and commands. None when the store is closed or there is none.

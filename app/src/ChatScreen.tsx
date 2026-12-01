@@ -34,6 +34,7 @@ interface ChatScreenProps {
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;
+  onRewind?: (index: number) => void;
   onStopGeneration: () => void;
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
@@ -72,6 +73,7 @@ export default function ChatScreen({
   onSwitchVersion,
   onEditMessage,
   onFork,
+  onRewind,
   onStopGeneration,
   onContinueGeneration,
   onSelectModel,
@@ -325,6 +327,7 @@ export default function ChatScreen({
               onSwitchVersion={onSwitchVersion}
               onEditMessage={onEditMessage}
               onFork={onFork}
+              onRewind={onRewind}
               onApproval={onApproval}
               onRevert={onRevert}
               copyToClipboard={copyToClipboard}

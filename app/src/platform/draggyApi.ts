@@ -192,6 +192,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       checkpoints: (workspaceId) =>
         ipc.invoke("checkpoint:list", workspaceId),
       revert: (id) => ipc.invoke("checkpoint:revert", id),
+      checkpointStatus: (ids) => ipc.invoke("checkpoint:status", ids),
       onChanged: (callback) => subscribe("file-changed", callback),
     },
 

@@ -41,7 +41,7 @@ import type {
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
-import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
+import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, shownMessage, switchAt } from "./turnHistory";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import type { AgentTurn } from "../chat/agentPolicy";
@@ -144,6 +144,8 @@ export interface TaskManager {
     messageIndex: number,
     versionIndex: number,
   ) => void;
+  /** Cuts the chat after the user message at `messageIndex`, as an edit would, without sending it again. */
+  rewindTo: (chatId: string, messageIndex: number) => void;
   continueGeneration: (chatId: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
@@ -1272,6 +1274,19 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     void run(chatId, msgs, { agent: chatAgent.get(chatId) });
   }
 
+  function rewindTo(chatId: string, messageIndex: number) {
+    const session = host.getSession(chatId);
+    const target = session?.messages[messageIndex];
+    if (!session || runs.has(chatId) || target?.role !== "user") return;
+    const msgs = editAt(session.messages, messageIndex, shownMessage(target).content);
+    if (!msgs) return;
+    host.updateSession(chatId, (s) => ({
+      ...s,
+      messages: msgs,
+      compaction: compactionSurvives(s.compaction, msgs, messageIndex),
+    }));
+  }
+
   function switchVersion(
     chatId: string,
     messageIndex: number,
@@ -1398,6 +1413,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     regenerate,
     editMessage,
     switchVersion,
+    rewindTo,
     continueGeneration,
     dismissOutOfContext,
     setChatContext,

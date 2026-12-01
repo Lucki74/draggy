@@ -183,6 +183,12 @@ pub fn content_hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// The hash of what is on disk at `path` now, without storing it. None when no regular file is there.
+fn disk_hash(path: &Path) -> Option<String> {
+    fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+    fs::read(path).ok().map(|bytes| content_hash(&bytes))
+}
+
 /// The hash of a file's bytes before a change. None for anything that is not a regular file, or cannot be read.
 pub fn snapshot<S: CheckpointStore>(store: &S, file: &Path) -> Option<String> {
     let meta = fs::metadata(file).ok()?;
@@ -363,6 +369,17 @@ pub struct Hit {
 pub struct Search {
     pub hits: Vec<Hit>,
     pub truncated: bool,
+}
+
+/// A recorded change and whether the file on disk still holds what the change left there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointState {
+    pub id: i64,
+    pub path: PathBuf,
+    pub action: Action,
+    /// For a move, the path it came from.
+    pub from: Option<String>,
+    pub changed_outside: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -576,6 +593,29 @@ where
                 ..Shown::default()
             },
         )
+    }
+
+    /// Each change that still has a row, compared with the disk, so a rewind can warn before it overwrites. Unknown ids are left out.
+    pub fn status(&self, ids: &[i64]) -> Result<Vec<CheckpointState>, FileError> {
+        let mut states = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let Some(Checkpoint { entry, .. }) = self.store.get(id)? else {
+                continue;
+            };
+            // A move left a file at its target; a write or delete left the after hash, None meaning absent.
+            let changed_outside = match entry.action {
+                Action::Move => !entry.path.is_file(),
+                Action::Write | Action::Delete => disk_hash(&entry.path) != entry.after_hash,
+            };
+            states.push(CheckpointState {
+                id,
+                path: entry.path,
+                action: entry.action,
+                from: entry.detail.filter(|_| entry.action == Action::Move),
+                changed_outside,
+            });
+        }
+        Ok(states)
     }
 
     /// The full path of an existing file or folder, for handing to the system shell.
@@ -1324,6 +1364,44 @@ mod tests {
         assert_eq!(undone.from, Some(fx.root.join("docs/notes.md")));
         assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
         assert!(!fx.root.join("docs/notes.md").exists());
+    }
+
+    #[test]
+    fn status_flags_files_changed_since_the_checkpoint() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let edited = ops
+            .edit("w1", "notes.md", "second", "third", 0, None)
+            .expect("edit");
+        let written = ops.write("w1", "new.md", "hi\n", None).expect("write");
+        let moved = ops
+            .move_path("w1", "new.md", "moved.md", None)
+            .expect("move");
+
+        let ids = [
+            edited.checkpoint_id,
+            written.checkpoint_id,
+            moved.checkpoint_id,
+            999,
+        ];
+        let clean: Vec<bool> = ops
+            .status(&ids)
+            .expect("status")
+            .iter()
+            .map(|s| s.changed_outside)
+            .collect();
+        // The write's file was moved away, which the write's own row sees as changed.
+        assert_eq!(clean, [false, true, false]);
+
+        fs::write(fx.root.join("notes.md"), "edited by hand\n").expect("hand edit");
+        fs::remove_file(fx.root.join("moved.md")).expect("hand delete");
+        let after: Vec<bool> = ops
+            .status(&ids)
+            .expect("status")
+            .iter()
+            .map(|s| s.changed_outside)
+            .collect();
+        assert_eq!(after, [true, true, true]);
     }
 
     #[test]

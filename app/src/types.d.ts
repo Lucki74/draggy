@@ -434,6 +434,16 @@ export interface Checkpoint {
   createdAt: number;
 }
 
+export interface CheckpointState {
+  id: number;
+  path: string;
+  action: Checkpoint["action"];
+  /** For a move, where the file came from. */
+  from: string | null;
+  /** The file on disk no longer matches what the change left there. */
+  changedOutside: boolean;
+}
+
 export interface CreatedFile {
   name: string;
   path: string;
@@ -1926,6 +1936,8 @@ declare global {
         revert: (
           id: number,
         ) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** Whether each change's file still holds what the change left. Rows already undone are missing. */
+        checkpointStatus: (ids: number[]) => Promise<{ success: boolean; states?: CheckpointState[]; error?: string }>;
         /** Something wrote, moved, removed or restored a file in a workspace. */
         onChanged: (
           callback: (change: { workspaceId: string; path: string; from?: string }) => void,
