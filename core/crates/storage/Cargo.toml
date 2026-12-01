@@ -24,6 +24,7 @@ serde_stacker = "0.1"
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 base64 = "0.22"

@@ -1504,6 +1504,15 @@ export default function AppShell({
           onExportChat={(id, format) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
+            if (format === "session") {
+              window.draggy
+                ?.exportSession({ chatId: id, defaultName: session.title })
+                ?.catch((error: unknown) => {
+                  logSwallow("chat", error, "the session archive was not saved");
+                  store.setStorageWarning(String(error));
+                });
+              return;
+            }
             const now = new Date();
             const content = format === "md" ? chatToMarkdown(session, { now }) : chatToHtml(session, { now });
             window.draggy

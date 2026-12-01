@@ -4,6 +4,7 @@
 mod blobs;
 mod chats;
 mod checkpoints;
+mod export;
 mod js;
 mod kv;
 mod metrics;
@@ -24,6 +25,7 @@ use rusqlite::Connection;
 
 pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
+pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
 pub use metrics::{Metric, MetricInput};
 pub use research::{
     NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, hash_text, retention_days,
@@ -40,6 +42,8 @@ pub enum StorageError {
     Sql(#[from] rusqlite::Error),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("archive error: {0}")]
+    Zip(#[from] zip::result::ZipError),
     #[error("stored JSON could not be read: {0}")]
     Json(#[from] serde_json::Error),
     #[error("A workspace needs an id.")]
