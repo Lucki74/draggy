@@ -58,6 +58,13 @@ describe("turnHistory", () => {
     expect(retried[1].failed).toBeUndefined();
   });
 
+  it("drops a stopped attempt that wrote nothing, and keeps one with text or a later conversation", () => {
+    const blank = reply("a1", "", { stopped: true });
+    expect(retryAt([user("u1", "hi"), blank], 1)![1].versions).toEqual([]);
+    expect(retryAt([user("u1", "hi"), reply("a1", "half", { stopped: true })], 1)![1].versions).toHaveLength(1);
+    expect(retryAt([user("u1", "hi"), blank, user("u2", "more")], 1)![1].versions?.[0].tail).toHaveLength(1);
+  });
+
   it("branches an edited user message", () => {
     const edited = editAt(chat(), 0, "hello there")!;
     expect(edited).toHaveLength(1);

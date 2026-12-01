@@ -33,7 +33,7 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
-  onExportChat?: (id: string, format: "md" | "html" | "pdf") => void;
+  onExportChat?: (id: string, format: "md" | "html" | "pdf" | "session") => void;
   onViewTalk?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
@@ -304,6 +304,13 @@ export function Sidebar({
                   },
                 ]
               : []),
+            {
+              id: "export-session",
+              label: t("exportSession"),
+              description: t("exportSessionHint"),
+              icon: <Icon name="archive" size={16} />,
+              onSelect: () => onExportChat(session.id, "session"),
+            },
           ]
         : []),
       { type: "separator", id: "sep-group" } as MenuEntry,

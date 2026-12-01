@@ -11,7 +11,7 @@ import CompactLimitField from "./CompactLimitField";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
 import { useImageEngine } from "../images/useImageEngine";
-import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
+import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { isEmbeddingModel, isImageModel, selectableModels } from "../modelKinds";
 import { CONTEXT_BUCKETS, displayModelName, formatContextCeiling, installedModelDisplayNames, quantizationOf, type InstalledModel } from "../llama";
 import { isActivePull, type ModelManager } from "./useModelManager";
@@ -61,19 +61,16 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   const codeModel = settings.codeModel || chatModel;
   const displayNames = installedModelDisplayNames(manager.installed);
   const providerGroups = useProviderGroups();
-  const roleOptions = (saved: string) => {
-    const options = [
-      { id: "", label: t("sameAsActiveModel") },
-      ...withProviderModels(
+  const roleOptions = (saved: string) =>
+    roleChoices(
+      withProviderModels(
         selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
         providerGroups,
         t("draggyEngine"),
       ),
-    ];
-    // A saved model that is gone or signed out stays visible, so the user can see and replace it.
-    if (!saved || options.some((option) => option.id === saved)) return options;
-    return [...options, { id: saved, label: fill(t("modelUnavailable"), { model: saved }) }];
-  };
+      saved,
+      t,
+    );
   const imageEngine = useImageEngine();
   const imageModels = imageEngine.models.filter((entry) => entry.installed);
   const [cloudImage, setCloudImage] = useState<CloudImageProvider[]>([]);

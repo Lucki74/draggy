@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
-use draggy_tools::files::FileOps;
+use draggy_tools::files::{FileOps, OnDisk};
 use draggy_tools::fs_guard::Guard;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
@@ -34,6 +34,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "chats:folder" => chats_folder);
     register!(registry, "checkpoint:list" => checkpoint_list);
     register!(registry, "checkpoint:revert" => checkpoint_revert);
+    register!(registry, "checkpoint:status" => checkpoint_status);
     register!(registry, "metrics:list" => metrics_list);
     register!(registry, "metrics:record" => metrics_record);
     register!(registry, "metrics:clear" => metrics_clear);
@@ -428,6 +429,70 @@ async fn checkpoint_revert(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
             diag.error("fs", &error.to_string(), None);
             Ok(refused(&error.to_string()))
         }
+    }
+}
+
+/// Each change's hashes beside what its paths hold now, for the rewind preview. Rows already undone are left out.
+async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let db = Arc::clone(&app.state::<AppState>().storage);
+    let Some(storage) = db.handle() else {
+        return Ok(closed());
+    };
+    let ids: Vec<i64> = args
+        .first()
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| checkpoint_id(Some(item)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let outcome = blocking(move || {
+        let data_dir = db.data_dir().to_path_buf();
+        let roots = {
+            let (storage, db) = (Arc::clone(&storage), Arc::clone(&db));
+            move |workspace: &str| roots_for(&storage, &db, workspace)
+        };
+        let ops = FileOps::new(
+            Guard::new([data_dir.clone()]),
+            Store::new(Arc::clone(&storage), &data_dir),
+            RecycleBin,
+            roots,
+        );
+        ops.status(&ids)
+    })
+    .await?;
+    Ok(match outcome {
+        Ok(states) => {
+            let states: Vec<Value> = states
+                .into_iter()
+                .map(|state| {
+                    json!({
+                        "id": state.id,
+                        "path": state.path.to_string_lossy(),
+                        "action": state.action.as_str(),
+                        "from": state.from,
+                        "beforeHash": state.before_hash,
+                        "afterHash": state.after_hash,
+                        "disk": disk_json(&state.disk),
+                        "fromDisk": state.from_disk.as_ref().map(disk_json),
+                        "blocked": state.blocked,
+                    })
+                })
+                .collect();
+            json!({ "success": true, "states": states })
+        }
+        Err(error) => refused(&error.to_string()),
+    })
+}
+
+/// A file's hash, "folder", or null for nothing there.
+fn disk_json(disk: &OnDisk) -> Value {
+    match disk {
+        OnDisk::Missing => Value::Null,
+        OnDisk::Folder => json!("folder"),
+        OnDisk::File(hash) => json!(hash),
     }
 }
 
