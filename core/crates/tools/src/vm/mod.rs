@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod krun;
+pub mod proxy;
 pub mod wire;
 
 use std::future::Future;
