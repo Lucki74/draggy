@@ -33,7 +33,19 @@ Sous Linux, les commandes s'exécutent dans une machine virtuelle Debian qui ne 
 
 Sous macOS, les commandes ne s'exécutent pas encore dans un bac à sable. Chacune vous demande votre accord, puis s'exécute directement sur votre ordinateur, sauf en **YOLO**, qui ne demande rien.
 
-Les crochets ne passent pas par le bac à sable. Ceux que vous ajoutez dans **Paramètres > Code > Crochets**, et ceux du fichier `.draggy/hooks.json` d'un projet une fois ce fichier approuvé, s'exécutent sur cet ordinateur avec vos droits, dans tous les modes, sous Windows, macOS et Linux. L'approbation porte sur le texte exact du fichier, mais un crochet peut lancer un script du projet, et ce script peut changer ensuite. Si un crochet ne démarre pas, dépasse son délai ou échoue, l'appel d'outil a lieu quand même et la discussion indique le crochet et l'erreur.
+Les crochets ne passent pas par le bac à sable. Ceux que vous ajoutez dans **Paramètres > Code > Crochets**, et ceux du fichier `.draggy/hooks.json` d'un projet une fois ce fichier approuvé, s'exécutent sur cet ordinateur avec vos droits, dans tous les modes, sous Windows, macOS et Linux. L'approbation porte sur le texte exact du fichier, mais un crochet peut lancer un script du projet, et ce script peut changer ensuite.
+
+Un crochet PreToolUse qui ne donne pas de réponse arrête l'appel d'outil qu'il contrôle, dans tous les modes. Le modèle en reçoit la raison à chaque fois, et la discussion indique la cause et l'endroit où corriger ou désactiver le crochet, une fois par discussion. Ces cas bloquent :
+
+- Le crochet ne peut pas démarrer : son shell n'est pas installé, le shell ne trouve pas sa commande ou ne peut pas l'exécuter, ou le dossier du projet est introuvable. Un script de crochet dont une commande n'est pas installée compte aussi, car le shell signale les deux cas de la même façon.
+- Le crochet dépasse son délai, 60 secondes sauf si vous en fixez un autre, 600 au plus.
+- Le processus du crochet lui-même est arrêté avant la fin. Si c'est un programme lancé par le crochet qui est arrêté, le crochet se termine avec un code de sortie et compte comme un crochet en échec. Arrêter vous-même la discussion ne compte pas. Sous Windows, un crochet arrêté se termine avec un code de sortie, il compte donc comme un crochet en échec.
+- Dans un projet dont vous avez approuvé les crochets, `.draggy/hooks.json` n'est plus un objet JSON, ou sa valeur `hooks` n'est pas un objet. Tous les appels d'outils de ce projet s'arrêtent jusqu'à ce que vous corrigiez le fichier dans un éditeur ou le supprimiez.
+
+Ces cas ne bloquent pas :
+
+- Un crochet qui se termine avec un code autre que 0 et 2. L'appel d'outil a lieu et la discussion indique le crochet et l'erreur.
+- Les crochets Stop, PostToolUse et SessionStart. Ils affichent seulement l'avis.
 
 ## Lire ne demande jamais
 

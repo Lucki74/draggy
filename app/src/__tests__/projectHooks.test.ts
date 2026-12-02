@@ -47,7 +47,24 @@ describe("project hooks", () => {
     fakeFiles("{ not json");
     const loaded = await loadProjectHooks("/p", undefined);
     expect(loaded.entries).toEqual([]);
-    expect(loaded.errors).toEqual(["hooks.json is not valid JSON"]);
+    expect(loaded.errors).toEqual([expect.stringContaining("JSON")]);
     expect(loaded.trusted).toBe(false);
+  });
+
+  it("calls a file unreadable only where the user trusted hooks before, so a cloned project cannot block", async () => {
+    const digest = await hookFileDigest(CONFIG);
+    for (const [text, error] of [
+      ["{ not json", expect.stringContaining("JSON")],
+      ["[]", "the file is not a JSON object"],
+      ['{ "hooks": [] }', '"hooks" is not an object'],
+    ] as const) {
+      fakeFiles(text);
+      expect((await loadProjectHooks("/p", digest)).unreadable, text).toEqual(error);
+      expect((await loadProjectHooks("/p", undefined)).unreadable, text).toBeNull();
+    }
+    fakeFiles(CONFIG + " ");
+    expect((await loadProjectHooks("/p", digest)).unreadable).toBeNull();
+    fakeFiles(null);
+    expect((await loadProjectHooks("/p", digest)).unreadable).toBeNull();
   });
 });
