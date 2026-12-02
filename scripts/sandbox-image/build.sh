@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the sandbox guest root filesystem for one architecture from the pin, as a zstd tarball named in the pin.
+# Builds the sandbox guest root filesystem for one architecture from the pin, as a zstd tarball and a zstd ext4 disk named in the pin.
 # Usage: build.sh amd64|arm64 OUTDIR
 set -euo pipefail
 
@@ -29,7 +29,7 @@ export SOURCE_DATE_EPOCH
 rm -f /etc/apt/sources.list.d/*
 echo "deb $debian $SUITE main" > /etc/apt/sources.list
 apt-get -qq -o Acquire::Check-Valid-Until=false update
-apt-get -qq install -y --no-install-recommends mmdebstrap zstd >/dev/null
+apt-get -qq install -y --no-install-recommends mmdebstrap zstd e2fsprogs libarchive13t64 >/dev/null
 
 # Snapshot Release files expire, so the guest's apt ignores Valid-Until; the dpkg excludes also stay for later installs.
 # mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
@@ -43,8 +43,15 @@ mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGE
   "$SUITE" /tmp/rootfs.tar \
   "deb $debian $SUITE main" "deb $debian $SUITE-updates main" "deb $security $SUITE-security main"
 
-name="draggy-sandbox-$SUITE-${SNAPSHOT%%T*}-$arch.tar.zst"
-zstd -q -19 -T0 -f /tmp/rootfs.tar -o "/out/$name"
-chown "$HOST_IDS" "/out/$name"
-echo "$name unpacked $(stat -c %s /tmp/rootfs.tar) compressed $(stat -c %s "/out/$name")"
-sha256sum "/out/$name"
+base="draggy-sandbox-$SUITE-${SNAPSHOT%%T*}-$arch"
+# A fixed UUID and hash seed plus SOURCE_DATE_EPOCH make the disk reproducible; the features are trixie's ext4 defaults, which both VM kernels read.
+# libarchive refuses UTF-8 path names under the builder's default POSIX locale.
+uuid=6d8f2a4e-1b3c-4e5f-9a7b-8c0d2e4f6a1b
+LC_ALL=C.UTF-8 mke2fs -q -t ext4 -U "$uuid" -E hash_seed="$uuid" -d /tmp/rootfs.tar /tmp/root.ext4 8G
+
+zstd -q -19 -T0 -f /tmp/rootfs.tar -o "/out/$base.tar.zst"
+zstd -q -19 -T0 -f /tmp/root.ext4 -o "/out/$base.ext4.zst"
+chown "$HOST_IDS" "/out/$base.tar.zst" "/out/$base.ext4.zst"
+echo "$base.tar.zst unpacked $(stat -c %s /tmp/rootfs.tar) compressed $(stat -c %s "/out/$base.tar.zst")"
+echo "$base.ext4.zst used $(du -B1 /tmp/root.ext4 | cut -f1) of $(stat -c %s /tmp/root.ext4) compressed $(stat -c %s "/out/$base.ext4.zst")"
+sha256sum "/out/$base.tar.zst" "/out/$base.ext4.zst"

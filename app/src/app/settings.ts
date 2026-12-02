@@ -56,6 +56,8 @@ export const defaultSettings: AppSettings = {
   codeModel: "",
   planModel: "",
   constrainedToolCalls: true,
+  // One or two servers stay fully declared; past twenty the list costs thousands of tokens on every request.
+  toolSearchThreshold: 20,
   summaryModel: "",
   codeInstructions: [],
   codeEffort: EFFORT_DEFAULT,

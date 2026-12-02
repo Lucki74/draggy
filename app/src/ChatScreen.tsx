@@ -13,6 +13,7 @@ import { Icon } from "./ui";
 import type { SettingsTab } from "./settings/pages";
 import type { ContextMeasurement } from "./agent/agentLoop";
 import type { CompactOutcome } from "./agent/taskManager";
+import { escapeIsFree } from "./ui/overlays";
 import type {
   AppSettings,
   ApprovalAnswer,
@@ -38,6 +39,7 @@ interface ChatScreenProps {
   onStopGeneration: () => void;
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
+  onCompare?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onNewChat: () => void;
   surface: "chat" | "code";
@@ -77,6 +79,7 @@ export default function ChatScreen({
   onStopGeneration,
   onContinueGeneration,
   onSelectModel,
+  onCompare,
   onOpenSettings,
   onNewChat,
   surface,
@@ -201,8 +204,8 @@ export default function ChatScreen({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // An open mention or slash menu takes Escape first and marks it handled.
-        if (chat.isGenerating && !event.defaultPrevented) onStopGeneration();
+        // An open menu, image or settings page takes Escape first, even when its listener runs after this one.
+        if (chat.isGenerating && escapeIsFree(event)) onStopGeneration();
         return;
       }
       if (!event.ctrlKey && !event.metaKey) return;
@@ -263,6 +266,7 @@ export default function ChatScreen({
       onSendMessage={onSendMessage}
       onStopGeneration={onStopGeneration}
       onSelectModel={onSelectModel}
+      onCompare={onCompare}
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}
       onPermissionMode={onPermissionMode}

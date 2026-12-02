@@ -11,14 +11,17 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::git_guard::{self, GitShare};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_GIT, GUEST_PROJECT, GitShare, Sandbox, SandboxError, VmConfig,
-    decode_split, guest_request, mux, wire,
+    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, decode_split,
+    guest_request, mux, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
 const WSLC: &str = "wslc";
+/// Where a worktree's repository appears in the container.
+const GUEST_GIT: &str = "/mnt/git";
 /// Where the relay listens in the guest; commands use `http://127.0.0.1:3128` as their proxy.
 pub const PROXY_PORT: u16 = 3128;
 /// The pause before a relay that exited is started again, so a guest that keeps killing it cannot spin the host.
@@ -46,6 +49,12 @@ pub struct WslcConfig {
     pub image: String,
 }
 
+impl AsRef<VmConfig> for WslcConfig {
+    fn as_ref(&self) -> &VmConfig {
+        &self.vm
+    }
+}
+
 pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
@@ -67,13 +76,20 @@ impl Sandbox for WslcSandbox {
             spawn::current_pid(),
             NEXT_VM.fetch_add(1, Ordering::Relaxed)
         );
-        let git = GitShare::find(&config.vm.project).map_err(SandboxError::Boot)?;
-        let pointer = match git.as_ref().and_then(|git| git.pointer.as_deref()) {
-            Some(text) => Some(HostDir::with_pointer(&name, text).map_err(boot)?),
+        let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
+        let pointer = match git.as_ref().and_then(|git| git.worktree.as_deref()) {
+            Some(inner) => {
+                let text = format!("gitdir: {}\n", guest_path(GUEST_GIT, inner));
+                Some(HostDir::with_pointer(&name, &text).map_err(boot)?)
+            }
             None => None,
         };
         let volumes = match &git {
-            Some(git) => git_volumes(git, pointer.as_ref().map(HostDir::pointer).as_deref())?,
+            Some(git) => {
+                let project = config.vm.project.canonicalize().map_err(boot)?;
+                let pointer = pointer.as_ref().map(HostDir::pointer);
+                git_volumes(git, &project, pointer.as_deref())?
+            }
             None => Vec::new(),
         };
         let args = start_args(&name, &config, &volumes)?;
@@ -343,15 +359,31 @@ async fn read_some<R: AsyncRead + Unpin>(
 }
 
 /// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
-/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container.
-fn git_volumes(git: &GitShare, pointer: Option<&Path>) -> Result<Vec<String>, SandboxError> {
+/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container, and a
+/// repository inside the project also where it sits, or the project's volume would still write it.
+fn git_volumes(
+    git: &GitShare,
+    project: &Path,
+    pointer: Option<&Path>,
+) -> Result<Vec<String>, SandboxError> {
     let folder = host_path(&git.folder)?;
-    Ok(match pointer {
-        None => vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")],
-        Some(pointer) => vec![
-            format!("{folder}:{GUEST_GIT}:ro"),
-            format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
-        ],
+    let Some(pointer) = pointer else {
+        return Ok(vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")]);
+    };
+    let mut volumes = vec![
+        format!("{folder}:{GUEST_GIT}:ro"),
+        format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
+    ];
+    if let Ok(inside) = Path::new(folder).strip_prefix(host_path(project)?) {
+        volumes.push(format!("{folder}:{}:ro", guest_path(GUEST_PROJECT, inside)));
+    }
+    Ok(volumes)
+}
+
+/// A host path below `base` in the container, joined with `/` even when the host is Windows.
+fn guest_path(base: &str, relative: &Path) -> String {
+    relative.iter().fold(base.to_string(), |path, part| {
+        format!("{path}/{}", part.to_string_lossy())
     })
 }
 
@@ -570,9 +602,10 @@ mod tests {
     fn the_git_folder_is_covered_read_only_after_the_project() {
         let git = GitShare {
             folder: PathBuf::from(r"\\?\C:\Users\me\my project\.git"),
-            pointer: None,
+            worktree: None,
         };
-        let volumes = git_volumes(&git, None).expect("volumes");
+        let volumes =
+            git_volumes(&git, Path::new(r"C:\Users\me\my project"), None).expect("volumes");
         assert_eq!(
             volumes,
             [r"C:\Users\me\my project\.git:/mnt/project/.git:ro"]
@@ -588,14 +621,35 @@ mod tests {
     fn a_worktree_gets_its_repository_and_a_pointer_copy_read_only() {
         let git = GitShare {
             folder: PathBuf::from(r"C:\repo\.git"),
-            pointer: Some("gitdir: /mnt/git/worktrees/wt\n".into()),
+            worktree: Some(PathBuf::from("worktrees/wt")),
         };
         let pointer = Path::new(r"C:\Temp\draggy-1-0\git");
         assert_eq!(
-            git_volumes(&git, Some(pointer)).expect("volumes"),
+            git_volumes(&git, Path::new(r"C:\wt"), Some(pointer)).expect("volumes"),
             [
                 r"C:\repo\.git:/mnt/git:ro",
                 r"C:\Temp\draggy-1-0\git:/mnt/project/.git:ro"
+            ]
+        );
+        assert_eq!(
+            guest_path(GUEST_GIT, Path::new("worktrees/wt")),
+            "/mnt/git/worktrees/wt"
+        );
+    }
+
+    #[test]
+    fn a_repository_inside_the_project_is_covered_where_it_sits_too() {
+        let git = GitShare {
+            folder: PathBuf::from("/project/store"),
+            worktree: Some(PathBuf::new()),
+        };
+        let pointer = Path::new("/tmp/draggy-1-0/git");
+        assert_eq!(
+            git_volumes(&git, Path::new("/project"), Some(pointer)).expect("volumes"),
+            [
+                "/project/store:/mnt/git:ro",
+                "/tmp/draggy-1-0/git:/mnt/project/.git:ro",
+                "/project/store:/mnt/project/store:ro"
             ]
         );
     }

@@ -1,6 +1,6 @@
 import type { AppSettings } from "./types";
 import type { ToolEnvironment } from "./tools/registry";
-import { availableTools, describeToolsForPrompt } from "./tools/registry";
+import { availableTools, describeDeferredTools, describeToolsForPrompt } from "./tools/registry";
 import { renderMemory } from "./project/memory";
 import { describeSkills } from "./skills/skills";
 import type { InstalledSkill } from "./types";
@@ -284,6 +284,8 @@ export function buildSystemPrompt(
     const catalogue = describeToolsForPrompt(environment);
     if (catalogue) parts.push(catalogue);
   }
+  const deferred = describeDeferredTools(environment);
+  if (deferred) parts.push(deferred);
 
   if (availableTools(environment).some((tool) => tool.name === "create_file")) {
     parts.push(FILE_FORMAT_PROMPT);

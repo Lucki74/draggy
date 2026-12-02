@@ -243,6 +243,38 @@ async fn a_worktree_reads_its_history_and_cannot_rewrite_its_pointer() {
     assert!(!copy.exists());
 }
 
+/// A `.git` file whose repository sits inside the project, as `git init --separate-git-dir` makes it.
+#[tokio::test]
+async fn a_repository_inside_the_project_cannot_be_written_through_the_project() {
+    let outer = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(outer.path(), false).await else {
+        return;
+    };
+    let output = run(
+        &vm,
+        "mkdir p && cd p && git init -q --separate-git-dir=store . && echo hi > a.txt && git add a.txt \
+         && git -c user.email=t@t -c user.name=t commit -qm first",
+        "",
+    )
+    .await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    vm.stop().await;
+    let project = outer.path().join("p");
+    std::fs::write(project.join(".git"), "gitdir: store\n").expect("pointer");
+    let vm = boot(&project, false).await.expect("booted");
+    let output = run(&vm, "git log --format=%s", "").await;
+    assert_eq!(output.stdout.head, "first\n", "{output:?}");
+    for command in [
+        "touch store/hooks/x",
+        "git --git-dir=store config core.fsmonitor x",
+    ] {
+        let output = run(&vm, command, "").await;
+        assert_ne!(code(&output), Some(0), "{command}: {output:?}");
+    }
+    vm.stop().await;
+    assert!(!project.join("store/hooks/x").exists());
+}
+
 async fn assert_host_loopback_unreachable(vm: &WslcSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();

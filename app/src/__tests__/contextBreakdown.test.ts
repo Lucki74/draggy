@@ -146,8 +146,9 @@ describe("the window as the user sees it", () => {
 });
 
 describe("where the conversation gets folded", () => {
-  it("is a share of how far the window can grow when left to Draggy", () => {
-    expect(compactThreshold(128_000, null)).toEqual({ tokens: 76_800, source: "auto" });
+  it("leaves a quarter of how far the window can grow free, at most 50k, when left to Draggy", () => {
+    expect(compactThreshold(128_000, null)).toEqual({ tokens: 96_000, source: "auto" });
+    expect(compactThreshold(1_000_000, null)).toEqual({ tokens: 950_000, source: "auto" });
   });
 
   it("is the user's limit when they set one", () => {
@@ -156,13 +157,19 @@ describe("where the conversation gets folded", () => {
 
   it("is capped for a paid provider, whose every token sent is billed, unless the user set a limit", () => {
     expect(compactThreshold(400_000, null, true)).toEqual({ tokens: PAID_COMPACT_CAP, source: "paid" });
-    expect(compactThreshold(32_000, null, true)).toEqual({ tokens: 19_200, source: "auto" });
+    expect(compactThreshold(32_000, null, true)).toEqual({ tokens: 24_000, source: "auto" });
     expect(compactThreshold(400_000, 200_000, true)).toEqual({ tokens: 200_000, source: "limit" });
-    expect(compactThreshold(400_000, null)).toEqual({ tokens: 240_000, source: "auto" });
+    expect(compactThreshold(400_000, null)).toEqual({ tokens: 350_000, source: "auto" });
+  });
+
+  it("is the paid cap or nothing when the provider does not say how big the window is", () => {
+    expect(compactThreshold(null, null)).toBeNull();
+    expect(compactThreshold(null, null, true)).toEqual({ tokens: PAID_COMPACT_CAP, source: "paid" });
+    expect(compactThreshold(null, 30_000)).toEqual({ tokens: 30_000, source: "limit" });
   });
 
   it("caps a limit that would leave no room for the reply", () => {
-    expect(compactThreshold(32_000, 1_000_000).tokens).toBe(maxLimitFor(32_000));
+    expect(compactThreshold(32_000, 1_000_000)?.tokens).toBe(maxLimitFor(32_000));
   });
 
   it("is reported with the view", () => {
@@ -187,7 +194,7 @@ describe("where the conversation gets folded", () => {
       limitTokens: null,
     });
 
-    expect(view.compactAtTokens).toBe(121_800);
+    expect(view.compactAtTokens).toBe(153_000);
   });
 });
 
