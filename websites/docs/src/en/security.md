@@ -30,7 +30,7 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-On Windows, commands run in a sandbox that reaches the project folder and little else. **Ask first** and **Accept edits** make the folder read only and cut the network; **Turbo** allows writes and the network. Environment variables whose names look like keys, tokens or passwords are removed before a sandboxed command starts. Where there is no sandbox, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
+On Windows and Linux, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. Environment variables whose names look like keys, tokens or passwords are removed before a sandboxed command starts. Where there is no sandbox, as on macOS, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
 
 ## Remote servers and what they reach
 

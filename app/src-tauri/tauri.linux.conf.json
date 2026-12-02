@@ -18,7 +18,19 @@
       "binaries/npm/": "npm/",
       "binaries/krun/": "sandbox/krun/"
     },
-    "windows": null
+    "windows": null,
+    "linux": {
+      "deb": {
+        "depends": [
+          "zstd"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "zstd"
+        ]
+      }
+    }
   },
   "plugins": {
     "updater": {
