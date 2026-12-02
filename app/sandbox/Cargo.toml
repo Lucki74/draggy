@@ -23,6 +23,49 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Console",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSError",
+  "NSFileHandle",
+  "NSString",
+  "NSURL",
+] }
+objc2-virtualization = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "VZBootLoader",
+  "VZDirectoryShare",
+  "VZDirectorySharingDeviceConfiguration",
+  "VZDiskImageStorageDeviceAttachment",
+  "VZEntropyDeviceConfiguration",
+  "VZLinuxBootLoader",
+  "VZSerialPortAttachment",
+  "VZSerialPortConfiguration",
+  "VZFileHandleSerialPortAttachment",
+  "VZSharedDirectory",
+  "VZSingleDirectoryShare",
+  "VZSocketDevice",
+  "VZSocketDeviceConfiguration",
+  "VZStorageDeviceAttachment",
+  "VZStorageDeviceConfiguration",
+  "VZVirtioBlockDeviceConfiguration",
+  "VZVirtioConsoleDeviceSerialPortConfiguration",
+  "VZVirtioEntropyDeviceConfiguration",
+  "VZVirtioFileSystemDeviceConfiguration",
+  "VZVirtioSocketConnection",
+  "VZVirtioSocketDevice",
+  "VZVirtioSocketDeviceConfiguration",
+  "VZVirtioSocketListener",
+  "VZVirtualMachine",
+  "VZVirtualMachineConfiguration",
+  "VZVirtualMachineDelegate",
+] }
+
 [profile.release]
 opt-level = "z"
 lto = true
