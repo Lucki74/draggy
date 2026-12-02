@@ -15,7 +15,8 @@
     "resources": {
       "../sandbox/target/release/draggy-sandbox.exe": null,
       "../sandbox/target/release/draggy-sandbox": "sandbox/draggy-sandbox",
-      "binaries/npm/": "npm/"
+      "binaries/npm/": "npm/",
+      "binaries/krun/": "sandbox/krun/"
     },
     "windows": null
   },

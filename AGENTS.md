@@ -96,7 +96,7 @@ The browser pane has its own capability file, so its permissions stay separate f
 
 Agent commands on Windows run through the sandbox launcher in `app/sandbox/`, an AppContainer that sees the project folder and the toolchains on PATH. Node tools (npm, npx, vitest and the like, listed in `needsHost` in `src/agent/commandRules.ts`) hang in it, because Windows refuses the pipes libuv names, so the agent loop turns them into an outside-the-sandbox request the user approves. The one admin step that opens folders such as `C:\Users` to listing is asked once per machine, recorded in `admin-asked.txt` next to the grant specs.
 
-On Linux, sandboxed agent commands run in a libkrun VM instead (`core/crates/tools/src/vm/`, wired in `app/src-tauri/src/terminals/vm.rs`): one per project, booted when a chat that can run commands opens, stopped after five idle minutes, with a throwaway root disk and only the project folder shared. The `draggy-sandbox` launcher ships in the Linux packages; libkrun and the guest image are downloaded after the user agrees. Where no VM can start, the renderer marks `commandSandbox: "none"` and every command becomes a request the user approves.
+On Linux, sandboxed agent commands run in a libkrun VM instead (`core/crates/tools/src/vm/`, wired in `app/src-tauri/src/terminals/vm.rs`): one per project, booted when a chat that can run commands opens, stopped after five idle minutes, with a throwaway root disk and only the project folder shared. The `draggy-sandbox` launcher and libkrun ship in the Linux packages; the guest's disk is downloaded after the user agrees. Where no VM can start, the renderer marks `commandSandbox: "none"` and every command becomes a request the user approves.
 
 ## Architectural invariants enforced by tests
 

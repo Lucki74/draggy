@@ -285,7 +285,7 @@ jobs:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
 
-      # The packages carry the VM sandbox launcher; the app downloads libkrun and the guest image itself.
+      # The packages carry the VM sandbox launcher and libkrun; the app downloads the guest's disk itself.
       - name: Build the sandbox launcher
         working-directory: app/sandbox
         run: cargo build --release
