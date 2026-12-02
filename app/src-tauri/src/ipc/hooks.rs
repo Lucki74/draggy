@@ -56,7 +56,7 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     let command = text(args.get(2));
     let options = args.get(3);
     if command.trim().is_empty() {
-        return Ok(cannot_start(OTHER, "No hook command was given."));
+        return Ok(cannot_start("No hook command was given."));
     }
 
     let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
@@ -64,11 +64,10 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         Some(root) => root,
         None if flag(options, "chatFolder") => match chat_dir(&app, &chat_id) {
             Ok(dir) => dir,
-            Err(error) => return Ok(cannot_start(FOLDER, &error)),
+            Err(error) => return Ok(cannot_start(&error)),
         },
         None => {
             return Ok(cannot_start(
-                FOLDER,
                 "Hooks run inside a project, and this conversation has none.",
             ));
         }
@@ -90,14 +89,9 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     Ok(result)
 }
 
-/// Why a hook never ran its command. The renderer blocks what the hook guards and names the cause in the chat.
-const SHELL: &str = "shell";
-const COMMAND: &str = "command";
-const FOLDER: &str = "folder";
-const OTHER: &str = "other";
-
-fn cannot_start(reason: &str, error: &str) -> Value {
-    json!({ "success": false, "error": error, "startFailure": reason })
+/// A hook that never ran its command. The renderer blocks what the hook guards and shows `error` in the chat.
+fn cannot_start(error: &str) -> Value {
+    json!({ "success": false, "error": error })
 }
 
 struct Hook<'a> {
@@ -111,7 +105,7 @@ struct Hook<'a> {
 async fn run_in(env: &Env, run_id: &str, hook: &Hook<'_>, payload: &str, limit: Duration) -> Value {
     if !hook.root.is_dir() {
         let folder = hook.root.display();
-        return cannot_start(FOLDER, &format!("The folder {folder} does not exist."));
+        return cannot_start(&format!("The folder {folder} does not exist."));
     }
     match host_launch(
         env,
@@ -121,7 +115,7 @@ async fn run_in(env: &Env, run_id: &str, hook: &Hook<'_>, payload: &str, limit: 
         hook.root,
     ) {
         Ok((launch, shell)) => run_hook_for(run_id, &launch, &shell, payload, limit).await,
-        Err(error) => cannot_start(SHELL, &error),
+        Err(error) => cannot_start(&error),
     }
 }
 
@@ -242,7 +236,10 @@ pub(crate) async fn run_hook_for(
     });
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => return cannot_start(SHELL, &format!("The hook could not start: {error}")),
+        Err(error) => {
+            let file = launch.file.display();
+            return cannot_start(&format!("Draggy could not run {file}: {error}"));
+        }
     };
     let pid = child.id();
     if let (Some(pid), false) = (pid, run_id.is_empty())
@@ -257,11 +254,9 @@ pub(crate) async fn run_hook_for(
     let stderr = child.stderr.take();
     let body = async {
         let feed = async move {
-            let mut stdin = stdin?;
-            // A hook that never reads stdin closes the pipe early; that is not a failure.
-            match stdin.write_all(payload.as_bytes()).await {
-                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Some(error),
-                _ => None,
+            if let Some(mut stdin) = stdin {
+                // A hook that never reads stdin closes the pipe early; that is not a failure.
+                let _ = stdin.write_all(payload.as_bytes()).await;
             }
         };
         let reap = async {
@@ -274,26 +269,21 @@ pub(crate) async fn run_hook_for(
             status
         };
         let read = async { tokio::join!(read_capped(stdout), read_capped(stderr)) };
-        let (unfed, (out, err), status) = tokio::join!(feed, read, reap);
-        (unfed, out, err, status)
+        let ((), (out, err), status) = tokio::join!(feed, read, reap);
+        (out, err, status)
     };
 
     match tokio::time::timeout(limit, body).await {
-        Ok((Some(error), ..)) => cannot_start(
-            OTHER,
-            &format!("Draggy could not give the hook its input: {error}"),
-        ),
-        Ok((None, stdout, stderr, status)) => {
+        Ok((stdout, stderr, status)) => {
             let code = status.ok().and_then(|status| status.code());
             if let Some(code) = code.filter(|code| command_missing(shell, *code)) {
-                let said = stderr
-                    .lines()
-                    .find(|line| !line.trim().is_empty())
-                    .unwrap_or("");
-                return cannot_start(
-                    COMMAND,
-                    &format!("{shell} could not find or run the command (exit {code}): {said}"),
-                );
+                // The shell's own line names the command, such as "./g.sh: 3: jq: not found".
+                return match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
+                    Some(said) => cannot_start(said),
+                    None => cannot_start(&format!(
+                        "{shell} could not find or run the command (exit {code})."
+                    )),
+                };
             }
             json!({
                 "success": code == Some(0),
@@ -389,16 +379,23 @@ mod tests {
         assert_eq!(result["success"], json!(false));
     }
 
-    #[cfg(windows)]
     #[tokio::test]
     async fn timeout_stops_a_sleeping_hook() {
-        let launch = direct(
-            "cmd",
-            &["/D", "/S", "/C", "ping -n 30 127.0.0.1 >nul"],
-            true,
-        );
+        let launch = if cfg!(windows) {
+            direct(
+                "cmd",
+                &["/D", "/S", "/C", "ping -n 30 127.0.0.1 >nul"],
+                true,
+            )
+        } else {
+            direct("sleep", &["30"], false)
+        };
         let result = run_hook(&launch, "{}", Duration::from_millis(300)).await;
         assert_eq!(result["timedOut"], json!(true));
+        assert!(
+            result.get("error").is_none(),
+            "a hook that timed out did start: {result}"
+        );
     }
 
     #[cfg(windows)]
@@ -443,6 +440,10 @@ mod tests {
         let (result, ()) = tokio::join!(hook, cancel);
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_eq!(result["timedOut"], json!(false));
+        assert!(
+            result.get("error").is_none(),
+            "a killed hook did start: {result}"
+        );
     }
 
     #[tokio::test]
@@ -522,8 +523,11 @@ mod tests {
         let launch = direct("draggy-no-such-hook-binary", &[], false);
         let result = run_hook(&launch, "{}", Duration::from_secs(5)).await;
         assert_eq!(result["success"], json!(false));
-        assert!(result["error"].is_string());
-        assert_eq!(result["startFailure"], json!("shell"));
+        let error = result["error"].as_str().unwrap_or_default();
+        assert!(
+            error.starts_with("Draggy could not run draggy-no-such-hook-binary: "),
+            "{result}"
+        );
     }
 
     async fn run_at(env: &Env, command: &str, shell: Option<&str>, root: &Path) -> Value {
@@ -546,10 +550,11 @@ mod tests {
             dir.path(),
         )
         .await;
-        assert_eq!(missing["startFailure"], json!("command"), "{missing}");
+        let error = missing["error"].as_str().unwrap_or_default();
+        assert!(error.contains("draggy-no-such-hook-command"), "{missing}");
         let failing = run_at(&Env::system(), "exit 3", None, dir.path()).await;
         assert_eq!(failing["exitCode"], json!(3), "{failing}");
-        assert!(failing.get("startFailure").is_none(), "{failing}");
+        assert!(failing.get("error").is_none(), "{failing}");
     }
 
     #[tokio::test]
@@ -565,14 +570,20 @@ mod tests {
             ..Env::default()
         };
         let result = run_at(&env, "exit 0", None, dir.path()).await;
-        assert_eq!(result["startFailure"], json!("shell"), "{result}");
+        let error = result["error"].as_str().unwrap_or_default();
+        assert!(
+            error.ends_with(" is not installed on this computer."),
+            "{result}"
+        );
     }
 
     #[tokio::test]
     async fn a_missing_project_folder_cannot_start() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let result = run_at(&Env::system(), "exit 0", None, &dir.path().join("gone")).await;
-        assert_eq!(result["startFailure"], json!("folder"), "{result}");
+        let gone = dir.path().join("gone");
+        let result = run_at(&Env::system(), "exit 0", None, &gone).await;
+        let error = format!("The folder {} does not exist.", gone.display());
+        assert_eq!(result["error"], json!(error), "{result}");
     }
 
     #[cfg(unix)]
@@ -581,7 +592,29 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("hook.sh"), "#!/bin/sh\nexit 0\n").expect("script");
         let result = run_at(&Env::system(), "./hook.sh", Some("sh"), dir.path()).await;
-        assert_eq!(result["startFailure"], json!("command"), "{result}");
+        let error = result["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("./hook.sh") && error.contains("ermission denied"),
+            "{result}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hook_script_whose_own_command_is_missing_cannot_start() {
+        // The shell cannot tell this from a missing hook command; both exit 127, and its line names the culprit.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = "#!/bin/sh\ndraggy-no-such-tool\n";
+        let path = dir.path().join("g.sh");
+        std::fs::write(&path, script).expect("script");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let result = run_at(&Env::system(), "./g.sh", Some("sh"), dir.path()).await;
+        let error = result["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("draggy-no-such-tool") && error.contains("not found"),
+            "{result}"
+        );
     }
 
     #[cfg(windows)]
@@ -596,7 +629,8 @@ mod tests {
             dir.path(),
         )
         .await;
-        assert_eq!(missing["startFailure"], json!("command"), "{missing}");
+        let error = missing["error"].as_str().unwrap_or_default();
+        assert!(error.contains("draggy-no-such-hook-command"), "{missing}");
         let failing = run_at(&Env::system(), "exit 3", shell, dir.path()).await;
         assert_eq!(failing["exitCode"], json!(3), "{failing}");
         let item = "Get-Item C:\\draggy-no-such-file";
