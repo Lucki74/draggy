@@ -18,6 +18,8 @@ pub struct VmSpec {
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
+    /// Core's pid. The VM dies with it, so a host crash leaves no VM behind.
+    pub parent: u32,
     /// With the network on, stdin is this VM's end of a socket pair whose other end passt holds.
     pub net: bool,
     pub exec: String,
@@ -40,7 +42,12 @@ extern "C" {
     fn dlerror() -> *const c_char;
     fn dup(fd: c_int) -> c_int;
     fn dup2(from: c_int, to: c_int) -> c_int;
+    fn getppid() -> c_int;
+    fn prctl(option: c_int, ...) -> c_int;
 }
+
+const PR_SET_PDEATHSIG: c_int = 1;
+const SIGKILL: std::ffi::c_ulong = 9;
 
 fn last_dl_error() -> String {
     // SAFETY: dlerror returns null or a valid C string owned by libdl.
@@ -92,6 +99,7 @@ type VmConfig = unsafe extern "C" fn(u32, u8, u32) -> i32;
 type AddDisk = unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> i32;
 type Remount = unsafe extern "C" fn(u32, *const c_char, *const c_char, *const c_char) -> i32;
 type AddFs = unsafe extern "C" fn(u32, *const c_char, *const c_char) -> i32;
+type AddFs3 = unsafe extern "C" fn(u32, *const c_char, *const c_char, u64, bool) -> i32;
 type CtxOnly = unsafe extern "C" fn(u32) -> i32;
 type AddVsock = unsafe extern "C" fn(u32, u32) -> i32;
 type VsockPort = unsafe extern "C" fn(u32, u32, *const c_char, bool) -> i32;
@@ -106,6 +114,21 @@ pub fn validate(spec: &VmSpec) -> Result<(), String> {
     let total: usize = words.clone().map(|word| word.len() + 1).sum();
     if words.clone().any(|word| word.contains('\n')) || total > MAX_CMDLINE {
         return Err("the guest command line must be one short line".into());
+    }
+    Ok(())
+}
+
+/// Has the kernel kill this process when core's spawning thread ends; passt then sees its socket close and quits.
+fn die_with(parent: u32) -> Result<(), String> {
+    // SAFETY: plain calls with integer arguments.
+    let set = unsafe { prctl(PR_SET_PDEATHSIG, SIGKILL) };
+    if set != 0 {
+        return Err(format!("prctl: {}", std::io::Error::last_os_error()));
+    }
+    // A parent that died before prctl sent no signal, but it left this process with a new parent.
+    // SAFETY: getppid cannot fail.
+    if u32::try_from(unsafe { getppid() }).ok() != Some(parent) {
+        return Err("core exited before the VM started".into());
     }
     Ok(())
 }
@@ -127,6 +150,7 @@ fn take_stdin() -> Result<c_int, String> {
 /// Configures the VM and enters it. Returns only on an error; the process exits with the guest otherwise.
 pub fn run(spec: &VmSpec) -> Result<(), String> {
     validate(spec)?;
+    die_with(spec.parent)?;
     let dir = Path::new(&spec.lib_dir);
     // libkrun dlopens libkrunfw by soname; loading it first by full path makes that find this copy.
     open(&dir.join("libkrunfw.so.5"))?;
@@ -191,15 +215,21 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
                 options,
             ),
         )?;
-        let add_fs = symbol::<AddFs>(lib, "krun_add_virtiofs")?;
         let (agent_tag, project_tag) = (cstr("agent")?, cstr("project")?);
+        // Read-only, so the guest cannot change the agent or fill the host's RAM-backed /tmp through it.
         check(
-            "krun_add_virtiofs agent",
-            add_fs(ctx, agent_tag.as_ptr(), agent_dir.as_ptr()),
+            "krun_add_virtiofs3 agent",
+            symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                ctx,
+                agent_tag.as_ptr(),
+                agent_dir.as_ptr(),
+                0,
+                true,
+            ),
         )?;
         check(
             "krun_add_virtiofs project",
-            add_fs(ctx, project_tag.as_ptr(), project.as_ptr()),
+            symbol::<AddFs>(lib, "krun_add_virtiofs")?(ctx, project_tag.as_ptr(), project.as_ptr()),
         )?;
         // The implicit vsock carries TSI, which reaches the host's localhost, so it never runs; passt is the network.
         check(
@@ -265,6 +295,7 @@ mod tests {
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
+            parent: 1,
             net: false,
             exec: "/usr/bin/python3".into(),
             args,
