@@ -12,6 +12,10 @@ const UNAVAILABLE = {
   noLauncher: "sandboxUnavailableNoLauncher",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",
+  noWsl: "sandboxUnavailableNoWsl",
+  wslOld: "sandboxUnavailableWslOld",
+  noVirtualization: "sandboxUnavailableNoVirtualization",
+  restartPending: "sandboxUnavailableRestartPending",
 } as const;
 
 /** Puts `value` in for `{name}`. A function replacer, since a string one would expand `$&` from a guest's path. */
@@ -49,9 +53,9 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   );
 }
 
-/** Linux, when no sandbox VM can run the model's commands: says why, and offers the download when that is all
- * that is missing. Until then every command asks first, except in YOLO, which asks for none. Also says why a
- * VM that is set up did not boot. */
+/** When no sandbox can run the model's commands: says why, and offers the download when that is all that is missing.
+ * On Windows the Draggy installer sets up WSL, so without it the reason says how. Until then every command asks
+ * first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
   const { status, installing, failure, bootFailure } = useSandbox();
   const [asking, setAsking] = useState(false);
@@ -64,7 +68,9 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   const reason =
     status.state === "missing"
       ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
-      : t(UNAVAILABLE[status.reason]);
+      : status.state === "failed"
+        ? `${t("sandboxWslFailed")} ${status.error}`
+        : t(UNAVAILABLE[status.reason]);
   return (
     <div role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
       {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}

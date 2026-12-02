@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { CHATS_KEY, flushSessionSaves, migrateFromLocalStorage, queueSessionSave, sessionsToMerge, storageBackend } from "../storage";
+import { useSessions } from "../app/useSessions";
+import type { ChatSession } from "../types";
+
+/** A built bundle can run storage.ts before the bridge installs `window.draggy`, so nothing here
+ * installs it before the imports. */
+
+const chat = (id: string, updatedAt: number, content = id): ChatSession => ({
+  id,
+  title: id,
+  updatedAt,
+  isGenerating: false,
+  messages: [{ id: `${id}-m`, role: "user", content }],
+});
+
+interface FakeDb {
+  stored: ChatSession[];
+  saved: ChatSession[];
+  imported: ChatSession[];
+  importLimit: number;
+  loadError: string | null;
+  saveError: string | null;
+}
+
+function installBridge(overrides: Partial<FakeDb> = {}): FakeDb {
+  const db: FakeDb = { stored: [], saved: [], imported: [], importLimit: Infinity, loadError: null, saveError: null, ...overrides };
+  (window as unknown as { draggy: unknown }).draggy = {
+    db: {
+      loadChats: async () => (db.loadError ? { success: false, error: db.loadError } : { success: true, chats: db.stored }),
+      saveChat: async (session: ChatSession) => {
+        if (db.saveError) return { success: false, error: db.saveError };
+        db.saved.push(session);
+        return { success: true };
+      },
+      importSessions: async (sessions: ChatSession[]) => {
+        const written = sessions.slice(0, db.importLimit);
+        db.imported.push(...written);
+        return { success: true, imported: written.length };
+      },
+      get: async () => ({ value: "done" }),
+      set: async () => ({ success: true }),
+    },
+  };
+  return db;
+}
+
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as { draggy?: unknown }).draggy;
+  localStorage.clear();
+});
+
+describe("choosing the backend", () => {
+  it("saves to the database when the bridge arrives after storage was imported", async () => {
+    const db = installBridge();
+
+    expect(storageBackend().kind).toBe("sqlite");
+    queueSessionSave(chat("late", 2));
+    await flushSessionSaves();
+
+    expect(db.saved.map((session) => session.id)).toEqual(["late"]);
+    expect(localStorage.getItem(CHATS_KEY)).toBeNull();
+  });
+});
+
+describe("which local chats are merged", () => {
+  it("takes chats the database lacks or holds an older copy of, and leaves newer and equal ones", () => {
+    const local = [chat("missing", 5), chat("older-in-db", 5), chat("same", 5), chat("newer-in-db", 5)];
+    const stored = [chat("older-in-db", 4), chat("same", 5), chat("newer-in-db", 6)];
+
+    expect(sessionsToMerge(local, stored).map((session) => session.id)).toEqual(["missing", "older-in-db"]);
+  });
+});
+
+describe("merging chats left in localStorage", () => {
+  const leaveLocally = (sessions: ChatSession[]) => localStorage.setItem(CHATS_KEY, JSON.stringify(sessions));
+
+  it("writes the chats due and then removes the local copy", async () => {
+    const db = installBridge({ stored: [chat("b", 9, "newer in the database")] });
+    leaveLocally([chat("a", 3), chat("b", 2, "older here")]);
+
+    const report = await migrateFromLocalStorage();
+
+    expect(report).toEqual({ ran: true, imported: 1 });
+    expect(db.imported.map((session) => session.id)).toEqual(["a"]);
+    expect(localStorage.getItem(CHATS_KEY)).toBeNull();
+  });
+
+  it("keeps the local copy when a chat was not written", async () => {
+    const db = installBridge({ importLimit: 1 });
+    leaveLocally([chat("a", 3), chat("b", 4)]);
+
+    const report = await migrateFromLocalStorage();
+
+    expect(report.error).toBe("1 of 2 chats were not written");
+    expect(db.imported).toHaveLength(1);
+    expect(localStorage.getItem(CHATS_KEY)).not.toBeNull();
+  });
+
+  it("keeps the local copy when the database cannot list its chats", async () => {
+    installBridge({ loadError: "The chat database is not open." });
+    leaveLocally([chat("a", 3)]);
+
+    const report = await migrateFromLocalStorage();
+
+    expect(report.error).toBe("The chat database is not open.");
+    expect(localStorage.getItem(CHATS_KEY)).not.toBeNull();
+  });
+
+  it("retries next launch without writing again what already landed", async () => {
+    const db = installBridge({ importLimit: 1 });
+    leaveLocally([chat("a", 3), chat("b", 4)]);
+    await migrateFromLocalStorage();
+
+    db.stored = [...db.imported];
+    db.importLimit = Infinity;
+    db.imported = [];
+    await migrateFromLocalStorage();
+
+    expect(db.imported.map((session) => session.id)).toEqual(["b"]);
+    expect(localStorage.getItem(CHATS_KEY)).toBeNull();
+  });
+});
+
+describe("a database that cannot be used", () => {
+  it("says so once, keeps new chats in memory, and writes nothing to localStorage", async () => {
+    installBridge({ loadError: "The chat database is not open.", saveError: "The chat database is not open." });
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    expect(result.current.chatStorageProblem).toEqual({ key: "chatsNotLoaded", reason: "The chat database is not open." });
+
+    act(() => result.current.dismissChatStorageProblem());
+    act(() => {
+      result.current.addSession(chat("new", 1));
+      result.current.updateSession("new", (session) => ({ ...session, updatedAt: 2 }));
+    });
+    await act(() => flushSessionSaves());
+
+    expect(result.current.chatStorageProblem).toBeNull();
+    expect(result.current.sessions.map((session) => session.id)).toEqual(["new"]);
+    expect(localStorage.getItem(CHATS_KEY)).toBeNull();
+  });
+});

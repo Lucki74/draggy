@@ -21,7 +21,7 @@ fi
 
 # Drivers the boot needs that Debian builds as modules; depmod finds what they depend on.
 # crc32c_generic is only a soft dependency of ext4, which modules.dep leaves out.
-MODULES="virtio-rng crc32c_generic ext4 virtio_blk vmw_vsock_virtio_transport virtio_net overlay"
+MODULES="virtio-rng crc32c_generic ext4 virtio_blk vmw_vsock_virtio_transport"
 
 debian="http://snapshot.debian.org/archive/debian/$SNAPSHOT"
 security="http://snapshot.debian.org/archive/debian-security/$SNAPSHOT"
@@ -70,12 +70,12 @@ for path in "${order[@]}"; do
   xz -dc "$moddir/$path" > "$root/lib/modules/$file"
   echo "$file" >> "$root/lib/modules/order"
 done
-cp /src/init /src/udhcpc.script /src/pid1.py "$root/"
+cp /src/init /src/pid1.py "$root/"
 
 # Fixed modes, owners, times, order and inode numbers make the archive depend only on its inputs.
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
-chmod 755 "$root/init" "$root/udhcpc.script" "$root/bin/busybox"
+chmod 755 "$root/init" "$root/bin/busybox"
 find "$root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 (cd "$root" && find . | LC_ALL=C sort | cpio -o -H newc --reproducible --owner=0:0 --quiet) | gzip -9 -n > /out/initramfs.cpio.gz
 cp "$kernel" /out/Image

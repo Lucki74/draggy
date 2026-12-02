@@ -75,6 +75,7 @@
           "key": "help",
           "slugs": [
             "troubleshooting",
+            "error",
             "faq",
             "security",
             "privacy"

@@ -225,7 +225,7 @@ describe("running it", () => {
     await running;
     expect(steps[0].image?.status).toBe("error");
     expect(steps[0].image?.error).toContain("6.0 GB");
-    expect(steps[0].image?.error).toContain("https://draggy.org/error/image-out-of-memory");
+    expect(steps[0].image?.error).toContain("https://docs.draggy.org/error#image-out-of-memory");
   });
 });
 

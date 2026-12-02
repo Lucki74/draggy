@@ -1063,7 +1063,7 @@ async function runTurn(
   /** Child runs started by this parent turn, checked against the per-turn cap. */
   let subagentsStarted = 0;
   const spawnChild = async (child: SubagentRequest): Promise<SubagentOutcome> => {
-    const turnCap = subagentTurnCap(settings.subagentMaxPerTurn);
+    const turnCap = subagentTurnCap(settings.subagentTurnLimit);
     if (subagentsStarted >= turnCap) {
       return { summary: `TOOL ERROR (run_subagent): this turn already started ${turnCap} subagents, so this one was not started.`, toolCount: 0, status: "failed" };
     }
@@ -1223,8 +1223,8 @@ async function runTurn(
       name = "request_outside_sandbox";
       args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
     }
-    // With no VM on Linux, every command runs on the computer after the user approves it.
-    if (name === "run_command" && mode !== "auto" && environment.commandSandbox === "none") {
+    // With no sandbox, every command runs on the computer after the user approves it.
+    if (name === "run_command" && environment.commandSandbox === "none") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
