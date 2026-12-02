@@ -31,6 +31,7 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    pid: Option<u32>,
     closed: Arc<AtomicBool>,
 }
 
@@ -139,6 +140,11 @@ fn take_text(carry: &mut Vec<u8>) -> String {
     text
 }
 
+/// Closing the console ends only the processes attached to it, so the shell's job also ends hidden and detached ones.
+fn end_job(pid: Option<u32>) -> bool {
+    pid.is_some_and(draggy_tools::spawn::end_job)
+}
+
 fn failed(error: impl std::fmt::Display) -> OpenError {
     OpenError::Failed(error.to_string())
 }
@@ -207,6 +213,7 @@ impl Host {
                 master: pair.master,
                 writer,
                 killer,
+                pid,
                 closed: Arc::clone(&closed),
             },
         );
@@ -288,7 +295,7 @@ impl Host {
     pub fn kill(&self, id: &str) -> bool {
         lock(&self.sessions)
             .get_mut(id)
-            .is_some_and(|session| session.killer.kill().is_ok())
+            .is_some_and(|session| end_job(session.pid) || session.killer.kill().is_ok())
     }
 
     /// Ends one session. Its exit is not reported to the caller.
@@ -297,8 +304,10 @@ impl Host {
             return false;
         };
         session.closed.store(true, Ordering::Relaxed);
-        let mut killer = session.killer;
-        let _ = killer.kill();
+        if !end_job(session.pid) {
+            let mut killer = session.killer;
+            let _ = killer.kill();
+        }
         true
     }
 
