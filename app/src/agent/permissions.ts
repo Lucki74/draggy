@@ -199,6 +199,8 @@ const BRANCH_LIST_FLAGS = new Set([
 
 /** `git branch` and `git remote` list things when bare, and change things with arguments. */
 function gitArgsReadOnly(sub: string, rest: string[]): boolean {
+  // --output writes a file; --ext-diff and --textconv run a program the repository's config names.
+  if (rest.some((word) => /^--(output|ext-diff|textconv)/.test(word))) return false;
   if (sub === "branch")
     return rest.every((word) => BRANCH_LIST_FLAGS.has(word.toLowerCase()));
   if (sub === "remote") {
@@ -209,9 +211,33 @@ function gitArgsReadOnly(sub: string, rest: string[]): boolean {
   return true;
 }
 
+/** Names the file tools refuse (fs_guard.rs): credentials and key folders. A command that names one asks first. */
+const SECRET_FOLDER = /^(\.ssh|\.aws|\.gnupg|\.gpg|\.docker|\.kube|\.password-store|keychains|credentials\.d)$/i;
+const SECRET_FILE =
+  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|keystore)|\.netrc|\.npmrc|\.pypirc|credentials|\.git-credentials)$/i;
+/** Commands that print what a file holds, where a wildcard could pick up a credential file. */
+const CONTENT_READERS = new Set(["cat", "type", "head", "tail", "more", "get-content"]);
+
+function namesSecret(word: string): boolean {
+  const path = word.replace(/^['"]|['"]$/g, "").replace(/^-[^=]*=/, "");
+  return path.split(/[\\/]/).some((part) => SECRET_FOLDER.test(part) || SECRET_FILE.test(part));
+}
+
+/** A search that walks into hidden or ignored files can read a credential file without naming it. */
+function searchesHidden(head: string, args: string[]): boolean {
+  if (head === "grep") return args.some((w) => /^(-[a-z]*[rR][a-z]*|--recursive|--dereference-recursive|--directories=recurse)$/.test(w));
+  if (head === "rg") return args.some((w) => /^(--hidden|--no-ignore.*|-[a-z]*u[a-z]*|--unrestricted)$/.test(w));
+  if (head === "findstr") return args.some((w) => /^\/s$/i.test(w));
+  return false;
+}
+
 function readOnlySegment(segment: string): boolean {
   const words = segment.trim().split(/\s+/);
   const head = (words[0] ?? "").toLowerCase();
+  const args = words.slice(1);
+  if (args.some(namesSecret)) return false;
+  if (CONTENT_READERS.has(head) && args.some((w) => /[*?]/.test(w))) return false;
+  if (searchesHidden(head, args)) return false;
   if (head === "git") {
     const at = words.findIndex((word, i) => i > 0 && !word.startsWith("-"));
     const sub = at > 0 ? words[at].toLowerCase() : "";

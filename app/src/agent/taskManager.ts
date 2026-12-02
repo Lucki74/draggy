@@ -1,9 +1,8 @@
-import { CONTEXT_BUCKETS, FALLBACK_CONTEXT_LENGTH, contextSizeFor, getModelInfo, growContext, memoryCeilingFor, nextContextSize, windowCeiling } from "../llama";
+import { foldWindow, getModelInfo, growContext, nextContextSize, peekContextSize } from "../llama";
 
 import { isRemote } from "../ai/providers";
 import { generateId, titleFromContent } from "../utils";
 import {
-  CHARS_PER_TOKEN,
   compactionSurvives,
   foldedTokens,
   planCompaction,
@@ -11,7 +10,7 @@ import {
   runCompaction,
 } from "./compaction";
 import { keepToolResults } from "./contextFit";
-import { compactThreshold } from "./contextBreakdown";
+import { compactBudgetChars } from "./contextBreakdown";
 import { measureTurn, runAgentTurn } from "./agentLoop";
 import { createHookRunner } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
@@ -97,12 +96,14 @@ export interface TaskHost {
 /** Where one chat runs when that is not the workspace on screen: a routine's project, or the one a
  * Telegram chat was bound to. The chat keeps this for as long as it is set. */
 export interface ChatContext {
-  workspaceId: string;
-  environment: ToolEnvironment;
+  workspaceId?: string;
+  environment?: ToolEnvironment;
   /** How much a turn may do here. A chat with a context never reads the mode of the workspace on screen. */
-  permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
+  /** The model runs in the cloud, so its turns skip the line for the local engine. */
+  cloud?: boolean;
   /** Nobody is there to answer: a call that needs approval is refused and a question is dismissed. */
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
@@ -260,6 +261,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   >();
 
   const chatContexts = new Map<string, ChatContext>();
+  /** A turn holds the local engine unless its chat runs a cloud model. */
+  const engineBusy = () => [...runs.keys()].some((id) => !chatContexts.get(id)?.cloud);
+
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
     else chatContexts.delete(chatId);
@@ -331,23 +335,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }));
   }
 
-  /** Characters the conversation may occupy before an automatic fold. The user's limit when there
-   * is one, else a share of how far the window can grow, capped for a paid provider. */
-  async function budgetFor(model: string, numCtx: number): Promise<number> {
+  /** Characters the conversation and its notes may take before an automatic fold, measured against the chat's
+   * model and the prompt parts its last turn sent. */
+  async function budgetFor(session: ChatSession, model: string): Promise<number> {
     const settings = host.getSettings();
-    const limit = settings.compactLimit ?? null;
     const info = await getModelInfo(model).catch(swallowed("chat", "model info is optional", null));
-    const maxLocal = CONTEXT_BUCKETS[CONTEXT_BUCKETS.length - 1];
-    const windowTokens = settings.fixedContextSize === "max"
-      ? (info?.contextLength ?? FALLBACK_CONTEXT_LENGTH)
-      : typeof settings.fixedContextSize === "number"
-      ? settings.fixedContextSize
-      : isRemote(model)
-      ? windowCeiling(info?.contextLength ?? null, numCtx)
-      : Math.min(maxLocal, memoryCeilingFor(model) ?? maxLocal, windowCeiling(info?.contextLength ?? null, numCtx));
-
-    return compactThreshold(windowTokens, limit, info?.cloud === true).tokens * CHARS_PER_TOKEN;
-
+    const maxContext = info?.contextLength ?? null;
+    const loaded = peekContextSize(model, 0, maxContext, settings.fixedContextSize);
+    const window = foldWindow(model, maxContext, settings.fixedContextSize, loaded);
+    const parts = session.messages.findLast((message) => message.role === "assistant" && message.metrics?.breakdown)?.metrics?.breakdown;
+    const fixed = parts ? parts.system + parts.tools + parts.memory + parts.skills + parts.loadedSkills : 0;
+    return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed);
   }
 
   /** Folds older conversation into notes, in the idle gap after a turn or now when `manual`. A
@@ -381,16 +379,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         // A summary pass on a model under 3 tokens per second would hold the chat for minutes.
         if (!manual && (await isSlowModel(model))) return "nothing";
         const existing = session.compaction ?? null;
-
-        // The window the model is already loaded at. `contextSizeFor` never
-        // shrinks, so asking it here cannot cause the reload this is avoiding.
-        const numCtx = contextSizeFor(model, 0, null, host.getSettings().fixedContextSize);
+        const fixed = host.getSettings().fixedContextSize;
+        const maxContext = (await getModelInfo(model).catch(swallowed("chat", "model info is optional", null)))?.contextLength ?? null;
 
         const plan = manual
           ? planManualCompaction(session.messages, existing)
           : planCompaction(session.messages, {
               existing,
-              budgetChars: await budgetFor(model, numCtx),
+              budgetChars: await budgetFor(session, active),
             });
 
         if (!plan || signal.aborted) return "nothing";
@@ -403,7 +399,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
         const next = await runCompaction({
           model,
-          numCtx,
+          windowTokens: foldWindow(model, maxContext, fixed, peekContextSize(model, 0, maxContext, fixed)),
           messages: session.messages,
           plan,
           existing,
@@ -421,7 +417,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           s.messages.length >= next.throughIndex ? { ...s, compaction: next } : s,
         );
 
-        markFold(chatId, replyId, { status: "done", tokens, at: Date.now() });
+        // A fold that stopped partway counts only what it reached.
+        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex });
+        markFold(chatId, replyId, { status: "done", tokens: folded, at: Date.now() });
         return "done";
       } catch (error) {
         // Nothing is lost by a fold that failed, and it will be tried again.
@@ -527,8 +525,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const active = context?.model || host.getModel();
     if (!active) return;
     const permission = context?.permission ?? host.getPermission();
-    // A plan turn runs on the plan model the host resolved, else the active model.
-    const planned = permission.mode === "plan" ? host.getRoleModel?.("plan") || active : active;
+    // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
+    const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
     const model = options.agent?.model ?? planned;
 
     runs.get(chatId)?.abort();
@@ -933,14 +931,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             // Another chat asked first, so this chat's own queue goes behind it.
             if (!failed && queueOf(chatId).length > 0) waitForTurn(chatId);
           } else if (failed) {
-            // Retry has to see the whole conversation; only a fixed window too small for it is folded first.
-            if (failedKind === "context" && host.getSettings().fixedContextSize != null) void compactChat(chatId, false);
+            // Retry has to see the whole conversation; only a window that cannot grow is folded first, as /compact would.
+            if (failedKind === "context" && (host.getSettings().fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
           } else if (!dispatchNext(chatId)) {
             void compactChat(chatId, false);
             void wakeForEnded(chatId);
           }
         }
-        if (runs.size === 0 && othersWaiting) {
+        if (!engineBusy() && othersWaiting) {
           dispatchWaiting();
           if (runs.size === 0) host.onIdle?.();
         }
@@ -1009,7 +1007,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function releaseParked(chatId: string, replyId: string, agent?: AgentTurn) {
     const session = host.getSession(chatId);
     const messages = (session?.messages ?? []).filter((message) => message.id !== replyId);
-    if (!host.getModel()) {
+    if (!chatContexts.get(chatId)?.model && !host.getModel()) {
       host.updateSession(chatId, (s) => ({ ...s, messages, isGenerating: false }));
       return;
     }
@@ -1029,7 +1027,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
-    if (host.oneTurnAtATime && runs.size > 0 && !runs.has(chatId)) {
+    if (host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy() && !runs.has(chatId)) {
       if (parked.has(chatId) || queueOf(chatId).length > 0) {
         setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent }]);
         waitForTurn(chatId);
@@ -1054,7 +1052,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const note = describeEnded(taken.items, host.t);
 
     // A turn began while the report was on its way: it reads the report as a note instead.
-    if (runs.has(chatId) || host.oneTurnAtATime && runs.size > 0) {
+    if (runs.has(chatId) || host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy()) {
       setSteers(chatId, [...(steers.get(chatId) ?? []), note]);
       return;
     }
@@ -1235,8 +1233,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     const last = session.messages[typeof index === "number" ? index : session.messages.length - 1];
     if (last?.failed && last.errorKind === "budget") overBudgetOk.add(chatId);
-
     const at = typeof index === "number" && index >= 0 ? index : session.messages.length - 1;
+    // A fold never reaches the last reply, so retrying it waits for the fold rather than cancelling it.
+    const waitForFold = at === session.messages.length - 1;
     const before = session.messages.slice(0, at);
 
     // A failed reply keeps what it produced and resumes from there, so Retry never throws work away.
@@ -1251,7 +1250,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       delete resumed.error;
       const messages = [...session.messages.slice(0, failedIdx), resumed];
       host.updateSession(chatId, (s) => ({ ...s, messages }));
-      void run(chatId, messages, { isContinuation: true, agent: chatAgent.get(chatId) });
+      void run(chatId, messages, { isContinuation: true, waitForFold, agent: chatAgent.get(chatId) });
       return;
     }
 
@@ -1278,7 +1277,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       host.updateSession(chatId, (s) => ({ ...s, compaction: survived }));
     }
 
-    void run(chatId, next, { isRetry: true, agent: chatAgent.get(chatId) });
+    void run(chatId, next, { isRetry: true, waitForFold, agent: chatAgent.get(chatId) });
   }
 
   function editMessage(chatId: string, messageIndex: number, content: string) {
@@ -1391,15 +1390,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // answered, so stopping answers it.
     refuseWaiting(chatId);
     setSteers(chatId, []);
+    const wasParked = parked.has(chatId);
     cancelParked(chatId);
 
     const controller = runs.get(chatId);
+    // The run's own ending is skipped once it leaves `runs`, so the context hears it here.
+    if (controller || wasParked) chatContexts.get(chatId)?.onEnded?.(chatId, { aborted: true, failed: false });
     if (controller) {
       controller.abort();
       runs.delete(chatId);
       setLiveTurn(chatId, null);
       notify();
-      if (runs.size === 0) dispatchWaiting();
+      if (!engineBusy()) dispatchWaiting();
       if (runs.size === 0) host.onIdle?.();
 
       // What it wrote stays, marked as stopped, so it can be carried on.

@@ -184,4 +184,28 @@ describe("commands that only look like reads", () => {
       expect(commandReadOnly(line), line).toBe(false);
     }
   });
+
+  it("asks before a read-only command can print a credential file", () => {
+    for (const line of [
+      "cat .env",
+      "type .env.local",
+      "head -5 ~/.ssh/id_ed25519",
+      "Get-Content .aws/credentials",
+      "cat *",
+      "cat .e*",
+      "grep -r token .",
+      "grep -Rn secret src",
+      "rg --hidden key",
+      "rg -uu key",
+      "findstr /s password *.txt",
+      "git diff --output=patch.txt",
+      "git log --ext-diff",
+      "git show --textconv HEAD",
+    ]) {
+      expect(commandReadOnly(line), line).toBe(false);
+    }
+    for (const line of ["cat README.md", "grep -n todo src/app.ts", "rg key src", "git diff --stat", "ls -la"]) {
+      expect(commandReadOnly(line), line).toBe(true);
+    }
+  });
 });
