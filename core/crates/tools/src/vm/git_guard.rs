@@ -622,24 +622,34 @@ fn refresh(inner: &mut Inner, keep: Option<&Path>) {
     }
 }
 
-/// Writes through a temporary file, so a crash mid-write leaves the old state. Never over an unreadable file. Reads
-/// first what another process saved, so writing `project` keeps the records it made.
+/// Writes through a temporary file, so a crash mid-write leaves the old state. Never over an unreadable file. Under
+/// a lock file, first reads what another process saved, so writing `project` keeps the records it made.
 fn save(inner: &mut Inner, project: &Path) {
-    refresh(inner, Some(project));
-    let (Some(file), None) = (&inner.file, &inner.unreadable) else {
+    let Some(file) = inner.file.clone() else {
         return;
     };
-    let state = serde_json::json!({ "version": STATE_VERSION, "projects": inner.projects });
-    let partial = file.with_extension("partial");
-    let written = file
+    let lock = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&partial, state.to_string()))
-        .and_then(|()| fs::rename(&partial, file));
+        .and_then(|()| fs::File::create(file.with_extension("lock")))
+        .and_then(|lock| lock.lock().map(|()| lock));
+    if let Err(error) = lock {
+        tracing::warn!(target: "sandbox.git", %error, "state not saved");
+        return;
+    }
+    // Another write can keep the length and the coarse modification time, so the stamp alone could miss it.
+    inner.stamp = None;
+    refresh(inner, Some(project));
+    if inner.unreadable.is_some() {
+        return;
+    }
+    let state = serde_json::json!({ "version": STATE_VERSION, "projects": inner.projects });
+    let partial = file.with_extension(format!("{}.partial", crate::spawn::current_pid()));
+    let written = fs::write(&partial, state.to_string()).and_then(|()| fs::rename(&partial, &file));
     if let Err(error) = written {
         tracing::warn!(target: "sandbox.git", %error, "state not saved");
     }
-    inner.stamp = stamp(file);
+    inner.stamp = stamp(&file);
 }
 
 /// How git runs in `cwd` inside `project`. Once a session closed with its last scan, a repository that is not flagged
@@ -767,7 +777,7 @@ where
 mod tests {
     use super::*;
     use crate::git::{Git, RepoState};
-    use crate::spawn::Captured;
+    use crate::spawn::{self, Captured};
 
     /// A folder git takes for a repository, made without git.
     fn repository_at(dir: &Path) {
@@ -982,6 +992,56 @@ mod tests {
         cli.close(&in_cli);
         let off = GitPlan::Off(GitOff::Unpinned(in_app.join(".git")));
         assert_eq!(restart(&file).plan(&in_app).await, off);
+    }
+
+    /// Set in the processes `processes_saving_at_once_lose_no_project` starts: the state file and one project.
+    const CHILD: &str = "DRAGGY_GIT_STATE_CHILD";
+
+    /// In those processes: five sessions, each planting a repository, as `draggy run` in one project would.
+    #[test]
+    fn one_process_of_many() {
+        let Some(paths) = std::env::var_os(CHILD) else {
+            return;
+        };
+        let paths = std::env::split_paths(&paths).collect::<Vec<_>>();
+        let guard = restart(&paths[0]);
+        for round in 0..5 {
+            let project = guard.open(&paths[1]).expect("opens");
+            fs::create_dir_all(project.join(format!("planted{round}/.git"))).expect("plant");
+            guard.rescan(&project);
+            guard.close(&project);
+        }
+    }
+
+    #[tokio::test]
+    async fn processes_saving_at_once_lose_no_project() {
+        let (_state, state) = project();
+        let file = state.join(STATE_FILE);
+        let me = std::env::current_exe().expect("test binary");
+        let mut dirs = Vec::new();
+        for _ in 0..20 {
+            let projects: Vec<_> = (0..4).map(|_| project()).collect();
+            let children: Vec<_> = projects
+                .iter()
+                .map(|(_, root)| {
+                    let paths = std::env::join_paths([&file, root]).expect("paths");
+                    let args = ["vm::git_guard::tests::one_process_of_many", "--exact"];
+                    spawn::spawn_hidden(&me, &args, |command| {
+                        command.env(CHILD, paths);
+                    })
+                    .expect("starts")
+                })
+                .collect();
+            for child in children {
+                let output = child.wait_with_output().await.expect("runs");
+                assert!(output.status.success(), "{output:?}");
+            }
+            dirs.extend(projects);
+            let guard = restart(&file);
+            for (_, root) in &dirs {
+                assert_eq!(guard.notice(root).planted.len(), 5, "{root:?} lost");
+            }
+        }
     }
 
     #[tokio::test]
