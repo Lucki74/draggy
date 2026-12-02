@@ -208,3 +208,21 @@ test("the www host redirect goes to the canonical host the built pages name", ()
   assert.equal(new URL(rule.destination).origin, new URL(canonical).origin);
   assert.equal(new URL(rule.destination).pathname, "/:path*", "the path is carried over");
 });
+
+/* ---------- content security policy ---------- */
+
+/** Every built page, at any depth. */
+const builtPages = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? builtPages(join(dir, entry.name)) : entry.name.endsWith(".html") ? [join(dir, entry.name)] : [],
+  );
+
+test("styles come from files only: the policy allows inline style attributes but no style blocks", () => {
+  const policy = vercel.headers
+    .flatMap((rule) => rule.headers)
+    .find((header) => header.key === "Content-Security-Policy").value;
+  const directive = (name) => policy.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name} `));
+  assert.equal(directive("style-src"), "style-src 'self'");
+  const blocks = builtPages(out).filter((file) => /<style[\s>]/i.test(read(file)));
+  assert.deepEqual(blocks.map((file) => relative(out, file)), []);
+});
