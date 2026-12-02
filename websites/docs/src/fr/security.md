@@ -30,7 +30,7 @@ Les types de fichiers exécutables et de scripts sont refusés lors de la créat
 
 ## Exécuter du code
 
-Sous Windows, les commandes s'exécutent dans un bac à sable qui n'atteint que le dossier du projet, ou presque. **Demander d'abord** et **Accepter les modifications** mettent le dossier en lecture seule et coupent le réseau ; **Turbo** autorise l'écriture et le réseau. Les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe sont retirées avant le lancement d'une commande dans le bac à sable. Là où il n'y a pas de bac à sable, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
+En dehors de **YOLO**, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet : une machine virtuelle Debian sous Linux, un conteneur WSL sous Windows (voir [Autorisations](doc:permissions#sandbox)). Aucune de vos variables d'environnement n'y entre. Microsoft ne considère pas WSL comme une frontière de sécurité : sous Windows, le conteneur tient les commandes à l'écart du reste de l'ordinateur, mais Microsoft ne s'engage pas à corriger une faille de WSL lui-même comme un problème de sécurité. Là où il n'y a pas de bac à sable, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
 
 ## Serveurs distants et ce qu'ils atteignent
 

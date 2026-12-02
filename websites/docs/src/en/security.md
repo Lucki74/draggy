@@ -30,7 +30,7 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-On Windows, commands run in a sandbox that reaches the project folder and little else. **Ask first** and **Accept edits** make the folder read only and cut the network; **Turbo** allows writes and the network. Environment variables whose names look like keys, tokens or passwords are removed before a sandboxed command starts. Where there is no sandbox, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
+Outside **YOLO**, commands run in a sandbox that sees only the project folder: a Debian virtual machine on Linux, a WSL container on Windows (see [Permissions](doc:permissions#sandbox)). None of your environment variables reach it. Microsoft does not treat WSL as a security boundary, so on Windows the container keeps commands away from the rest of the computer, but a flaw in WSL itself is not something Microsoft promises to fix as a security issue. Where there is no sandbox, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
 
 ## Remote servers and what they reach
 

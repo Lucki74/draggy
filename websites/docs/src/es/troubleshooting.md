@@ -30,7 +30,7 @@ Si Draggy dice que no puede usar el micrófono, permítelo en los ajustes de pri
 
 ## Un comando falló por falta de acceso o de red
 
-En Windows, los comandos se ejecutan en un [entorno aislado](doc:permissions#sandbox). En **Preguntar antes** y **Aceptar cambios**, la carpeta del proyecto queda allí en solo lectura y no hay red, así que algo como `npm install` falla. El modelo puede pedir ejecutar ese único comando fuera del entorno aislado, y tú respondes en una tarjeta. **Turbo** permite escribir y usar la red dentro del entorno aislado.
+En Windows y Linux, los comandos se ejecutan en un [entorno aislado](doc:permissions#sandbox). No tiene red salvo que actives **Red en el entorno aislado** en la configuración de Code, así que sin eso algo como `npm install` falla. El modelo puede pedir ejecutar ese único comando fuera del entorno aislado, y tú respondes en una tarjeta.
 
 ## Ha rechazado una ruta de archivo o una dirección local
 

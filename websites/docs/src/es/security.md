@@ -30,7 +30,7 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-En Windows, los comandos se ejecutan en un entorno aislado que alcanza la carpeta del proyecto y poco más. **Preguntar antes** y **Aceptar cambios** dejan la carpeta en solo lectura y cortan la red; **Turbo** permite escribir y usar la red. Las variables de entorno cuyo nombre parece una clave, un token o una contraseña se eliminan antes de que arranque un comando en el entorno aislado. Donde no hay entorno aislado, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
+Fuera de **YOLO**, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto: una máquina virtual Debian en Linux, un contenedor WSL en Windows (mira [Permisos](doc:permissions#sandbox)). No le llega ninguna de tus variables de entorno. Microsoft no considera WSL una frontera de seguridad, así que en Windows el contenedor mantiene los comandos lejos del resto del equipo, pero Microsoft no promete corregir un fallo del propio WSL como problema de seguridad. Donde no hay entorno aislado, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
 
 ## Servidores remotos y lo que alcanzan
 
