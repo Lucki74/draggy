@@ -525,15 +525,26 @@ fn run_cost(entry: Option<&CatalogEntry>, model: &str, passes: &[TokenUsage]) ->
     })
 }
 
-/// Stops the run at the deadline, or on Ctrl-C. A failed Ctrl-C hookup leaves the default, which ends the process.
+/// Stops the run at the deadline, or on Ctrl-C or SIGTERM. A failed hookup leaves the default, which ends the process.
 fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
     let on_deadline = Arc::clone(&halt);
     runtime.spawn(async move {
         tokio::time::sleep(limit).await;
         on_deadline.stop(Outcome::Timeout);
     });
+    let on_ctrl_c = Arc::clone(&halt);
     runtime.spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
+            on_ctrl_c.stop(Outcome::Cancelled);
+        }
+    });
+    // Ending through the run, not the signal, is what stops the sandbox VM and deletes its root copy.
+    #[cfg(unix)]
+    runtime.spawn(async move {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate())
+            && term.recv().await.is_some()
+        {
             halt.stop(Outcome::Cancelled);
         }
     });
