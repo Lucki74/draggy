@@ -64,6 +64,8 @@ impl Sandbox for WslcSandbox {
             .await
             .map_err(boot)?;
         if !output.status.success() {
+            // A failed `wslc run` can still leave the container running.
+            let _ = spawn::exec_hidden(WSLC, &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
         Ok(Self {
