@@ -112,11 +112,9 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run on Linux and Windows: the sandbox, on this computer after a yes because no sandbox
- * can start, or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined
- * on macOS. */
-export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
-  if (status.state === "none") return undefined;
+/** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start (always on
+ * macOS), or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. */
+export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox {
   if (yolo) return "host";
   return status.state === "ready" ? "vm" : "none";
 }

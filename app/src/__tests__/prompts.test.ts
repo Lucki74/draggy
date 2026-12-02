@@ -1,8 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { commandSandbox } from "../app/sandbox";
-import { buildSystemPrompt, modelIdentityNote, VM_COMMANDS_PROMPT } from "../prompts";
+import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, modelIdentityNote } from "../prompts";
+import { registerBuiltinTools } from "../tools/builtin";
 import { registerCommandTools } from "../tools/commands";
-import type { ToolEnvironment } from "../tools/registry";
+import { registerFileTools } from "../tools/files";
+import { registerGitTools } from "../tools/git";
+import { toolDefinitions } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { AppSettings } from "../types";
 
 /** What the model is told before a turn: the project's own file is present when it exists, absent
@@ -96,20 +100,50 @@ describe("a project", () => {
   });
 });
 
-describe("where commands run on Linux", () => {
-  beforeAll(registerCommandTools);
-  const withCommands = (yolo: boolean): ToolEnvironment => ({
-    ...PROJECT,
-    canRunCommands: true,
-    commandSandbox: commandSandbox({ state: "ready" }, yolo),
+describe("where commands run", () => {
+  beforeAll(() => {
+    registerBuiltinTools();
+    registerFileTools();
+    registerGitTools();
+    registerCommandTools();
+  });
+  const PLACES: Array<[string, CommandSandbox | undefined]> = [
+    ["vm", commandSandbox({ state: "ready" }, false)],
+    ["host", commandSandbox({ state: "ready" }, true)],
+    ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
+    ["none", commandSandbox({ state: "unavailable", reason: "noWsl" }, false)],
+    ["none", commandSandbox({ state: "none" }, false)],
+    ["host", commandSandbox({ state: "none" }, true)],
+  ];
+  // Everything the model reads about tools and commands, with the one tool name that holds the word left out.
+  const told = (place: CommandSandbox | undefined, nativeTools: boolean) => {
+    const environment: ToolEnvironment = { ...PROJECT, projectRoot: "/home/ana/app", canRunCommands: true, commandSandbox: place };
+    const prompt = buildSystemPrompt(SETTINGS, { ...MODE, nativeTools }, environment);
+    const tools = nativeTools ? JSON.stringify(toolDefinitions(environment)) : "";
+    return `${prompt}\n${tools}`.replaceAll("request_outside_sandbox", "");
+  };
+
+  it.each(PLACES)("%s: the prompt and tools say where commands run and nothing else", (name, place) => {
+    expect(place).toBe(name);
+    for (const native of [true, false]) {
+      const text = told(place, native);
+      if (place === "vm") {
+        expect(text).toContain(COMMAND_PLACE_PROMPTS.vm);
+        expect(text).not.toContain(COMMAND_PLACE_PROMPTS.host);
+        expect(text).not.toContain(COMMAND_PLACE_PROMPTS.none);
+        expect(text).not.toContain("Environment: Windows");
+      } else {
+        expect(text).toContain(COMMAND_PLACE_PROMPTS[name as "host" | "none"]);
+        expect(text).not.toMatch(/sandbox|\bVM\b|\/mnt\/project|Environment: Windows/i);
+      }
+    }
   });
 
-  it("names the VM when commands go there", () => {
-    expect(buildSystemPrompt(SETTINGS, MODE, withCommands(false))).toContain(VM_COMMANDS_PROMPT);
-  });
-
-  it("does not claim a VM in YOLO, where commands run on this computer", () => {
-    expect(buildSystemPrompt(SETTINGS, MODE, withCommands(true))).not.toContain(VM_COMMANDS_PROMPT);
+  it("offers no outside request in YOLO, where every command already runs on this computer", () => {
+    const names = (place: CommandSandbox) =>
+      toolDefinitions({ ...PROJECT, canRunCommands: true, commandSandbox: place }).map((tool) => tool.function.name);
+    expect(names("host")).not.toContain("request_outside_sandbox");
+    expect(names("vm")).toContain("request_outside_sandbox");
   });
 });
 

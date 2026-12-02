@@ -28,7 +28,7 @@ export interface ToolParameter {
   enum?: string[];
 }
 
-/** Linux and Windows: `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO. */
+/** `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start (always on macOS), `host` in YOLO. */
 export type CommandSandbox = "vm" | "none" | "host";
 
 export interface ToolEnvironment {
@@ -55,7 +55,7 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
-  /** Linux and Windows: where commands run. */
+  /** Where commands run; left out, as in tests, it counts as `none`. */
   commandSandbox?: CommandSandbox;
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;

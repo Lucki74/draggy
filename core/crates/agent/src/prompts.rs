@@ -102,10 +102,13 @@ If the user asks for up-to-date, recent or specific information you do not know,
 
 const LIBRARY_PROMPT: &str = r##"The user indexed local documents in a private library. Call search_library before web search when questions may involve their files, notes, contracts, or code. Base answers on returned passages, citing the source filename. If no relevant documents exist, state so plainly."##;
 
-const COMMANDS_PROMPT: &str = r##"Execute terminal commands in the project folder with run_command using the local shell. Run tests, builds, linting, git, or gh; prefer existing project scripts.
-Environment: Windows. Commands run in bash (Git for Windows) when it is installed and in PowerShell otherwise; the result names the shell that ran. Write POSIX syntax for bash and PowerShell syntax for pwsh, or pass shell to choose. Commands already start in the project folder, so do not cd into it; in bash, write Windows paths with forward slashes (C:/dir).
+const COMMANDS_PROMPT: &str = r##"Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success."##;
 
+/// Where commands run, one note per `CommandSandbox`.
+const VM_COMMANDS_PROMPT: &str = r##"Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM."##;
+const HOST_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot."##;
+const NONE_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot."##;
 const PLAN_PROMPT: &str = r##"For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist."##;
 
 const VOICE_BASE_PROMPT: &str = r##"You are Draggy, talking out loud with the user. A speech synthesiser reads every word you write, so write what a person would say, not what a person would type.
@@ -232,6 +235,17 @@ pub struct PromptEnvironment {
     pub library_ready: bool,
     /// Whether the turn may load skills. Off for a model that cannot call tools, as `withoutTools` turns it off.
     pub has_skills: bool,
+    /// Where commands run, as the app's `commandSandbox` says.
+    pub command_sandbox: CommandSandbox,
+}
+
+/// `CommandSandbox`: the sandbox, this computer after a yes for each command, or this computer without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommandSandbox {
+    Vm,
+    #[default]
+    None,
+    Host,
 }
 
 impl PromptEnvironment {
@@ -346,6 +360,14 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
 
     if has_tool(tools, "run_command") {
         parts.push(COMMANDS_PROMPT.to_string());
+        parts.push(
+            match environment.command_sandbox {
+                CommandSandbox::Vm => VM_COMMANDS_PROMPT,
+                CommandSandbox::Host => HOST_COMMANDS_PROMPT,
+                CommandSandbox::None => NONE_COMMANDS_PROMPT,
+            }
+            .to_string(),
+        );
     }
 
     if environment.library_ready {
