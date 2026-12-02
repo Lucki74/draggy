@@ -1,28 +1,32 @@
-//! The Windows backend: a WSL container from the sandbox image, driven through the `wslc` CLI that WSL ships.
-//! One container per sandbox and one `wslc exec` per run, so no guest agent is needed.
+//! The Windows backend: a WSL container from the sandbox image, driven by WSL's `wslc` CLI, one `wslc exec` per run.
+//! It has no network device; network on adds `relay.py`, which carries guest 127.0.0.1:3128 to `proxy::serve`.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use super::git_guard::{self, GitShare};
+use super::proxy::{self, Policy, SystemResolver};
 use super::{
     ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, decode_split,
-    guest_request, wire,
+    guest_request, mux, wire,
 };
-use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Stream};
+use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
 const WSLC: &str = "wslc";
 /// Where a worktree's repository appears in the container.
 const GUEST_GIT: &str = "/mnt/git";
-/// The network for runs with the network on. Its subnet holds 169.254.73.254, WSL's relay to the host's loopback,
-/// so routed packets cannot reach it; dropping NET_RAW stops a raw frame to the gateway reaching it anyway.
-const NETWORK: &str = "draggy-net";
-const NETWORK_SUBNET: &str = "169.254.73.0/24";
-const NETWORK_GATEWAY: &str = "169.254.73.1";
+/// Where the relay listens in the guest; commands use `http://127.0.0.1:3128` as their proxy.
+pub const PROXY_PORT: u16 = 3128;
+/// The pause before a relay that exited is started again, so a guest that keeps killing it cannot spin the host.
+const RELAY_RESTART: Duration = Duration::from_secs(1);
+const RELAY_READY: Duration = Duration::from_secs(30);
 /// Marks every process of one run, so a cancel finds the run's children too.
 const RUN_MARK: &str = "DRAGGY_RUN";
 /// PID 1 reaps orphans, so a killed run leaves no zombies behind.
@@ -55,6 +59,9 @@ pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
     stopped: bool,
+    /// Keeps the relay running while the network is on.
+    relay: Option<JoinHandle<()>>,
+    relay_pid: Arc<AtomicU32>,
     /// Holds a worktree's pointer copy while the container has it mounted.
     _pointer: Option<HostDir>,
 }
@@ -64,9 +71,6 @@ impl Sandbox for WslcSandbox {
 
     async fn start(config: WslcConfig) -> Result<Self, SandboxError> {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
-        if config.vm.network {
-            ensure_network().await?;
-        }
         let name = format!(
             "draggy-{}-{}",
             spawn::current_pid(),
@@ -98,12 +102,22 @@ impl Sandbox for WslcSandbox {
             let _ = spawn::exec_hidden(WSLC, &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
-        Ok(Self {
+        let mut sandbox = Self {
             name,
             runs: AtomicU32::new(0),
             stopped: false,
+            relay: None,
+            relay_pid: Arc::new(AtomicU32::new(0)),
             _pointer: pointer,
-        })
+        };
+        if config.vm.network {
+            let relay = start_relay(&sandbox.name)
+                .await
+                .map_err(|error| SandboxError::Boot(format!("the network relay: {error}")))?;
+            let (name, pid) = (sandbox.name.clone(), sandbox.relay_pid.clone());
+            sandbox.relay = Some(tokio::spawn(keep_relay(relay, name, pid)));
+        }
+        Ok(sandbox)
     }
 
     async fn exec(
@@ -166,6 +180,10 @@ impl Sandbox for WslcSandbox {
 
     async fn stop(mut self) {
         self.stopped = true;
+        if let Some(relay) = self.relay.take() {
+            relay.abort();
+            let _ = relay.await;
+        }
         let _ = spawn::exec_hidden(WSLC, &remove_args(&self.name), |_| {}).await;
     }
 }
@@ -175,10 +193,18 @@ impl WslcSandbox {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// The host process of the current relay, for tests that check stop ends it.
+    pub fn relay_pid(&self) -> Option<u32> {
+        Some(self.relay_pid.load(Ordering::Relaxed)).filter(|&pid| pid != 0)
+    }
 }
 
 impl Drop for WslcSandbox {
     fn drop(&mut self) {
+        if let Some(relay) = &self.relay {
+            relay.abort();
+        }
         // A dropped sandbox stands in for a cancelled task; the container is not our child, so remove it by name.
         if !self.stopped {
             detach(remove_args(&self.name));
@@ -218,6 +244,49 @@ impl Drop for RunGuard {
         if let Some(args) = self.args.take() {
             detach(args);
         }
+    }
+}
+
+/// Starts the relay's `wslc exec` and waits for its READY frame. It carries no run mark, so cancel leaves it alone.
+async fn start_relay(name: &str) -> io::Result<Child> {
+    let mut child = spawn::spawn_hidden_with_input(WSLC, &relay_args(name), |_| {})?;
+    let ready = match child.stdout.as_mut() {
+        Some(from) => tokio::time::timeout(RELAY_READY, mux::ready(from))
+            .await
+            .unwrap_or_else(|_| Err(io::Error::other("it did not start in time"))),
+        None => Err(io::Error::other("wslc has no output pipe")),
+    };
+    if let Err(error) = ready {
+        let _ = child.kill().await;
+        let output = child.wait_with_output().await?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(
+            format!("{error} {}", stderr.trim()).trim_end().to_string(),
+        ));
+    }
+    Ok(child)
+}
+
+/// Serves connections until the sandbox stops, starting the relay again whenever it exits.
+async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
+    // One policy for the sandbox's life, since each holds a connection budget.
+    let policy = Policy::default();
+    loop {
+        pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
+        if let (Some(from), Some(to)) = (child.stdout.take(), child.stdin.take()) {
+            let _ = mux::carry(from, to, |stream| {
+                let policy = policy.clone();
+                async move { proxy::serve(stream, &SystemResolver, &policy).await }
+            })
+            .await;
+        }
+        let _ = child.kill().await;
+        child = loop {
+            tokio::time::sleep(RELAY_RESTART).await;
+            if let Ok(child) = start_relay(&name).await {
+                break child;
+            }
+        };
     }
 }
 
@@ -289,57 +358,6 @@ async fn read_some<R: AsyncRead + Unpin>(
     }
 }
 
-/// Creates the network-on network once per WSL session, and refuses one of that name that would reach the host.
-async fn ensure_network() -> Result<(), SandboxError> {
-    let boot = |error: io::Error| SandboxError::Boot(error.to_string());
-    let inspect = ["network", "inspect", NETWORK];
-    let mut found = spawn::exec_hidden(WSLC, &inspect, |_| {})
-        .await
-        .map_err(boot)?;
-    if !found.status.success() {
-        let create = [
-            "network",
-            "create",
-            "--subnet",
-            NETWORK_SUBNET,
-            "--gateway",
-            NETWORK_GATEWAY,
-            NETWORK,
-        ];
-        let created = spawn::exec_hidden(WSLC, &create, |_| {})
-            .await
-            .map_err(boot)?;
-        // Another sandbox may have created it in the meantime; the inspect below decides.
-        found = spawn::exec_hidden(WSLC, &inspect, |_| {})
-            .await
-            .map_err(boot)?;
-        if !found.status.success() {
-            return Err(SandboxError::Boot(failure(&created.stderr)));
-        }
-    }
-    if network_is_ours(&String::from_utf8_lossy(&found.stdout)) {
-        Ok(())
-    } else {
-        Err(SandboxError::Boot(format!(
-            "the WSL network {NETWORK} exists without the subnet {NETWORK_SUBNET}; remove it with `wslc network remove {NETWORK}`"
-        )))
-    }
-}
-
-/// Whether `wslc network inspect` shows our subnet, the one that keeps the host's loopback relay unreachable.
-fn network_is_ours(inspect: &str) -> bool {
-    let Ok(serde_json::Value::Array(networks)) = serde_json::from_str(inspect) else {
-        return false;
-    };
-    networks.iter().any(|network| {
-        network["IPAM"]["Config"].as_array().is_some_and(|configs| {
-            configs
-                .iter()
-                .any(|config| config["Subnet"] == NETWORK_SUBNET)
-        })
-    })
-}
-
 /// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
 /// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container, and a
 /// repository inside the project also where it sits, or the project's volume would still write it.
@@ -383,7 +401,6 @@ fn start_args(
     git_volumes: &[String],
 ) -> Result<Vec<String>, SandboxError> {
     let project = host_path(&config.vm.project)?;
-    let network = if config.vm.network { NETWORK } else { "none" };
     let mut args: Vec<String> = [
         "run",
         "--detach",
@@ -391,7 +408,7 @@ fn start_args(
         "--name",
         name,
         "--network",
-        network,
+        "none",
         "--cap-drop",
         "NET_RAW",
         "--cap-drop",
@@ -431,6 +448,14 @@ fn exec_args(name: &str, request: &wire::Request, run: &str) -> Vec<String> {
     }
     args.extend(["--env".into(), format!("{RUN_MARK}={run}")]);
     args.extend([name, "/bin/sh", "-c", RUN].map(String::from));
+    args
+}
+
+fn relay_args(name: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["exec", "--interactive", name, "python3", "-c", mux::RELAY]
+        .map(String::from)
+        .to_vec();
+    args.extend(mux::relay_args(PROXY_PORT));
     args
 }
 
@@ -490,15 +515,19 @@ mod tests {
     }
 
     #[test]
-    fn network_off_starts_without_any_network() {
-        let args = start_args("box", &config(false), &[]).expect("args");
-        assert_eq!(after(&args, "--network"), ["none"]);
+    fn no_container_gets_a_network_device() {
+        for network in [false, true] {
+            let args = start_args("box", &config(network), &[]).expect("args");
+            assert_eq!(after(&args, "--network"), ["none"]);
+        }
     }
 
     #[test]
-    fn network_on_uses_the_network_that_hides_the_host() {
-        let args = start_args("box", &config(true), &[]).expect("args");
-        assert_eq!(after(&args, "--network"), [NETWORK]);
+    fn the_relay_runs_without_a_run_mark() {
+        let args = relay_args("box");
+        assert!(!args.iter().any(|arg| arg.contains(RUN_MARK)));
+        assert_eq!(after(&args, "-c"), [mux::RELAY]);
+        assert_eq!(args[6], PROXY_PORT.to_string());
     }
 
     #[test]
@@ -623,14 +652,5 @@ mod tests {
                 "/project/store:/mnt/project/store:ro"
             ]
         );
-    }
-
-    #[test]
-    fn only_a_network_with_our_subnet_is_trusted() {
-        let ours = r#"[{"Name":"draggy-net","IPAM":{"Config":[{"Gateway":"169.254.73.1","Subnet":"169.254.73.0/24"}]}}]"#;
-        let other = r#"[{"Name":"draggy-net","IPAM":{"Config":[{"Gateway":"172.18.0.1","Subnet":"172.18.0.0/16"}]}}]"#;
-        assert!(network_is_ours(ours));
-        assert!(!network_is_ours(other));
-        assert!(!network_is_ours("Network 'draggy-net' not found."));
     }
 }

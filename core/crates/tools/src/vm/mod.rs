@@ -4,6 +4,8 @@
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
+#[cfg(any(windows, test))]
+mod mux;
 pub mod proxy;
 pub mod wire;
 // Plain process calls, so its unit tests also run on Linux.
@@ -123,7 +125,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
 }
 
 /// Decodes `cut` followed by `bytes`, keeping in `cut` a character the end of `bytes` splits, so only invalid bytes
-/// become U+FFFD. One `cut` per stream; the wslc backend can share this.
+/// become U+FFFD. One `cut` per stream.
 pub fn decode_split(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
     cut.extend_from_slice(bytes);
     let whole = (cut.len().saturating_sub(3)..cut.len())
