@@ -2,6 +2,8 @@ name: Sandbox image
 
 # Builds the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
 on:
+  push:
+    branches: [sandbox-image-ext4]
   pull_request:
     paths:
       - "scripts/sandbox-image/**"
@@ -47,7 +49,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           bash scripts/sandbox-image/build.sh "$ARCH" "$RUNNER_TEMP/out"
-          cd "$RUNNER_TEMP/out" && sha256sum -- *.tar.zst > "$ARCH.sha256"
+          cd "$RUNNER_TEMP/out" && sha256sum -- *.zst > "$ARCH.sha256"
 
       # The second build only proves reproducibility, so only its hash is kept.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -80,14 +82,16 @@ jobs:
           for arch in amd64 arm64; do
             cmp "$builds/build-$arch-1/$arch.sha256" "$builds/build-$arch-2/$arch.sha256"
             (cd "$builds/build-$arch-1" && sha256sum -c "$arch.sha256")
-            read -r sha file < "$builds/build-$arch-1/$arch.sha256"
-            echo "$arch $file size $(stat -c %s "$builds/build-$arch-1/$file") sha256 $sha"
-            pinned="$(node -p "require('./app/scripts/sandbox-image-pin.json').$arch.sha256")"
-            if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
-              echo "$arch sha256 $sha does not match pin $pinned" >&2
-              exit 1
-            fi
-            mv "$builds/build-$arch-1/$file" "$RUNNER_TEMP/image/"
+            while read -r sha file; do
+              case "$file" in *.ext4.zst) key="$arch.disk" ;; *) key="$arch" ;; esac
+              echo "$key $file size $(stat -c %s "$builds/build-$arch-1/$file") sha256 $sha"
+              pinned="$(node -p "require('./app/scripts/sandbox-image-pin.json').$key.sha256")"
+              if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
+                echo "$key sha256 $sha does not match pin $pinned" >&2
+                exit 1
+              fi
+              mv "$builds/build-$arch-1/$file" "$RUNNER_TEMP/image/"
+            done < "$builds/build-$arch-1/$arch.sha256"
             cat "$builds/build-$arch-1/$arch.sha256" >> "$RUNNER_TEMP/image/SHA256SUMS.txt"
           done
 
@@ -120,7 +124,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Compare lets an empty pin through for bumps, so only a pinned image is ever published.
-          node -e "const p=require('./app/scripts/sandbox-image-pin.json'); if (!p.amd64.sha256 || !p.arm64.sha256) process.exit(1)"
+          node -e "const p=require('./app/scripts/sandbox-image-pin.json'); if (![p.amd64, p.arm64, p.amd64.disk, p.arm64.disk].every((f) => f.sha256)) process.exit(1)"
           tag="sandbox-image-$(node -p "require('./app/scripts/sandbox-image-pin.json').snapshot")"
           gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
             --notes "Debian guest image for the command sandbox. See scripts/sandbox-image/README.md." \
