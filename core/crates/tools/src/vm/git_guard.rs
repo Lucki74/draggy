@@ -209,10 +209,12 @@ fn absolute(project: &Path, key: &str) -> PathBuf {
 /// The real path, without Windows' `\\?\` prefix on a drive path, which git does not take.
 fn plain(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
-    if let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if rest.as_bytes().get(1) == Some(&b':') {
-            return PathBuf::from(rest);
-        }
+    if let Some(rest) = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+    {
+        return PathBuf::from(rest);
     }
     path
 }
