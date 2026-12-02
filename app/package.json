@@ -64,7 +64,7 @@
     "@jitsi/rnnoise-wasm": "0.2.1",
     "@phosphor-icons/core": "^2.1.1",
     "@tailwindcss/postcss": "^4.3.5",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
