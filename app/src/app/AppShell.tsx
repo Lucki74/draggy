@@ -1058,6 +1058,7 @@ export default function AppShell({
     layout: currentDockLayout,
     onLayoutChange: updateDockLayout,
     onMessage: setViewToast,
+    onDefaultShellGone: () => updateSettings({ defaultShell: "" }),
     t,
   });
 

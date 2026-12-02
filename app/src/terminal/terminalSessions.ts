@@ -20,6 +20,8 @@ export interface TerminalSession {
 export interface OpenOutcome {
   success: boolean;
   id?: string;
+  /** The shell that started, which differs from the one asked for when that one is missing. */
+  shell?: string;
   notice?: string;
   unavailable?: boolean;
   error?: string;
@@ -144,7 +146,7 @@ export async function openSession(workspaceId: string, shell: ShellId | undefine
     })
     .catch((error) => logSwallow("terminal", error, "the terminal view did not load; the session stays open without a display"));
 
-  return { success: true, id, notice: result.notice };
+  return { success: true, id, shell: session.shell, notice: result.notice };
 }
 
 export function closeSession(id: string): void {
