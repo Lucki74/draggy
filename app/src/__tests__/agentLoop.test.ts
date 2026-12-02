@@ -723,30 +723,46 @@ describe("PreToolUse hooks", () => {
     expect(toolMessage(requests)).toBe("blocked by policy");
   });
 
-  it("blocks the call in every mode, YOLO too, when the hook cannot start, and runs it when the hook starts", async () => {
+  it("blocks the call in every mode, YOLO too, when a hook never answers or the hooks file cannot be read, and runs it otherwise", async () => {
     const notices = vi.fn((..._args: unknown[]) => true);
     // Read-only, so plan mode would run it too.
     resetRegistry();
     registerTool({ ...fakeSearch, annotations: { readOnly: true, readOnlyHint: true } });
+    const cases = [
+      { result: { success: false, error: "bash is not installed on this computer." }, said: 'the hook "guard.sh" could not start: bash is not installed on this computer.' },
+      { result: { success: false, exitCode: null, timedOut: true }, said: 'the hook "guard.sh" timed out after 5 s.' },
+      { result: { success: false, exitCode: null, timedOut: false }, said: 'the hook "guard.sh" was stopped before it finished.' },
+      { result: { success: true, exitCode: 0 }, unreadable: "the file is not a JSON object", said: "the project's hooks file .draggy/hooks.json cannot be read: the file is not a JSON object." },
+      { result: { success: false, exitCode: 1, stderr: "crashed" }, said: null },
+      { result: { success: true, exitCode: 0 }, said: null },
+    ];
     for (const mode of ["plan", "ask", "acceptEdits", "turbo", "auto"] as const) {
-      for (const started of [false, true]) {
+      for (const { result, unreadable, said } of cases) {
         toolCalls = [];
-        const result = started ? { success: true, exitCode: 0 } : { success: false, error: "bash is not installed on this computer." };
         const { requests } = installFetch(searchCall, ["tools"]);
         (window as unknown as { draggy: { hooks: unknown } }).draggy.hooks = { run: async () => result };
         const host = makeHost();
-        const hooks = createHookRunner({ entries: [{ event: "PreToolUse", matcher: "", command: "guard.sh", timeout: 5, enabled: true }], onNotice: notices, workspaceId: "/p", chatId: "blocked-chat", cwd: "/p", permissionMode: mode });
+        const hooks = createHookRunner({
+          entries: [{ event: "PreToolUse", matcher: "", command: "guard.sh", timeout: 5, enabled: true }],
+          loadProject: async () => ({ entries: [], untrusted: false, unreadable }),
+          onNotice: notices,
+          workspaceId: "/p",
+          chatId: "blocked-chat",
+          cwd: "/p",
+          permissionMode: mode,
+        });
         host.host.runHooks = hooks.runHooks;
         await runAgentTurn({ model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode, grants: [] }, signal: new AbortController().signal }, host.host);
-        if (started) {
-          expect(toolCalls, mode).toHaveLength(1);
+        if (said) {
+          expect(toolCalls, `${mode} ${said}`).toEqual([]);
+          expect(toolMessage(requests), mode).toContain(`This call was blocked because ${said}`);
         } else {
-          expect(toolCalls, mode).toEqual([]);
-          expect(toolMessage(requests), mode).toContain('This call was blocked because the hook "guard.sh" could not start: bash is not installed on this computer.');
+          expect(toolCalls, `${mode} ${JSON.stringify(result)}`).toHaveLength(1);
         }
       }
     }
-    expect(notices).toHaveBeenCalledTimes(1);
+    // Once per hook and cause, and once for the file; the exit 1 failure is shown on each call.
+    expect(notices.mock.calls.filter(([notice]) => (notice as { kind: string }).kind !== "error")).toHaveLength(4);
   });
 
   it("runs the tool when a hook fails and tells the model which hook failed", async () => {
