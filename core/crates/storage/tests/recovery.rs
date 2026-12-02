@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use draggy_storage::{Chat, Storage};
+use draggy_storage::{Chat, SCHEMA_VERSION, Storage, StorageError};
 use serde_json::json;
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -39,6 +39,11 @@ fn a_file_that_is_not_a_database_is_kept_aside() {
         "the damaged bytes are kept, not deleted"
     );
     assert_eq!(store.load_chats().expect("chats load").len(), 1);
+    assert_eq!(
+        store.set_aside(),
+        Some(dir.path().join(&kept[0]).as_path()),
+        "the open says where the damaged file went"
+    );
 }
 
 #[test]
@@ -85,6 +90,126 @@ fn a_clean_open_keeps_no_quarantined_file() {
     let _reopened = Storage::open(dir.path()).expect("reopen");
 
     assert!(quarantined(dir.path()).is_empty());
+}
+
+#[test]
+fn a_database_another_writer_holds_during_an_upgrade_is_left_in_place() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    saved_with_old_columns(dir.path());
+    let holder = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("holder");
+    holder
+        .execute_batch("BEGIN IMMEDIATE; UPDATE kv SET value = value WHERE key = 'schema_version'")
+        .expect("hold the write lock");
+
+    let refused = Storage::open(dir.path())
+        .err()
+        .expect("the locked open is refused");
+
+    assert!(!refused.is_damage(), "a lock is not damage: {refused}");
+    assert!(quarantined(dir.path()).is_empty(), "nothing set aside");
+    holder
+        .execute_batch("COMMIT")
+        .expect("the holder still commits");
+    let store = Storage::open(dir.path()).expect("opens once the lock is gone");
+    assert_eq!(store.load_chats().expect("chats load").len(), 1);
+}
+
+#[test]
+fn a_database_from_a_newer_build_is_refused_untouched() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(saved(dir.path()));
+    let db = dir.path().join("draggy.db");
+    rusqlite::Connection::open(&db)
+        .expect("open file")
+        .execute("UPDATE kv SET value = '9' WHERE key = 'schema_version'", [])
+        .expect("mark a newer schema");
+    let before = fs::read(&db).expect("read");
+
+    let refused = Storage::open(dir.path())
+        .err()
+        .expect("a newer schema is refused");
+
+    assert!(
+        matches!(refused, StorageError::NewerSchema { found, known } if found == 9.0 && known == SCHEMA_VERSION),
+        "{refused}"
+    );
+    assert_eq!(
+        fs::read(&db).expect("read"),
+        before,
+        "the file is not changed"
+    );
+    assert!(quarantined(dir.path()).is_empty());
+}
+
+#[test]
+fn a_read_only_database_that_needs_a_column_is_left_in_place() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    saved_with_old_columns(dir.path());
+    let db = dir.path().join("draggy.db");
+    let mut permissions = fs::metadata(&db).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&db, permissions.clone()).expect("make read-only");
+    // Root writes through a read-only mode, so there is nothing to test there.
+    if fs::OpenOptions::new().write(true).open(&db).is_ok() {
+        return;
+    }
+
+    let outcome = Storage::open(dir.path());
+
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&db, permissions).expect("make writable again");
+    assert!(outcome.is_err(), "the open is refused");
+    assert!(quarantined(dir.path()).is_empty(), "nothing set aside");
+}
+
+#[test]
+fn a_folder_at_the_database_path_is_left_in_place() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::create_dir(dir.path().join("draggy.db")).expect("a folder where the file goes");
+
+    assert!(Storage::open(dir.path()).is_err());
+    assert!(dir.path().join("draggy.db").is_dir());
+    assert!(quarantined(dir.path()).is_empty());
+}
+
+#[test]
+fn only_sqlite_damage_codes_count_as_damage() {
+    let code = |code| {
+        StorageError::Sql(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(code),
+            None,
+        ))
+        .is_damage()
+    };
+    assert!(code(rusqlite::ffi::SQLITE_CORRUPT));
+    assert!(code(rusqlite::ffi::SQLITE_NOTADB));
+    for other in [
+        rusqlite::ffi::SQLITE_BUSY,
+        rusqlite::ffi::SQLITE_LOCKED,
+        rusqlite::ffi::SQLITE_FULL,
+        rusqlite::ffi::SQLITE_READONLY,
+        rusqlite::ffi::SQLITE_PERM,
+        rusqlite::ffi::SQLITE_CANTOPEN,
+        rusqlite::ffi::SQLITE_IOERR,
+    ] {
+        assert!(!code(other), "code {other} is not damage");
+    }
+}
+
+/// A database with one saved chat, as an older build left it: without the `plan` column.
+fn saved_with_old_columns(dir: &Path) {
+    drop(saved(dir));
+    rusqlite::Connection::open(dir.join("draggy.db"))
+        .expect("open file")
+        .execute_batch("ALTER TABLE chats DROP COLUMN plan")
+        .expect("drop a column a later build added");
+}
+
+fn saved(dir: &Path) -> Storage {
+    let store = Storage::open(dir).expect("open");
+    store.save_chat(&chat("keep")).expect("save");
+    store
 }
 
 fn chat(id: &str) -> Chat {
