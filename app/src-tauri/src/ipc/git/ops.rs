@@ -52,6 +52,17 @@ fn fail(error: impl Into<String>) -> Value {
     json!({ "success": false, "error": error.into() })
 }
 
+/// Exits that answer the question: a failed `rev-parse` is a folder outside a repository, and exit 1
+/// means no match for `config --get-regexp` and that the two sides differ for `diff --no-index`.
+fn expected_exit(argv: &[String], run: &GitRun) -> bool {
+    let has = |word: &str| argv.iter().any(|arg| arg == word);
+    !run.missing
+        && !run.unfinished
+        && (run.code == 0
+            || has("rev-parse")
+            || (run.code == 1 && (has("--get-regexp") || has("--no-index"))))
+}
+
 fn words(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
@@ -72,8 +83,8 @@ impl<R: GitRunner> Git<R> {
         self.spawn_logged(diag, root, argv).await
     }
 
-    /// Runs one process and writes the `proc.spawn` diagnostic lines. A clean run is DEBUG, since git is polled,
-    /// and so is a failed `rev-parse`: it is how a folder outside a repository is told apart.
+    /// Runs one process and writes the `proc.spawn` diagnostic lines. An expected exit is DEBUG, since git is polled;
+    /// a timeout or a failed start is a WARN whatever the command.
     async fn spawn_logged(&self, diag: &Diagnostics, root: &Path, argv: Vec<String>) -> GitRun {
         let cwd = root.display().to_string();
         diag.debug(
@@ -84,7 +95,7 @@ impl<R: GitRunner> Git<R> {
         let started = Instant::now();
         let run = self.runner.run(&argv, root).await;
         let data = json!({ "bin": "git", "code": run.code, "durMs": started.elapsed().as_millis() as u64 });
-        if run.code == 0 || argv.iter().any(|arg| arg == "rev-parse") {
+        if expected_exit(&argv, &run) {
             diag.debug("proc.spawn", "git exited", Some(data));
         } else {
             diag.warn("proc.spawn", "git exited", Some(data));
@@ -894,6 +905,56 @@ mod tests {
 
     fn files(value: &Value) -> Vec<Value> {
         value["files"].as_array().cloned().unwrap_or_default()
+    }
+
+    fn warned_exits(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("app.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains(" WARN ") && line.contains("git exited"))
+            .count()
+    }
+
+    /// The real git, except that the filter listing timed out.
+    struct SlowConfig;
+
+    impl GitRunner for SlowConfig {
+        async fn run(&self, args: &[String], cwd: &Path) -> GitRun {
+            if args.iter().any(|arg| arg == "--get-regexp") {
+                return GitRun {
+                    code: 1,
+                    unfinished: true,
+                    ..GitRun::default()
+                };
+            }
+            SpawnRunner.run(args, cwd).await
+        }
+    }
+
+    #[tokio::test]
+    async fn git_answering_no_is_not_a_warning_but_a_timeout_is() {
+        let (_repo, root) = repo().await;
+        write(&root, "fresh.txt", "new\n");
+        let logs = tempfile::tempdir().unwrap();
+        let d = diag(logs.path());
+        let git = Git::new(SpawnRunner);
+        assert_eq!(git.status(&d, &root).await["success"], true);
+        let untracked = DiffOptions {
+            relative: ".",
+            staged: false,
+            untracked: true,
+            ignore_whitespace: false,
+        };
+        assert!(
+            git.diff(&d, &root, &untracked, &|_| true).await["diff"]
+                .as_str()
+                .unwrap()
+                .contains("+new")
+        );
+        assert_eq!(warned_exits(logs.path()), 0);
+
+        Git::new(SlowConfig).status(&d, &root).await;
+        assert_eq!(warned_exits(logs.path()), 1);
     }
 
     #[tokio::test]
