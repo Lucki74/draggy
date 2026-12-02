@@ -97,10 +97,10 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
     <div className="mt-2 overflow-hidden rounded-sm border border-rule">
       <div className="flex items-center gap-2 h-8 border-b border-rule bg-surface-base px-3">
         <Icon name="puzzle-piece" size={14} className="text-text-secondary" />
-        <span className="font-mono text-[12px] text-text-secondary">
+        <span className="font-mono text-[0.75rem] text-text-secondary">
           {serverId}
         </span>
-        <span className="ms-auto text-[12px] text-text-tertiary">
+        <span className="ms-auto text-[0.75rem] text-text-tertiary">
           {t("widgetSandboxed")}
         </span>
       </div>

@@ -77,7 +77,7 @@ function ServerIcon({ entry }: { entry: McpCatalogueEntry }) {
   return (
     <span
       aria-hidden="true"
-      className="flex h-7 w-7 flex-shrink-0 select-none items-center justify-center rounded-sm text-[11px] font-medium text-white"
+      className="flex h-7 w-7 flex-shrink-0 select-none items-center justify-center rounded-sm text-[0.6875rem] font-medium text-white"
       style={{ backgroundColor: `hsl(${hueFor(label)} 55% 45%)` }}
     >
       {label.slice(0, 1).toUpperCase()}
@@ -290,13 +290,13 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   });
 
   if (!api) {
-    return <p className="text-[13px] text-text-secondary">{t("mcpUnavailable")}</p>;
+    return <p className="text-[0.8125rem] text-text-secondary">{t("mcpUnavailable")}</p>;
   }
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
+        <label className="flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
           <Icon name="magnifying-glass" size={14} className="flex-shrink-0 text-text-tertiary" />
           <input
             value={filter}
@@ -326,7 +326,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       </div>
 
       {visible.length === 0 ? (
-        <p className="px-1 text-[13px] text-text-secondary">{t("mcpNoMatches")}</p>
+        <p className="px-1 text-[0.8125rem] text-text-secondary">{t("mcpNoMatches")}</p>
       ) : (
         <ExtensionList>
           {visible.map((entry) => {
@@ -377,9 +377,9 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                 description={entry.source ? entry.description : localDescription(t, "mcp", entry.id, entry.description)}
                 note={
                   <>
-                    {entry.caution && <p className="mt-1.5 text-[12px] leading-4 text-warn">{entry.caution}</p>}
+                    {entry.caution && <p className="mt-1.5 text-[0.75rem] leading-4 text-warn">{entry.caution}</p>}
                     {problem && (
-                      <p role="alert" className="mt-1.5 break-words text-[12px] leading-4 text-danger">
+                      <p role="alert" className="mt-1.5 break-words text-[0.75rem] leading-4 text-danger">
                         {problem}
                       </p>
                     )}
@@ -407,7 +407,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                   <div className="space-y-3 rounded-md bg-surface-raised/60 p-3">
                     {(entry.arguments || []).map((argument) => (
                       <label key={argument.key} className="block">
-                        <span className="text-[12px] font-medium text-text-secondary">{argument.label}</span>
+                        <span className="text-[0.75rem] font-medium text-text-secondary">{argument.label}</span>
                         <input
                           value={
                             argument.multiple
@@ -427,14 +427,14 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                             });
                             clearStale();
                           }}
-                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         />
                       </label>
                     ))}
 
                     {(entry.env || []).map((variable) => (
                       <label key={variable.key} className="block">
-                        <span className="text-[12px] font-medium text-text-secondary">
+                        <span className="text-[0.75rem] font-medium text-text-secondary">
                           {variable.label}
                           {!variable.required && ` (${t("optional")})`}
                         </span>
@@ -448,7 +448,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                             });
                             clearStale();
                           }}
-                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         />
                       </label>
                     ))}
@@ -548,7 +548,7 @@ function RegistryDialog({
           onChange={(event) => onWords(event.target.value)}
           placeholder={t("mcpSearch")}
           aria-label={t("mcpSearch")}
-          className="h-8 min-w-0 flex-1 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="h-8 min-w-0 flex-1 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
         />
         <Button type="submit" variant="secondary" size="dense" disabled={searching || !words.trim()}>
           {searching ? t("loading") : t("searchRegistry")}
@@ -556,12 +556,12 @@ function RegistryDialog({
       </form>
 
       {problem && (
-        <p role="alert" className="mt-3 text-[12px] text-danger">
+        <p role="alert" className="mt-3 text-[0.75rem] text-danger">
           {problem}
         </p>
       )}
 
-      {found && found.length === 0 && <p className="mt-3 text-[13px] text-text-secondary">{t("mcpNoMatches")}</p>}
+      {found && found.length === 0 && <p className="mt-3 text-[0.8125rem] text-text-secondary">{t("mcpNoMatches")}</p>}
 
       {found && found.length > 0 && (
         <div className="mt-3 max-h-[320px] divide-y divide-rule overflow-y-auto rounded-md shadow-[0_0_0_1px_var(--rule-strong)]">
@@ -569,10 +569,10 @@ function RegistryDialog({
             <div key={entry.id} className="flex items-center gap-3 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2">
-                  <span className="truncate text-[13px] font-medium leading-5 text-text-primary">{entry.name}</span>
-                  {entry.remote && <span className="flex-shrink-0 text-[11px] text-text-tertiary">{t("remote")}</span>}
+                  <span className="truncate text-[0.8125rem] font-medium leading-5 text-text-primary">{entry.name}</span>
+                  {entry.remote && <span className="flex-shrink-0 text-[0.6875rem] text-text-tertiary">{t("remote")}</span>}
                 </p>
-                <p className="truncate text-[12px] leading-4 text-text-secondary">{entry.description}</p>
+                <p className="truncate text-[0.75rem] leading-4 text-text-secondary">{entry.description}</p>
               </div>
               <Button variant="secondary" size="dense" onClick={() => onAdd(entry)}>
                 {t("addServer")}
@@ -586,7 +586,7 @@ function RegistryDialog({
 }
 
 const FIELD =
-  "mt-1 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "mt-1 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 /** Adds a program on this machine as a server, saved switched off like a registry one. */
 function LocalServerDialog({
@@ -618,28 +618,28 @@ function LocalServerDialog({
           if (ready) onAdd(readLocalServer(name, command, args, env, cwd));
         }}
       >
-        <label className="block text-[12px] text-text-secondary">
+        <label className="block text-[0.75rem] text-text-secondary">
           {t("localServerName")}
           <input data-autofocus value={name} onChange={(event) => setName(event.target.value)} className={`h-8 ${FIELD}`} />
         </label>
-        <label className="block text-[12px] text-text-secondary">
+        <label className="block text-[0.75rem] text-text-secondary">
           {t("localServerCommand")}
           <input value={command} onChange={(event) => setCommand(event.target.value)} className={`h-8 ${FIELD}`} />
         </label>
-        <label className="block text-[12px] text-text-secondary">
+        <label className="block text-[0.75rem] text-text-secondary">
           {t("localServerArgs")}
           <textarea rows={3} value={args} onChange={(event) => setArgs(event.target.value)} className={`py-1.5 ${FIELD}`} />
         </label>
-        <label className="block text-[12px] text-text-secondary">
+        <label className="block text-[0.75rem] text-text-secondary">
           {t("localServerEnv")}
           <textarea rows={3} value={env} onChange={(event) => setEnv(event.target.value)} placeholder="API_KEY=..." className={`py-1.5 ${FIELD}`} />
         </label>
-        <label className="block text-[12px] text-text-secondary">
+        <label className="block text-[0.75rem] text-text-secondary">
           {t("localServerFolder")}
           <input value={cwd} onChange={(event) => setCwd(event.target.value)} className={`h-8 ${FIELD}`} />
         </label>
         {problem && (
-          <p role="alert" className="text-[12px] text-danger">
+          <p role="alert" className="text-[0.75rem] text-danger">
             {problem}
           </p>
         )}

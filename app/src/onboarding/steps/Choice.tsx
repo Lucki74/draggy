@@ -42,15 +42,15 @@ export function Choice({
     >
       {icon && <span className="mt-0.5 flex-shrink-0 text-text-secondary">{icon}</span>}
       <span className="min-w-0 flex-1">
-        <span className={`flex items-center gap-2 font-medium text-text-primary group-disabled:text-text-secondary ${large ? "text-[15px] leading-6" : "text-[14px] leading-5"}`}>
+        <span className={`flex items-center gap-2 font-medium text-text-primary group-disabled:text-text-secondary ${large ? "text-[0.9375rem] leading-6" : "text-[0.875rem] leading-5"}`}>
           <span className="min-w-0 truncate">{title}</span>
           {marker && (
-            <span className="flex-shrink-0 rounded-pill bg-surface-raised px-2 py-0.5 text-[11px] font-medium leading-4 text-text-secondary">
+            <span className="flex-shrink-0 rounded-pill bg-surface-raised px-2 py-0.5 text-[0.6875rem] font-medium leading-4 text-text-secondary">
               {marker}
             </span>
           )}
         </span>
-        {children && <span className="mt-1 block text-[13px] leading-5 text-text-secondary">{children}</span>}
+        {children && <span className="mt-1 block text-[0.8125rem] leading-5 text-text-secondary">{children}</span>}
       </span>
       <span
         aria-hidden="true"
@@ -67,7 +67,7 @@ export function OfflineNotice({ onRetry, t }: { onRetry: () => void; t: (key: st
   return (
     <div className="flex items-center gap-3 rounded-md bg-surface-raised px-4 py-3">
       <Icon name="wifi-slash" size={16} className="flex-shrink-0 text-text-secondary" />
-      <p className="min-w-0 flex-1 text-[13px] leading-5 text-text-primary">{t("onbOffline")}</p>
+      <p className="min-w-0 flex-1 text-[0.8125rem] leading-5 text-text-primary">{t("onbOffline")}</p>
       <Button variant="secondary" size="dense" onClick={onRetry}>
         {t("retry")}
       </Button>

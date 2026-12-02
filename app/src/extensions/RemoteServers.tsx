@@ -93,7 +93,7 @@ export default function RemoteServers({
       </div>
 
       {remotes.length === 0 ? (
-        <p className="px-1 text-[13px] text-text-secondary">{t("noRemoteServers")}</p>
+        <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noRemoteServers")}</p>
       ) : (
         <ExtensionList>
           {remotes.map(([id, entry]) => {
@@ -153,25 +153,25 @@ export default function RemoteServers({
           }}
         >
           <label className="block">
-            <span className="text-[12px] font-medium text-text-secondary">{t("serverName")}</span>
+            <span className="text-[0.75rem] font-medium text-text-secondary">{t("serverName")}</span>
             <input
               data-autofocus
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
           <label className="block">
-            <span className="text-[12px] font-medium text-text-secondary">{t("serverAddress")}</span>
+            <span className="text-[0.75rem] font-medium text-text-secondary">{t("serverAddress")}</span>
             <input
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://tools.example/mcp"
-              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 font-mono text-[12px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
           {problem && (
-            <p role="alert" className="text-[12px] text-danger">
+            <p role="alert" className="text-[0.75rem] text-danger">
               {problem}
             </p>
           )}

@@ -24,7 +24,7 @@ export function WorkingStatus({ language }: { language: string }) {
   }, []);
 
   return (
-    <div className="flex items-center gap-2 h-6 text-[13px] text-text-secondary">
+    <div className="flex items-center gap-2 h-6 text-[0.8125rem] text-text-secondary">
       <Spark />
       <span role="status">{order[index % order.length]}…</span>
     </div>

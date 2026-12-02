@@ -29,7 +29,7 @@ function MoneyInput({
   };
   return (
     <label className="flex h-8 w-32 items-center gap-1.5 rounded-sm bg-surface-base px-2.5 shadow-[inset_0_0_0_1px_var(--rule-control)] focus-within:ring-2 focus-within:ring-focus">
-      <span aria-hidden="true" className="text-[13px] text-text-tertiary">
+      <span aria-hidden="true" className="text-[0.8125rem] text-text-tertiary">
         $
       </span>
       <input
@@ -42,7 +42,7 @@ function MoneyInput({
         onChange={(event) => setText(event.target.value)}
         onBlur={() => commit(text)}
         onKeyDown={(event) => event.key === "Enter" && commit(text)}
-        className="min-w-0 flex-1 bg-transparent text-[13px] tabular-nums text-text-primary outline-none"
+        className="min-w-0 flex-1 bg-transparent text-[0.8125rem] tabular-nums text-text-primary outline-none"
       />
     </label>
   );

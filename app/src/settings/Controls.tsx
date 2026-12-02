@@ -22,8 +22,8 @@ export function Page({
   return (
     <div className="space-y-8 pb-12">
       <header>
-        <h2 className="text-[22px] font-semibold leading-8 text-text-primary">{title}</h2>
-        {description && <p className="mt-1 text-[14px] leading-5 text-text-secondary">{description}</p>}
+        <h2 className="text-[1.375rem] font-semibold leading-8 text-text-primary">{title}</h2>
+        {description && <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{description}</p>}
       </header>
       {children}
     </div>
@@ -47,9 +47,9 @@ export function Group({
       {(title || description) && (
         <div>
           {title && (
-            <h3 className={`text-[13px] font-medium leading-5 ${danger ? "text-danger" : "text-text-secondary"}`}>{title}</h3>
+            <h3 className={`text-[0.8125rem] font-medium leading-5 ${danger ? "text-danger" : "text-text-secondary"}`}>{title}</h3>
           )}
-          {description && <p className="mt-0.5 text-[12px] leading-4 text-text-tertiary">{description}</p>}
+          {description && <p className="mt-0.5 text-[0.75rem] leading-4 text-text-tertiary">{description}</p>}
         </div>
       )}
       <div
@@ -65,10 +65,10 @@ export function Group({
 
 /** The one look for a text field in a row, so every box is the same size. */
 export const FIELD =
-  "h-8 w-full sm:w-52 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "h-8 w-full sm:w-52 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 /** Same, sized for a short number. */
 export const NUMBER_FIELD =
-  "h-8 w-20 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus tabular-nums";
+  "h-8 w-20 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus tabular-nums";
 
 /** Gives the control in a row the id its label points at, so clicking the label toggles it. */
 const RowLabelId = createContext<string | undefined>(undefined);
@@ -88,10 +88,10 @@ export function Row({
     <RowLabelId.Provider value={labelId}>
       <div className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
         <div className="min-w-0 flex-1">
-          <label htmlFor={labelId} className="block cursor-pointer select-none text-[14px] leading-5 text-text-primary">
+          <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">
             {label}
           </label>
-          {description && <div className="mt-0.5 text-[13px] leading-5 text-text-secondary">{description}</div>}
+          {description && <div className="mt-0.5 text-[0.8125rem] leading-5 text-text-secondary">{description}</div>}
         </div>
         {children !== undefined && <div className="flex-shrink-0 sm:max-w-[60%]">{children}</div>}
       </div>
@@ -206,7 +206,7 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
-        className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+        className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
         <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon
@@ -223,7 +223,7 @@ export function Select({
           ) : (
             listed.map((option, index) => [
               option.group && option.group !== listed[index - 1]?.group && (
-                <p key={`group-${option.group}`} className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[12px] font-medium text-text-secondary">
+                <p key={`group-${option.group}`} className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[0.75rem] font-medium text-text-secondary">
                   {option.groupType === "draggy" ? (
                     <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
                   ) : (
@@ -244,7 +244,7 @@ export function Select({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised"
               >
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                {option.hint && <span className="flex-shrink-0 text-[12px] text-text-tertiary">{option.hint}</span>}
+                {option.hint && <span className="flex-shrink-0 text-[0.75rem] text-text-tertiary">{option.hint}</span>}
                 <span className="w-4 flex-shrink-0">{option.id === value && <Icon name="check" size={16} />}</span>
               </button>,
             ])
@@ -278,7 +278,7 @@ export function Button({
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-3">
-      <p className="text-[13px] font-medium leading-5 text-text-secondary">{label}</p>
+      <p className="text-[0.8125rem] font-medium leading-5 text-text-secondary">{label}</p>
       {children}
     </div>
   );
@@ -297,7 +297,7 @@ export function Badge({
   return (
     <span
       title={title}
-      className={`flex-shrink-0 rounded-pill px-2 py-0.5 text-[11px] font-medium leading-4 ${
+      className={`flex-shrink-0 rounded-pill px-2 py-0.5 text-[0.6875rem] font-medium leading-4 ${
         strong ? "bg-action-bg text-action-fg" : "bg-surface-raised text-text-secondary"
       }`}
     >
@@ -309,8 +309,8 @@ export function Badge({
 export function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md bg-surface-raised px-3 py-2.5">
-      <p className="text-[12px] leading-4 text-text-secondary">{label}</p>
-      <p className="mt-0.5 text-[18px] font-semibold leading-6 tabular-nums text-text-primary">{value}</p>
+      <p className="text-[0.75rem] leading-4 text-text-secondary">{label}</p>
+      <p className="mt-0.5 text-[1.125rem] font-semibold leading-6 tabular-nums text-text-primary">{value}</p>
     </div>
   );
 }

@@ -35,7 +35,7 @@ function UserHooks({ settings, onUpdate, t }: { settings: AppSettings; onUpdate:
       <Group title={t("hooksUserGroup")}>
         {hooks.length === 0 ? (
           <Block>
-            <p className="text-[13px] leading-5 text-text-tertiary">{t("hooksNone")}</p>
+            <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("hooksNone")}</p>
           </Block>
         ) : (
           hooks.map((hook, index) => (
@@ -98,7 +98,7 @@ function AddHook({ onAdd, t }: { onAdd: (entry: HookEntry) => void; t: Translate
             value={matcher}
             placeholder={t("hooksMatcherHint")}
             onChange={(e) => setMatcher(e.target.value)}
-            className={`${FIELD} font-mono text-[12px]`}
+            className={`${FIELD} font-mono text-[0.75rem]`}
           />
         </Row>
       )}
@@ -108,7 +108,7 @@ function AddHook({ onAdd, t }: { onAdd: (entry: HookEntry) => void; t: Translate
           value={command}
           placeholder="node check.js"
           onChange={(e) => setCommand(e.target.value)}
-          className={`${FIELD} font-mono text-[12px]`}
+          className={`${FIELD} font-mono text-[0.75rem]`}
         />
       </Row>
       <Row label={t("hooksTimeout")}>
@@ -123,7 +123,7 @@ function AddHook({ onAdd, t }: { onAdd: (entry: HookEntry) => void; t: Translate
         />
       </Row>
       <Block>
-        {!regexOk && <p className="mb-2 text-[12px] text-danger">{t("hooksBadRegex")}</p>}
+        {!regexOk && <p className="mb-2 text-[0.75rem] text-danger">{t("hooksBadRegex")}</p>}
         <Button tone="primary" onClick={add} disabled={!canAdd}>
           {t("hooksAdd")}
         </Button>
@@ -168,7 +168,7 @@ function ProjectHooksGroup({
     return (
       <Group title={t("hooksProjectGroup")} description={t("hooksProjectDescription")}>
         <Block>
-          <p className="text-[13px] leading-5 text-text-tertiary">{t("hooksNoProjects")}</p>
+          <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("hooksNoProjects")}</p>
         </Block>
       </Group>
     );
@@ -192,29 +192,29 @@ function ProjectHooksGroup({
       </Row>
       <Block>
         {!loaded ? (
-          <p className="text-[13px] text-text-tertiary">{t("hooksLoading")}</p>
+          <p className="text-[0.8125rem] text-text-tertiary">{t("hooksLoading")}</p>
         ) : !loaded.digest ? (
-          <p className="text-[13px] text-text-tertiary">{t("hooksNoFile")}</p>
+          <p className="text-[0.8125rem] text-text-tertiary">{t("hooksNoFile")}</p>
         ) : (
           <div className="space-y-3">
-            <p className={`text-[13px] leading-5 ${loaded.trusted ? "text-text-secondary" : "text-warning"}`}>
+            <p className={`text-[0.8125rem] leading-5 ${loaded.trusted ? "text-text-secondary" : "text-warning"}`}>
               {loaded.trusted
                 ? t("hooksTrusted")
                 : trustedDigest
                   ? t("hooksChanged")
                   : t("hooksUntrusted")}
             </p>
-            {loaded.errors.length > 0 && <p className="text-[12px] text-danger">{t("hooksSkipped")}</p>}
+            {loaded.errors.length > 0 && <p className="text-[0.75rem] text-danger">{t("hooksSkipped")}</p>}
             <div className="max-h-56 space-y-1 overflow-auto">
               {loaded.entries.map((hook, index) => (
-                <p key={index} className="whitespace-pre-wrap break-all font-mono text-[12px] text-text-secondary">
+                <p key={index} className="whitespace-pre-wrap break-all font-mono text-[0.75rem] text-text-secondary">
                   {hookTitle(hook)}
                 </p>
               ))}
             </div>
             {!loaded.trusted && loaded.entries.length > 0 && (
               <>
-                <p className="text-[13px] leading-5 text-text-secondary">{t("hooksRunOnHost")}</p>
+                <p className="text-[0.8125rem] leading-5 text-text-secondary">{t("hooksRunOnHost")}</p>
                 <Button tone="primary" onClick={trust}>
                   {t("hooksTrust")}
                 </Button>

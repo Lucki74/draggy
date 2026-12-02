@@ -63,7 +63,7 @@ export function FoldLine({
   return (
     <div role="status" className="flex items-center gap-3 mt-4 mb-1">
       <div className="h-px flex-1 bg-rule" />
-      <span className="flex items-center gap-1.5 text-[12px] whitespace-nowrap text-text-secondary">
+      <span className="flex items-center gap-1.5 text-[0.75rem] whitespace-nowrap text-text-secondary">
         {running ? <Spark /> : <Icon name="arrows-in-simple" size={14} />}
         {running
           ? t("compactingConversation")
@@ -210,7 +210,7 @@ export function AssistantTurn({
     // A note the user added mid-reply, shown where it was added.
     if (step.type === "steer") {
       return (
-        <div key={step.id} className="flex items-start gap-2 mb-3 text-[14px] text-text-secondary">
+        <div key={step.id} className="flex items-start gap-2 mb-3 text-[0.875rem] text-text-secondary">
           <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
           <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
             <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
@@ -374,7 +374,7 @@ export function AssistantTurn({
               <span
                 key={fIdx}
                 title={file.name}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule text-[13px] text-text-secondary"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule text-[0.8125rem] text-text-secondary"
               >
                 <Icon
                   name={
@@ -447,12 +447,12 @@ export function AssistantTurn({
                 size={20}
                 className="text-danger flex-shrink-0 mt-0.5"
               />
-              <div className="min-w-0 flex-1 text-[14px] [&_p]:mb-1">
+              <div className="min-w-0 flex-1 text-[0.875rem] [&_p]:mb-1">
                 {friendlyError ? (
                   <>
                     <p className="mb-1">{friendlyError}</p>
                     {/* The detail carries the help link as markdown, so it is rendered, not printed. */}
-                    <div className="text-[12px] text-text-tertiary wrap-anywhere">
+                    <div className="text-[0.75rem] text-text-tertiary wrap-anywhere">
                       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
                         {errorMessage}
                       </ReactMarkdown>
@@ -517,7 +517,7 @@ export function AssistantTurn({
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
 
       {!isFailed && (displayMsg.stopped || msg.interrupted) && (
-        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-text-secondary">
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-[0.75rem] text-text-secondary">
           <span>{msg.interrupted ? t("replyInterrupted") : t("replyStopped")}</span>
           {isLast && !isGenerating && onResume && (
             <Button variant="ghost" size="dense" onClick={onResume}>

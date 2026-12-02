@@ -60,7 +60,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   }, [api, workspaceId, revision]);
 
   if (!api) {
-    return <p className="text-[13px] text-text-secondary">{t("mcpUnavailable")}</p>;
+    return <p className="text-[0.8125rem] text-text-secondary">{t("mcpUnavailable")}</p>;
   }
 
   const toggle = async (skill: InstalledSkill, on: boolean) => {
@@ -119,7 +119,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
       <div className="flex flex-wrap items-center gap-2">
         {skills.length > 0 && (
           <>
-            <label className="flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
+            <label className="flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
               <Icon name="magnifying-glass" size={14} className="flex-shrink-0 text-text-tertiary" />
               <input
                 value={filter}
@@ -149,17 +149,17 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
       </div>
 
       {skills.length === 0 ? (
-        <p className="px-1 text-[13px] text-text-secondary">{t("noSkillsYet")}</p>
+        <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noSkillsYet")}</p>
       ) : (
         <>
-          <p className="px-1 text-[12px] tabular-nums text-text-tertiary">
+          <p className="px-1 text-[0.75rem] tabular-nums text-text-tertiary">
             {t("skillsCount")
               .replace("{on}", String(skills.filter(isOn).length))
               .replace("{count}", String(skills.length))}
           </p>
 
           {sorted.length === 0 ? (
-            <p className="px-1 text-[13px] text-text-secondary">{t("mcpNoMatches")}</p>
+            <p className="px-1 text-[0.8125rem] text-text-secondary">{t("mcpNoMatches")}</p>
           ) : (
             <ExtensionList>
               {sorted.map((skill, index) => {
@@ -172,7 +172,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                 return (
                   <div key={skill.id}>
                     {letter !== (index > 0 ? letterOf(sorted[index - 1].name) : "") && (
-                      <p className="px-3 pb-1 pt-2.5 text-[11px] font-medium text-text-tertiary">{letter}</p>
+                      <p className="px-3 pb-1 pt-2.5 text-[0.6875rem] font-medium text-text-tertiary">{letter}</p>
                     )}
                     <div
                       className={`flex h-9 items-center gap-2.5 px-3 transition-colors hover:bg-surface-raised/60 ${open ? "bg-surface-raised/60" : ""}`}
@@ -185,13 +185,13 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                         aria-expanded={open}
                         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xs text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
                       >
-                        <span className="flex-shrink-0 text-[13px] font-medium text-text-primary">{skill.name}</span>
+                        <span className="flex-shrink-0 text-[0.8125rem] font-medium text-text-primary">{skill.name}</span>
                         {tag && (
-                          <span className="flex-shrink-0 rounded-xs px-1.5 text-[11px] leading-4 text-text-secondary shadow-[inset_0_0_0_1px_var(--rule-control)]">
+                          <span className="flex-shrink-0 rounded-xs px-1.5 text-[0.6875rem] leading-4 text-text-secondary shadow-[inset_0_0_0_1px_var(--rule-control)]">
                             {tag}
                           </span>
                         )}
-                        <span className="min-w-0 flex-1 truncate text-[12px] text-text-secondary">{description}</span>
+                        <span className="min-w-0 flex-1 truncate text-[0.75rem] text-text-secondary">{description}</span>
                         <Icon name="caret-right" size={12} className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-90" : ""}`} />
                       </button>
                       {skill.source === "user" && (
@@ -202,18 +202,18 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
 
                     {open && (
                       <div className="space-y-2 px-3 pb-3 ps-[37px]">
-                        <p className="text-[12px] leading-[18px] text-text-secondary">{description}</p>
+                        <p className="text-[0.75rem] leading-[1.125rem] text-text-secondary">{description}</p>
                         {loaded?.id === skill.id ? (
                           <>
-                            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised/60 px-3 py-2 font-mono text-[12px] leading-[18px] text-text-primary">
+                            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised/60 px-3 py-2 font-mono text-[0.75rem] leading-[1.125rem] text-text-primary">
                               {loaded.body}
                             </pre>
                             {loaded.files.length > 0 && (
                               <div>
-                                <p className="text-[12px] font-medium text-text-secondary">{t("skillFiles")}</p>
+                                <p className="text-[0.75rem] font-medium text-text-secondary">{t("skillFiles")}</p>
                                 <ul className="mt-1 space-y-0.5">
                                   {loaded.files.map((name) => (
-                                    <li key={name} className="font-mono text-[12px] text-text-secondary">
+                                    <li key={name} className="font-mono text-[0.75rem] text-text-secondary">
                                       {name}
                                     </li>
                                   ))}
@@ -222,7 +222,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                             )}
                           </>
                         ) : (
-                          <p className="text-[12px] text-text-secondary">{t("loading")}</p>
+                          <p className="text-[0.75rem] text-text-secondary">{t("loading")}</p>
                         )}
                       </div>
                     )}
@@ -238,7 +238,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
         <button
           type="button"
           onClick={onImport}
-          className="px-1 text-[12px] text-text-secondary underline underline-offset-2 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+          className="px-1 text-[0.75rem] text-text-secondary underline underline-offset-2 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
         >
           {t("importFromTools")}
         </button>

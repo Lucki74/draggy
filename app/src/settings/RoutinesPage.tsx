@@ -115,7 +115,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
       <Group title={t("routinesGroup")}>
         {routines.length === 0 ? (
           <Block>
-            <p className="text-[13px] leading-5 text-text-tertiary">{t("routinesNone")}</p>
+            <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("routinesNone")}</p>
           </Block>
         ) : (
           routines.map((routine) => (
@@ -198,7 +198,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
                 el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
               }}
               onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-              className="max-h-48 w-full resize-none rounded-sm bg-surface-base px-3 py-2 text-[13px] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus sm:w-52"
+              className="max-h-48 w-full resize-none rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus sm:w-52"
             />
           </Row>
           <Row
@@ -224,7 +224,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
             />
           </Row>
           <Block>
-            <p className="mb-2 text-[13px] leading-5 text-text-secondary">{t("routineModeNote")}</p>
+            <p className="mb-2 text-[0.8125rem] leading-5 text-text-secondary">{t("routineModeNote")}</p>
             <PermissionChoice
               value={draft.permissionMode}
               onChange={(permissionMode) => setDraft({ ...draft, permissionMode })}

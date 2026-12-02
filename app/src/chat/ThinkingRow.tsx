@@ -85,7 +85,7 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
 
   return (
     <details key={step.id} className="step-rise mb-3.5 group/think" open={thinking || view === "verbose"}>
-      <summary className="inline-flex items-center gap-2 h-7 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden text-[13px] text-text-secondary hover:text-text-primary rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2">
+      <summary className="inline-flex items-center gap-2 h-7 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden text-[0.8125rem] text-text-secondary hover:text-text-primary rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2">
         {thinking ? (
           <>
             <Spark />
@@ -97,7 +97,7 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
         )}
         <Icon name="caret-right" size={12} mirrored className="transition-transform group-open/think:rotate-90" />
       </summary>
-      <div className="mt-1 ps-4 border-s-2 border-rule text-text-secondary text-[14px] leading-6 markdown-body [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+      <div className="mt-1 ps-4 border-s-2 border-rule text-text-secondary text-[0.875rem] leading-6 markdown-body [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
         {live ? (
           <StreamingMarkdown
             source={normalizeMath(step.content)}

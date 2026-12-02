@@ -45,7 +45,7 @@ export function Rail({ entries, focus = false, pinFirst = false, running = false
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="flex min-h-6 items-center rounded-xs px-2 -ms-2 text-[13px] text-text-tertiary hover:bg-surface-raised hover:text-text-secondary"
+            className="flex min-h-6 items-center rounded-xs px-2 -ms-2 text-[0.8125rem] text-text-tertiary hover:bg-surface-raised hover:text-text-secondary"
           >
             {t(hidden === 1 ? "earlierSteps_one" : "earlierSteps_other").replace("{n}", String(hidden))}
           </button>

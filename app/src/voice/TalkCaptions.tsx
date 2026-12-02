@@ -25,14 +25,14 @@ export default function TalkCaptions({ turns, draft, history, t }: TalkCaptionsP
         {turns.map((turn) => (
           <p
             key={turn.id}
-            className={`text-[15px] leading-6 ${turn.role === "user" ? "text-text-secondary" : "text-text-primary"}`}
+            className={`text-[0.9375rem] leading-6 ${turn.role === "user" ? "text-text-secondary" : "text-text-primary"}`}
           >
-            <span className="me-2 text-[12px] text-text-tertiary">{turn.role === "user" ? t("talkYou") : "Draggy"}</span>
+            <span className="me-2 text-[0.75rem] text-text-tertiary">{turn.role === "user" ? t("talkYou") : "Draggy"}</span>
             {turn.text}
             {turn.cut && <span className="text-text-tertiary"> {t("interrupted")}</span>}
           </p>
         ))}
-        {draft && <p className="text-[15px] leading-6 text-text-tertiary">{draft}</p>}
+        {draft && <p className="text-[0.9375rem] leading-6 text-text-tertiary">{draft}</p>}
         <div ref={endRef} />
       </div>
     );
@@ -49,7 +49,7 @@ export default function TalkCaptions({ turns, draft, history, t }: TalkCaptionsP
     // The box is two lines tall and pinned to its bottom, so a growing reply shows its latest words.
     <div className="flex h-[60px] w-full max-w-2xl flex-col justify-end overflow-hidden px-6" aria-live="polite">
       {last && (
-        <p className={`text-center text-[20px] leading-[30px] ${last.mine ? "text-text-secondary" : "text-text-primary"}`}>
+        <p className={`text-center text-[1.25rem] leading-[1.875rem] ${last.mine ? "text-text-secondary" : "text-text-primary"}`}>
           {last.text}
         </p>
       )}

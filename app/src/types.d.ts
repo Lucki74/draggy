@@ -1552,7 +1552,8 @@ export interface AppSettings {
   theme: "light" | "dark" | "system";
   /** One of the seven accents in src/app/accent.ts. */
   accent: string;
-  fontSize: "sm" | "base" | "lg";
+  /** Interface text size in pixels, 7 to 16. All other text keeps its proportion to it. */
+  textSize: number;
   language: Language;
   modelName: string;
   customInstructions: string[];

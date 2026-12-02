@@ -33,7 +33,7 @@ function LoadedSkillList({ skills }: { skills: ContextWindowView["details"]["loa
   return (
     <ul className="mt-1 ms-[18px] space-y-1 border-s border-rule ps-2">
       {skills.map((skill) => (
-        <li key={skill.id} className="flex items-center gap-2 text-[12px]">
+        <li key={skill.id} className="flex items-center gap-2 text-[0.75rem]">
           <span className="flex-1 truncate font-mono">{skill.name}</span>
           {skill.tokens !== null && (
             <span className="tabular-nums text-text-secondary">{formatTokenCount(skill.tokens)}</span>
@@ -140,8 +140,8 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
               aria-expanded={expanded}
               className="w-full flex items-center gap-2 text-start"
             >
-              <span className="flex-1 text-[13px] font-medium text-text-primary">{t("contextWindow")}</span>
-              <span className="text-[12px] tabular-nums text-text-secondary">
+              <span className="flex-1 text-[0.8125rem] font-medium text-text-primary">{t("contextWindow")}</span>
+              <span className="text-[0.75rem] tabular-nums text-text-secondary">
                 {summary}
               </span>
               <Icon
@@ -171,7 +171,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
             </div>
 
             {!expanded && loadedSkills.length > 0 && (
-              <p className="flex items-center gap-1.5 text-[12px] text-text-secondary">
+              <p className="flex items-center gap-1.5 text-[0.75rem] text-text-secondary">
                 <span
                   className="w-2 h-2 rounded-[2px] flex-shrink-0"
                   style={{ backgroundColor: CONTEXT_COLORS.loadedSkills }}
@@ -190,7 +190,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
 
                   return (
                     <li key={row.id}>
-                      <div className="flex items-center gap-2 text-[12px] text-text-primary">
+                      <div className="flex items-center gap-2 text-[0.75rem] text-text-primary">
                         <span
                           className="w-2.5 h-2.5 rounded-[3px] flex-shrink-0"
                           style={
@@ -225,7 +225,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
                 {/* Loaded skills with no measured row yet are still named, so a load never goes unseen. */}
                 {loadedSkills.length > 0 && !view.rows.some((row) => row.id === "loadedSkills") && (
                   <li>
-                    <div className="flex items-center gap-2 text-[12px] text-text-primary">
+                    <div className="flex items-center gap-2 text-[0.75rem] text-text-primary">
                       <span
                         className="w-2.5 h-2.5 rounded-[3px] flex-shrink-0"
                         style={{ backgroundColor: CONTEXT_COLORS.loadedSkills }}
@@ -246,7 +246,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
             <div className="h-px w-full bg-rule" />
 
             <div className="flex items-center gap-2">
-              <p className="flex-1 text-[12px] leading-snug text-text-secondary">
+              <p className="flex-1 text-[0.75rem] leading-snug text-text-secondary">
                 {view.compactAtTokens === null
                   ? t("compactsWindowUnknown")
                   : (view.compactSource === "limit"
@@ -265,7 +265,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
                     onCompact();
                   }}
                   disabled={compacting}
-                  className="flex items-center gap-1.5 h-7 px-2.5 rounded-pill text-[12px] font-medium text-text-primary hover:bg-surface-raised disabled:opacity-40 transition-colors"
+                  className="flex items-center gap-1.5 h-7 px-2.5 rounded-pill text-[0.75rem] font-medium text-text-primary hover:bg-surface-raised disabled:opacity-40 transition-colors"
                 >
                   <Icon name="arrows-in-simple" size={14} />
                   {t("compactNow")}
@@ -280,7 +280,7 @@ export default function ContextWheel({ view, t, onCompact, compacting, onOpenUsa
                   setOpen(false);
                   onOpenUsage();
                 }}
-                className="flex w-full items-center gap-2 rounded-xs py-1 text-start text-[12px] font-medium text-text-secondary transition-colors hover:text-text-primary"
+                className="flex w-full items-center gap-2 rounded-xs py-1 text-start text-[0.75rem] font-medium text-text-secondary transition-colors hover:text-text-primary"
               >
                 <Icon name="chart-bar" size={14} />
                 <span className="flex-1">{t("usageDetails")}</span>

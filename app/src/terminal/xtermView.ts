@@ -34,7 +34,8 @@ export async function createTerminalView(container: HTMLElement, options: Termin
     cursorBlink: true,
     scrollback: 5000,
     fontFamily: '"JetBrains Mono Variable", Consolas, monospace',
-    fontSize: options.fontSize ?? 13,
+    // xterm takes pixels, so 13 is scaled by the root size the text size setting sets.
+    fontSize: options.fontSize ?? Math.round((13 * parseFloat(getComputedStyle(document.documentElement).fontSize)) / 16),
     allowProposedApi: false,
     linkHandler: {
       activate: (_event, uri) => {

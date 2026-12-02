@@ -31,7 +31,7 @@ export default function AiSource({
   const weak = plan ? smallModelsOnly(plan.recommended.reference) : false;
   const needsNetwork = !installed && online === false;
 
-  const hint = "mt-1.5 block text-[12px] leading-4 text-text-tertiary";
+  const hint = "mt-1.5 block text-[0.75rem] leading-4 text-text-tertiary";
   return (
     <div className="space-y-8">
       <StepHeader title={t("onbSourceTitle")} />

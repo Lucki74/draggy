@@ -73,10 +73,10 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 max-h-[60vh] overflow-y-auto pe-1">
         {groups.map((group) => (
           <div key={group.title} className="space-y-2">
-            <h3 className="text-[12px] font-medium text-text-tertiary">{group.title}</h3>
+            <h3 className="text-[0.75rem] font-medium text-text-tertiary">{group.title}</h3>
             <div className="divide-y divide-rule/60">
               {group.items.map((item) => (
-                <div key={item.label} className="flex items-center justify-between py-1.5 text-[13px]">
+                <div key={item.label} className="flex items-center justify-between py-1.5 text-[0.8125rem]">
                   <span className="text-text-secondary truncate pe-2">{item.label}</span>
                   <div className="flex items-center gap-1 flex-shrink-0">
                     {item.keys.map((k) => (

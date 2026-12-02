@@ -78,13 +78,13 @@ export function Dialog({ open, onClose, title, description, children, actions, c
                 className="relative w-full max-h-[85vh] overflow-y-auto rounded-lg bg-surface-base shadow-elev-1 p-6 outline-none float-in"
             >
                 <div className="flex items-start gap-3">
-                    <h2 id={titleId} className="flex-1 text-[18px] leading-[26px] font-semibold text-text-primary">
+                    <h2 id={titleId} className="flex-1 text-[1.125rem] leading-[1.625rem] font-semibold text-text-primary">
                         {title}
                     </h2>
                     <IconButton name="x" label={closeLabel} size="sm" onClick={onClose} className="-me-2 -mt-1" />
                 </div>
                 {description && (
-                    <p id={descId} className="mt-1 text-[14px] leading-5 text-text-secondary">
+                    <p id={descId} className="mt-1 text-[0.875rem] leading-5 text-text-secondary">
                         {description}
                     </p>
                 )}

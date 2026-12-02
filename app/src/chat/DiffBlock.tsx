@@ -37,7 +37,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
 
   if (diff.summary) {
     return (
-      <p className="mt-1 text-[12px] text-text-secondary">
+      <p className="mt-1 text-[0.75rem] text-text-secondary">
         {diff.summary}
       </p>
     );
@@ -49,7 +49,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
   if (bare) {
     const start = (lines: DiffLine[], side: "before" | "after") => (lines.find((line) => line[side] !== null)?.[side] ?? 0) + 1;
     return (
-      <div dir="ltr" className="max-h-[420px] overflow-y-auto overflow-x-hidden py-1.5 font-mono text-[12px] leading-[19px]">
+      <div dir="ltr" className="max-h-[420px] overflow-y-auto overflow-x-hidden py-1.5 font-mono text-[0.75rem] leading-[1.1875rem]">
         {diff.hunks.map((hunk, index) => (
           <div key={index}>
             <div className="grid grid-cols-[2ch_1fr] px-3 text-text-tertiary">
@@ -85,14 +85,14 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
   return (
     <div dir="ltr" className={bare ? "" : "mt-1 overflow-hidden rounded-sm border border-rule bg-surface-base"}>
       {!bare && <div className="flex items-center justify-between h-8 px-3 border-b border-rule">
-        <span className="text-[12px] text-text-secondary">
+        <span className="text-[0.75rem] text-text-secondary">
           {describeDiff(diff)}
         </span>
         {onOpenDiff && (
           <button
             type="button"
             onClick={() => onOpenDiff(filePath)}
-            className="text-[11px] text-text-secondary hover:text-text-primary hover:underline underline-offset-2"
+            className="text-[0.6875rem] text-text-secondary hover:text-text-primary hover:underline underline-offset-2"
           >
             {t("openInDiff")}
           </button>
@@ -104,14 +104,14 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
           "gap" in row ? (
             <div
               key={`gap-${index}`}
-              className="px-3 py-0.5 font-mono text-[12px] text-text-tertiary border-y border-rule"
+              className="px-3 py-0.5 font-mono text-[0.75rem] text-text-tertiary border-y border-rule"
             >
               {row.gap > 0 ? `… ${row.gap}` : "…"}
             </div>
           ) : (
             <div
               key={`${index}-${row.before}-${row.after}`}
-              className={`flex font-mono text-[12px] leading-5 ${TINTS[row.kind]}`}
+              className={`flex font-mono text-[0.75rem] leading-5 ${TINTS[row.kind]}`}
             >
               <span className="w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary">
                 {row.before === null ? "" : row.before + 1}
@@ -136,7 +136,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
             <button
               type="button"
               onClick={() => setOpen((cur) => !cur)}
-              className="h-full flex-1 px-3 text-start text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised cursor-pointer"
+              className="h-full flex-1 px-3 text-start text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised cursor-pointer"
             >
               {open ? t("showFewerLines") : t("showMoreLines")}
             </button>
@@ -145,7 +145,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
             <button
               type="button"
               onClick={() => onOpenDiff(filePath)}
-              className="ms-auto h-full px-3 text-[12px] text-text-secondary hover:text-text-primary hover:underline underline-offset-2"
+              className="ms-auto h-full px-3 text-[0.75rem] text-text-secondary hover:text-text-primary hover:underline underline-offset-2"
             >
               {t("openInDiff")}
             </button>

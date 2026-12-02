@@ -14,13 +14,13 @@ interface ApiServerFieldProps {
 }
 
 const INPUT =
-  "h-8 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "h-8 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const AREA =
-  "w-full resize-y rounded-sm bg-surface-base px-3 py-2 text-[13px] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "w-full resize-y rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const ICON_BUTTON =
   "rounded-sm p-2 text-text-secondary outline-none hover:bg-surface-base hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus";
 const CODE =
-  "min-w-0 flex-1 truncate rounded-sm bg-surface-base px-3 py-1.5 font-mono text-[12px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule)]";
+  "min-w-0 flex-1 truncate rounded-sm bg-surface-base px-3 py-1.5 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule)]";
 
 type Apply = (work: () => Promise<ApiServerStatus>) => Promise<void>;
 
@@ -95,7 +95,7 @@ function TextArea({
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label className="block">
-      <span className="text-[14px] leading-5 text-text-primary">{label}</span>
+      <span className="text-[0.875rem] leading-5 text-text-primary">{label}</span>
       <textarea
         value={draft ?? value}
         rows={rows}
@@ -105,7 +105,7 @@ function TextArea({
           if (draft !== null && draft !== value) onCommit(draft);
           setDraft(null);
         }}
-        className={`${AREA} mt-2 ${mono ? "font-mono text-[12px]" : ""}`}
+        className={`${AREA} mt-2 ${mono ? "font-mono text-[0.75rem]" : ""}`}
       />
     </label>
   );
@@ -146,7 +146,7 @@ function Aliases({
   return (
     <Block>
       <div className="space-y-2">
-        <span className="block text-[14px] leading-5 text-text-primary">{t("apiAliases")}</span>
+        <span className="block text-[0.875rem] leading-5 text-text-primary">{t("apiAliases")}</span>
         {rows.map((row, index) => (
           <div key={index} className="flex items-center gap-2">
             <input
@@ -187,7 +187,7 @@ function Aliases({
         <button
           type="button"
           onClick={() => setRows([...rows, { name: "", model: "" }])}
-          className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-[13px] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
         >
           <Icon name="plus" size={14} />
           {t("apiAliasAdd")}
@@ -291,7 +291,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
         {status.enabled && (
           <>
             <Row label={t("apiServerStatus")}>
-              <p role="status" className="flex items-center gap-2 text-[13px] text-text-primary">
+              <p role="status" className="flex items-center gap-2 text-[0.8125rem] text-text-primary">
                 <StatusDot status={status.running ? "ok" : "danger"} />
                 {status.running
                   ? t("apiServerListening")

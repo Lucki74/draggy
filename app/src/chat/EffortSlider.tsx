@@ -88,7 +88,7 @@ export function EffortSlider({
 
     return (
         <div className={`flex flex-col gap-2.5 ${width} ${disabled ? "opacity-50" : ""}`}>
-            <span className="text-center text-[12px] text-text-secondary">{t("effort")}</span>
+            <span className="text-center text-[0.75rem] text-text-secondary">{t("effort")}</span>
 
             <div
                 role="slider"
@@ -155,7 +155,7 @@ export function EffortSlider({
 
             <div className="relative h-4 mx-5" aria-hidden="true">
                 <span
-                    className="absolute top-0 whitespace-nowrap text-[13px] font-medium leading-4 motion-safe:transition-[inset-inline-start] motion-safe:duration-150 motion-safe:ease-out"
+                    className="absolute top-0 whitespace-nowrap text-[0.8125rem] font-medium leading-4 motion-safe:transition-[inset-inline-start] motion-safe:duration-150 motion-safe:ease-out"
                     style={{
                         color,
                         insetInlineStart: fill,
@@ -167,7 +167,7 @@ export function EffortSlider({
             </div>
 
             {(hint || sentLower) && (
-                <p id={hintId} className="text-[12px] leading-snug text-text-secondary">
+                <p id={hintId} className="text-[0.75rem] leading-snug text-text-secondary">
                     {hint ??
                         t("effortSentAs").replace(
                             "{level}",

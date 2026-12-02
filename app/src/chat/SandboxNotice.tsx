@@ -32,7 +32,7 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   const notice = useGitNotice();
   if (!notice) return null;
   return (
-    <div role="status" className="mb-2 px-1 text-[13px] text-danger">
+    <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">
       {notice.planted.map((path) => (
         <span key={`planted:${path}`} className="block">
           {fill(t("sandboxGitPlanted"), "path", path)}
@@ -57,7 +57,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
-    return <div role="status" className="mb-2 px-1 text-[13px] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
+    return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
   }
   if (status.state === "none" || status.state === "ready") return null;
 
@@ -66,7 +66,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
       ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
       : t(UNAVAILABLE[status.reason]);
   return (
-    <div role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
+    <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
       {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
       {status.state === "missing" && (
         <>

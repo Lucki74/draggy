@@ -34,7 +34,7 @@ export function PaneHeader({
     >
       <div className="flex items-center gap-2 min-w-0 flex-1">
         {icon && <Icon name={icon} size={16} className="text-text-secondary flex-shrink-0" />}
-        <span className="text-[13px] font-medium text-text-primary truncate">
+        <span className="text-[0.8125rem] font-medium text-text-primary truncate">
           {title}
         </span>
       </div>
