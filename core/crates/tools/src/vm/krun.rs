@@ -89,7 +89,6 @@ impl Sandbox for KrunSandbox {
             "agent_dir": agent_dir,
             "socket": socket,
             "port": AGENT_PORT,
-            // The launcher dies with the thread that spawns it, so start must run on one that outlives the VM.
             "parent": spawn::current_pid(),
             "net": net.is_some(),
             "exec": "/usr/bin/python3",
