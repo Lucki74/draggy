@@ -12,6 +12,7 @@ mod linux {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+    use std::time::Duration;
 
     use draggy_tools::shell::{CommandRequest, run_in_vm};
     use draggy_tools::spawn::CancelToken;
@@ -31,6 +32,8 @@ mod linux {
     }
 
     const LAUNCHER: &str = "draggy-sandbox";
+    /// A download that sends nothing for this long is given up.
+    const STALL: Duration = Duration::from_secs(30);
     /// Told to the model when no VM can run its command, so it asks the user instead.
     const NOT_READY: &str = "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
 
@@ -47,7 +50,12 @@ mod linux {
     fn vms(data_dir: &Path, resource_dir: Option<&Path>) -> &'static Vms {
         VMS.get_or_init(|| {
             let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
-            let setup = Arc::new(Setup::new(data_dir.join("sandbox").join("vm"), launcher));
+            let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
+            let setup = Arc::new(Setup::new(
+                data_dir.join("sandbox").join("vm"),
+                launcher,
+                lib_dir,
+            ));
             setup.sweep_runs();
             let pool = Arc::clone(&setup).pool();
             pool.watch_idle();
@@ -71,15 +79,38 @@ mod linux {
     }
 
     async fn fetch(download: Download, dest: PathBuf) -> Result<(), String> {
+        fetch_within(download, dest, STALL).await
+    }
+
+    /// Fails when the server sends nothing for `stall` or more than the pinned size.
+    async fn fetch_within(
+        download: Download,
+        dest: PathBuf,
+        stall: Duration,
+    ) -> Result<(), String> {
         use std::io::Write;
 
         let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", download.url);
-        let mut response = reqwest::get(&download.url)
+        let mut response = reqwest::Client::builder()
+            .connect_timeout(stall)
+            .read_timeout(stall)
+            .build()
+            .map_err(|error| failed(&error))?
+            .get(&download.url)
+            .send()
             .await
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| failed(&error))?;
         let mut file = std::fs::File::create(&dest).map_err(|error| failed(&error))?;
+        let mut received = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(|error| failed(&error))? {
+            received += chunk.len() as u64;
+            if received > download.size {
+                return Err(failed(&format!(
+                    "sent more than the pinned {} bytes",
+                    download.size
+                )));
+            }
             file.write_all(&chunk).map_err(|error| failed(&error))?;
         }
         Ok(())
@@ -151,6 +182,87 @@ mod linux {
         let token = RUNS.lock().ok().and_then(|mut runs| runs.remove(run_id));
         token.map(|token| token.cancel()).is_some()
     }
+
+    /// Cancels every command, since the pool waits for running ones, then stops every VM, so none outlives the app.
+    pub async fn stop_all() {
+        let runs: Vec<CancelToken> = RUNS
+            .lock()
+            .map(|mut runs| runs.drain().map(|(_, token)| token).collect())
+            .unwrap_or_default();
+        for token in runs {
+            token.cancel();
+        }
+        if let Some(vms) = VMS.get() {
+            vms.pool.stop_all().await;
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Instant;
+
+        #[tokio::test]
+        async fn stopping_cancels_every_vm_command() {
+            let token = CancelToken::new();
+            RUNS.lock()
+                .expect("runs")
+                .insert("run-1".into(), token.clone());
+            stop_all().await;
+            assert!(token.is_cancelled());
+            assert!(RUNS.lock().expect("runs").is_empty());
+        }
+
+        /// Answers one request with `length` as Content-Length, then `body`, then holds the connection open.
+        fn serve(length: usize, body: Vec<u8>) -> Download {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+            let url = format!("http://{}/disk", listener.local_addr().expect("address"));
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accepts");
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+                std::thread::sleep(Duration::from_secs(5));
+            });
+            Download {
+                url,
+                file: "disk".into(),
+                size: 100,
+                sha256: String::new(),
+            }
+        }
+
+        #[tokio::test]
+        async fn a_stalled_download_fails() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let started = Instant::now();
+            let error = fetch_within(
+                serve(100, vec![1; 10]),
+                dir.path().join("disk"),
+                Duration::from_millis(300),
+            )
+            .await
+            .expect_err("stalls");
+            assert!(started.elapsed() < Duration::from_secs(3), "{error}");
+        }
+
+        #[tokio::test]
+        async fn a_download_larger_than_its_pin_is_refused() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let error = fetch_within(
+                serve(1000, vec![1; 1000]),
+                dir.path().join("disk"),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect_err("too much");
+            assert!(error.contains("more than the pinned 100 bytes"), "{error}");
+        }
+    }
 }
 
 /// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
@@ -193,9 +305,12 @@ pub async fn prepare(
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{VmRun, cancel, run};
+pub use linux::{VmRun, cancel, run, stop_all};
 
 #[cfg(not(target_os = "linux"))]
 pub fn cancel(_run_id: &str) -> bool {
     false
 }
+
+#[cfg(not(target_os = "linux"))]
+pub async fn stop_all() {}
