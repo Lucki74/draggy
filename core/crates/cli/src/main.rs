@@ -28,8 +28,8 @@ Runs the agent on one prompt in a project folder and prints the answer. Use `-` 
 the agent. The editor sends the prompts and the project folder, and answers the permission questions. --output,
 --cwd and a prompt do not apply to it; --timeout limits each prompt.
 
-`draggy sandbox` says where commands run. On Linux, `draggy sandbox install` downloads libkrun and the guest image
-and sets up the VM that commands then run in; --from takes the same files from a folder instead.
+`draggy sandbox` says where commands run. On Linux, `draggy sandbox install` downloads the guest's disk and sets up
+the VM that commands then run in; --from takes the same file from a folder instead.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)

@@ -1,5 +1,5 @@
-//! What a Linux VM needs on disk, how it gets there, and why one cannot start. libkrun and the guest image are
-//! downloaded only when the user agrees, each checked against the SHA-256 pinned in app/scripts.
+//! What a Linux VM needs on disk, how it gets there, and why one cannot start. libkrun ships with the program; the
+//! guest's root disk is downloaded only when the user agrees, checked against the SHA-256 pinned in app/scripts.
 
 use std::future::Future;
 use std::io::{self, Read};
@@ -16,12 +16,7 @@ use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
 const IMAGE_PIN: &str = include_str!("../../../../../app/scripts/sandbox-image-pin.json");
-const KRUN_PIN: &str = include_str!("../../../../../app/scripts/sandbox-krun-pin.json");
 const RELEASES: &str = "https://github.com/Lucki74/draggy/releases/download";
-/// The root disk's size. The file is sparse, so only what the guest writes takes space.
-const ROOT_SIZE: &str = "4G";
-/// mke2fs reads the image tarball itself from 1.47.1; distributions keep it in sbin, often off a user's PATH.
-const MKE2FS: [&str; 3] = ["/usr/sbin/mke2fs", "/sbin/mke2fs", "mke2fs"];
 
 static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
 
@@ -32,24 +27,17 @@ struct Pinned {
     sha256: String,
 }
 
+/// One architecture's build. Only its ext4 disk is downloaded; the tarball is for WSL.
 #[derive(Deserialize)]
-struct Version {
-    version: String,
+struct ImageBuild {
+    disk: Pinned,
 }
 
 #[derive(Deserialize)]
 struct ImagePin {
     snapshot: String,
-    amd64: Pinned,
-    arm64: Pinned,
-}
-
-#[derive(Deserialize)]
-struct KrunPin {
-    libkrun: Version,
-    libkrunfw: Version,
-    amd64: Pinned,
-    arm64: Pinned,
+    amd64: ImageBuild,
+    arm64: ImageBuild,
 }
 
 /// One release file to fetch and the hash it must have.
@@ -73,16 +61,16 @@ pub enum Unavailable {
     KvmDenied,
     /// The draggy-sandbox launcher is not installed next to the program.
     NoLauncher,
+    /// libkrun is not installed with the program.
+    NoLibkrun,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {
     Ready,
-    /// Setup needs a download the user has to agree to first.
+    /// The root disk needs a download the user has to agree to first.
     Missing {
-        image: bool,
-        libkrun: bool,
         bytes: u64,
     },
     Unavailable {
@@ -90,19 +78,22 @@ pub enum Status {
     },
 }
 
-/// The sandbox's folder under the app data: libkrun, the root disk, and each running VM's copy of it.
+/// The sandbox's folder under the app data: the root disk and each running VM's copy of it. `lib_dir` is the
+/// folder of the libkrun that ships with the program.
 #[derive(Clone, Debug)]
 pub struct Setup {
     dir: PathBuf,
     launcher: Option<PathBuf>,
+    lib_dir: Option<PathBuf>,
     kvm: PathBuf,
 }
 
 impl Setup {
-    pub fn new(dir: PathBuf, launcher: Option<PathBuf>) -> Self {
+    pub fn new(dir: PathBuf, launcher: Option<PathBuf>, lib_dir: Option<PathBuf>) -> Self {
         Self {
             dir,
             launcher,
+            lib_dir,
             kvm: PathBuf::from("/dev/kvm"),
         }
     }
@@ -121,50 +112,30 @@ impl Setup {
         }
     }
 
-    /// libkrun's tarball, then the image's, for this machine's architecture.
-    pub fn downloads(&self) -> Option<(Download, Download)> {
+    /// The root disk for this machine's architecture, unless none is pinned for it.
+    pub fn download(&self) -> Option<Download> {
         let arch = Self::arch()?;
-        let krun: KrunPin = serde_json::from_str(KRUN_PIN).ok()?;
-        let image: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
-        let krun_tag = format!(
-            "sandbox-krun-{}-{}",
-            krun.libkrun.version, krun.libkrunfw.version
-        );
-        let image_tag = format!("sandbox-image-{}", image.snapshot);
-        let pick = |pin: KrunPin| {
-            if arch == "amd64" {
-                pin.amd64
-            } else {
-                pin.arm64
-            }
+        let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
+        let build = if arch == "amd64" {
+            pin.amd64
+        } else {
+            pin.arm64
         };
-        let pick_image = |pin: ImagePin| {
-            if arch == "amd64" {
-                pin.amd64
-            } else {
-                pin.arm64
-            }
-        };
-        let download = |tag: &str, pinned: Pinned| Download {
-            url: format!("{RELEASES}/{tag}/{}", pinned.file),
-            file: pinned.file,
-            size: pinned.size,
-            sha256: pinned.sha256,
-        };
-        Some((
-            download(&krun_tag, pick(krun)),
-            download(&image_tag, pick_image(image)),
-        ))
+        let disk = build.disk;
+        if disk.file.is_empty() {
+            return None;
+        }
+        Some(Download {
+            url: format!("{RELEASES}/sandbox-image-{}/{}", pin.snapshot, disk.file),
+            file: disk.file,
+            size: disk.size,
+            sha256: disk.sha256,
+        })
     }
 
     /// Named after the pinned file, so a new pin is a new download.
-    fn lib_dir(&self, krun: &Download) -> PathBuf {
-        self.dir.join(krun.file.trim_end_matches(".tar.zst"))
-    }
-
     fn root_image(&self, image: &Download) -> PathBuf {
-        self.dir
-            .join(format!("{}.ext4", image.file.trim_end_matches(".tar.zst")))
+        self.dir.join(image.file.trim_end_matches(".zst"))
     }
 
     fn runs(&self) -> PathBuf {
@@ -172,7 +143,7 @@ impl Setup {
     }
 
     pub fn status(&self) -> Status {
-        let Some((krun, image)) = self.downloads() else {
+        let Some(image) = self.download() else {
             return Status::Unavailable {
                 reason: Unavailable::Arch,
             };
@@ -197,21 +168,19 @@ impl Setup {
                 reason: Unavailable::NoLauncher,
             };
         }
-        let libkrun = !self.lib_dir(&krun).join("libkrun.so.1").is_file();
-        let image_missing = !self.root_image(&image).is_file();
-        if !libkrun && !image_missing {
-            return Status::Ready;
+        if !self
+            .lib_dir
+            .as_ref()
+            .is_some_and(|dir| dir.join("libkrun.so.1").is_file())
+        {
+            return Status::Unavailable {
+                reason: Unavailable::NoLibkrun,
+            };
         }
-        let bytes = [(libkrun, krun.size), (image_missing, image.size)]
-            .iter()
-            .filter(|(missing, _)| *missing)
-            .map(|(_, size)| size)
-            .sum();
-        Status::Missing {
-            image: image_missing,
-            libkrun,
-            bytes,
+        if !self.root_image(&image).is_file() {
+            return Status::Missing { bytes: image.size };
         }
+        Status::Ready
     }
 
     /// Whether network on can work: it needs the system passt, which carries the AppArmor profile it runs under.
@@ -219,73 +188,43 @@ impl Setup {
         Path::new(SYSTEM_PASST).is_file()
     }
 
-    /// Fetches whatever is missing with `fetch`, checks each file's SHA-256 against its pin, then unpacks libkrun and
-    /// turns the image into the root disk. Run it only after the user agreed to the download.
+    /// Fetches the root disk with `fetch`, checks its SHA-256 against the pin, then unpacks it. Run it only after
+    /// the user agreed to the download.
     pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
     where
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
-        let (krun, image) = self
-            .downloads()
+        let image = self
+            .download()
             .ok_or("The sandbox does not run on this processor.")?;
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        let lib_dir = self.lib_dir(&krun);
-        if !lib_dir.join("libkrun.so.1").is_file() {
-            let part = self.fetch_checked(&fetch, &krun).await?;
-            let unpacking = self.dir.join("krun.unpacking");
-            let _ = std::fs::remove_dir_all(&unpacking);
-            std::fs::create_dir_all(&unpacking).map_err(|error| error.to_string())?;
-            let result = run_tool(
-                Path::new("tar"),
-                &[
-                    "--zstd".as_ref(),
-                    "-xf".as_ref(),
-                    part.as_os_str(),
-                    "-C".as_ref(),
-                    unpacking.as_os_str(),
-                ],
-            )
-            .await
-            .map_err(|error| format!("libkrun could not be unpacked: {error}"));
-            let _ = std::fs::remove_file(&part);
-            result?;
-            let _ = std::fs::remove_dir_all(&lib_dir);
-            std::fs::rename(&unpacking, &lib_dir).map_err(|error| error.to_string())?;
-        }
         let root = self.root_image(&image);
-        if !root.is_file() {
-            let part = self.fetch_checked(&fetch, &image).await?;
-            let building = self.dir.join("root.building");
-            let _ = std::fs::remove_file(&building);
-            let mut failure = String::new();
-            for mke2fs in MKE2FS {
-                let args: [&std::ffi::OsStr; 7] = [
-                    "-q".as_ref(),
-                    "-t".as_ref(),
-                    "ext4".as_ref(),
-                    "-d".as_ref(),
-                    part.as_os_str(),
-                    building.as_os_str(),
-                    ROOT_SIZE.as_ref(),
-                ];
-                match run_tool(Path::new(mke2fs), &args).await {
-                    Ok(()) => {
-                        failure.clear();
-                        break;
-                    }
-                    Err(error) => failure = error,
-                }
-            }
-            let _ = std::fs::remove_file(&part);
-            if !failure.is_empty() {
-                let _ = std::fs::remove_file(&building);
-                return Err(format!(
-                    "The root disk could not be built. It needs mke2fs from e2fsprogs 1.47.1 or later. {failure}"
-                ));
-            }
-            std::fs::rename(&building, &root).map_err(|error| error.to_string())?;
+        if root.is_file() {
+            return Ok(());
         }
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let part = self.fetch_checked(&fetch, &image).await?;
+        let unpacking = self.dir.join("root.unpacking");
+        let _ = std::fs::remove_file(&unpacking);
+        // zstd 1.5.7 writes every zero unless told otherwise; with --sparse the 8 GiB disk takes under 1 GB.
+        let result = run_tool(
+            Path::new("zstd"),
+            &[
+                "-d".as_ref(),
+                "-q".as_ref(),
+                "--sparse".as_ref(),
+                part.as_os_str(),
+                "-o".as_ref(),
+                unpacking.as_os_str(),
+            ],
+        )
+        .await;
+        let _ = std::fs::remove_file(&part);
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&unpacking);
+            return Err(format!("The root disk could not be unpacked: {error}"));
+        }
+        std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
         tracing::info!(target: "tools.vm", "sandbox installed");
         Ok(())
     }
@@ -330,13 +269,13 @@ impl Setup {
 
     /// What a VM for `vm.project` boots with. Call it once `status` is Ready.
     pub fn config(&self, vm: VmConfig) -> LinuxConfig {
-        let (krun, image) = self.downloads().unzip();
         LinuxConfig {
             krun: KrunConfig {
                 vm,
                 launcher: self.launcher.clone().unwrap_or_default(),
-                lib_dir: krun.map(|krun| self.lib_dir(&krun)).unwrap_or_default(),
-                root_disk: image
+                lib_dir: self.lib_dir.clone().unwrap_or_default(),
+                root_disk: self
+                    .download()
                     .map(|image| self.root_image(&image))
                     .unwrap_or_default(),
                 root_read_only: false,
@@ -447,13 +386,18 @@ impl Sandbox for LinuxVm {
 mod tests {
     use super::*;
 
-    fn setup(dir: &Path, launcher: bool) -> Setup {
+    /// A setup in `dir` whose launcher and libkrun exist when `installed`.
+    fn setup(dir: &Path, installed: bool) -> Setup {
         let launcher_path = dir.join("draggy-sandbox");
-        if launcher {
+        let lib_dir = dir.join("krun");
+        if installed {
             std::fs::write(&launcher_path, "").expect("writes");
+            std::fs::create_dir_all(&lib_dir).expect("mkdir");
+            std::fs::write(lib_dir.join("libkrun.so.1"), "").expect("writes");
         }
         // /dev/null opens read-write for anyone, so it stands in for a usable /dev/kvm.
-        Setup::new(dir.join("vm"), Some(launcher_path)).with_kvm(PathBuf::from("/dev/null"))
+        Setup::new(dir.join("vm"), Some(launcher_path), Some(lib_dir))
+            .with_kvm(PathBuf::from("/dev/null"))
     }
 
     #[test]
@@ -483,28 +427,32 @@ mod tests {
                 reason: Unavailable::NoLauncher
             }
         );
-        let (krun, image) = setup(dir.path(), true).downloads().expect("pinned");
+        std::fs::write(bare.path().join("draggy-sandbox"), "").expect("writes");
+        assert_eq!(
+            setup(bare.path(), false).status(),
+            Status::Unavailable {
+                reason: Unavailable::NoLibkrun
+            }
+        );
+        let image = setup(dir.path(), true).download().expect("pinned");
         assert_eq!(
             setup(dir.path(), true).status(),
-            Status::Missing {
-                image: true,
-                libkrun: true,
-                bytes: krun.size + image.size
-            }
+            Status::Missing { bytes: image.size }
         );
     }
 
     #[test]
     fn downloads_come_from_the_pinned_releases() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (krun, image) = setup(dir.path(), true).downloads().expect("pinned");
+        let image = setup(dir.path(), true).download().expect("pinned");
         assert!(
-            krun.url
-                .starts_with("https://github.com/Lucki74/draggy/releases/download/sandbox-krun-"),
+            image
+                .url
+                .starts_with("https://github.com/Lucki74/draggy/releases/download/sandbox-image-"),
             "{}",
-            krun.url
+            image.url
         );
-        assert!(image.url.ends_with(&image.file));
+        assert!(image.url.ends_with(".ext4.zst"), "{}", image.url);
         assert_eq!(image.sha256.len(), 64);
     }
 
@@ -528,7 +476,7 @@ mod tests {
             "{error}"
         );
         let fetched = fetched.into_inner().expect("log");
-        assert_eq!(fetched.len(), 1, "stops at the first bad file");
+        assert_eq!(fetched.len(), 1);
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
     }

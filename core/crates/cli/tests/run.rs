@@ -544,16 +544,19 @@ fn without_the_sandbox_commands_run_here_and_say_why() {
     assert!(system.as_str().unwrap().contains("not in a sandbox"));
 }
 
-/// Sets the sandbox up from local copies of the pinned files, then lets the model run commands in it. Runs only when
-/// DRAGGY_SANDBOX_FILES and DRAGGY_KRUN_LAUNCHER are set, as for core's VM tests.
+/// Sets the sandbox up from a local copy of the pinned disk, then lets the model run commands in it. Runs only when
+/// DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR are set, as for core's VM tests.
 #[cfg(target_os = "linux")]
 #[test]
 fn once_installed_commands_run_in_the_vm() {
-    let (Ok(files), Ok(launcher)) = (
+    let (Ok(files), Ok(launcher), Ok(_)) = (
         std::env::var("DRAGGY_SANDBOX_FILES"),
         std::env::var("DRAGGY_KRUN_LAUNCHER"),
+        std::env::var("DRAGGY_KRUN_LIB_DIR"),
     ) else {
-        eprintln!("skipped: set DRAGGY_SANDBOX_FILES and DRAGGY_KRUN_LAUNCHER to boot a VM");
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
+        );
         return;
     };
     let data = tempfile::tempdir().expect("temp dir");
@@ -608,4 +611,83 @@ fn once_installed_commands_run_in_the_vm() {
     assert!(!output.contains("host-only-text"), "{output}");
     let system = provider.requests()[0]["messages"][0]["content"].clone();
     assert!(system.as_str().unwrap().contains("/mnt/project"));
+}
+
+/// The pids of VM launchers serving `project`, found by the project path in their arguments.
+#[cfg(target_os = "linux")]
+fn launchers(project: &Path) -> Vec<String> {
+    let needle = std::fs::canonicalize(project).expect("canonical");
+    let needle = needle.to_string_lossy();
+    std::fs::read_dir("/proc")
+        .expect("proc")
+        .flatten()
+        .filter(|entry| {
+            let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+            let cmdline = String::from_utf8_lossy(&cmdline);
+            cmdline.contains("--krun") && cmdline.contains(needle.as_ref())
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Ctrl-C or SIGTERM while the VM is up stops it and deletes its root copy before the CLI exits.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stop_signal_stops_the_vm() {
+    let (Ok(files), Ok(launcher), Ok(_)) = (
+        std::env::var("DRAGGY_SANDBOX_FILES"),
+        std::env::var("DRAGGY_KRUN_LAUNCHER"),
+        std::env::var("DRAGGY_KRUN_LIB_DIR"),
+    ) else {
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
+        );
+        return;
+    };
+    let data = tempfile::tempdir().expect("temp dir");
+    let runs = data.path().join("Draggy/sandbox/vm/run");
+    let data = data.path().to_string_lossy().into_owned();
+    let env = [
+        ("XDG_DATA_HOME", data.as_str()),
+        ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
+    ];
+    let install = spawn_task_blocking(
+        Path::new(env!("CARGO_BIN_EXE_draggy")),
+        &["sandbox".into(), "install".into(), "--from".into(), files],
+        Path::new("."),
+        std::env::vars_os().chain(
+            env.iter()
+                .map(|(name, value)| ((*name).into(), (*value).into())),
+        ),
+    )
+    .expect("start draggy")
+    .wait_with_output()
+    .expect("draggy ran");
+    assert!(install.status.success());
+
+    for signal in ["-INT", "-TERM"] {
+        let project = Project::new();
+        let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
+        let mut child = start(&project, &provider, &["--mode", "yolo"], &env);
+        let started = Instant::now();
+        while launchers(project.path()).is_empty()
+            || std::fs::read_dir(&runs).map_or(0, Iterator::count) == 0
+        {
+            assert!(started.elapsed() < Duration::from_secs(60), "the VM booted");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        draggy_tools::spawn::output_blocking("kill", &[signal.to_owned(), child.id().to_string()])
+            .expect("kill");
+        let status = child.wait().expect("draggy ended");
+        assert_eq!(status.code(), Some(130), "{signal}");
+        assert!(
+            launchers(project.path()).is_empty(),
+            "{signal} stops the VM"
+        );
+        assert_eq!(
+            std::fs::read_dir(&runs).expect("runs").count(),
+            0,
+            "{signal} deletes the root copy"
+        );
+    }
 }

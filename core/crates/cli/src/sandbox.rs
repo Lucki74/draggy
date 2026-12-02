@@ -1,8 +1,10 @@
 //! The command sandbox for the CLI: on Linux the same VM the app uses, in the same data folder, set up with
 //! `draggy sandbox install`. Elsewhere commands run on this computer, as before.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
 use draggy_tools::vm::linux::{Download, LinuxVm, Setup, Status, Unavailable};
@@ -51,10 +53,18 @@ fn launcher() -> Option<PathBuf> {
     )
 }
 
+/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
+fn lib_dir() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    Some(std::env::current_exe().ok()?.parent()?.join("krun"))
+}
+
 fn setup() -> Result<Setup, String> {
     let dir =
         sandbox_dir().ok_or("HOME is not set, so there is no data folder for the sandbox.")?;
-    Ok(Setup::new(dir, launcher()))
+    Ok(Setup::new(dir, launcher(), lib_dir()))
 }
 
 fn megabytes(bytes: u64) -> u64 {
@@ -65,7 +75,7 @@ fn megabytes(bytes: u64) -> u64 {
 fn reason(status: &Status) -> String {
     match status {
         Status::Ready => String::new(),
-        Status::Missing { bytes, .. } => format!(
+        Status::Missing { bytes } => format!(
             "the sandbox is not set up yet; `draggy sandbox install` downloads it ({} MB)",
             megabytes(*bytes)
         ),
@@ -79,6 +89,10 @@ fn reason(status: &Status) -> String {
             }
             Unavailable::NoLauncher => {
                 "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
+            }
+            Unavailable::NoLibkrun => {
+                "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
+                    .to_owned()
             }
         },
     }
@@ -191,6 +205,9 @@ pub fn install(from: Option<&Path>) -> u8 {
     }
 }
 
+/// A download that sends nothing for this long is given up.
+const STALL: Duration = Duration::from_secs(30);
+
 fn fetch(download: &Download, dest: &Path, from: Option<&Path>) -> Result<(), String> {
     if let Some(folder) = from {
         let source = folder.join(&download.file);
@@ -198,15 +215,76 @@ fn fetch(download: &Download, dest: &Path, from: Option<&Path>) -> Result<(), St
             .map(|_| ())
             .map_err(|error| format!("{}: {error}", source.display()));
     }
-    let mut response = reqwest::blocking::Client::builder()
-        .timeout(None)
+    fetch_url(&download.url, download.size, dest, STALL)
+}
+
+/// Fails when the server sends nothing for `stall` or more than `size` bytes, the pinned size.
+fn fetch_url(url: &str, size: u64, dest: &Path, stall: Duration) -> Result<(), String> {
+    let failed = |error: &dyn std::fmt::Display| format!("{url}: {error}");
+    // The blocking client applies its timeout to each read, so a slow but steady download still finishes.
+    let response = reqwest::blocking::Client::builder()
+        .timeout(stall)
         .build()
-        .and_then(|client| client.get(&download.url).send())
+        .and_then(|client| client.get(url).send())
         .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|error| format!("{}: {error}", download.url))?;
+        .map_err(|error| failed(&error))?;
     let mut file = std::fs::File::create(dest).map_err(|error| error.to_string())?;
-    response
-        .copy_to(&mut file)
-        .map(|_| ())
-        .map_err(|error| format!("{}: {error}", download.url))
+    let copied =
+        std::io::copy(&mut response.take(size + 1), &mut file).map_err(|error| failed(&error))?;
+    if copied > size {
+        return Err(failed(&format!("sent more than the pinned {size} bytes")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// Answers one request with `length` as Content-Length, then `pieces` of `body` with `pause` after each, then
+    /// holds the connection open for a while.
+    fn serve(length: usize, body: Vec<u8>, pieces: usize, pause: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let url = format!("http://{}/disk", listener.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accepts");
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            for piece in body.chunks(body.len().div_ceil(pieces)) {
+                let _ = stream.write_all(piece);
+                let _ = stream.flush();
+                std::thread::sleep(pause);
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        url
+    }
+
+    #[test]
+    fn a_stalled_download_fails_and_a_slow_one_finishes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dest = dir.path().join("disk");
+        let url = serve(100, vec![1; 10], 1, Duration::from_secs(5));
+        let started = Instant::now();
+        let error = fetch_url(&url, 100, &dest, Duration::from_millis(300)).expect_err("stalls");
+        assert!(started.elapsed() < Duration::from_secs(3), "{error}");
+
+        let url = serve(100, vec![1; 100], 10, Duration::from_millis(100));
+        fetch_url(&url, 100, &dest, Duration::from_millis(300)).expect("trickles in");
+        assert_eq!(std::fs::read(&dest).expect("read").len(), 100);
+    }
+
+    #[test]
+    fn a_download_larger_than_its_pin_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let url = serve(1000, vec![1; 1000], 1, Duration::ZERO);
+        let error = fetch_url(&url, 100, &dir.path().join("disk"), Duration::from_secs(5))
+            .expect_err("too much");
+        assert!(error.contains("more than the pinned 100 bytes"), "{error}");
+    }
 }
