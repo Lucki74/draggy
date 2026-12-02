@@ -1,19 +1,19 @@
 //! The hook runner: one command with its JSON payload on stdin, a timeout that stops the whole tree, output capped.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-use super::commands::{chat_dir, flag, opt_text, resource_dir};
+use super::commands::{chat_dir, flag, opt_text};
 use super::storage::workspace_root;
 use super::terminals::{refused, text};
 use super::{IpcError, Registry};
-use crate::AppState;
-use crate::terminals::sandbox::{self, Extras, Launch, Spawn};
+use crate::terminals::sandbox::{Launch, Spawn};
 use crate::terminals::shells::{self, Env, build_env};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
 
@@ -50,7 +50,7 @@ async fn hooks_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
     Ok(json!({ "cancelled": cancel_run(&run_id).await }))
 }
 
-/// Args: workspace, runId, command, options `{chatId, chatFolder, payload, timeoutMs, sandbox, outsideSandbox, network, shell, defaultShell}`.
+/// Args: workspace, runId, command, options `{chatId, chatFolder, payload, timeoutMs, shell, defaultShell}`.
 async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = text(args.first());
     let command = text(args.get(2));
@@ -73,60 +73,21 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         }
     };
 
-    let sandboxed = flag(options, "sandbox") && !flag(options, "outsideSandbox");
     let payload = opt_text(options, "payload").unwrap_or_default();
     let timeout_ms = timeout_ms(options);
 
-    let invocation = match shells::invocation(
-        &Env::system(),
+    let launch = match host_launch(
         &command,
         opt_text(options, "shell").as_deref(),
         opt_text(options, "defaultShell").as_deref(),
-        sandboxed,
-        &[],
+        &root,
     ) {
-        Ok(invocation) => invocation,
+        Ok(launch) => launch,
         Err(error) => return Ok(refused(&error)),
     };
-    let child_env = build_env(&invocation.env);
-    let spawn = Spawn {
-        file: &invocation.file,
-        args: &invocation.args,
-        verbatim: invocation.verbatim,
-        cwd: &root,
-        env: &child_env,
-    };
-    let launch = if sandboxed {
-        let sandbox_options = sandbox::Options {
-            project: root.clone(),
-            data_dir: app.state::<AppState>().storage.data_dir().to_path_buf(),
-            chat_key: chat_id.clone(),
-            launcher: sandbox::launcher(resource_dir(&app).as_deref()),
-            network: flag(options, "network"),
-            writable: flag(options, "writable"),
-            extras: Extras::default(),
-        };
-        match sandbox::wrap(&spawn, &sandbox_options) {
-            Ok(launch) => launch,
-            Err(error) => return Ok(refused(&error)),
-        }
-    } else {
-        Launch::direct(&spawn)
-    };
-
-    // The first hook of a folder may wait for the sandbox grant; the note tells the user why.
-    let mut notice = None;
-    if sandbox::needs_grant(&launch) {
-        notice = Some(sandbox::SETUP_NOTE.to_owned());
-        if let Err(error) = sandbox::ready(&launch).await {
-            return Ok(refused(&format!(
-                "The sandbox could not get access to the folder: {error}"
-            )));
-        }
-    }
 
     let run_id = text(args.get(1));
-    let mut result = run_hook_for(
+    let result = run_hook_for(
         &run_id,
         &launch,
         &payload,
@@ -136,10 +97,24 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     if let Ok(mut running) = RUNNING.lock() {
         running.remove(&run_id);
     }
-    if let Some(notice) = notice {
-        result["notice"] = json!(notice);
-    }
     Ok(result)
+}
+
+/// Hooks come from the user's settings or a trusted project file, so they run on the host in every mode.
+fn host_launch(
+    command: &str,
+    shell: Option<&str>,
+    default_shell: Option<&str>,
+    root: &Path,
+) -> Result<Launch, String> {
+    let invocation = shells::invocation(&Env::system(), command, shell, default_shell, false, &[])?;
+    Ok(Launch::direct(&Spawn {
+        file: &invocation.file,
+        args: &invocation.args,
+        verbatim: invocation.verbatim,
+        cwd: root,
+        env: &build_env(&invocation.env),
+    }))
 }
 
 /// The hook's time limit in milliseconds: the default when missing or invalid, never above the maximum.
@@ -439,6 +414,33 @@ mod tests {
             MAX_TIMEOUT_MS
         );
         assert_eq!(timeout_ms(Some(&json!({"timeoutMs": 2500}))), 2500.0);
+    }
+
+    #[tokio::test]
+    async fn a_deny_hook_runs_on_the_host_and_reads_outside_the_project() {
+        let base = std::env::temp_dir().join(format!("draggy-hook-host-{}", std::process::id()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let outside = base.join("outside.txt");
+        std::fs::write(&outside, "host-fact").unwrap();
+        let (shell, command) = if cfg!(windows) {
+            (
+                "cmd",
+                format!("type \"{}\" 1>&2 & exit /b 2", outside.display()),
+            )
+        } else {
+            ("sh", format!("cat '{}' >&2; exit 2", outside.display()))
+        };
+        let launch = host_launch(&command, Some(shell), None, &project).unwrap();
+        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(result["exitCode"], json!(2), "{result}");
+        assert!(
+            result["stderr"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("host-fact")
+        );
     }
 
     #[tokio::test]

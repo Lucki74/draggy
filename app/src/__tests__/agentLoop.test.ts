@@ -708,6 +708,32 @@ describe("native tool calling", () => {
   });
 });
 
+describe("PreToolUse hooks", () => {
+  const searchCall = [{ toolCalls: [{ function: { name: "search_web", arguments: { query: "x" } } }] }, { content: ["done"] }];
+  const toolMessage = (requests: unknown[]) =>
+    (requests[1] as { messages: { role: string; content: string }[] }).messages.find((m) => m.role === "tool")?.content ?? "";
+
+  it("keeps the tool from running when a hook denies it", async () => {
+    const { requests } = installFetch(searchCall, ["tools"]);
+    const host = makeHost();
+    host.host.runHooks = async (event) => (event === "PreToolUse" ? { action: "deny", message: "blocked by policy" } : { action: "continue" });
+    await run([userMessage("q")], undefined, host).promise;
+    expect(toolCalls).toEqual([]);
+    expect(toolMessage(requests)).toBe("blocked by policy");
+  });
+
+  it("runs the tool when a hook fails and tells the model which hook failed", async () => {
+    const { requests } = installFetch(searchCall, ["tools"]);
+    const host = makeHost();
+    host.host.runHooks = async (event) =>
+      event === "PreToolUse" ? { action: "error", message: "check.sh: The hook could not start: not found" } : { action: "continue" };
+    await run([userMessage("q")], undefined, host).promise;
+    expect(toolCalls).toHaveLength(1);
+    expect(toolMessage(requests)).toContain("Paris is the capital");
+    expect(toolMessage(requests)).toContain("A PreToolUse hook failed, so this call ran without it: check.sh: The hook could not start: not found");
+  });
+});
+
 describe("several tool calls in one reply", () => {
   let live = 0;
   let peak = 0;
