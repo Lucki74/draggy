@@ -378,9 +378,78 @@ fn ignored_change(rel: &str) -> bool {
         })
 }
 
+/// A read is not a change: git status opening the folder would otherwise ask for the next status.
+fn is_change(event: &notify::Event) -> bool {
+    !event.kind.is_access()
+}
+
 #[cfg(test)]
 mod watcher_tests {
-    use super::ignored_change;
+    use super::{ignored_change, is_change};
+    use notify::{RecursiveMode, Watcher};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// The changes a real watcher reports while `act` runs in a fresh repository.
+    fn reported(act: impl FnOnce(&std::path::Path)) -> usize {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(ok.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("readme.md"), "hello\n").unwrap();
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "first",
+        ]);
+        std::fs::write(root.join("new.txt"), "untracked\n").unwrap();
+        let (sender, events) = mpsc::channel();
+        let mut watcher =
+            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+                if let Ok(event) = result
+                    && is_change(&event)
+                {
+                    let _ = sender.send(event);
+                }
+            })
+            .unwrap();
+        watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        act(root);
+        std::thread::sleep(Duration::from_millis(300));
+        events
+            .try_iter()
+            .flat_map(|event| event.paths)
+            .filter(|path| {
+                !ignored_change(&path.strip_prefix(root).unwrap_or(path).to_string_lossy())
+            })
+            .count()
+    }
+
+    #[test]
+    fn git_status_is_not_a_change_but_a_write_is() {
+        let status = |root: &std::path::Path| {
+            std::process::Command::new("git")
+                .args(["status", "--porcelain=v2"])
+                .current_dir(root)
+                .output()
+                .unwrap();
+        };
+        assert_eq!(reported(status), 0);
+        assert!(reported(|root| std::fs::write(root.join("readme.md"), "changed\n").unwrap()) > 0);
+    }
 
     #[test]
     fn skips_only_whole_folder_names() {
@@ -408,6 +477,9 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
     let (handler_app, id) = (app.clone(), workspace.to_owned());
     let handler = move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else { return };
+        if !is_change(&event) {
+            return;
+        }
         for changed in event.paths {
             let rel = changed
                 .strip_prefix(&root_path)
