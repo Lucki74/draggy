@@ -39,6 +39,14 @@ describe("the image viewer", () => {
     expect(screen.getByLabelText("Toggle fit and actual size").textContent).toBe("40%");
   });
 
+  it("leaves the picture alone when Ctrl or Cmd is held, which zooms the window", () => {
+    open();
+    fireEvent.keyDown(window, { key: "+", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "-", metaKey: true });
+    fireEvent.keyDown(window, { key: "1", metaKey: true });
+    expect(screen.getByLabelText("Toggle fit and actual size").textContent).toBe("40%");
+  });
+
   it("shows actual size on 1 and toggles on double-click", () => {
     open();
     fireEvent.keyDown(window, { key: "1" });
