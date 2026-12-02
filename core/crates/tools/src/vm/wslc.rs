@@ -1,8 +1,10 @@
 //! The Windows backend: a WSL container from the sandbox image, driven by WSL's `wslc` CLI, one `wslc exec` per run.
 //! It has no network device; network on adds `relay.py`, which carries guest 127.0.0.1:3128 to `proxy::serve`.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -49,6 +51,14 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
         .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
         .join("WSL")
 }
+
+/// How long one wslc call may take. Its first call after WSL's VM stopped boots it, 10 to 40 s on a busy machine.
+pub const ANSWER: Duration = Duration::from_secs(90);
+/// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with this error code.
+const SLOW_BOOT: &str = "E_FAIL";
+/// Calls in all for one that fails with SLOW_BOOT, and the pause before each new try.
+const TRIES: u32 = 3;
+const RETRY_PAUSE: Duration = Duration::from_secs(1);
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 /// WSL 3.0.5 fails some of several `wslc run` calls with bind mounts that start at once (E_UNEXPECTED).
@@ -106,9 +116,9 @@ impl Sandbox for WslcSandbox {
         };
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
-        let output = spawn::exec_hidden(WSLC.as_path(), &args, |_| {})
+        let output = call(WSLC.as_path(), &args, ANSWER)
             .await
-            .map_err(boot)?;
+            .map_err(SandboxError::Boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
             let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
@@ -301,6 +311,51 @@ async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
             }
         };
     }
+}
+
+/// Runs `program` to the end, or gives up after `limit`.
+pub async fn run_within<S: AsRef<OsStr>>(
+    program: &Path,
+    args: &[S],
+    limit: Duration,
+) -> Result<Output, String> {
+    match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
+        Err(_) => Err(format!(
+            "{} did not answer in {} s",
+            program.display(),
+            limit.as_secs()
+        )),
+    }
+}
+
+/// Runs `wslc` like `run_within`, again while WSL's VM failed to boot. Only for calls that are safe to repeat, since a
+/// timeout is not tried again but a late failure could still have done part of its work.
+pub async fn call<S: AsRef<OsStr>>(
+    wslc: &Path,
+    args: &[S],
+    limit: Duration,
+) -> Result<Output, String> {
+    let mut tries = 1;
+    loop {
+        let output = run_within(wslc, args, limit).await?;
+        if output.status.success() || tries == TRIES || !slow_boot(&output) {
+            return Ok(output);
+        }
+        tracing::info!(target: "tools.vm", tries, "WSL's VM did not boot, trying again");
+        tokio::time::sleep(RETRY_PAUSE).await;
+        tries += 1;
+    }
+}
+
+/// WSL names the error by its code after localized words, so the code alone decides.
+fn slow_boot(output: &Output) -> bool {
+    [&output.stdout, &output.stderr].iter().any(|stream| {
+        String::from_utf8_lossy(stream)
+            .split_whitespace()
+            .any(|word| word == SLOW_BOOT)
+    })
 }
 
 /// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait.
@@ -537,6 +592,88 @@ mod tests {
             .filter(|pair| pair[0] == flag)
             .map(|pair| pair[1].as_str())
             .collect()
+    }
+
+    /// A wslc that runs `body` and counts its calls in `calls`, as a shell script.
+    #[cfg(unix)]
+    fn fake_wslc(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("wslc.exe");
+        let count = dir.join("calls");
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\nn=$(wc -l < '{}')\n{body}\n",
+            count.display(),
+            count.display()
+        );
+        std::fs::write(&path, script).expect("writes");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path
+    }
+
+    #[cfg(unix)]
+    fn calls(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    /// What WSL 3.0.5 printed when its VM's boot failed under load, from a test machine, in French.
+    #[cfg(unix)]
+    const FAILED_BOOT: &str =
+        "echo 'Erreur non spécifiée' >&2; echo 'Code d’erreur : E_FAIL' >&2; exit 1";
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_call_whose_vm_failed_to_boot_is_tried_again_and_works() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let body = format!(r#"[ "$n" -eq 1 ] && {{ {FAILED_BOOT}; }}; echo listed"#);
+        let wslc = fake_wslc(dir.path(), &body);
+        let output = call(&wslc, &["image", "list"], ANSWER)
+            .await
+            .expect("answers");
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "listed\n");
+        assert_eq!(calls(dir.path()), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vm_that_never_boots_ends_in_its_error_after_the_last_try() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let wslc = fake_wslc(dir.path(), FAILED_BOOT);
+        let output = call(&wslc, &["image", "list"], ANSWER)
+            .await
+            .expect("answers");
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("E_FAIL"));
+        assert_eq!(calls(dir.path()), TRIES as usize);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn any_other_failure_is_not_tried_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let wslc = fake_wslc(dir.path(), "echo 'Image introuvable. E_FAILED' >&2; exit 1");
+        let output = call(&wslc, &["image", "inspect", "x"], ANSWER)
+            .await
+            .expect("answers");
+        assert!(!output.status.success());
+        assert_eq!(calls(dir.path()), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wedged_wslc_ends_in_a_timeout_and_is_not_tried_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let wslc = fake_wslc(dir.path(), "exec sleep 30");
+        let started = std::time::Instant::now();
+        let error = call(&wslc, &["image", "list"], Duration::from_secs(1))
+            .await
+            .expect_err("times out");
+        assert_eq!(error, format!("{} did not answer in 1 s", wslc.display()));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(calls(dir.path()), 1);
     }
 
     #[test]
