@@ -765,6 +765,19 @@ describe("PreToolUse hooks", () => {
     expect(notices.mock.calls.filter(([notice]) => (notice as { kind: string }).kind !== "error")).toHaveLength(4);
   });
 
+  it("does not run the tool when the turn is stopped while its hook runs", async () => {
+    installFetch(searchCall, ["tools"]);
+    const host = makeHost();
+    const controller = new AbortController();
+    host.host.runHooks = async (event) => {
+      if (event === "PreToolUse") controller.abort();
+      return { action: "continue" };
+    };
+    const turn = { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode: "auto" as const, grants: [] }, signal: controller.signal };
+    await runAgentTurn(turn, host.host).catch(() => undefined);
+    expect(toolCalls).toEqual([]);
+  });
+
   it("runs the tool when a hook fails and tells the model which hook failed", async () => {
     const { requests } = installFetch(searchCall, ["tools"]);
     const host = makeHost();

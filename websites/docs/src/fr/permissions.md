@@ -37,7 +37,7 @@ Un crochet PreToolUse qui ne donne pas de réponse arrête l'appel d'outil qu'il
 
 - Le crochet ne peut pas démarrer : son shell n'est pas installé, le shell ne trouve pas sa commande ou ne peut pas l'exécuter, ou le dossier du projet est introuvable. Un script de crochet dont une commande n'est pas installée compte aussi, car le shell signale les deux cas de la même façon.
 - Le crochet dépasse son délai, 60 secondes sauf si vous en fixez un autre, 600 au plus.
-- Le crochet est arrêté avant la fin, par exemple par le système quand la mémoire manque. Arrêter vous-même la discussion ne compte pas. Sous Windows, un crochet arrêté se termine avec un code de sortie, il compte donc comme un crochet en échec.
+- Le processus du crochet lui-même est arrêté avant la fin. Si c'est un programme lancé par le crochet qui est arrêté, le crochet se termine avec un code de sortie et compte comme un crochet en échec. Arrêter vous-même la discussion ne compte pas. Sous Windows, un crochet arrêté se termine avec un code de sortie, il compte donc comme un crochet en échec.
 - Dans un projet dont vous avez approuvé les crochets, `.draggy/hooks.json` n'est plus un objet JSON, ou sa valeur `hooks` n'est pas un objet. Tous les appels d'outils de ce projet s'arrêtent jusqu'à ce que vous corrigiez le fichier dans un éditeur ou le supprimiez.
 
 Ces cas ne bloquent pas :

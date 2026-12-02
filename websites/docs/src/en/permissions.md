@@ -37,7 +37,7 @@ A PreToolUse hook that gives no answer stops the tool call it checks, in every m
 
 - The hook cannot start: its shell is not installed, the shell cannot find or run its command, or the project folder is missing. A hook script whose own command is not installed counts too, because the shell reports both cases the same way.
 - The hook runs past its timeout, 60 seconds unless you set another, at most 600.
-- The hook is stopped before it finishes, for example by the system when memory runs out. Stopping the chat yourself does not count. On Windows a stopped hook ends with an exit code, so there it counts as a failed hook.
+- The hook's own process is stopped before it finishes. When a program the hook started is stopped instead, the hook ends with an exit code and counts as a failed hook. Stopping the chat yourself does not count. On Windows a stopped hook ends with an exit code, so there it counts as a failed hook.
 - In a project whose hooks you trusted, `.draggy/hooks.json` is no longer a JSON object, or its `hooks` value is not an object. Every tool call in that project stops until you fix the file in an editor or remove it.
 
 These do not block:

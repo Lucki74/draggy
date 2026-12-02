@@ -37,7 +37,7 @@ Un gancho PreToolUse que no da respuesta detiene la llamada a la herramienta que
 
 - El gancho no puede arrancar: su shell no está instalado, el shell no encuentra su comando o no puede ejecutarlo, o falta la carpeta del proyecto. También cuenta un script de gancho que usa un comando que no está instalado, porque el shell informa de los dos casos igual.
 - El gancho pasa de su límite de tiempo, 60 segundos salvo que pongas otro, 600 como máximo.
-- El gancho se detiene antes de terminar, por ejemplo porque el sistema se queda sin memoria. Detener tú el chat no cuenta. En Windows un gancho detenido termina con un código de salida, así que allí cuenta como un gancho que falla.
+- El propio proceso del gancho se detiene antes de terminar. Si lo que se detiene es un programa que el gancho inició, el gancho termina con un código de salida y cuenta como un gancho que falla. Detener tú el chat no cuenta. En Windows un gancho detenido termina con un código de salida, así que allí cuenta como un gancho que falla.
 - En un proyecto cuyos ganchos aprobaste, `.draggy/hooks.json` ya no es un objeto JSON, o su valor `hooks` no es un objeto. Todas las llamadas a herramientas de ese proyecto se detienen hasta que arregles el archivo en un editor o lo borres.
 
 Estos casos no bloquean:
