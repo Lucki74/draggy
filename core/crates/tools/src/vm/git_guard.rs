@@ -1,0 +1,971 @@
+//! Keeps a repository the guest made away from git on the host. At VM start the project's repository is pinned and
+//! its `.git` entries listed; Draggy's git uses only the pin, and a scan after every run reports entries that appeared.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
+use crate::spawn::{CancelToken, CaptureLimits};
+
+/// Bumped only for a change older readers would misread; added fields keep it.
+const STATE_VERSION: u32 = 1;
+
+/// The project's own `.git`, which a backend shares read-only: git on the host runs hooks and commands named in it.
+#[derive(Debug, PartialEq)]
+pub struct GitShare {
+    /// The folder holding the whole repository.
+    pub folder: PathBuf,
+    /// For a worktree's `.git` file, the worktree's git dir inside `folder`.
+    pub worktree: Option<PathBuf>,
+}
+
+/// Refuses a project whose git the sandbox cannot protect: a linked `.git`, a pointer that leads nowhere, or a bare
+/// repository as the project. Otherwise returns what to share read-only, if anything.
+pub fn inspect(project: &Path) -> Result<Option<GitShare>, String> {
+    if is_git_dir(project) {
+        return Err(format!(
+            "{} is a bare git repository, so the sandbox cannot share it read-only",
+            project.display()
+        ));
+    }
+    let dot_git = project.join(".git");
+    let refuse = |why: &str| {
+        format!(
+            "{} {why}, so the sandbox cannot share it read-only",
+            dot_git.display()
+        )
+    };
+    let kind = match fs::symlink_metadata(&dot_git) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(refuse(&error.to_string())),
+        Ok(meta) => meta.file_type(),
+    };
+    if kind.is_dir() {
+        return Ok(Some(GitShare {
+            folder: dot_git,
+            worktree: None,
+        }));
+    }
+    if !kind.is_file() {
+        return Err(refuse("is a link or a special file"));
+    }
+    let text = fs::read_to_string(&dot_git).map_err(|error| refuse(&error.to_string()))?;
+    let target = text
+        .strip_prefix("gitdir:")
+        .map(|rest| project.join(rest.trim()))
+        .ok_or_else(|| refuse("has no gitdir line"))?;
+    let gitdir = target
+        .canonicalize()
+        .map(plain)
+        .map_err(|error| refuse(&error.to_string()))?;
+    let folder = match fs::read_to_string(gitdir.join("commondir")) {
+        Ok(common) => gitdir.join(common.trim()).canonicalize().map(plain),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(gitdir.clone()),
+        Err(error) => Err(error),
+    }
+    .map_err(|error| refuse(&error.to_string()))?;
+    let inner = gitdir
+        .strip_prefix(&folder)
+        .map_err(|_| refuse("points outside its repository"))?
+        .to_path_buf();
+    Ok(Some(GitShare {
+        folder,
+        worktree: Some(inner),
+    }))
+}
+
+/// The repository Draggy's git uses for a project, fixed when its VM started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub git_dir: PathBuf,
+    /// None for a bare repository above the project.
+    pub work_tree: Option<PathBuf>,
+}
+
+impl Pin {
+    /// The flags that make git use this repository whatever lies in the folders it runs in.
+    pub fn flags(&self) -> Vec<OsString> {
+        let flag = |name: &str, path: &Path| {
+            let mut flag = OsString::from(name);
+            flag.push(path);
+            flag
+        };
+        let mut flags = vec![flag("--git-dir=", &self.git_dir)];
+        flags.extend(
+            self.work_tree
+                .as_deref()
+                .map(|tree| flag("--work-tree=", tree)),
+        );
+        flags
+    }
+}
+
+/// What git's own discovery would find from a folder: the `.git` entry or bare folder, and the repository it names.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub entry: PathBuf,
+    pub pin: Pin,
+}
+
+/// Walks up from `start` as git does: a `.git` folder or pointer naming a repository, or a folder that is one.
+pub fn discover(start: &Path) -> Option<Found> {
+    for dir in start.ancestors() {
+        let dot = dir.join(".git");
+        let git_dir = if dot.is_file() {
+            pointer_target(dir, &dot)
+        } else {
+            Some(dot.clone())
+        };
+        if let Some(git_dir) = git_dir.filter(|git_dir| is_git_dir(git_dir)) {
+            let work_tree = Some(dir.to_path_buf());
+            return Some(Found {
+                entry: dot,
+                pin: Pin { git_dir, work_tree },
+            });
+        }
+        if is_git_dir(dir) {
+            let git_dir = dir.to_path_buf();
+            return Some(Found {
+                entry: git_dir.clone(),
+                pin: Pin {
+                    git_dir,
+                    work_tree: None,
+                },
+            });
+        }
+    }
+    None
+}
+
+fn pointer_target(dir: &Path, dot: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dot).ok()?;
+    let target = dir.join(text.strip_prefix("gitdir:")?.trim());
+    target.canonicalize().ok().map(plain)
+}
+
+/// git's test for a repository: a HEAD, and objects and refs here or in the folder `commondir` names.
+fn is_git_dir(dir: &Path) -> bool {
+    if !dir.join("HEAD").is_file() {
+        return false;
+    }
+    let common = fs::read_to_string(dir.join("commondir"))
+        .map(|common| dir.join(common.trim()))
+        .unwrap_or_else(|_| dir.to_path_buf());
+    common.join("objects").is_dir() && common.join("refs").is_dir()
+}
+
+/// Every `.git` entry under `project` and every folder holding `HEAD`, `objects` and `refs`, relative to it. Links
+/// are never followed and `.git` folders never entered, ignored folders included.
+pub fn scan(project: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        let Ok(entries) = fs::read_dir(project.join(&relative)) else {
+            continue;
+        };
+        let mut layout = 0u8;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let path = relative.join(&name);
+            if name.eq_ignore_ascii_case(".git") {
+                found.insert(key(&path));
+                continue;
+            }
+            for (bit, part) in [(1, "HEAD"), (2, "objects"), (4, "refs")] {
+                if name.eq_ignore_ascii_case(part) {
+                    layout |= bit;
+                }
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(path);
+            }
+        }
+        if layout == 7 {
+            found.insert(key(&relative));
+        }
+    }
+    found
+}
+
+fn key(relative: &Path) -> String {
+    relative.to_string_lossy().replace('\\', "/")
+}
+
+fn absolute(project: &Path, key: &str) -> PathBuf {
+    if key.is_empty() {
+        project.to_path_buf()
+    } else {
+        project.join(key)
+    }
+}
+
+/// The real path, without Windows' `\\?\` prefix on a drive path, which git does not take.
+fn plain(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .map_or_else(|_| path.to_path_buf(), plain)
+}
+
+/// Why Draggy's git does not run for a folder. The text is what a git call reports instead of output.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GitOff {
+    #[error(
+        "Draggy's git stays off for this project: {} is a git repository a sandbox may have made, and none was pinned when the sandbox started. Remove it to turn git back on.",
+        .0.display()
+    )]
+    Unpinned(PathBuf),
+    #[error(
+        "Draggy's git stays off: {} could not be read ({error}), so Draggy cannot tell which git folders a sandbox made. Remove that file to turn git back on.",
+        file.display()
+    )]
+    Unreadable { file: PathBuf, error: String },
+    #[error("This folder is not a git repository.")]
+    NoRepo,
+}
+
+/// How Draggy runs git in a folder.
+#[derive(Debug, PartialEq)]
+pub enum GitPlan {
+    /// No sandbox ever had this folder: git discovers the repository as usual.
+    Free,
+    Pinned(Pin),
+    Off(GitOff),
+}
+
+/// What the app and CLI show for a project: the `.git` entries that appeared while a sandbox had it, and why git is
+/// off, if it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notice {
+    pub planted: Vec<PathBuf>,
+    pub git_off: Option<GitOff>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StateFile {
+    version: u32,
+    #[serde(default)]
+    projects: BTreeMap<PathBuf, Record>,
+}
+
+/// One project as of its last VM start. A record with no pin turns git off for the project.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Record {
+    pin: Option<Pin>,
+    /// The `.git` entries there when the last VM started.
+    baseline: BTreeSet<String>,
+    /// Entries that appeared while a VM ran, never pinned while they exist.
+    flagged: BTreeSet<String>,
+    /// Whether the last session ended with its final scan.
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    file: Option<PathBuf>,
+    unreadable: Option<GitOff>,
+    projects: BTreeMap<PathBuf, Record>,
+    live: HashMap<PathBuf, Live>,
+}
+
+struct Live {
+    sessions: usize,
+    /// Scans in flight, which git for the project waits out.
+    scans: Arc<watch::Sender<usize>>,
+}
+
+/// Counts one scan in flight until dropped, so a panicking scan cannot hold git back for good.
+struct Pending(Arc<watch::Sender<usize>>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
+/// The pins and scans of every project a sandbox has had, kept in one file. The process uses one, `GitGuard::global`.
+#[derive(Default)]
+pub struct GitGuard(Mutex<Inner>);
+
+static GLOBAL: LazyLock<GitGuard> = LazyLock::new(GitGuard::default);
+
+impl GitGuard {
+    pub fn global() -> &'static Self {
+        &GLOBAL
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads the state, kept in `file` from now on; call once at startup. A missing file is a first run. An
+    /// unreadable one turns git off for every project and is left alone, and the error says why.
+    pub fn load(&self, file: &Path) -> Result<(), GitOff> {
+        let read = read_state(file).map_err(|error| GitOff::Unreadable {
+            file: file.to_path_buf(),
+            error,
+        });
+        let mut inner = self.lock();
+        inner.file = Some(file.to_path_buf());
+        inner.unreadable = read.as_ref().err().cloned();
+        inner.projects = read.as_ref().cloned().unwrap_or_default();
+        read.map(|_| ())
+    }
+
+    /// Starts a session for a VM about to boot: refuses what cannot be protected, pins the repository and lists the
+    /// `.git` entries. Returns the project's real path, the key every later call takes.
+    pub fn open(&self, project: &Path) -> Result<PathBuf, String> {
+        inspect(project)?;
+        let project = real(project);
+        // Before the lock: a large tree takes a while.
+        let current = scan(&project);
+        let mut inner = self.lock();
+        if let Some(live) = inner.live.get_mut(&project) {
+            live.sessions += 1;
+            return Ok(project);
+        }
+        let previous = inner.projects.get(&project);
+        let mut flagged: BTreeSet<String> = previous
+            .map(|record| record.flagged.intersection(&current).cloned().collect())
+            .unwrap_or_default();
+        // A session that never closed may have left entries its last scan missed.
+        if let Some(previous) = previous.filter(|record| !record.closed) {
+            flagged.extend(current.difference(&previous.baseline).cloned());
+        }
+        let pin = discover(&project)
+            .filter(|found| {
+                !found
+                    .entry
+                    .strip_prefix(&project)
+                    .is_ok_and(|relative| flagged.contains(&key(relative)))
+            })
+            .map(|found| found.pin);
+        let record = Record {
+            pin,
+            baseline: current,
+            flagged,
+            closed: false,
+        };
+        inner.projects.insert(project.clone(), record);
+        let scans = Arc::new(watch::channel(0).0);
+        inner
+            .live
+            .insert(project.clone(), Live { sessions: 1, scans });
+        save(&inner);
+        Ok(project)
+    }
+
+    /// Lists the project's `.git` entries again and flags those that were not there when its VM started.
+    pub fn rescan(&self, project: &Path) {
+        let current = scan(project);
+        let mut inner = self.lock();
+        let Some(record) = inner.projects.get_mut(project) else {
+            return;
+        };
+        let before = record.flagged.len();
+        let new: Vec<String> = current.difference(&record.baseline).cloned().collect();
+        record.flagged.extend(new);
+        if record.flagged.len() != before {
+            save(&inner);
+        }
+    }
+
+    /// Ends a session with a last scan, since a background process can write after the last run.
+    pub fn close(&self, project: &Path) {
+        self.rescan(project);
+        let mut inner = self.lock();
+        if leave(&mut inner, project) {
+            if let Some(record) = inner.projects.get_mut(project) {
+                record.closed = true;
+            }
+            save(&inner);
+        }
+    }
+
+    /// Ends a session without its last scan, as a dropped VM does; the next start scans as after a crash.
+    pub fn abandon(&self, project: &Path) {
+        leave(&mut self.lock(), project);
+    }
+
+    fn scan_started(&self, project: &Path) -> Option<Pending> {
+        let inner = self.lock();
+        let scans = inner.live.get(project)?.scans.clone();
+        scans.send_modify(|count| *count += 1);
+        Some(Pending(scans))
+    }
+
+    /// Waits for the project's scans in flight.
+    pub async fn settled(&self, project: &Path) {
+        let scans = self
+            .lock()
+            .live
+            .get(project)
+            .map(|live| live.scans.subscribe());
+        if let Some(mut scans) = scans {
+            let _ = scans.wait_for(|count| *count == 0).await;
+        }
+    }
+
+    /// The one decision on how Draggy runs git in `cwd`. Waits for the owning project's scans in flight first.
+    pub async fn plan(&self, cwd: &Path) -> GitPlan {
+        let cwd = real(cwd);
+        let project = {
+            let inner = self.lock();
+            if let Some(off) = &inner.unreadable {
+                return GitPlan::Off(off.clone());
+            }
+            let Some(project) = owner(&inner, &cwd) else {
+                return GitPlan::Free;
+            };
+            project
+        };
+        self.settled(&project).await;
+        let pin = self
+            .lock()
+            .projects
+            .get(&project)
+            .and_then(|record| record.pin.clone());
+        match (pin, discover(&cwd)) {
+            (Some(pin), _) => GitPlan::Pinned(pin),
+            (None, Some(found)) => GitPlan::Off(GitOff::Unpinned(found.entry)),
+            (None, None) => GitPlan::Off(GitOff::NoRepo),
+        }
+    }
+
+    pub fn notice(&self, project: &Path) -> Notice {
+        let project = real(project);
+        let inner = self.lock();
+        let record = inner.projects.get(&project);
+        let planted = record
+            .map(|record| {
+                record
+                    .flagged
+                    .iter()
+                    .map(|key| absolute(&project, key))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unpinned = record.is_some_and(|record| record.pin.is_none());
+        let unreadable = inner.unreadable.clone();
+        drop(inner);
+        let git_off = unreadable.or_else(|| {
+            unpinned
+                .then(|| discover(&project))
+                .flatten()
+                .map(|found| GitOff::Unpinned(found.entry))
+        });
+        Notice { planted, git_off }
+    }
+}
+
+fn read_state(file: &Path) -> Result<BTreeMap<PathBuf, Record>, String> {
+    let bytes = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        read => read.map_err(|error| error.to_string())?,
+    };
+    let state: StateFile = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if state.version != STATE_VERSION {
+        return Err(format!("version {} is not one Draggy reads", state.version));
+    }
+    Ok(state.projects)
+}
+
+/// Writes through a temporary file, so a crash mid-write leaves the old state. Never over an unreadable file.
+fn save(inner: &Inner) {
+    let (Some(file), None) = (&inner.file, &inner.unreadable) else {
+        return;
+    };
+    let state = serde_json::json!({ "version": STATE_VERSION, "projects": inner.projects });
+    let partial = file.with_extension("partial");
+    let written = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&partial, state.to_string()))
+        .and_then(|()| fs::rename(&partial, file));
+    if let Err(error) = written {
+        tracing::warn!(target: "sandbox.git", %error, "state not saved");
+    }
+}
+
+/// Whether the last session of the project left.
+fn leave(inner: &mut Inner, project: &Path) -> bool {
+    let Some(live) = inner.live.get_mut(project) else {
+        return false;
+    };
+    live.sessions -= 1;
+    if live.sessions > 0 {
+        return false;
+    }
+    inner.live.remove(project);
+    true
+}
+
+/// The recorded project holding `cwd`, the innermost when several do.
+fn owner(inner: &Inner, cwd: &Path) -> Option<PathBuf> {
+    inner
+        .projects
+        .keys()
+        .filter(|project| cwd.starts_with(project))
+        .max_by_key(|project| project.components().count())
+        .cloned()
+}
+
+/// A session's place in the global guard. Dropped without `stop`, it leaves the project open, as a crash would.
+struct Session {
+    project: PathBuf,
+    closed: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !self.closed {
+            GLOBAL.abandon(&self.project);
+        }
+    }
+}
+
+/// Any backend with the `.git` checks around it: refusal and pin at start, a scan after every run and at stop.
+pub struct Guarded<S> {
+    inner: S,
+    session: Session,
+}
+
+impl<S> Guarded<S> {
+    /// The `.git` entries the guest made so far and whether Draggy's git is off, once the scans in flight end.
+    pub async fn notice(&self) -> Notice {
+        GLOBAL.settled(&self.session.project).await;
+        GLOBAL.notice(&self.session.project)
+    }
+
+    pub fn inner(&self) -> &S {
+        &self.inner
+    }
+}
+
+impl<S> Sandbox for Guarded<S>
+where
+    S: Sandbox + Send + Sync,
+    S::Config: AsRef<VmConfig> + Send,
+{
+    type Config = S::Config;
+
+    async fn start(config: S::Config) -> Result<Self, SandboxError> {
+        let project = config.as_ref().project.clone();
+        let project = tokio::task::spawn_blocking(move || GLOBAL.open(&project))
+            .await
+            .map_err(|error| SandboxError::Boot(error.to_string()))?
+            .map_err(SandboxError::Boot)?;
+        let session = Session {
+            project,
+            closed: false,
+        };
+        let inner = S::start(config).await?;
+        Ok(Self { inner, session })
+    }
+
+    /// The scan runs after the result is back; git for the project waits for it.
+    async fn exec(
+        &self,
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
+        let output = self.inner.exec(request, cancel, limits).await;
+        if let Some(pending) = GLOBAL.scan_started(&self.session.project) {
+            let project = self.session.project.clone();
+            tokio::task::spawn_blocking(move || {
+                GLOBAL.rescan(&project);
+                drop(pending);
+            });
+        }
+        output
+    }
+
+    async fn stop(self) {
+        let Self { inner, mut session } = self;
+        inner.stop().await;
+        GLOBAL.settled(&session.project).await;
+        let project = session.project.clone();
+        let _ = tokio::task::spawn_blocking(move || GLOBAL.close(&project)).await;
+        session.closed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::{Git, RepoState};
+    use crate::spawn::Captured;
+
+    /// A folder git takes for a repository, made without git.
+    fn repository_at(dir: &Path) {
+        fs::create_dir_all(dir.join("objects")).expect("objects");
+        fs::create_dir_all(dir.join("refs")).expect("refs");
+        fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    }
+
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = real(dir.path());
+        (dir, root)
+    }
+
+    fn pinned(git_dir: PathBuf, work_tree: &Path) -> GitPlan {
+        GitPlan::Pinned(Pin {
+            git_dir,
+            work_tree: Some(work_tree.to_path_buf()),
+        })
+    }
+
+    #[tokio::test]
+    async fn the_pin_is_what_discovery_finds_at_start() {
+        let guard = GitGuard::default();
+        let (_own, own) = project();
+        repository_at(&own.join(".git"));
+        guard.open(&own).expect("opens");
+        assert_eq!(guard.plan(&own).await, pinned(own.join(".git"), &own));
+
+        let (_main, main) = project();
+        let gitdir = main.join(".git/worktrees/wt");
+        repository_at(&main.join(".git"));
+        fs::create_dir_all(&gitdir).expect("gitdir");
+        fs::write(gitdir.join("HEAD"), "ref: refs/heads/wt\n").expect("HEAD");
+        fs::write(gitdir.join("commondir"), "../..\n").expect("commondir");
+        let (_worktree, worktree) = project();
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .expect("pointer");
+        guard.open(&worktree).expect("opens");
+        assert_eq!(guard.plan(&worktree).await, pinned(gitdir, &worktree));
+
+        let (_parent, parent) = project();
+        repository_at(&parent.join(".git"));
+        let sub = parent.join("sub");
+        fs::create_dir(&sub).expect("sub");
+        guard.open(&sub).expect("opens");
+        assert_eq!(guard.plan(&sub).await, pinned(parent.join(".git"), &parent));
+
+        let (_none, none) = project();
+        guard.open(&none).expect("opens");
+        assert_eq!(guard.plan(&none).await, GitPlan::Off(GitOff::NoRepo));
+        let (_other, other) = project();
+        assert_eq!(guard.plan(&other).await, GitPlan::Free);
+    }
+
+    #[tokio::test]
+    async fn a_repository_made_during_a_session_is_flagged_and_never_used() {
+        let guard = GitGuard::default();
+        let (_dir, root) = project();
+        guard.open(&root).expect("opens");
+        repository_at(&root.join(".git"));
+        fs::create_dir_all(root.join("node_modules/x/.git")).expect("ignored folder");
+        guard.rescan(&root);
+        let planted = root.join(".git");
+        assert_eq!(
+            guard.plan(&root.join("node_modules")).await,
+            GitPlan::Off(GitOff::Unpinned(planted.clone()))
+        );
+        let notice = guard.notice(&root);
+        assert_eq!(
+            notice.planted,
+            [planted.clone(), root.join("node_modules/x/.git")]
+        );
+        assert_eq!(notice.git_off, Some(GitOff::Unpinned(planted)));
+    }
+
+    #[tokio::test]
+    async fn git_waits_for_a_scan_in_flight() {
+        let guard = GitGuard::default();
+        let (_dir, root) = project();
+        guard.open(&root).expect("opens");
+        let pending = guard.scan_started(&root).expect("live");
+        let plan = guard.plan(&root);
+        tokio::pin!(plan);
+        let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut plan).await;
+        assert!(early.is_err(), "git ran while a scan was in flight");
+        drop(pending);
+        assert_eq!(plan.await, GitPlan::Off(GitOff::NoRepo));
+    }
+
+    #[test]
+    fn a_folder_laid_out_as_a_repository_is_flagged() {
+        let guard = GitGuard::default();
+        let (_dir, root) = project();
+        fs::create_dir(root.join("objects")).expect("a folder named like part of one");
+        guard.open(&root).expect("opens");
+        repository_at(&root.join("deep/bare"));
+        fs::write(root.join("HEAD"), "").expect("completes the root's layout");
+        fs::create_dir(root.join("refs")).expect("completes the root's layout");
+        guard.rescan(&root);
+        assert_eq!(
+            guard.notice(&root).planted,
+            [root.clone(), root.join("deep/bare")]
+        );
+    }
+
+    #[test]
+    fn a_bare_repository_as_the_project_is_refused() {
+        let (_dir, root) = project();
+        repository_at(&root);
+        let error = GitGuard::default().open(&root).expect_err("refused");
+        assert!(error.contains("bare"), "{error}");
+    }
+
+    /// A fresh guard on the same state file, as after Draggy restarts.
+    fn restart(file: &Path) -> GitGuard {
+        let guard = GitGuard::default();
+        guard.load(file).expect("readable");
+        guard
+    }
+
+    #[tokio::test]
+    async fn a_repository_the_user_makes_between_closed_sessions_is_pinned() {
+        let (_state, state) = project();
+        let file = state.join("git-guard.json");
+        let (_dir, root) = project();
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        guard.close(&root);
+        repository_at(&root.join(".git"));
+        let guard = restart(&file);
+        assert_eq!(
+            guard.plan(&root).await,
+            GitPlan::Off(GitOff::Unpinned(root.join(".git"))),
+            "no VM has pinned it yet"
+        );
+        guard.open(&root).expect("opens");
+        assert_eq!(guard.plan(&root).await, pinned(root.join(".git"), &root));
+        assert_eq!(guard.notice(&root), Notice::default());
+    }
+
+    #[tokio::test]
+    async fn after_a_crash_what_appeared_since_the_start_is_flagged() {
+        let (_state, state) = project();
+        let file = state.join("git-guard.json");
+        let (_dir, root) = project();
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        repository_at(&root.join(".git"));
+        // Draggy dies before any scan: no rescan, no close.
+        drop(guard);
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        assert_eq!(
+            guard.plan(&root).await,
+            GitPlan::Off(GitOff::Unpinned(root.join(".git")))
+        );
+        assert_eq!(guard.notice(&root).planted, [root.join(".git")]);
+    }
+
+    #[tokio::test]
+    async fn a_flagged_path_stays_flagged_until_it_is_removed() {
+        let (_state, state) = project();
+        let file = state.join("git-guard.json");
+        let (_dir, root) = project();
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        repository_at(&root.join(".git"));
+        guard.close(&root);
+
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        assert_eq!(guard.notice(&root).planted, [root.join(".git")]);
+        assert_eq!(
+            guard.plan(&root).await,
+            GitPlan::Off(GitOff::Unpinned(root.join(".git")))
+        );
+        guard.close(&root);
+
+        fs::remove_dir_all(root.join(".git")).expect("removed");
+        let guard = restart(&file);
+        guard.open(&root).expect("opens");
+        assert_eq!(guard.notice(&root), Notice::default());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_state_turns_git_off_and_is_left_alone() {
+        let (_state, state) = project();
+        let (_dir, root) = project();
+        repository_at(&root.join(".git"));
+        for text in ["{not json", r#"{"version": 2, "projects": {}}"#] {
+            let file = state.join("git-guard.json");
+            fs::write(&file, text).expect("state");
+            let guard = GitGuard::default();
+            let error = guard.load(&file).expect_err("unreadable");
+            assert!(matches!(error, GitOff::Unreadable { .. }), "{error:?}");
+            assert_eq!(guard.plan(&root).await, GitPlan::Off(error.clone()));
+            guard.open(&root).expect("opens");
+            guard.close(&root);
+            assert_eq!(guard.plan(&root).await, GitPlan::Off(error));
+            assert_eq!(fs::read_to_string(&file).expect("kept"), text);
+        }
+    }
+
+    #[test]
+    fn a_missing_state_is_a_first_run() {
+        let (_state, state) = project();
+        assert_eq!(GitGuard::default().load(&state.join("none.json")), Ok(()));
+    }
+
+    #[test]
+    fn a_project_without_git_shares_nothing_more() {
+        let (_dir, root) = project();
+        assert_eq!(inspect(&root), Ok(None));
+    }
+
+    #[test]
+    fn a_git_folder_is_shared_where_it_is() {
+        let (_dir, root) = project();
+        fs::create_dir(root.join(".git")).expect("folder");
+        let share = inspect(&root).expect("found").expect("shared");
+        assert_eq!(share.folder, root.join(".git"));
+        assert_eq!(share.worktree, None);
+    }
+
+    #[test]
+    fn a_worktree_shares_its_whole_repository() {
+        let (_main, main) = project();
+        let gitdir = main.join(".git/worktrees/wt");
+        fs::create_dir_all(&gitdir).expect("gitdir");
+        fs::write(gitdir.join("commondir"), "../..\n").expect("commondir");
+        let (_dir, root) = project();
+        fs::write(root.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect("pointer");
+        let share = inspect(&root).expect("found").expect("shared");
+        assert_eq!(share.folder, main.join(".git"));
+        assert_eq!(share.worktree, Some(PathBuf::from("worktrees/wt")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_link_or_a_pointer_that_leads_nowhere_is_refused() {
+        let (_dir, root) = project();
+        std::os::unix::fs::symlink(&root, root.join(".git")).expect("link");
+        assert!(inspect(&root).is_err());
+        let (_dir, root) = project();
+        fs::write(root.join(".git"), "gitdir: missing\n").expect("pointer");
+        assert!(inspect(&root).is_err());
+        fs::write(root.join(".git"), "something else\n").expect("pointer");
+        assert!(inspect(&root).is_err());
+    }
+
+    async fn host_git(dir: &Path, rest: &[&str]) -> bool {
+        let mut argv = vec!["-c", "user.email=t@t", "-c", "user.name=t"];
+        argv.extend_from_slice(rest);
+        crate::spawn::exec_hidden("git", &argv, |command| {
+            command.current_dir(dir);
+        })
+        .await
+        .is_ok_and(|output| output.status.success())
+    }
+
+    fn branch(state: RepoState) -> Option<String> {
+        match state {
+            RepoState::Repo { status, .. } => status.branch,
+            other => panic!("expected a repository, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn draggys_git_reads_the_pinned_repository_not_a_planted_one() {
+        let (_dir, parent) = project();
+        if !host_git(&parent, &["init", "-q", "-b", "main"]).await {
+            eprintln!("skipping: git is not installed");
+            return;
+        }
+        assert!(host_git(&parent, &["commit", "-q", "--allow-empty", "-m", "one"]).await);
+        let root = parent.join("app");
+        fs::create_dir(&root).expect("subfolder");
+        let guard = GitGuard::global();
+        guard.open(&root).expect("opens");
+        assert!(host_git(&root, &["init", "-q", "-b", "planted"]).await);
+        assert!(host_git(&root, &["commit", "-q", "--allow-empty", "-m", "two"]).await);
+        let git = Git::default();
+        let state = git.status(&root).await.expect("status");
+        assert_eq!(branch(state), Some("main".into()));
+        guard.close(&root);
+
+        let (_dir, none) = project();
+        guard.open(&none).expect("opens");
+        assert!(host_git(&none, &["init", "-q", "-b", "planted"]).await);
+        assert_eq!(git.status(&none).await, Ok(RepoState::NotRepo));
+        guard.close(&none);
+    }
+
+    /// Runs nothing; each command names a folder to create in the project, as a guest would.
+    struct Mkdir(PathBuf);
+
+    impl Sandbox for Mkdir {
+        type Config = VmConfig;
+
+        async fn start(config: VmConfig) -> Result<Self, SandboxError> {
+            Ok(Self(config.project))
+        }
+
+        async fn exec(
+            &self,
+            request: &ExecRequest,
+            _: &CancelToken,
+            _: CaptureLimits,
+        ) -> Result<ExecOutput, SandboxError> {
+            fs::create_dir_all(self.0.join(&request.command)).map_err(SandboxError::Agent)?;
+            Ok(ExecOutput {
+                exit: None,
+                cancelled: false,
+                stdout: Captured::default(),
+                stderr: Captured::default(),
+            })
+        }
+
+        async fn stop(self) {}
+    }
+
+    #[tokio::test]
+    async fn the_wrapper_scans_after_each_run_and_closes_on_stop() {
+        let (_dir, root) = project();
+        let config = VmConfig {
+            project: root.clone(),
+            network: false,
+            vcpus: 1,
+            ram_mib: 512,
+        };
+        let vm = Guarded::<Mkdir>::start(config).await.expect("starts");
+        let run = |command: &str| ExecRequest {
+            command: command.into(),
+            ..ExecRequest::default()
+        };
+        let limits = CaptureLimits::unbounded();
+        vm.exec(&run("src"), &CancelToken::new(), limits)
+            .await
+            .expect("runs");
+        assert_eq!(vm.notice().await, Notice::default());
+        vm.exec(&run("src/.git"), &CancelToken::new(), limits)
+            .await
+            .expect("runs");
+        assert_eq!(vm.notice().await.planted, [root.join("src/.git")]);
+        // A background process writes after the last run; the scan at stop still sees it.
+        fs::create_dir_all(root.join("late/.git")).expect("late");
+        vm.stop().await;
+        let record = GitGuard::global().lock().projects[&root].clone();
+        assert!(record.flagged.contains("late/.git"), "{record:?}");
+        assert!(record.closed);
+        assert!(!GitGuard::global().lock().live.contains_key(&root));
+    }
+}
