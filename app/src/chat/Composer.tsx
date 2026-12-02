@@ -1,6 +1,6 @@
 import { useProviderGroups } from "../providers/modelOptions";
 import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { SandboxNotice } from "./SandboxNotice";
+import { SandboxGitNotice, SandboxNotice } from "./SandboxNotice";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
 import ModelChoices from "../providers/ModelChoices";
@@ -586,6 +586,7 @@ export function Composer({
                 )}
 
                 {surface === "code" && <SandboxNotice t={t} yolo={permissionMode === "auto"} />}
+                {surface === "code" && <SandboxGitNotice t={t} />}
 
                 {slowModel && surface === "code" && (
                     <p role="status" className="mb-2 px-1 text-[13px] text-text-secondary">

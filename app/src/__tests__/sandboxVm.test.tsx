@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { SandboxNotice } from "../chat/SandboxNotice";
+import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
-import { refreshSandbox, useVmBoot } from "../app/sandbox";
-import type { AppSettings, SandboxStatus } from "../types";
+import { publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
+import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
 
 /** The Linux sandbox VM in the renderer: the notice that names why commands ask first, the download that waits for a
  * yes, the boot when a chat opens, and the network setting. */
@@ -16,6 +16,7 @@ async function withStatus(status: SandboxStatus) {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true })),
     prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
+    gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
   vi.stubGlobal("draggy", { sandbox: api });
   await act(async () => {
@@ -31,7 +32,7 @@ afterEach(() => {
 
 describe("the notice when no VM can run commands", () => {
   it("names the missing download and installs only after a yes", async () => {
-    const api = await withStatus({ state: "missing", bytes: 164_000_000, network: true });
+    const api = await withStatus({ state: "missing", bytes: 164_000_000 });
     render(<SandboxNotice t={t} />);
     expect(screen.getByRole("status").textContent).toContain("sandboxFallback sandboxMissing");
     fireEvent.click(screen.getByRole("button", { name: "sandboxSetUp" }));
@@ -44,20 +45,20 @@ describe("the notice when no VM can run commands", () => {
   });
 
   it("says in YOLO that commands run here without asking", async () => {
-    await withStatus({ state: "unavailable", reason: "noKvm", network: true });
+    await withStatus({ state: "unavailable", reason: "noKvm" });
     render(<SandboxNotice t={t} yolo />);
     expect(screen.getByRole("status").textContent).toContain("sandboxFallbackYolo sandboxUnavailableNoKvm");
   });
 
   it("names the reason a VM cannot start and offers no download", async () => {
-    await withStatus({ state: "unavailable", reason: "noKvm", network: true });
+    await withStatus({ state: "unavailable", reason: "noKvm" });
     render(<SandboxNotice t={t} />);
     expect(screen.getByRole("status").textContent).toContain("sandboxUnavailableNoKvm");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says nothing when the VM is ready or the system has its own sandbox", async () => {
-    await withStatus({ state: "ready", network: true });
+    await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
     expect(container.textContent).toBe("");
     unmount();
@@ -70,7 +71,7 @@ describe("booting the VM when a chat opens", () => {
   const chat = { ready: true, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
 
   it("boots it for a chat that can run commands, with the network as set", async () => {
-    const api = await withStatus({ state: "ready", network: true });
+    const api = await withStatus({ state: "ready" });
     const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: chat });
     expect(api.prepare).toHaveBeenLastCalledWith("project-7", { chatId: "chat-1", chatFolder: false, vmNetwork: false });
     rerender({ ...chat, network: true });
@@ -78,7 +79,7 @@ describe("booting the VM when a chat opens", () => {
   });
 
   it("shows why a VM that is set up did not boot, until a boot works", async () => {
-    const api = await withStatus({ state: "ready", network: true });
+    const api = await withStatus({ state: "ready" });
     api.prepare.mockResolvedValueOnce({ success: false, error: "the VM did not start: out of memory" });
     render(<SandboxNotice t={t} />);
     renderHook(() => useVmBoot(chat));
@@ -88,7 +89,7 @@ describe("booting the VM when a chat opens", () => {
   });
 
   it("leaves it alone when it is not set up or the chat runs no commands", async () => {
-    const api = await withStatus({ state: "missing", bytes: 1, network: true });
+    const api = await withStatus({ state: "missing", bytes: 1 });
     renderHook(() => useVmBoot({ ...chat, ready: false }));
     renderHook(() => useVmBoot({ ...chat, runsCommands: false }));
     expect(api.prepare).not.toHaveBeenCalled();
@@ -96,27 +97,68 @@ describe("booting the VM when a chat opens", () => {
 });
 
 describe("the network setting", () => {
-  it("can be turned on when passt is installed", async () => {
-    await withStatus({ state: "ready", network: true });
+  it("can be turned on and says what network on reaches", async () => {
+    await withStatus({ state: "ready" });
     const onUpdate = vi.fn();
     render(<SandboxGroup settings={{} as AppSettings} onUpdate={onUpdate} t={t} />);
     const toggle = screen.getByRole("switch", { name: "sandboxNetwork" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     expect(onUpdate).toHaveBeenCalledWith({ sandboxNetwork: true });
-  });
-
-  it("is greyed out with the reason when passt is missing", async () => {
-    await withStatus({ state: "ready", network: false });
-    render(<SandboxGroup settings={{ sandboxNetwork: true } as AppSettings} onUpdate={vi.fn()} t={t} />);
-    const toggle = screen.getByRole("switch", { name: "sandboxNetwork" }) as HTMLButtonElement;
-    expect(toggle.disabled).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("sandboxNetworkNoPasst")).toBeTruthy();
+    expect(screen.getByText("sandboxNetworkHint")).toBeTruthy();
   });
 
   it("is not shown where the system has its own sandbox", async () => {
     await withStatus({ state: "none" });
     expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
+  });
+});
+
+describe("what a sandbox did to git", () => {
+  const chat = { ready: false, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
+  const withValues = (key: string) => `${key} {path}{file}{error}`;
+  const none: GitNotice = { planted: [], changed: [], gitOff: null };
+
+  it("names each repository made or changed when the chat opens, with no VM running", async () => {
+    const api = await withStatus({ state: "unavailable", reason: "noKvm" });
+    api.gitNotice.mockResolvedValueOnce({
+      planted: ["/p/.git"],
+      changed: ["/p/lib/.git"],
+      gitOff: { reason: "unpinned", path: "/p/.git" },
+    });
+    render(<SandboxGitNotice t={withValues} />);
+    renderHook(() => useVmBoot(chat));
+    const lines = Array.from((await screen.findByRole("status")).children).map((line) => line.textContent);
+    expect(lines).toEqual([
+      "sandboxGitPlanted /p/.git{file}{error}",
+      "sandboxGitChanged /p/lib/.git{file}{error}",
+      "sandboxGitOffUnpinned /p/.git{file}{error}",
+    ]);
+    expect(api.gitNotice).toHaveBeenCalledWith("project-7", { chatId: "chat-1", chatFolder: false });
+  });
+
+  it("gives each reason git is off its own words", async () => {
+    await withStatus({ state: "ready" });
+    renderHook(() => useVmBoot({ ...chat, workspaceId: "project-8" }));
+    const { container } = render(<SandboxGitNotice t={withValues} />);
+    const shown = (gitOff: GitNotice["gitOff"]) => {
+      act(() => publishGitNotice("project-8", { ...none, gitOff }));
+      return container.textContent;
+    };
+    expect(shown({ reason: "unreadable", file: "/d/sandbox-git.json", error: "bad json" })).toBe(
+      "sandboxGitOffUnreadable {path}/d/sandbox-git.jsonbad json",
+    );
+    expect(shown({ reason: "noRepo" })).toBe("sandboxGitOffNoRepo {path}{file}{error}");
+    expect(shown(null)).toBe("");
+  });
+
+  it("shows what a command reported only for its own project", async () => {
+    await withStatus({ state: "ready" });
+    renderHook(() => useVmBoot({ ...chat, workspaceId: "project-9" }));
+    const { container } = render(<SandboxGitNotice t={withValues} />);
+    act(() => publishGitNotice("elsewhere", { ...none, planted: ["/other/.git"] }));
+    expect(container.textContent).toBe("");
+    act(() => publishGitNotice("project-9", { ...none, planted: ["/p/.git"] }));
+    expect(container.textContent).toContain("sandboxGitPlanted /p/.git");
   });
 });

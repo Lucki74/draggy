@@ -3,9 +3,8 @@
 
 use std::path::Path;
 
-use serde_json::Value;
-#[cfg(not(target_os = "linux"))]
-use serde_json::json;
+use draggy_tools::vm::git_guard::{GitGuard, GitOff, Notice};
+use serde_json::{Value, json};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -159,6 +158,7 @@ mod linux {
         if let Ok(mut runs) = RUNS.lock() {
             runs.remove(&run.run_id);
         }
+        let git_notice = super::git_notice(&run.root).await;
         match result {
             Ok(output) => json!({
                 "success": output.success,
@@ -170,8 +170,11 @@ mod linux {
                 "truncated": output.truncated,
                 "shell": output.shell,
                 "durationMs": u64::try_from(output.duration.as_millis()).unwrap_or(u64::MAX),
+                "gitNotice": git_notice,
             }),
-            Err(error) => json!({ "success": false, "error": error.to_string() }),
+            Err(error) => {
+                json!({ "success": false, "error": error.to_string(), "gitNotice": git_notice })
+            }
         }
     }
 
@@ -262,6 +265,23 @@ mod linux {
     }
 }
 
+/// What a sandbox did to git in `root`, once the scans in flight end, whether or not its VM runs now.
+pub async fn git_notice(root: &Path) -> Value {
+    notice_json(GitGuard::global().notice_settled(root).await)
+}
+
+/// One `reason` per way git can be off, so the renderer words each its own way.
+fn notice_json(notice: Notice) -> Value {
+    let git_off = notice.git_off.map(|off| match off {
+        GitOff::Unpinned(path) => json!({ "reason": "unpinned", "path": path }),
+        GitOff::Unreadable { file, error } => {
+            json!({ "reason": "unreadable", "file": file, "error": error })
+        }
+        GitOff::NoRepo => json!({ "reason": "noRepo" }),
+    });
+    json!({ "planted": notice.planted, "changed": notice.changed, "gitOff": git_off })
+}
+
 /// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
 /// `none` off Linux.
 pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
@@ -311,3 +331,38 @@ pub fn cancel(_run_id: &str) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 pub async fn stop_all() {}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn each_reason_git_is_off_has_its_own_case() {
+        let notice = |git_off| Notice {
+            planted: vec![PathBuf::from("/p/.git")],
+            changed: Vec::new(),
+            git_off: Some(git_off),
+        };
+        let unpinned = notice_json(notice(GitOff::Unpinned(PathBuf::from("/p/.git"))));
+        assert_eq!(unpinned["planted"], json!(["/p/.git"]));
+        assert_eq!(
+            unpinned["gitOff"],
+            json!({ "reason": "unpinned", "path": "/p/.git" })
+        );
+        let unreadable = GitOff::Unreadable {
+            file: PathBuf::from("/d/sandbox-git.json"),
+            error: "bad".into(),
+        };
+        assert_eq!(
+            notice_json(notice(unreadable))["gitOff"],
+            json!({ "reason": "unreadable", "file": "/d/sandbox-git.json", "error": "bad" })
+        );
+        assert_eq!(
+            notice_json(notice(GitOff::NoRepo))["gitOff"],
+            json!({ "reason": "noRepo" })
+        );
+        assert_eq!(notice_json(Notice::default())["gitOff"], Value::Null);
+    }
+}

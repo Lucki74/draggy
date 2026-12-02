@@ -2,7 +2,7 @@
  * agent's tool environment. Other systems answer `none` and nothing here changes how they run commands. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
-import type { SandboxStatus } from "../types";
+import type { SandboxGitNotice, SandboxStatus } from "../types";
 
 export interface SandboxState {
   status: SandboxStatus;
@@ -11,9 +11,20 @@ export interface SandboxState {
   failure: string | null;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
   bootFailure: string | null;
+  /** The open chat's project, whose git notice shows. */
+  workspaceId: string | null;
+  /** What a sandbox did to git, by project. */
+  gitNotices: Record<string, SandboxGitNotice>;
 }
 
-let state: SandboxState = { status: { state: "none" }, installing: false, failure: null, bootFailure: null };
+let state: SandboxState = {
+  status: { state: "none" },
+  installing: false,
+  failure: null,
+  bootFailure: null,
+  workspaceId: null,
+  gitNotices: {},
+};
 const listeners = new Set<() => void>();
 
 function publish(next: Partial<SandboxState>) {
@@ -59,13 +70,28 @@ export async function installSandbox(): Promise<void> {
   }
 }
 
+/** Keeps what core reported about git in a project, after each command and when a chat opens. */
+export function publishGitNotice(workspaceId: string, notice: SandboxGitNotice | null | undefined): void {
+  if (!Array.isArray(notice?.planted) || !Array.isArray(notice.changed)) return;
+  publish({ gitNotices: { ...state.gitNotices, [workspaceId]: notice } });
+}
+
+/** The open chat's git notice, when a sandbox made or changed a repository or Draggy's git is off there. */
+export function useGitNotice(): SandboxGitNotice | null {
+  const { workspaceId, gitNotices } = useSandbox();
+  const notice = workspaceId === null ? undefined : gitNotices[workspaceId];
+  if (!notice || (notice.planted.length === 0 && notice.changed.length === 0 && notice.gitOff === null)) return null;
+  return notice;
+}
+
 /** What the agent is told: commands go to the VM, or ask first because none can start. Undefined off Linux. */
 export function commandSandbox(status: SandboxStatus): "vm" | "none" | undefined {
   if (status.state === "none") return undefined;
   return status.state === "ready" ? "vm" : "none";
 }
 
-/** A VM's first start takes seconds, so it boots as soon as a chat that can run commands is open. */
+/** A VM's first start takes seconds, so it boots as soon as a chat that can run commands is open. The chat's git
+ * notice is read then too, also when no VM runs, since an earlier VM may have left a repository behind. */
 export function useVmBoot(chat: {
   ready: boolean;
   runsCommands: boolean;
@@ -75,6 +101,14 @@ export function useVmBoot(chat: {
   network: boolean;
 }): void {
   const { ready, runsCommands, workspaceId, chatId, chatFolder, network } = chat;
+  useEffect(() => {
+    publish({ workspaceId });
+    if (!runsCommands) return;
+    void window.draggy?.sandbox
+      ?.gitNotice(workspaceId, { chatId, chatFolder })
+      .then((notice) => publishGitNotice(workspaceId, notice))
+      .catch(swallowed("sandbox", "the next command reports the git notice"));
+  }, [runsCommands, workspaceId, chatId, chatFolder]);
   useEffect(() => {
     if (!ready || !runsCommands) return;
     void window.draggy?.sandbox

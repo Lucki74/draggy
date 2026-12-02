@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { installSandbox, useSandbox } from "../app/sandbox";
+import { installSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
 
@@ -11,6 +12,39 @@ const UNAVAILABLE = {
   noLauncher: "sandboxUnavailableNoLauncher",
   noLibkrun: "sandboxUnavailableNoLibkrun",
 } as const;
+
+function gitOffText(t: (key: string) => string, off: SandboxGitOff): string {
+  switch (off.reason) {
+    case "unpinned":
+      return t("sandboxGitOffUnpinned").replace("{path}", off.path);
+    case "unreadable":
+      return t("sandboxGitOffUnreadable").replace("{file}", off.file).replace("{error}", off.error);
+    case "noRepo":
+      return t("sandboxGitOffNoRepo");
+  }
+}
+
+/** Names each git repository a sandbox command made or changed in the open project, and why Draggy's git is off.
+ * Nothing is deleted: the user decides, since git run there by an editor or a terminal could run what it holds. */
+export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
+  const notice = useGitNotice();
+  if (!notice) return null;
+  return (
+    <div role="status" className="mb-2 px-1 text-[13px] text-danger">
+      {notice.planted.map((path) => (
+        <span key={`planted:${path}`} className="block">
+          {t("sandboxGitPlanted").replace("{path}", path)}
+        </span>
+      ))}
+      {notice.changed.map((path) => (
+        <span key={`changed:${path}`} className="block">
+          {t("sandboxGitChanged").replace("{path}", path)}
+        </span>
+      ))}
+      {notice.gitOff && <span className="block">{gitOffText(t, notice.gitOff)}</span>}
+    </div>
+  );
+}
 
 /** Linux, when no sandbox VM can run the model's commands: says why, and offers the download when that is all
  * that is missing. Until then every command asks first, except in YOLO, which asks for none. Also says why a

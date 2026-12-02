@@ -25,6 +25,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
+    register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
 }
 
 /// Where the model's commands run: a project folder, or the chat's own folder for a chat with none.
@@ -72,6 +73,17 @@ async fn sandbox_prepare(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         network,
     )
     .await)
+}
+
+/// What a sandbox did to git in the chat's folder, for the notice shown when a chat opens.
+async fn sandbox_git_notice(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace = text(args.first());
+    let options = args.get(1);
+    let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
+    match command_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
+        Ok((root, _)) => Ok(vm::git_notice(&root).await),
+        Err(_) => Ok(Value::Null),
+    }
 }
 
 async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

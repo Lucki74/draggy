@@ -291,6 +291,8 @@ export interface CommandResult {
   shell?: string;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
+  /** Linux sandbox VM: what the guest did to git in the project so far. */
+  gitNotice?: SandboxGitNotice;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
   background?: boolean;
@@ -1514,12 +1516,26 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-/** Where the model's commands can run on Linux. `network` says whether the network setting can work. */
+/** Where the model's commands can run on Linux. */
 export type SandboxStatus =
-  | { state: "ready"; network: boolean }
-  | { state: "missing"; bytes: number; network: boolean }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun"; network: boolean }
+  | { state: "ready" }
+  | { state: "missing"; bytes: number }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" }
   | { state: "none" };
+
+/** Why Draggy's own git does not run for a project, one case per reason core gives. */
+export type SandboxGitOff =
+  | { reason: "unpinned"; path: string }
+  | { reason: "unreadable"; file: string; error: string }
+  | { reason: "noRepo" };
+
+/** What a sandbox did to git in a project: repositories it made, ones whose config, hooks or attributes it changed,
+ * and why Draggy's git is off. Nothing in it is ever deleted. */
+export interface SandboxGitNotice {
+  planted: string[];
+  changed: string[];
+  gitOff: SandboxGitOff | null;
+}
 
 export interface AppSettings {
   /** User hooks run for every project, in list order. */
@@ -2176,6 +2192,8 @@ declare global {
           workspaceId: string,
           options: { chatId?: string; chatFolder?: boolean; vmNetwork?: boolean },
         ) => Promise<{ success: boolean; error?: string }>;
+        /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
+        gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
       };
 
       commands: {
