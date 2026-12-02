@@ -286,7 +286,7 @@ async fn output_streams_in_order_before_the_run_ends() {
     let Some(vm) = boot(project.path(), false).await else {
         return;
     };
-    let (sender, mut chunks) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, mut chunks) = tokio::sync::mpsc::channel(draggy_tools::vm::OUTPUT_CHUNKS);
     let request = ExecRequest {
         command: "for i in 1 2 3; do echo $i; echo e$i >&2; sleep 0.5; done".into(),
         output: Some(sender),
