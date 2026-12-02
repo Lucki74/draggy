@@ -17,7 +17,7 @@ import { draftKeyFor } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Kbd, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
-import { VideoChip } from "./VideoAttachment";
+import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
@@ -131,8 +131,8 @@ export interface ComposerProps {
     onPaste: (e: React.ClipboardEvent) => void;
     onDrop: (e: React.DragEvent) => void;
     processFiles: (files: File[]) => Promise<void>;
-    /** Opens the native video picker; absent where the app has no backend. */
-    pickVideos?: () => Promise<void>;
+    /** Opens the native file picker, which hands videos over as paths; absent where the app has no backend. */
+    pickFiles?: () => Promise<void>;
     setCompactLimit: (arg: string) => boolean;
     clearAttachments: () => void;
     /** Code mode: the project folder and branch the turn works in. */
@@ -152,6 +152,9 @@ export interface WorkContext {
     /** Project files whose name contains the text, as paths relative to the folder. */
     searchFiles?: (name: string) => Promise<string[]>;
 }
+
+/** Images and stored videos get a square tile; everything else a chip. */
+const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null;
 
 /* Prompt field, attachments, the mode, effort and model chips, and the token budget meter. */
 /** Five small bars, filled up to the level; a dot marks a turn sent lower than asked. */
@@ -218,7 +221,7 @@ export function Composer({
     onPaste,
     onDrop,
     processFiles,
-    pickVideos,
+    pickFiles,
     setCompactLimit,
     clearAttachments,
     workContext,
@@ -428,18 +431,8 @@ export function Composer({
             id: "attach",
             label: t("addFiles"),
             icon: <Icon name="file-arrow-up" size={16} />,
-            onSelect: () => fileInputRef.current?.click(),
+            onSelect: () => (pickFiles ? void pickFiles() : fileInputRef.current?.click()),
         },
-        ...(pickVideos
-            ? [
-                  {
-                      id: "video",
-                      label: t("addVideo"),
-                      icon: <Icon name="film-strip" size={16} />,
-                      onSelect: () => void pickVideos(),
-                  } satisfies MenuEntry,
-              ]
-            : []),
         {
             id: "folder",
             label: t("addFolder"),
@@ -637,26 +630,24 @@ export function Composer({
 
                     {(notice || fileErrors.length > 0 || attachedFiles.length > 0) && (
                         <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
-                            {/* Image preview cards */}
-                            {attachedFiles.some((file) => file.type.startsWith("image/")) && (
+                            {/* Image and video tiles */}
+                            {attachedFiles.some(isTile) && (
                                 <div className="flex flex-wrap gap-2">
-                                    {attachedFiles
-                                        .filter((file) => file.type.startsWith("image/"))
-                                        .map((file, idx) => (
-                                            <ImagePreview
-                                                key={`img-${idx}`}
-                                                src={file.content}
-                                                alt={file.name}
-                                                onDelete={() => removeFile(attachedFiles.indexOf(file))}
-                                                size="md"
-                                            />
-                                        ))}
+                                    {attachedFiles.filter(isTile).map((file, idx) => {
+                                        const video = videoRefOf(file);
+                                        const onDelete = () => removeFile(attachedFiles.indexOf(file));
+                                        return video ? (
+                                            <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
+                                        ) : (
+                                            <ImagePreview key={`tile-${idx}`} src={file.content} alt={file.name} onDelete={onDelete} size="md" />
+                                        );
+                                    })}
                                 </div>
                             )}
                             {/* Non-image file chips */}
                             {(notice ||
                                 fileErrors.length > 0 ||
-                                attachedFiles.some((f) => !f.type.startsWith("image/"))) && (
+                                attachedFiles.some((f) => !isTile(f))) && (
                                 <div className="flex flex-wrap gap-1.5">
                                     {notice && (
                                         <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[12px] text-text-secondary">
@@ -675,21 +666,8 @@ export function Composer({
                                         </span>
                                     ))}
                                     {attachedFiles
-                                        .filter((file) => !file.type.startsWith("image/"))
-                                        .map((file, idx) => {
-                                            const video = videoRefOf(file);
-                                            if (video) {
-                                                return (
-                                                    <span key={`video-${idx}`} aria-label={`${t("videoAttached")}: ${video.name}`}>
-                                                        <VideoChip
-                                                            video={video}
-                                                            t={t}
-                                                            onDelete={() => removeFile(attachedFiles.indexOf(file))}
-                                                        />
-                                                    </span>
-                                                );
-                                            }
-                                            return (
+                                        .filter((file) => !isTile(file))
+                                        .map((file, idx) => (
                                             <Chip
                                                 key={`non-img-${idx}`}
                                                 size="dense"
@@ -699,8 +677,7 @@ export function Composer({
                                                 label={file.name}
                                                 onDelete={() => removeFile(attachedFiles.indexOf(file))}
                                             />
-                                            );
-                                        })}
+                                        ))}
                                 </div>
                             )}
                         </div>
