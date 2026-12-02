@@ -344,6 +344,41 @@ describe("a fold bigger than the summary model's window", () => {
     expect(folded?.throughIndex).toBeGreaterThan(0);
     expect(folded?.throughIndex).toBeLessThan(34);
   });
+
+  it("keeps the turns that worked when a later request throws", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls > 1) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({ choices: [{ message: { content: "first part" } }] }), { status: 200 });
+      }),
+    );
+    const messages = conversation(40, 4000);
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 34 } });
+
+    expect(folded?.summary).toBe("first part");
+    expect(folded?.throughIndex).toBeLessThan(34);
+  });
+
+  it("reads a piece the provider refused again at half the size when the window is unknown", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const chars = String(init?.body).length;
+        sent.push(chars);
+        if (chars > 12_000) return new Response(JSON.stringify({ error: { kind: "provider-context-too-long" } }), { status: 400 });
+        return new Response(JSON.stringify({ choices: [{ message: { content: `part ${sent.length}` } }] }), { status: 200 });
+      }),
+    );
+    const messages = conversation(10, 2000);
+    const folded = await runCompaction({ model: "@ollama/gpt-x", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 8 } });
+
+    expect(sent[0]).toBeGreaterThan(12_000);
+    expect(folded?.throughIndex).toBe(8);
+  });
 });
 
 describe("compaction on native thinking models", () => {

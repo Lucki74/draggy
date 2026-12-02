@@ -412,7 +412,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           s.messages.length >= next.throughIndex ? { ...s, compaction: next } : s,
         );
 
-        markFold(chatId, replyId, { status: "done", tokens, at: Date.now() });
+        // A fold that stopped partway counts only what it reached.
+        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex });
+        markFold(chatId, replyId, { status: "done", tokens: folded, at: Date.now() });
         return "done";
       } catch (error) {
         // Nothing is lost by a fold that failed, and it will be tried again.
@@ -1226,10 +1228,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     const last = session.messages[typeof index === "number" ? index : session.messages.length - 1];
     if (last?.failed && last.errorKind === "budget") overBudgetOk.add(chatId);
-    // A reply refused as too long started a fold to make room; Retry waits for it rather than cancelling it.
-    const waitForFold = last?.failed === true && last.errorKind === "context";
-
     const at = typeof index === "number" && index >= 0 ? index : session.messages.length - 1;
+    // A fold never reaches the last reply, so retrying it waits for the fold rather than cancelling it.
+    const waitForFold = at === session.messages.length - 1;
     const before = session.messages.slice(0, at);
 
     // A failed reply keeps what it produced and resumes from there, so Retry never throws work away.

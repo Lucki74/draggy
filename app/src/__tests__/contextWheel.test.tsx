@@ -167,10 +167,11 @@ describe("the breakdown", () => {
     expect(screen.getByText("Compacts automatically at 153k tokens")).toBeTruthy();
   });
 
-  it("says nothing about compacting when the provider does not say how big the window is", () => {
+  it("points to /compact-limit when the provider does not say how big the window is", () => {
     render(<ContextWheel view={view({ windowUnknown: true })} t={t} />);
     open();
 
+    expect(screen.getByText(/set a limit with \/compact-limit/)).toBeTruthy();
     expect(screen.getByRole("dialog").textContent).not.toContain("Compacts");
   });
 

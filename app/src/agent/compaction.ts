@@ -3,7 +3,7 @@ import { ggufModelName } from "../ai/engineAdapter";
 import { safeJsonParse } from "../utils";
 import type { CompactionState, Message } from "../types";
 import { chatEndpoint } from "../ai/providers";
-import { loggedFetch, logRendererEvent } from "../logger";
+import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 
 /** Folds the older part of a chat into notes, so it never hits the context wall. Appends rather
  * than rewrites, triggers off the model's maximum, and runs after a turn. */
@@ -268,6 +268,9 @@ export function firstChunk(messages: Message[], plan: CompactionPlan, roomChars:
   return plan;
 }
 
+/** How many times a refused piece is retried at half its size. */
+const PIECE_HALVINGS = 4;
+
 /** Runs the fold, the only impure thing here. A summariser too small for the whole fold reads it in turns,
  * and the turns that succeeded are kept when a later one fails. */
 export async function runCompaction(
@@ -278,11 +281,26 @@ export async function runCompaction(
     let state = request.existing ?? null;
     let progressed = false;
     let from = request.plan.foldFrom;
+    let cap = Infinity;
+    let halvings = 0;
     while (from < request.plan.foldThrough) {
-      const room = summaryRoomChars(request.windowTokens, state?.summary ?? null);
+      const room = Math.min(cap, summaryRoomChars(request.windowTokens, state?.summary ?? null));
       const chunk = firstChunk(request.messages, { foldFrom: from, foldThrough: request.plan.foldThrough }, room);
-      const next = await fold({ ...request, plan: chunk, existing: state });
-      if (!next) break;
+      let next: CompactionState | null;
+      try {
+        next = await fold({ ...request, plan: chunk, existing: state });
+      } catch (error) {
+        if (!progressed || request.signal?.aborted) throw error;
+        logSwallow("agent.compaction", error, "summary request threw, the pieces already folded are kept");
+        break;
+      }
+      if (!next) {
+        // A window the provider does not state can still refuse the piece, so a smaller one is tried.
+        if (chunk.foldThrough - chunk.foldFrom < 2 || halvings >= PIECE_HALVINGS) break;
+        cap = renderTranscript(request.messages.slice(chunk.foldFrom, chunk.foldThrough)).length / 2;
+        halvings++;
+        continue;
+      }
       state = next;
       progressed = true;
       from = chunk.foldThrough;
