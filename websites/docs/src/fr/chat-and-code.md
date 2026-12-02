@@ -43,7 +43,7 @@ Un tour n'a pas de limite d'appels d'outils. Il continue jusqu'à ce que le mod�
 
 Le modèle peut confier une tâche autonome, comme une recherche large, à un sous-agent. Un sous-agent démarre avec un contexte vide et seulement les outils que le modèle lui donne. Il ne peut pas modifier de fichiers sauf si le modèle le lui permet, et il renvoie un résumé, pas ses étapes. Chacun s'affiche en carte dans la réponse. **Arrêter le sous-agent** sur la carte arrête ce sous-agent seul, et la réponse continue sans lui.
 
-`Paramètres → Code → Préférences → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer. Avec un modèle sur cet ordinateur, ils tournent un par un.
+`Paramètres → Code → Préférences → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer, sans limite par défaut. Avec un modèle sur cet ordinateur, ils tournent un par un.
 
 En dessous, **Modèles des sous-agents** a trois lignes, **Faible**, **Moyen** et **Fort**, chacune réglée sur un modèle d'un fournisseur. Le modèle choisit une ligne pour chaque sous-agent : une faible pour une simple recherche, une forte pour un raisonnement difficile. Une ligne laissée sur **Comme le modèle actif** fait tourner le modèle du chat. Draggy ne fait tourner qu'un de ses propres modèles à la fois, donc seuls les modèles des fournisseurs sont proposés.
 

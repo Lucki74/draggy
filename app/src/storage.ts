@@ -119,10 +119,7 @@ const sqliteBackend: StorageBackend = {
 
   async loadSessions() {
     const result = await window.draggy!.db.loadChats();
-    if (!result?.success || !result.chats) {
-      logRendererEvent("storage", "WARN", "chats not loaded", { reason: result?.error ?? "no result" });
-      return [];
-    }
+    if (!result?.success || !result.chats) throw new Error(result?.error ?? "the database reported no result");
     return result.chats.map(settleSession);
   },
 
@@ -242,12 +239,9 @@ const localStorageBackend: StorageBackend = {
   },
 };
 
-const backend: StorageBackend = window.draggy?.db
-  ? sqliteBackend
-  : localStorageBackend;
-
+/** Chosen on each call: a built bundle can run this module before the bridge installs `window.draggy`. */
 export function storageBackend(): StorageBackend {
-  return backend;
+  return window.draggy?.db ? sqliteBackend : localStorageBackend;
 }
 
 export interface MigrationReport {
@@ -256,29 +250,40 @@ export interface MigrationReport {
   error?: string;
 }
 
+/** The local copies the database lacks, or holds an older version of. */
+export function sessionsToMerge(local: ChatSession[], stored: ChatSession[]): ChatSession[] {
+  const storedAt = new Map(stored.map((session) => [session.id, session.updatedAt]));
+  return local.filter((session) => {
+    const at = storedAt.get(session.id);
+    return at === undefined || at < session.updatedAt;
+  });
+}
+
+/** Moves chats left in localStorage, by an old install or by a build that wrote there by mistake, into
+ * the database. The local copy goes only once every chat due has been written. */
 export async function migrateFromLocalStorage(): Promise<MigrationReport> {
-  const api = window.draggy;
-  if (!api?.db) return { ran: false, imported: 0 };
+  const db = window.draggy?.db;
+  if (!db) return { ran: false, imported: 0 };
 
   try {
-    const flag = await api.db.get(MIGRATION_FLAG);
-    if (flag?.value === "done") return { ran: false, imported: 0 };
-
-    const sessions = readLocalSessions();
-    let imported = 0;
-
-    if (sessions.length > 0) {
-      const result = await api.db.importSessions(sessions.map(stripRuntimeFields));
-      imported = result?.imported ?? 0;
+    const flag = await db.get(MIGRATION_FLAG);
+    if (flag?.value !== "done") {
+      const settings = localStorage.getItem(SETTINGS_KEY);
+      if (settings) await db.set(SETTINGS_KEY, settings);
+      await db.set(MIGRATION_FLAG, "done");
     }
 
-    const settings = localStorage.getItem(SETTINGS_KEY);
-    if (settings) await api.db.set(SETTINGS_KEY, settings);
+    const local = readLocalSessions();
+    if (local.length === 0) return { ran: false, imported: 0 };
 
-    await api.db.set(MIGRATION_FLAG, "done");
+    const stored = await db.loadChats();
+    if (!stored?.success) throw new Error(stored?.error ?? "the database reported no result");
+
+    const due = sessionsToMerge(local, stored.chats ?? []);
+    const imported = due.length > 0 ? ((await db.importSessions(due.map(stripRuntimeFields)))?.imported ?? 0) : 0;
+    if (imported < due.length) return { ran: true, imported, error: `${due.length - imported} of ${due.length} chats were not written` };
 
     localStorage.removeItem(CHATS_KEY);
-
     return { ran: true, imported };
   } catch (error) {
     return {
@@ -304,7 +309,7 @@ const inFlight = new Map<string, { session: ChatSession; write: Promise<boolean>
 const written = new Map<string, ChatSession>();
 
 function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
-  const write: Promise<boolean> = backend
+  const write: Promise<boolean> = storageBackend()
     .saveSession(session)
     .then((result) => {
       if (result.ok) {

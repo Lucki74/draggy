@@ -15,6 +15,14 @@ import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import { useSandbox } from "../app/sandbox";
 
+const NO_LIMIT = "none";
+
+/** The select's choice for a saved per-turn cap: a number, or no limit. */
+function turnCapChoice(saved: number | null | undefined): string {
+  const cap = subagentTurnCap(saved);
+  return cap === Infinity ? NO_LIMIT : String(cap);
+}
+
 type Translate = (key: string) => string;
 
 /** The Code pages. Code keeps its own model, instructions and defaults, and each project its own
@@ -90,9 +98,9 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         <Row label={t("subagentMaxPerTurn")} description={t("subagentMaxPerTurnHint")}>
           <Select
             label={t("subagentMaxPerTurn")}
-            value={String(subagentTurnCap(settings.subagentMaxPerTurn))}
-            options={["4", "8", "16", "32"].map((value) => ({ id: value, label: value }))}
-            onChange={(value) => onUpdate({ subagentMaxPerTurn: subagentTurnCap(Number(value)) })}
+            value={turnCapChoice(settings.subagentTurnLimit)}
+            options={[...["4", "8", "16", "32"].map((value) => ({ id: value, label: value })), { id: NO_LIMIT, label: t("noLimit") }]}
+            onChange={(value) => onUpdate({ subagentTurnLimit: value === NO_LIMIT ? null : subagentTurnCap(Number(value)) })}
           />
         </Row>
       </Group>
@@ -155,11 +163,10 @@ interface ProjectsPageProps {
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
   onRevokeGrant: (id: string, grant: WorkspaceGrant) => void;
   onRemove: (id: string) => void;
-  onEditMemory: (id: string) => void;
   t: Translate;
 }
 
-/** Linux only: whether commands in the sandbox VM reach the public internet, through Draggy's proxy. */
+/** Linux and Windows: whether commands in the sandbox reach the public internet, through Draggy's proxy. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status } = useSandbox();
   if (status.state === "none") return null;
@@ -185,7 +192,6 @@ export function ProjectsPage({
   onSetPermissionMode,
   onRevokeGrant,
   onRemove,
-  onEditMemory,
   t,
 }: ProjectsPageProps) {
   const [chosenId, setChosenId] = useState<string | null>(initialProjectId);
@@ -245,12 +251,6 @@ export function ProjectsPage({
           />
         </Row>
         <Row label={t("projectFolder")} description={project.rootPath ?? ""} />
-        <Row label={t("projectMemory")} description={t("projectMemoryHint")}>
-          <Button onClick={() => onEditMemory(project.id)}>
-            <Icon name="file-text" size={16} />
-            {t("edit")}
-          </Button>
-        </Row>
       </Group>
 
       {onSetLint && <LintChecksSection project={project} onSave={(config) => onSetLint(project.id, config)} t={t} />}

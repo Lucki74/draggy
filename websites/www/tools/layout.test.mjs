@@ -196,7 +196,6 @@ const PAGES = [
   { name: "home", en: "/", ru: "/ru/" },
   { name: "download", en: "/download", ru: "/ru/download" },
   { name: "privacy policy", en: "/privacy-policy", ru: "/ru/privacy-policy" },
-  { name: "error index", en: "/error", ru: "/ru/error" },
   { name: "404", en: "/404.html", ru: "/ru/404.html" },
   { name: "open source", en: "/open-source", ru: "/ru/open-source" },
   { name: "compare", en: "/compare", ru: "/ru/compare" },

@@ -1058,6 +1058,7 @@ export default function AppShell({
     layout: currentDockLayout,
     onLayoutChange: updateDockLayout,
     onMessage: setViewToast,
+    onDefaultShellGone: () => updateSettings({ defaultShell: "" }),
     t,
   });
 
@@ -1537,6 +1538,13 @@ export default function AppShell({
           onClose={() => store.setStorageWarning(null)}
           tone="danger"
           title={store.storageWarning ?? undefined}
+        />
+
+        <Toast
+          open={Boolean(store.chatStorageProblem)}
+          onClose={store.dismissChatStorageProblem}
+          tone="danger"
+          title={store.chatStorageProblem ? t(store.chatStorageProblem.key).replace("{reason}", store.chatStorageProblem.reason) : undefined}
         />
 
         <Toast

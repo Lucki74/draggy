@@ -52,7 +52,7 @@ export const defaultSettings: AppSettings = {
   subagents: true,
   skillSuggestions: true,
   subagentConcurrency: 2,
-  subagentMaxPerTurn: 8,
+  subagentTurnLimit: null,
   codeModel: "",
   planModel: "",
   constrainedToolCalls: true,
@@ -203,6 +203,13 @@ export function loadSettings(): AppSettings {
       legacy[key] = EFFORT_DEFAULT;
       migrated = true;
     }
+  }
+  // The per-turn child cap was saved as 8 whether chosen or not, so 8 reads as never chosen and
+  // becomes no limit. The old key stays for older builds; the new one's presence marks the move done.
+  const oldTurnCap = (parsed as { subagentMaxPerTurn?: unknown }).subagentMaxPerTurn;
+  if (!("subagentTurnLimit" in parsed) && typeof oldTurnCap === "number" && oldTurnCap !== 8) {
+    parsed.subagentTurnLimit = oldTurnCap;
+    migrated = true;
   }
   // Local replies are priced by their own base model now, so the "compare against" choice is gone.
   if ("referenceModel" in parsed) {

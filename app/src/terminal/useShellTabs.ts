@@ -12,15 +12,17 @@ interface ShellTabsOptions {
   onLayoutChange: (next: DockLayout) => void;
   /** Said to the person when a shell cannot start or starts as another shell. */
   onMessage: (text: string) => void;
+  /** The Default shell is not installed (WSL's bash once counted as bash): it goes back to Automatic. */
+  onDefaultShellGone?: () => void;
   t: (key: string) => string;
 }
 
 /** Each shell is a tab in the dock. This opens them: from the + menu, from the Terminal item, and
  * for a command a code block sends (which lands on a prompt and is never run). */
-export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange, onMessage, t }: ShellTabsOptions) {
-  const latest = useRef({ layout, defaultShell, onLayoutChange, onMessage, t });
+export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange, onMessage, onDefaultShellGone, t }: ShellTabsOptions) {
+  const latest = useRef({ layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t });
   useEffect(() => {
-    latest.current = { layout, defaultShell, onLayoutChange, onMessage, t };
+    latest.current = { layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t };
   });
 
   const showTab = useCallback((id: string) => {
@@ -32,13 +34,17 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
 
   const openShell = useCallback(
     async (shell?: ShellId): Promise<string | null> => {
-      const { defaultShell: preferred, onMessage: say, t: text } = latest.current;
-      const outcome = await openSession(workspaceId, shell, preferred === "auto" ? undefined : preferred);
+      const { defaultShell: setting, onMessage: say, onDefaultShellGone: reset, t: text } = latest.current;
+      const preferred = setting === "auto" ? undefined : setting;
+      const outcome = await openSession(workspaceId, shell, preferred);
       if (!outcome.success || !outcome.id) {
         say(outcome.unavailable ? text("terminalUnavailable") : (outcome.error ?? text("terminalFailed")));
         return null;
       }
-      if (outcome.notice) say(outcome.notice);
+      if (!shell && preferred && outcome.shell !== preferred) {
+        say(text("defaultShellGone").replace("{shell}", shellName(preferred)).replace("{fallback}", shellName(outcome.shell ?? "")));
+        reset?.();
+      } else if (outcome.notice) say(outcome.notice);
       showTab(outcome.id);
       return outcome.id;
     },
