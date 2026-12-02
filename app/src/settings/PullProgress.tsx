@@ -54,12 +54,12 @@ export default function PullProgress({
     <div className="py-2.5">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] leading-5 text-text-primary" title={state.name}>
+          <p className="truncate text-[0.8125rem] leading-5 text-text-primary" title={state.name}>
             {state.name}
           </p>
           <p
             role={failed ? "alert" : undefined}
-            className={`truncate text-[12px] leading-4 tabular-nums ${failed ? "text-danger" : "text-text-secondary"}`}
+            className={`truncate text-[0.75rem] leading-4 tabular-nums ${failed ? "text-danger" : "text-text-secondary"}`}
           >
             {status}
           </p>

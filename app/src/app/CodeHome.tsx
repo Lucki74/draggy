@@ -13,8 +13,8 @@ export default function CodeHome({ projects, onOpenFolder, onSelectProject, t }:
   return (
     <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center bg-surface-canvas px-4 pb-[10vh]">
       <div className="w-full max-w-[520px]">
-        <h1 className="display-line text-[32px] leading-10 font-semibold tracking-[-0.01em] text-text-primary">{t("codeHomeTitle")}</h1>
-        <p className="mt-2 text-[15px] leading-6 text-text-secondary text-pretty">{t("codeHomeBody")}</p>
+        <h1 className="display-line text-[2rem] leading-10 font-semibold tracking-[-0.01em] text-text-primary">{t("codeHomeTitle")}</h1>
+        <p className="mt-2 text-[0.9375rem] leading-6 text-text-secondary text-pretty">{t("codeHomeBody")}</p>
 
         <Button className="mt-6" icon={<Icon name="folder-open" size={16} />} onClick={onOpenFolder}>
           {t("codeHomeOpen")}
@@ -32,8 +32,8 @@ export default function CodeHome({ projects, onOpenFolder, onSelectProject, t }:
                 >
                   <Icon name="folder-simple" size={16} className="flex-shrink-0 text-text-secondary" />
                   <span className="min-w-0 flex-1 flex items-baseline gap-3">
-                    <span className="truncate text-[14px] font-medium text-text-primary">{project.name}</span>
-                    <span className="truncate font-mono text-[12px] text-text-tertiary">{project.rootPath}</span>
+                    <span className="truncate text-[0.875rem] font-medium text-text-primary">{project.name}</span>
+                    <span className="truncate font-mono text-[0.75rem] text-text-tertiary">{project.rootPath}</span>
                   </span>
                   <Icon name="arrow-right" size={16} className="flex-shrink-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 rtl:-scale-x-100" />
                 </button>

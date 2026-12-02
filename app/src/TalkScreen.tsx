@@ -302,7 +302,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-6">
         <Logo className="h-24 w-24 text-text-primary" />
 
-        <p role="status" className="min-h-5 text-[14px] leading-5 text-text-secondary">
+        <p role="status" className="min-h-5 text-[0.875rem] leading-5 text-text-secondary">
           {status}
         </p>
 
@@ -315,19 +315,19 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
         {live && <TalkCaptions turns={view.turns} draft={view.draft} history={history} t={t} />}
 
         {failure?.kind === "mic" && (
-          <p className="max-w-md text-center text-[14px] leading-6 text-text-secondary">
+          <p className="max-w-md text-center text-[0.875rem] leading-6 text-text-secondary">
             {t("micBlockedWindows")}
           </p>
         )}
 
         {errorText && (
-          <p className="flex max-w-md items-start gap-2 text-[13px] leading-5 text-danger">
+          <p className="flex max-w-md items-start gap-2 text-[0.8125rem] leading-5 text-danger">
             <Icon name="warning-circle" size={16} className="mt-0.5 flex-shrink-0" />
             <span>{errorText}</span>
           </p>
         )}
 
-        {unsupported && !live && <p className="text-[13px] text-danger">{t("voiceOutputUnavailable")}</p>}
+        {unsupported && !live && <p className="text-[0.8125rem] text-danger">{t("voiceOutputUnavailable")}</p>}
 
         {view.stage === "failed" && (
           <Button variant="secondary" onClick={() => void start()}>
@@ -358,7 +358,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
         )}
 
         {live && view.fallback && (
-          <p role="status" className="text-center text-[12px] text-text-tertiary">
+          <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
             {t("voiceFellBack")} ({view.fallback})
           </p>
         )}
@@ -366,7 +366,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
         {/* Diagnostics: which model answers, which voice, and whether the neural detector and GPU
             synthesis loaded. */}
         {live && (
-          <p className="flex flex-wrap items-center justify-center gap-x-2 text-[12px] text-text-tertiary">
+          <p className="flex flex-wrap items-center justify-center gap-x-2 text-[0.75rem] text-text-tertiary">
             <span>{modelLabel || t("noModelSelected")}</span>
             <span aria-hidden>·</span>
             <span>{voiceLabel}</span>

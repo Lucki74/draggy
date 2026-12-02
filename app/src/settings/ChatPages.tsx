@@ -33,7 +33,7 @@ function TrustedSites({ t }: { t: Translate }) {
     <Row label={t("browserTrustedSites")} description={t("browserTrustedSitesHint")}>
       <div className="flex flex-col items-end gap-1">
         {sites.map((origin) => (
-          <div key={origin} className="flex items-center gap-2 text-[12px]">
+          <div key={origin} className="flex items-center gap-2 text-[0.75rem]">
             <span className="truncate">{origin}</span>
             <Button
               onClick={() => {
@@ -192,7 +192,7 @@ function CloudVoiceRows({
   if (!choice.provider) {
     return (
       <Row label={t("cloudVoiceModel")}>
-        <span className="text-[12px] text-text-tertiary">{t("cloudNoProviders")}</span>
+        <span className="text-[0.75rem] text-text-tertiary">{t("cloudNoProviders")}</span>
       </Row>
     );
   }
@@ -226,11 +226,11 @@ function CloudVoiceRows({
         />
       </Row>
       <Block>
-        <p className="text-[12px] leading-5 text-text-secondary">{t("cloudConsentText")}</p>
+        <p className="text-[0.75rem] leading-5 text-text-secondary">{t("cloudConsentText")}</p>
         <div className="mt-2 flex items-center gap-3">
           {allowed ? (
             <>
-              <span className="text-[12px] text-text-tertiary">{t("cloudConsentAllowed")}</span>
+              <span className="text-[0.75rem] text-text-tertiary">{t("cloudConsentAllowed")}</span>
               <Button onClick={() => setConsent(false)}>{t("cloudConsentRevoke")}</Button>
             </>
           ) : (

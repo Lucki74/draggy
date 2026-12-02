@@ -9,7 +9,7 @@ export interface KbdProps extends React.HTMLAttributes<HTMLElement> {
 export function Kbd({ children, className = "", ...props }: KbdProps) {
     return (
         <kbd
-            className={`inline-flex items-center justify-center px-1.5 py-0.5 text-[11px] font-mono leading-none rounded-xs bg-surface-tint border border-rule text-text-secondary ${className}`}
+            className={`inline-flex items-center justify-center px-1.5 py-0.5 text-[0.6875rem] font-mono leading-none rounded-xs bg-surface-tint border border-rule text-text-secondary ${className}`}
             {...props}
         >
             {children}

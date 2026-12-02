@@ -57,14 +57,14 @@ function FileRow({
     <div data-testid="review-file" className="border-b border-rule">
       <div className="group flex items-center gap-2 px-3 h-8 text-xs hover:bg-surface-raised/60">
         <button type="button" aria-expanded={open} onClick={onToggle} className="flex-1 min-w-0 flex items-center gap-2 text-start">
-          <span className="w-8 flex-shrink-0 text-center font-mono text-[9px] font-semibold text-text-tertiary">{extensionOf(path)}</span>
+          <span className="w-8 flex-shrink-0 text-center font-mono text-[0.5625rem] font-semibold text-text-tertiary">{extensionOf(path)}</span>
           <span className={`flex-shrink-0 max-w-[60%] truncate text-text-primary ${file.deleted ? "line-through" : ""}`} title={path}>
             {name}
           </span>
           <span className="flex-1 min-w-0 truncate text-text-tertiary" dir="rtl">
             {folder}
           </span>
-          <span className="flex-shrink-0 flex gap-1 font-mono text-[11px] tabular-nums">
+          <span className="flex-shrink-0 flex gap-1 font-mono text-[0.6875rem] tabular-nums">
             <span className="text-ok">+{file.added}</span>
             <span className="text-danger">-{file.removed}</span>
           </span>
@@ -273,18 +273,18 @@ export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initia
           )}
         />
         {(gitStatus?.ahead ?? 0) > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] text-text-secondary" title={t("gitAhead")}>
+          <span className="inline-flex items-center gap-0.5 text-[0.6875rem] text-text-secondary" title={t("gitAhead")}>
             <Icon name="arrow-up" size={12} />
             {gitStatus?.ahead}
           </span>
         )}
         {(gitStatus?.behind ?? 0) > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] text-text-secondary" title={t("gitBehind")}>
+          <span className="inline-flex items-center gap-0.5 text-[0.6875rem] text-text-secondary" title={t("gitBehind")}>
             <Icon name="arrow-down" size={12} />
             {gitStatus?.behind}
           </span>
         )}
-        <span className="text-[11px] text-text-tertiary whitespace-nowrap">
+        <span className="text-[0.6875rem] text-text-tertiary whitespace-nowrap">
           {files.length === 0 ? t("gitClean") : t("gitChangedFiles").replace("{count}", String(files.length))}
         </span>
         <div className="ms-auto flex items-center gap-0.5 flex-shrink-0">
@@ -341,7 +341,7 @@ export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initia
             <Icon name="arrow-left" size={12} />
             {t("reviewBack")}
           </button>
-          <code className="flex-shrink-0 font-mono text-[11px] text-text-tertiary">{commit.short}</code>
+          <code className="flex-shrink-0 font-mono text-[0.6875rem] text-text-tertiary">{commit.short}</code>
           <span className="flex-1 min-w-0 truncate text-text-primary" title={commit.subject}>
             {commit.subject}
           </span>

@@ -103,7 +103,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
     const reply = step.reply === "cancelled" ? null : step.reply;
     const replies = reply ? [reply, ...(reply.more ?? [])] : [];
     return (
-      <div className="mb-2 flex flex-col gap-1.5 text-[13px] text-text-secondary">
+      <div className="mb-2 flex flex-col gap-1.5 text-[0.8125rem] text-text-secondary">
         {items.map((one, at) => {
           const said = given(replies[at]);
           return (
@@ -132,7 +132,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
       data-approval={question.id}
       className="mb-4 overflow-hidden rounded-md border border-rule-strong bg-surface-base"
     >
-      <div className="flex items-center gap-2 border-b border-rule px-4 py-2 text-[12px] text-accent-ink">
+      <div className="flex items-center gap-2 border-b border-rule px-4 py-2 text-[0.75rem] text-accent-ink">
         <Icon name="chat-circle" size={14} className="flex-shrink-0" />
         <span className="font-medium">{t("questionAsked")}</span>
         {items.length > 1 && (
@@ -153,7 +153,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
       </div>
 
       <div className="p-4">
-        <p className="whitespace-pre-wrap break-words text-[15px] font-medium text-text-primary">{item.text}</p>
+        <p className="whitespace-pre-wrap break-words text-[0.9375rem] font-medium text-text-primary">{item.text}</p>
 
         {hasOptions && (
           <div role={item.multiple ? "group" : "radiogroup"} className="mt-3 flex flex-col gap-1.5">
@@ -167,13 +167,13 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
                   aria-checked={on}
                   aria-keyshortcuts={String(at + 1)}
                   onClick={() => toggle(option)}
-                  className={`flex items-start gap-2.5 rounded-sm border px-3 py-2 text-start text-[14px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+                  className={`flex items-start gap-2.5 rounded-sm border px-3 py-2 text-start text-[0.875rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
                     on ? "border-accent bg-accent-soft text-text-primary" : "border-rule text-text-primary hover:border-rule-control hover:bg-surface-canvas"
                   }`}
                 >
                   <span
                     aria-hidden="true"
-                    className="mt-px flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-xs border border-rule font-mono text-[11px] text-text-tertiary"
+                    className="mt-px flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-xs border border-rule font-mono text-[0.6875rem] text-text-tertiary"
                   >
                     {at + 1}
                   </span>
@@ -197,7 +197,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
           }}
           aria-label={hasOptions ? t("questionOther") : item.text}
           placeholder={hasOptions ? t("questionOther") : ""}
-          className="mt-3 w-full resize-none rounded-sm border border-rule bg-surface-canvas px-3 py-2 text-[14px] text-text-primary outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus"
+          className="mt-3 w-full resize-none rounded-sm border border-rule bg-surface-canvas px-3 py-2 text-[0.875rem] text-text-primary outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus"
         />
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -212,7 +212,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
           <Button variant="ghost" size="dense" onClick={skip}>
             {t("questionSkip")}
           </Button>
-          <span className="ms-auto hidden text-[11px] text-text-tertiary sm:inline">{t("questionHint")}</span>
+          <span className="ms-auto hidden text-[0.6875rem] text-text-tertiary sm:inline">{t("questionHint")}</span>
         </div>
       </div>
     </div>

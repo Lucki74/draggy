@@ -1570,7 +1570,8 @@ export interface AppSettings {
   theme: "light" | "dark" | "system";
   /** One of the seven accents in src/app/accent.ts. */
   accent: string;
-  fontSize: "sm" | "base" | "lg";
+  /** Interface text size in pixels, 7 to 16. All other text keeps its proportion to it. */
+  textSize: number;
   language: Language;
   modelName: string;
   customInstructions: string[];
@@ -1913,6 +1914,7 @@ declare global {
 
       db: {
         loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
+        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;

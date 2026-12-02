@@ -47,7 +47,7 @@ export function ProviderIcon({ type, name, size = "w-5 h-5" }: { type: string | 
   return (
     <span
       aria-hidden="true"
-      className={`${box} rounded-md flex items-center justify-center text-[10px] font-medium text-white`}
+      className={`${box} rounded-md flex items-center justify-center text-[0.625rem] font-medium text-white`}
       style={{ backgroundColor: `hsl(${hueFor(name)} 55% 45%)` }}
     >
       {name.slice(0, 1).toUpperCase()}

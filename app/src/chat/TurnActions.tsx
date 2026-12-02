@@ -9,7 +9,7 @@ import type { TurnMetrics } from "../types";
 const formatTokens = (value: number) =>
   value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 
-const METRICS_ROW = "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-text-secondary tabular-nums";
+const METRICS_ROW = "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[0.75rem] text-text-secondary tabular-nums";
 
 type Cell = string | { text: string; title: string };
 

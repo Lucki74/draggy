@@ -52,18 +52,18 @@ export default function Ready({
       {pending && (
         <div className="space-y-2">
           <DownloadBar download={download} large language={language} t={t} />
-          {!download.modelless && <p className="text-[13px] leading-5 text-text-tertiary">{t("onbReadyWaiting")}</p>}
+          {!download.modelless && <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("onbReadyWaiting")}</p>}
         </div>
       )}
 
-      {moreProviders && <p className="text-[13px] leading-5 text-text-tertiary">{t("onbReadyMoreProviders")}</p>}
+      {moreProviders && <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("onbReadyMoreProviders")}</p>}
 
       <div className="flex flex-col items-center gap-5 pt-2">
-        <Button onClick={() => onStart()} disabled={!canStart} className="h-10! min-w-40 px-6! text-[14px]!">
+        <Button onClick={() => onStart()} disabled={!canStart} className="h-10! min-w-40 px-6! text-[0.875rem]!">
           {t("onbStart")}
         </Button>
         <div className="flex flex-col items-center gap-2">
-          <p className="text-[12px] leading-4 text-text-tertiary">{t("onbPromptsTitle")}</p>
+          <p className="text-[0.75rem] leading-4 text-text-tertiary">{t("onbPromptsTitle")}</p>
           <div className="flex flex-wrap justify-center gap-2">
             {[t("onbPrompt1"), t("onbPrompt2"), t("onbPrompt3")].map((prompt) => (
               <Button key={prompt} variant="secondary" size="dense" onClick={() => onStart(prompt)} disabled={!canStart}>

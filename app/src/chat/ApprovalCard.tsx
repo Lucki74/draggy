@@ -62,10 +62,10 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
     const allowed = step.answer !== "no";
 
     return (
-      <div className="rail-row flex min-h-6 items-center gap-[7px] text-[13px] text-text-secondary">
+      <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
         {!onRail && <Icon name={allowed ? "check" : "x"} size={16} className="flex-shrink-0" />}
         <span className="flex-none">{allowed ? t("approvalAllowed") : t("approvalDeclined")}</span>
-        <span className="min-w-0 truncate font-mono text-[12px] text-text-tertiary">
+        <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
           {command && approval.target ? approval.target : approval.tool}
         </span>
       </div>
@@ -78,27 +78,27 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
       : t(choice.label);
 
   const digit = (n: number) => (
-    <span aria-hidden="true" className="font-mono text-[11px] opacity-60">
+    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60">
       {n}
     </span>
   );
 
   return (
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4">
-      <p className="text-[13px] text-warn">{t("approvalNeeded")}</p>
+      <p className="text-[0.8125rem] text-warn">{t("approvalNeeded")}</p>
 
       {command ? (
         <>
-          <p className="mt-2 text-[15px] font-medium text-text-primary">{t("approvalRunCommand")}</p>
-          <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[13px] leading-5 whitespace-pre-wrap break-all text-text-primary">
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
+          <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
             {approval.target}
           </pre>
         </>
       ) : (
         <>
-          <p className="mt-2 font-mono text-[14px] text-text-primary">{approval.tool}</p>
+          <p className="mt-2 font-mono text-[0.875rem] text-text-primary">{approval.tool}</p>
           {approval.target && (
-            <p className="mt-1 font-mono text-[12px] text-text-secondary break-all" title={approval.target}>
+            <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all" title={approval.target}>
               {approval.target}
             </p>
           )}

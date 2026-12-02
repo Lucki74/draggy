@@ -406,7 +406,7 @@ function AddRule({
         placeholder={t(KIND_PLACEHOLDER[kind])}
         aria-label={t("ruleValue")}
         spellCheck={false}
-        className="h-8 min-w-[10rem] flex-1 rounded-sm bg-surface-base px-3 font-mono text-[12px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:font-sans placeholder:text-[13px] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="h-8 min-w-[10rem] flex-1 rounded-sm bg-surface-base px-3 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:font-sans placeholder:text-[0.8125rem] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
       />
       <Select
         className="w-40 flex-shrink-0"
@@ -445,10 +445,10 @@ function RuleRow({
     <div className="group flex items-center gap-3 py-2 pe-2 ps-4">
       <Icon name={icon} size={16} className="flex-shrink-0 text-text-tertiary" />
       <p className="flex min-w-0 flex-1 items-baseline gap-2 truncate" title={value}>
-        <code className="truncate font-mono text-[12px] text-text-primary">{value}</code>
-        {detail && <span className="truncate text-[12px] text-text-secondary">{detail}</span>}
+        <code className="truncate font-mono text-[0.75rem] text-text-primary">{value}</code>
+        {detail && <span className="truncate text-[0.75rem] text-text-secondary">{detail}</span>}
       </p>
-      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[12px] text-text-tertiary">{scope}</span>}
+      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[0.75rem] text-text-tertiary">{scope}</span>}
       <button
         type="button"
         onClick={onRemove}
@@ -463,7 +463,7 @@ function RuleRow({
 }
 
 function EmptyRow({ text }: { text: string }) {
-  return <p className="px-4 py-3 text-[13px] text-text-tertiary">{text}</p>;
+  return <p className="px-4 py-3 text-[0.8125rem] text-text-tertiary">{text}</p>;
 }
 
 /** The rules that hold in every mode: what runs without asking and what never runs. A saved

@@ -12,6 +12,7 @@ import { isHtmlContent, sanitizeHtml } from "./htmlPreview";
 import { rehypeCaret } from "./streamReveal";
 import { EmberCaret } from "../ui";
 
+// Fixed pixels: the windowing below counts lines by this height, so it does not follow the text size.
 const LINE_HEIGHT = 20;
 const OVERSCAN = 30;
 
@@ -253,7 +254,7 @@ export function FilePreview({
 
     return (
       <div className={`flex flex-col w-full overflow-hidden ${fullHeight ? "h-full flex-1" : ""}`}>
-        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[11px] font-medium text-text-secondary flex items-center justify-end">
+        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
           <span>
             {tableRows.length} {t("rowCount")} · {header.length} {t("columnCount")}
           </span>
@@ -264,9 +265,9 @@ export function FilePreview({
           onWheel={handleContainerWheel}
           className={`overflow-y-auto overflow-x-hidden bg-white ${fullHeight ? "flex-1 min-h-0" : "max-h-72"}`}
         >
-          <table className="w-full table-fixed border-collapse text-start font-sans text-[13px] text-[#1f1f1f]">
+          <table className="w-full table-fixed border-collapse text-start font-sans text-[0.8125rem] text-[#1f1f1f]">
             <thead>
-              <tr className="sticky top-0 bg-[#f3f3f3] text-[11px] font-normal text-[#5f5f5f]">
+              <tr className="sticky top-0 bg-[#f3f3f3] text-[0.6875rem] font-normal text-[#5f5f5f]">
                 <th className="w-9 border border-[#d4d4d4] py-0.5 font-normal" />
                 {header.map((_, idx) => (
                   <th key={idx} className="border border-[#d4d4d4] py-0.5 text-center font-normal">
@@ -280,7 +281,7 @@ export function FilePreview({
                 const isLastRow = rIdx === tableRows.length - 1;
                 return (
                   <tr key={rIdx}>
-                    <td className="border border-[#d4d4d4] bg-[#f3f3f3] text-center text-[11px] text-[#5f5f5f]">
+                    <td className="border border-[#d4d4d4] bg-[#f3f3f3] text-center text-[0.6875rem] text-[#5f5f5f]">
                       {rIdx + 1}
                     </td>
                     {header.map((_, cIdx) => {
@@ -323,7 +324,7 @@ export function FilePreview({
 
     return (
       <div className={`flex flex-col w-full overflow-hidden ${fullHeight ? "h-full flex-1" : ""}`}>
-        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[11px] font-medium text-text-secondary flex items-center justify-end">
+        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
           <span>{slides.length} {t("slideCount")}</span>
         </div>
         <div
@@ -349,7 +350,7 @@ export function FilePreview({
                   )}
                 </h4>
                 {slide.items.length > 0 && (
-                  <ul className="list-disc ps-5 space-y-1.5 text-[13px] text-[#3a3a3a]">
+                  <ul className="list-disc ps-5 space-y-1.5 text-[0.8125rem] text-[#3a3a3a]">
                     {slide.items.map((item, itemIdx) => {
                       const isLastItem = itemIdx === slide.items.length - 1;
                       return (
@@ -363,7 +364,7 @@ export function FilePreview({
                     })}
                   </ul>
                 )}
-                <span className="absolute bottom-2 end-3 text-[10px] text-[#8a8a8a]">{idx + 1}</span>
+                <span className="absolute bottom-2 end-3 text-[0.625rem] text-[#8a8a8a]">{idx + 1}</span>
               </div>
             );
           })}
@@ -378,7 +379,7 @@ export function FilePreview({
       // flex child the code itself was squashed to a line and the rest was gap.
       <div
         onScroll={handleScroll}
-        className={`${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-surface-base text-text-primary font-mono text-[13px]`}
+        className={`${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-surface-base text-text-primary font-mono text-[0.8125rem]`}
         style={{ overflowAnchor: "none" }}
       >
         {visibleRange.isWindowed && topSpacerHeight > 0 && (
@@ -391,7 +392,7 @@ export function FilePreview({
             margin: 0,
             padding: "1rem",
             background: "transparent",
-            fontSize: "13px",
+            fontSize: "0.8125rem",
             lineHeight: `${LINE_HEIGHT}px`,
             // This box scrolls. Left to itself the highlighter's own <pre>
             // scrolls too, which is a second bar inside the first.
@@ -400,6 +401,8 @@ export function FilePreview({
             overflowAnchor: "none",
           }}
           CodeTag={CodeWithCaret}
+          // The theme gives <code> its own line height, which would drift from the windowing's.
+          codeTagProps={{ style: { lineHeight: "inherit" } }}
         >
           {visibleText}
         </SyntaxHighlighter>
@@ -420,11 +423,11 @@ export function FilePreview({
       >
         {asHtml !== null ? (
           <div
-            className="mx-auto w-full max-w-[680px] bg-white px-[8%] py-10 font-sans text-[14px] leading-relaxed text-[#1f1f1f] shadow-md markdown-body [--text-primary:#1f1f1f] [--text-secondary:#444444] [--text-tertiary:#6b6b6b] [--rule:#d4d4d4] [--rule-strong:#b5b5b5] [--surface-raised:#f3f3f3] [&_table]:my-3 [&_table]:border-collapse [&_td]:border [&_th]:border [&_td]:border-[#c8c8c8] [&_th]:border-[#c8c8c8] [&_td]:px-2 [&_th]:px-2 [&_td]:py-1 [&_th]:py-1 [&_th]:bg-[#f3f3f3] [&_blockquote]:border-s-4 [&_blockquote]:border-[#c8c8c8] [&_blockquote]:ps-3 [&_blockquote]:text-[#555] [&_pre]:bg-[#f3f3f3] [&_pre]:p-3 [&_pre]:rounded [&_pre]:overflow-x-auto"
+            className="mx-auto w-full max-w-[680px] bg-white px-[8%] py-10 font-sans text-[0.875rem] leading-relaxed text-[#1f1f1f] shadow-md markdown-body [--text-primary:#1f1f1f] [--text-secondary:#444444] [--text-tertiary:#6b6b6b] [--rule:#d4d4d4] [--rule-strong:#b5b5b5] [--surface-raised:#f3f3f3] [&_table]:my-3 [&_table]:border-collapse [&_td]:border [&_th]:border [&_td]:border-[#c8c8c8] [&_th]:border-[#c8c8c8] [&_td]:px-2 [&_th]:px-2 [&_td]:py-1 [&_th]:py-1 [&_th]:bg-[#f3f3f3] [&_blockquote]:border-s-4 [&_blockquote]:border-[#c8c8c8] [&_blockquote]:ps-3 [&_blockquote]:text-[#555] [&_pre]:bg-[#f3f3f3] [&_pre]:p-3 [&_pre]:rounded [&_pre]:overflow-x-auto"
             dangerouslySetInnerHTML={{ __html: asHtml }}
           />
         ) : (
-          <div className="mx-auto w-full max-w-[680px] bg-white px-[8%] py-10 font-sans text-[14px] leading-relaxed text-[#1f1f1f] shadow-md markdown-body [--text-primary:#1f1f1f] [--text-secondary:#444444] [--text-tertiary:#6b6b6b] [--rule:#d4d4d4] [--rule-strong:#b5b5b5] [--surface-raised:#f3f3f3] [&_table]:my-3 [&_table]:border-collapse [&_td]:border [&_th]:border [&_td]:border-[#c8c8c8] [&_th]:border-[#c8c8c8] [&_td]:px-2 [&_th]:px-2 [&_td]:py-1 [&_th]:py-1 [&_th]:bg-[#f3f3f3] [&_blockquote]:border-s-4 [&_blockquote]:border-[#c8c8c8] [&_blockquote]:ps-3 [&_blockquote]:text-[#555] [&_pre]:bg-[#f3f3f3] [&_pre]:p-3 [&_pre]:rounded [&_pre]:overflow-x-auto">
+          <div className="mx-auto w-full max-w-[680px] bg-white px-[8%] py-10 font-sans text-[0.875rem] leading-relaxed text-[#1f1f1f] shadow-md markdown-body [--text-primary:#1f1f1f] [--text-secondary:#444444] [--text-tertiary:#6b6b6b] [--rule:#d4d4d4] [--rule-strong:#b5b5b5] [--surface-raised:#f3f3f3] [&_table]:my-3 [&_table]:border-collapse [&_td]:border [&_th]:border [&_td]:border-[#c8c8c8] [&_th]:border-[#c8c8c8] [&_td]:px-2 [&_th]:px-2 [&_td]:py-1 [&_th]:py-1 [&_th]:bg-[#f3f3f3] [&_blockquote]:border-s-4 [&_blockquote]:border-[#c8c8c8] [&_blockquote]:ps-3 [&_blockquote]:text-[#555] [&_pre]:bg-[#f3f3f3] [&_pre]:p-3 [&_pre]:rounded [&_pre]:overflow-x-auto">
             {content.trim().length === 0 && isWriting ? (
               <span className="ember-caret" aria-hidden="true" />
             ) : (
@@ -473,7 +476,7 @@ export function FilePreview({
         onWheel={handleContainerWheel}
         className={`chrome-html-canvas p-6 bg-white text-[#1f1f1f] font-sans overflow-y-auto ${
           fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"
-        } text-[14px] leading-normal`}
+        } text-[0.875rem] leading-normal`}
       >
         {asHtml !== null ? (
           <div dangerouslySetInnerHTML={{ __html: asHtml }} />

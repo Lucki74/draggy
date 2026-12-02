@@ -23,10 +23,11 @@ interface FakeDb {
   importLimit: number;
   loadError: string | null;
   saveError: string | null;
+  notice: { key: string; values: Record<string, string> } | null;
 }
 
 function installBridge(overrides: Partial<FakeDb> = {}): FakeDb {
-  const db: FakeDb = { stored: [], saved: [], imported: [], importLimit: Infinity, loadError: null, saveError: null, ...overrides };
+  const db: FakeDb = { stored: [], saved: [], imported: [], importLimit: Infinity, loadError: null, saveError: null, notice: null, ...overrides };
   (window as unknown as { draggy: unknown }).draggy = {
     db: {
       loadChats: async () => (db.loadError ? { success: false, error: db.loadError } : { success: true, chats: db.stored }),
@@ -40,6 +41,7 @@ function installBridge(overrides: Partial<FakeDb> = {}): FakeDb {
         db.imported.push(...written);
         return { success: true, imported: written.length };
       },
+      openNotice: async () => db.notice,
       get: async () => ({ value: "done" }),
       set: async () => ({ success: true }),
     },
@@ -131,7 +133,7 @@ describe("a database that cannot be used", () => {
     const { result } = renderHook(() => useSessions());
     await waitFor(() => expect(result.current.hydrated).toBe(true));
 
-    expect(result.current.chatStorageProblem).toEqual({ key: "chatsNotLoaded", reason: "The chat database is not open." });
+    expect(result.current.chatStorageProblem).toEqual({ key: "chatsNotLoaded", values: { reason: "The chat database is not open." } });
 
     act(() => result.current.dismissChatStorageProblem());
     act(() => {
@@ -143,5 +145,14 @@ describe("a database that cannot be used", () => {
     expect(result.current.chatStorageProblem).toBeNull();
     expect(result.current.sessions.map((session) => session.id)).toEqual(["new"]);
     expect(localStorage.getItem(CHATS_KEY)).toBeNull();
+  });
+
+  it("names the cause the database gave for not opening instead of the generic message", async () => {
+    const notice = { key: "chatsNewerVersion", values: { found: "9", known: "4" } };
+    installBridge({ loadError: "The chat database is not open.", notice });
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    expect(result.current.chatStorageProblem).toEqual(notice);
   });
 });

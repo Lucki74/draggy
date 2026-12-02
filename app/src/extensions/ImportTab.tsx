@@ -113,7 +113,7 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
   }, [api, ready, renames, onUpdate, settings]);
 
   if (!api) {
-    return <p className="text-[13px] text-text-secondary">{t("mcpUnavailable")}</p>;
+    return <p className="text-[0.8125rem] text-text-secondary">{t("mcpUnavailable")}</p>;
   }
 
   const toggle = (key: string, on: boolean) =>
@@ -140,18 +140,18 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-[200px] flex-1 px-1 text-[13px] text-text-secondary">{t("importIntro")}</p>
+        <p className="min-w-[200px] flex-1 px-1 text-[0.8125rem] text-text-secondary">{t("importIntro")}</p>
         <IconButton name="arrow-clockwise" label={t("refresh")} size="dense" onClick={() => setRevision((count) => count + 1)} />
       </div>
 
-      {items === null && <p className="px-1 text-[13px] text-text-secondary">{t("loading")}</p>}
+      {items === null && <p className="px-1 text-[0.8125rem] text-text-secondary">{t("loading")}</p>}
       {items !== null && items.length === 0 && (
-        <p className="px-1 text-[13px] text-text-secondary">{t("importNothing")}</p>
+        <p className="px-1 text-[0.8125rem] text-text-secondary">{t("importNothing")}</p>
       )}
 
       {sections.map(({ source, kind, members }) => (
         <section key={`${source}-${kind}`} className="space-y-2 pt-2">
-          <h3 className="flex items-center gap-1.5 px-1 text-[12px] font-medium text-text-secondary">
+          <h3 className="flex items-center gap-1.5 px-1 text-[0.75rem] font-medium text-text-secondary">
             <ProviderIcon type={source === "claude" ? "anthropic" : "chatgpt"} name={t(SOURCE_LABEL[source])} size="w-3.5 h-3.5" />
             {t(SOURCE_LABEL[source])} · {t(KIND_LABEL[kind])}
           </h3>
@@ -169,20 +169,20 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-[13px] font-medium text-text-primary">{item.name}</span>
+                      <span className="truncate text-[0.8125rem] font-medium text-text-primary">{item.name}</span>
                       {item.needsKey && (
-                        <span className="inline-flex items-center gap-1 rounded-sm bg-surface-raised px-1.5 py-0.5 text-[11px] text-text-secondary">
+                        <span className="inline-flex items-center gap-1 rounded-sm bg-surface-raised px-1.5 py-0.5 text-[0.6875rem] text-text-secondary">
                           <Icon name="warning" size={12} />
                           {t("importNeedsKey")}
                         </span>
                       )}
                     </div>
                     {item.description && (
-                      <p className="truncate text-[12px] text-text-secondary">{item.description}</p>
+                      <p className="truncate text-[0.75rem] text-text-secondary">{item.description}</p>
                     )}
-                    {!item.supported && note && <p className="text-[12px] text-text-tertiary">{note}</p>}
+                    {!item.supported && note && <p className="text-[0.75rem] text-text-tertiary">{note}</p>}
                     {item.clash && item.supported && (
-                      <label className="flex flex-wrap items-center gap-2 text-[12px] text-text-secondary">
+                      <label className="flex flex-wrap items-center gap-2 text-[0.75rem] text-text-secondary">
                         <span>{t("importClash")}</span>
                         <span className="sr-only">{t("importRenameLabel")}</span>
                         <input
@@ -194,7 +194,7 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
                             setRenames((previous) => ({ ...previous, [item.key]: value }));
                             if (value.trim()) toggle(item.key, true);
                           }}
-                          className="h-7 w-40 rounded-sm bg-surface-base px-2 font-mono text-[12px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
+                          className="h-7 w-40 rounded-sm bg-surface-base px-2 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
                         />
                       </label>
                     )}
@@ -212,16 +212,16 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
             {t("importAction").replace("{count}", String(ready.length))}
           </Button>
           {summary && (
-            <p role="status" className="text-[12px] text-text-secondary">
+            <p role="status" className="text-[0.75rem] text-text-secondary">
               {t("importResult")
                 .replace("{done}", String(summary.done))
                 .replace("{skipped}", String(summary.skipped))}
             </p>
           )}
-          {failed && <p role="alert" className="text-[12px] text-text-secondary">{t("importFailed")}</p>}
+          {failed && <p role="alert" className="text-[0.75rem] text-text-secondary">{t("importFailed")}</p>}
         </div>
       )}
-      {summary?.keys && <p className="px-1 text-[12px] text-text-secondary">{t("importKeysHint")}</p>}
+      {summary?.keys && <p className="px-1 text-[0.75rem] text-text-secondary">{t("importKeysHint")}</p>}
     </div>
   );
 }

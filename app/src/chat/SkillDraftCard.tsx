@@ -48,7 +48,7 @@ export function SkillDraftCard({ msg, t }: { msg: Message; t: (key: string) => s
   };
 
   return (
-    <div data-testid="skill-draft" className="w-full space-y-2 rounded-md bg-surface-raised/60 px-3 py-2 text-[13px] text-text-secondary">
+    <div data-testid="skill-draft" className="w-full space-y-2 rounded-md bg-surface-raised/60 px-3 py-2 text-[0.8125rem] text-text-secondary">
       <div className="flex items-center gap-2">
         <Icon name="lightbulb" size={14} className="flex-shrink-0 text-text-tertiary" />
         <span className="min-w-0 flex-1">

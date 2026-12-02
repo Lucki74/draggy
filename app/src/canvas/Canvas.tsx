@@ -35,7 +35,7 @@ import {
 const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
 const CODE_FONT = {
-  fontSize: "13px",
+  fontSize: "0.8125rem",
   lineHeight: `${LINE_HEIGHT}px`,
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
   tabSize: 2,
@@ -454,7 +454,7 @@ export default function Canvas({
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="ml-1 text-[11px] hover:text-text-primary underline"
+                className="ml-1 text-[0.6875rem] hover:text-text-primary underline"
               >
                 {t("resetZoom")}
               </button>
@@ -475,7 +475,7 @@ export default function Canvas({
         ) : (
           <div
             ref={scrollRef}
-            className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[13px] leading-5 ${
+            className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[0.8125rem] leading-5 ${
               isCode ? "bg-surface-base text-text-primary" : "bg-[var(--bg-base)] text-[var(--text-main)]"
             }`}
           >
@@ -536,7 +536,7 @@ export default function Canvas({
                   spellCheck={false}
                   wrap="soft"
                   aria-label={baseName(path)}
-                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent p-3 text-[13px] leading-5 font-mono outline-none ${
+                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent p-3 text-[0.8125rem] leading-5 font-mono outline-none ${
                     isCode ? "code-editor-textarea" : "text-[var(--text-main)] caret-[var(--text-main)]"
                   }`}
                   style={{ ...CODE_FONT, ...WRAP_STYLE }}

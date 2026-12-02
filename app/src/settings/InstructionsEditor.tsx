@@ -26,7 +26,7 @@ export default function InstructionsEditor({ instructions, onChange, t }: Instru
           key={`${index}-${instruction}`}
           className="flex items-start gap-2 rounded-sm bg-surface-base px-3 py-2 shadow-[0_0_0_1px_var(--rule-strong)]"
         >
-          <p className="min-w-0 flex-1 break-words text-[13px] leading-5 text-text-primary">{instruction}</p>
+          <p className="min-w-0 flex-1 break-words text-[0.8125rem] leading-5 text-text-primary">{instruction}</p>
           <button
             type="button"
             onClick={() => onChange(instructions.filter((_, i) => i !== index))}
@@ -49,7 +49,7 @@ export default function InstructionsEditor({ instructions, onChange, t }: Instru
           }}
           placeholder={t("addNewInstruction")}
           aria-label={t("addNewInstruction")}
-          className="h-8 flex-1 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="h-8 flex-1 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
         />
         <Button
           variant="primary"

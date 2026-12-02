@@ -1,4 +1,5 @@
-import { Group, Row, Segmented, Select } from "../../settings/Controls";
+import { Group, Row, Select } from "../../settings/Controls";
+import { TEXT_SIZE_OPTIONS, textSizePx } from "../../app/settings";
 import { languages } from "../../translations";
 import { THEME_PALETTES, type Palette } from "../palettes";
 import type { AppSettings, Language } from "../../types";
@@ -46,21 +47,21 @@ function SystemMiniature() {
 export default function Appearance({
   theme,
   accent,
-  fontSize,
+  textSize,
   language,
   onTheme,
   onAccent,
-  onFontSize,
+  onTextSize,
   onLanguage,
   t,
 }: {
   theme: Theme;
   accent: string;
-  fontSize: AppSettings["fontSize"];
+  textSize: number;
   language: Language;
   onTheme: (theme: Theme) => void;
   onAccent: (accent: string) => void;
-  onFontSize: (fontSize: AppSettings["fontSize"]) => void;
+  onTextSize: (textSize: number) => void;
   onLanguage: (language: Language) => void;
   t: (key: string) => string;
 }) {
@@ -95,7 +96,7 @@ export default function Appearance({
               >
                 {card.id === "system" ? <SystemMiniature /> : <Miniature palette={THEME_PALETTES[card.id]} />}
               </span>
-              <span className={`text-[13px] ${selected ? "font-medium text-text-primary" : "text-text-secondary"}`}>
+              <span className={`text-[0.8125rem] ${selected ? "font-medium text-text-primary" : "text-text-secondary"}`}>
                 {card.label}
               </span>
             </button>
@@ -116,15 +117,11 @@ export default function Appearance({
           />
         </Row>
         <Row label={t("textSize")}>
-          <Segmented
+          <Select
             label={t("textSize")}
-            value={fontSize}
-            options={[
-              { id: "sm", label: t("textSmall") },
-              { id: "base", label: t("textMedium") },
-              { id: "lg", label: t("textLarge") },
-            ]}
-            onChange={onFontSize}
+            value={String(textSizePx(textSize))}
+            options={TEXT_SIZE_OPTIONS}
+            onChange={(size) => onTextSize(Number(size))}
           />
         </Row>
       </Group>

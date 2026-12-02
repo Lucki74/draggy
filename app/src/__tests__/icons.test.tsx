@@ -22,12 +22,12 @@ describe("Phosphor icon resolution", () => {
 });
 
 describe("Icon component", () => {
-  it("renders with default size 20 and aria-hidden", () => {
+  it("renders with default size 20, in rem so it follows the text size, and aria-hidden", () => {
     const { container } = render(<Icon name="plus" />);
     const svg = container.querySelector("svg");
     expect(svg).toBeTruthy();
-    expect(svg?.getAttribute("width")).toBe("20");
-    expect(svg?.getAttribute("height")).toBe("20");
+    expect(svg?.getAttribute("width")).toBe("1.25rem");
+    expect(svg?.getAttribute("height")).toBe("1.25rem");
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
     expect(svg?.getAttribute("role")).toBeNull();
   });
