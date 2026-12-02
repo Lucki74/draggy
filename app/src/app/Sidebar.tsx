@@ -400,6 +400,8 @@ export function Sidebar({
         <Menu
           label={t("sessionActions")}
           align="end"
+          // The sidebar keeps its width when the text grows, so long labels truncate instead of leaving the window.
+          className="max-w-[calc(var(--sidebar-width)-1rem-8px)]"
           items={items}
           open={menuFor === session.id}
           onOpenChange={(next) => setMenuFor(next ? session.id : null)}
@@ -441,7 +443,7 @@ export function Sidebar({
           open ? "border-e" : "pointer-events-none"
         } ${className}`}
       >
-        <div style={{ width: `${width}px` }} className="h-full flex flex-col min-w-0">
+        <div style={{ width: `${width}px`, "--sidebar-width": `${width}px` } as React.CSSProperties} className="h-full flex flex-col min-w-0">
           {/* Mode switch, then flat navigation rows */}
           <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
             <SegmentedControl
