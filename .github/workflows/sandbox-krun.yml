@@ -2,6 +2,8 @@ name: Sandbox libkrun
 
 # Builds libkrun and libkrunfw for the command sandbox twice per architecture and fails unless both builds are identical.
 on:
+  push:
+    branches: [sandbox-libkrun]
   pull_request:
     paths:
       - "scripts/sandbox-krun/**"
