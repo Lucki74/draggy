@@ -1,5 +1,6 @@
 """Guest agent: runs commands for the host over vsock, framed as wire.rs describes.
-The host shares this file into the guest at boot, so the sandbox image stays as built."""
+The host shares this file into the guest at boot, so the sandbox image stays as built.
+Arguments: the vsock port to listen on, then, with the network on, the host's proxy port."""
 
 import ctypes
 import json
@@ -13,6 +14,7 @@ import sys
 import threading
 
 PROJECT = "/mnt/project"
+RELAY = ("127.0.0.1", 3128)
 DEFAULT_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
 libc = ctypes.CDLL(None, use_errno=True)
 
@@ -101,22 +103,46 @@ def relay(conn, child):
     return True
 
 
-def use_resolver():
-    # Only network on shares a resolv.conf. The root may be read-only, so /etc gets a tmpfs overlay to hold it.
-    if not os.path.exists("/mnt/agent/resolv.conf"):
-        return
-    mount("tmpfs", "/mnt/etc", "tmpfs")
-    os.makedirs("/mnt/etc/upper")
-    os.makedirs("/mnt/etc/work")
-    mount("overlay", "/etc", "overlay", "lowerdir=/etc,upperdir=/mnt/etc/upper,workdir=/mnt/etc/work")
-    with open("/mnt/agent/resolv.conf") as source, open("/etc/resolv.conf", "w") as target:
-        target.write(source.read())
+def pipe(source, target):
+    try:
+        while data := source.recv(65536):
+            target.sendall(data)
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        # One side broke: end both, so the other direction's thread does not wait forever.
+        for end in (source, target):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def splice(conn, port):
+    with conn, socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as host:
+        try:
+            host.connect((socket.VMADDR_CID_HOST, port))
+        except OSError:
+            return
+        back = threading.Thread(target=pipe, args=(host, conn), daemon=True)
+        back.start()
+        pipe(conn, host)
+        back.join()
+
+
+def forward(listener, port):
+    """The guest has no network device: each connection to RELAY goes to the host's proxy, the only way out."""
+    while True:
+        conn, _ = listener.accept()
+        threading.Thread(target=splice, args=(conn, port), daemon=True).start()
 
 
 def main():
     mount("tmpfs", "/tmp", "tmpfs")
     mount("project", PROJECT, "virtiofs")
-    use_resolver()
+    if len(sys.argv) > 2:
+        # Bound before the agent answers, so the first command finds it.
+        relay = socket.create_server(RELAY, backlog=128)
+        threading.Thread(target=forward, args=(relay, int(sys.argv[2])), daemon=True).start()
     listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     listener.bind((socket.VMADDR_CID_ANY, int(sys.argv[1])))
     listener.listen(128)
