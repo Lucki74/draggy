@@ -218,3 +218,49 @@ async fn the_network_is_off_unless_asked_for() {
     assert!(on.output.contains("reached"), "{}", on.output);
     pool.stop_all().await;
 }
+
+/// Kills the launcher of the VM serving `project`, found by the project path in its arguments.
+fn kill_launcher(project: &Path) {
+    let needle = project.to_string_lossy().into_owned();
+    let mut killed = 0;
+    for entry in std::fs::read_dir("/proc").expect("proc").flatten() {
+        let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        let cmdline = String::from_utf8_lossy(&cmdline);
+        if cmdline.contains("--krun") && cmdline.contains(&needle) {
+            let pid: i32 = entry.file_name().to_string_lossy().parse().expect("a pid");
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::SIGKILL)
+                .expect("kills");
+            killed += 1;
+        }
+    }
+    assert_eq!(killed, 1, "one launcher serves the project");
+}
+
+#[tokio::test]
+async fn a_dead_vm_is_replaced_on_the_next_command() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = setup.pool();
+    let project = tempfile::tempdir().expect("temp dir");
+    assert!(run(&pool, project.path(), false, "true").await.success);
+    kill_launcher(project.path());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let failed = run_in_vm(
+        &pool,
+        project.path(),
+        false,
+        command(project.path(), "true"),
+        None,
+    )
+    .await;
+    assert!(
+        failed.is_err(),
+        "the command that met the dead VM reports it"
+    );
+    assert!(
+        run(&pool, project.path(), false, "true").await.success,
+        "the next command boots a new VM"
+    );
+    pool.stop_all().await;
+}
