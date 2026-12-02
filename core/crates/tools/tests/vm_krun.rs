@@ -436,3 +436,24 @@ async fn a_host_crash_takes_the_vm_and_passt_with_it() {
     assert!(pids.iter().all(gone), "{pids:?} outlived the host");
     std::fs::remove_dir_all(socket.parent().expect("the VM folder")).expect("removed");
 }
+
+#[tokio::test]
+async fn the_vm_outlives_the_thread_that_started_it() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let path = project.path().to_path_buf();
+    let Some(vm) = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(boot(&path, false))
+    })
+    .join()
+    .expect("the thread ends") else {
+        return;
+    };
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let output = run(&vm, "echo alive", "").await;
+    assert_eq!(output.stdout.head, "alive\n", "{output:?}");
+    vm.stop().await;
+}
