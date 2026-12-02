@@ -22,6 +22,9 @@ interface CompareViewProps {
   onClose: () => void;
 }
 
+// Spelled out so Tailwind finds each class; a narrow window stacks the columns, a wide one shows them all.
+const WIDE_COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
+
 /** One prompt to several models: pick them, then read the answers side by side. */
 export function CompareView({ entries, getSession, label, t, busy, onStart, onStop, onContinue, onClose }: CompareViewProps) {
   const [models, setModels] = useState<string[]>([]);
@@ -35,7 +38,7 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
   return (
     <Dialog open onClose={onClose} title={t("compareModels")} closeLabel={t("closeDialog")} width={entries ? 1200 : 440}>
       {entries ? (
-        <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${entries.length}, minmax(0, 1fr))` }}>
+        <div className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${WIDE_COLUMNS[entries.length] ?? ""}`}>
           {entries.map((entry) => (
             <CompareColumn key={entry.chatId} entry={entry} session={getSession(entry.chatId)} label={label} t={t} onStop={onStop} onContinue={onContinue} />
           ))}

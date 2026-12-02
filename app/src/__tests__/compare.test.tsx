@@ -151,6 +151,13 @@ describe("the compare view", () => {
     expect(within(b).getByText(/42/)).toBeTruthy();
   });
 
+  it("stacks the columns in a narrow window and puts them side by side in a wide one", () => {
+    view();
+    const grid = screen.getByRole("region", { name: "Model A" }).parentElement!;
+    expect(grid.className.split(" ")).toEqual(expect.arrayContaining(["grid-cols-1", "md:grid-cols-2"]));
+    expect(grid.style.gridTemplateColumns).toBe("");
+  });
+
   it("stops only the running column it belongs to", () => {
     const { onStop } = view();
     const a = screen.getByRole("region", { name: "Model A" });
