@@ -291,6 +291,40 @@ async fn a_timeout_kills_a_run_whose_caller_stopped_reading() {
     vm.stop().await;
 }
 
+/// All of a VM's connections share one host thread, so a run whose caller stopped reading must not block it.
+#[tokio::test]
+async fn a_caller_that_stopped_reading_does_not_stall_other_runs() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
+    let flood = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let cancel = CancelToken::new();
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let started = Instant::now();
+        let ran = tokio::time::timeout(Duration::from_secs(5), run(&vm, "echo done", "")).await;
+        cancel.cancel();
+        (ran, started.elapsed())
+    };
+    let limits = CaptureLimits {
+        limit: 1 << 16,
+        head: 1 << 15,
+        tail: 1 << 15,
+    };
+    let (flooded, (ran, took)) = tokio::join!(vm.exec(&flood, &cancel, limits), other);
+    assert!(flooded.expect("ends").cancelled);
+    let ran = ran.expect("the other run is not stalled");
+    eprintln!("the other run took {took:?}");
+    assert_eq!(ran.stdout.head, "done\n");
+    vm.stop().await;
+}
+
 fn resident_bytes() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").expect("readable");
     let kib = status
@@ -301,7 +335,7 @@ fn resident_bytes() -> u64 {
     kib * 1024
 }
 
-/// `yes` for three seconds with a caller that never reads: the host must stop reading, not buffer.
+/// `yes` for three seconds with a caller that never reads: the host must skip live chunks, not buffer them.
 #[tokio::test]
 async fn a_caller_that_never_reads_keeps_host_memory_bounded() {
     let project = tempfile::tempdir().expect("temp dir");
