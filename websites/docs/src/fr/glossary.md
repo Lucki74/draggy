@@ -56,7 +56,7 @@ Le mode de conversation vocale de Draggy, dans la barre latérale de Chat. Il é
 
 ### Bac à sable {#sandbox}
 
-Espace restreint dans lequel s'exécutent les commandes. Sous Windows, il ne voit que le dossier du projet, ou presque, et n'a pas de réseau en **Demander d'abord** et **Accepter les modifications**. **YOLO** n'en a pas. Voir [Autorisations](doc:permissions#sandbox).
+Espace restreint dans lequel s'exécutent les commandes. Sous Windows et Linux, il ne voit que le dossier du projet et n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé. **YOLO** n'en a pas. Voir [Autorisations](doc:permissions#sandbox).
 
 ### Turbo (mode d'autorisation) {#turbo}
 

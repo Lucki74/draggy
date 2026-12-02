@@ -14,11 +14,11 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop.
+The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows and Linux they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop.
 
 ## The chat folder
 
-On Windows, each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, always in the [sandbox](doc:permissions#sandbox) and with no network. A Python that ships with Draggy is available, so scripts run without installing anything. **Open chat folder** opens it in Explorer, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
+On Windows, each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, in the [sandbox](doc:permissions#sandbox) with no network once it is set up. A Python that ships with Draggy is available, so scripts run without installing anything. **Open chat folder** opens it in Explorer, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
 
 ## Your own documents
 
