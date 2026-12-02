@@ -8,7 +8,7 @@ En Code, el modelo ejecuta comandos en la carpeta del proyecto: git, gh, gestore
 
 ## Qué shell
 
-El modelo puede elegir `pwsh`, `powershell`, `cmd`, `bash` o `sh`. Si no elige ninguno en Windows, Draggy usa `bash` cuando Git para Windows está instalado, luego PowerShell 7 y después Windows PowerShell. `bash` viene de Git para Windows, no de WSL. Dentro del [entorno aislado](doc:permissions#sandbox) de Windows solo arranca `cmd`, así que allí los comandos se ejecutan en `cmd`, y el resultado lo indica cuando el modelo eligió otro shell.
+El modelo puede elegir `pwsh`, `powershell`, `cmd`, `bash` o `sh`. Para un comando en tu ordenador, si no elige ninguno en Windows, Draggy usa `bash` cuando Git para Windows está instalado, luego PowerShell 7 y después Windows PowerShell; ese `bash` viene de Git para Windows, no de WSL. En el [entorno aislado](doc:permissions#sandbox), los comandos se ejecutan en el `bash` de Debian, o en `sh` cuando el modelo lo elige. Cualquier otro shell se rechaza allí, y el resultado lo indica.
 
 ## Comandos de herramientas en segundo plano
 

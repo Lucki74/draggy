@@ -18,7 +18,7 @@ El agente ejecuta comandos de terminal y scripts en la carpeta del proyecto medi
 
 ## La carpeta del chat
 
-En Windows, cada conversación de Chat tiene su propia carpeta. Los archivos que crea el modelo se guardan allí, y sus comandos se ejecutan allí, siempre en el [entorno aislado](doc:permissions#sandbox) y sin red. El entorno aislado trae Python 3, así que los scripts se ejecutan sin instalar nada. **Abrir la carpeta del chat** la abre en el Explorador, el panel Archivos muestra lo que contiene, y un archivo se abre en una pestaña de vista previa que puedes editar. La carpeta se elimina con el chat.
+En Windows, cada conversación de Chat tiene su propia carpeta. Los archivos que crea el modelo se guardan allí, y sus comandos se ejecutan allí: en el [entorno aislado](doc:permissions#sandbox) y sin red cuando ya está instalado, hasta entonces en tu ordenador después de que apruebes cada uno, y en YOLO en tu ordenador sin preguntar. El entorno aislado trae Python 3, así que allí los scripts se ejecutan sin instalar nada. **Abrir la carpeta del chat** la abre en el Explorador, el panel Archivos muestra lo que contiene, y un archivo se abre en una pestaña de vista previa que puedes editar. La carpeta se elimina con el chat.
 
 ## Tus propios documentos
 

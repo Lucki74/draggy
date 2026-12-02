@@ -8,7 +8,7 @@ section: control
 
 ## Какая оболочка
 
-Модель может выбрать `pwsh`, `powershell`, `cmd`, `bash` или `sh`. Если в Windows она ничего не выбрала, Draggy использует `bash`, когда установлен Git for Windows, затем PowerShell 7, затем Windows PowerShell. `bash` берётся из Git for Windows, а не из WSL. В [изолированной среде](doc:permissions#sandbox) Windows запускается только `cmd`, поэтому команды там работают в `cmd`, и результат сообщает об этом, если модель выбрала другую оболочку.
+Модель может выбрать `pwsh`, `powershell`, `cmd`, `bash` или `sh`. Для команды на вашем компьютере, если в Windows модель ничего не выбрала, Draggy использует `bash`, когда установлен Git for Windows, затем PowerShell 7, затем Windows PowerShell; этот `bash` берётся из Git for Windows, а не из WSL. В [изолированной среде](doc:permissions#sandbox) команды работают в `bash` из Debian или в `sh`, если модель выбрала его. Любая другая оболочка там отклоняется, и результат сообщает об этом.
 
 ## Фоновые команды инструментов
 

@@ -8,7 +8,7 @@ Dans Code, le modèle exécute des commandes dans le dossier du projet : git, gh
 
 ## Quel shell
 
-Le modèle peut choisir `pwsh`, `powershell`, `cmd`, `bash` ou `sh`. S'il n'en choisit aucun sous Windows, Draggy utilise `bash` si Git pour Windows est installé, puis PowerShell 7, puis Windows PowerShell. `bash` vient de Git pour Windows, et non de WSL. Dans le [bac à sable](doc:permissions#sandbox) de Windows, seul `cmd` démarre : les commandes y tournent donc dans `cmd`, et le résultat le signale si le modèle avait choisi un autre interpréteur.
+Le modèle peut choisir `pwsh`, `powershell`, `cmd`, `bash` ou `sh`. Pour une commande sur votre ordinateur, s'il n'en choisit aucun sous Windows, Draggy utilise `bash` si Git pour Windows est installé, puis PowerShell 7, puis Windows PowerShell ; ce `bash` vient de Git pour Windows, et non de WSL. Dans le [bac à sable](doc:permissions#sandbox), les commandes tournent dans le `bash` de Debian, ou dans `sh` si le modèle le choisit. Tout autre interpréteur y est refusé, et le résultat le signale.
 
 ## Commandes d'outils en arrière-plan
 
