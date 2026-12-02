@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CompareView } from "../compare/CompareView";
 import { isCloudModel, startCompare } from "../compare/startCompare";
 import type { ChatContext } from "../agent/taskManager";
@@ -132,7 +132,7 @@ describe("the compare view", () => {
         label={(model) => model}
         t={en}
         busy={false}
-        onStart={vi.fn()}
+        onStart={vi.fn(async () => {})}
         onStop={onStop}
         onContinue={onContinue}
         onClose={vi.fn()}
@@ -169,7 +169,7 @@ describe("the compare view", () => {
     expect(onContinue).toHaveBeenCalledWith(entries[1]);
   });
 
-  function picking(onStart: (models: string[], prompt: string) => void = vi.fn(), busy = false) {
+  function picking(onStart: (models: string[], prompt: string) => Promise<void> = vi.fn(async () => {}), busy = false) {
     const files = ["alpha.gguf", "beta.gguf"].map((filename) => ({ filename, size: 1 }));
     Object.assign(window.draggy!, { gguf: { ...window.draggy!.gguf, listModels: vi.fn(async () => files) } });
     render(<CompareView entries={null} getSession={() => undefined} label={(m) => m} t={en} busy={busy} onStart={onStart} onStop={vi.fn()} onContinue={vi.fn()} onClose={vi.fn()} />);
@@ -177,7 +177,7 @@ describe("the compare view", () => {
   }
 
   it("waits for the source chat's reply to finish before starting", async () => {
-    const start = picking(vi.fn(), true);
+    const start = picking(undefined, true);
     fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
     fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
     fireEvent.click(screen.getByRole("button", { name: /beta/i }));
@@ -185,8 +185,17 @@ describe("the compare view", () => {
     expect(screen.getByText(en("compareBusy"))).toBeTruthy();
   });
 
+  it("lets the button start again when starting fails", async () => {
+    const start = picking(vi.fn(async () => Promise.reject(new Error("no providers"))));
+    fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
+    fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
+    fireEvent.click(screen.getByRole("button", { name: /beta/i }));
+    fireEvent.click(start());
+    await waitFor(() => expect(start().disabled).toBe(false));
+  });
+
   it("asks for at least 2 models and a prompt before starting", async () => {
-    const onStart = vi.fn();
+    const onStart = vi.fn(async () => {});
     const start = picking(onStart);
     fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
 

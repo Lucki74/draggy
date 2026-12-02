@@ -6,6 +6,7 @@ import { MetricsFooter } from "../chat/TurnActions";
 import { MAX_COMPARED } from "./startCompare";
 import type { CompareEntry } from "./startCompare";
 import type { ChatSession } from "../types";
+import { logSwallow } from "../logger";
 
 interface CompareViewProps {
   /** The chats being compared, or null while models are being picked. */
@@ -15,7 +16,7 @@ interface CompareViewProps {
   t: (key: string) => string;
   /** The source chat is still replying, and a compare would copy its half-written answer. */
   busy: boolean;
-  onStart: (models: string[], prompt: string) => void;
+  onStart: (models: string[], prompt: string) => Promise<void>;
   onStop: (chatId: string) => void;
   onContinue: (entry: CompareEntry) => void;
   onClose: () => void;
@@ -57,7 +58,10 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
               disabled={!ready || starting || busy}
               onClick={() => {
                 setStarting(true);
-                onStart(models, prompt.trim());
+                onStart(models, prompt.trim()).catch((error) => {
+                  logSwallow("compare", error, "the button works again so the user can retry");
+                  setStarting(false);
+                });
               }}
             >
               {t("compareStart").replace("{count}", String(models.length))}

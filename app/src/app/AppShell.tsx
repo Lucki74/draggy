@@ -1447,7 +1447,7 @@ export default function AppShell({
             label={modelLabel}
             t={t}
             busy={Boolean(chatId && store.getSession(chatId)?.isGenerating)}
-            onStart={(models, prompt) => void onStartCompare(models, prompt)}
+            onStart={onStartCompare}
             onStop={runs.stop}
             onContinue={onContinueCompare}
             onClose={() => setCompare(undefined)}
