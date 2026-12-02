@@ -50,7 +50,7 @@ Draggy asks on the terminal. `y` allows the call once, `a` allows the same path 
 
 ## Sandbox
 
-`draggy sandbox` says where commands run. `draggy sandbox install` downloads libkrun and the guest image (about 165 MB) from Draggy's releases, checks each file's SHA-256 against the hash pinned in Draggy, and turns the image into the VM's disk. It needs access to `/dev/kvm` and `mke2fs` from e2fsprogs 1.47.1 or later. `--from <dir>` takes the same files from a folder instead of downloading them. The VM keeps its files in Draggy's data folder.
+`draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's disk (about 155 MB) from Draggy's releases, checks its SHA-256 against the hash pinned in Draggy, and unpacks it with `zstd`. It needs access to `/dev/kvm`, and libkrun in a `krun` folder next to `draggy` or in the folder `DRAGGY_KRUN_LIB_DIR` names. `--from <dir>` takes the same file from a folder instead of downloading it. The VM keeps its files in Draggy's data folder.
 
 Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. The CLI looks for the `draggy-sandbox` launcher next to `draggy`, or where `DRAGGY_SANDBOX_LAUNCHER` points.
 
