@@ -752,6 +752,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
     async fn a_port_outside_the_list_gets_403_and_no_connection_over_connect_and_plain_http() {
         let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
         let port = listener.local_addr().expect("has an address").port();
@@ -795,6 +799,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
     async fn a_port_added_to_the_list_is_reached() {
         let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
         let port = listener.local_addr().expect("has an address").port();
