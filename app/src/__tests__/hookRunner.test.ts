@@ -59,7 +59,7 @@ describe("hook runner", () => {
     expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
     expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith({ kind: "cannotStart", event: "PreToolUse", command: "check.sh", message: "no way", project: false });
+    expect(notify).toHaveBeenCalledWith({ kind: "unanswered", event: "PreToolUse", command: "check.sh", cause: "cannotStart", message: "no way", seconds: 30, project: false });
     notify.mockClear();
     mockRun([{ success: false, error: "no way" }]);
     const elsewhere = createHookRunner({ ...base, chatId: "once-shell-2", entries: [entry("PreToolUse", "check.sh")], onNotice: notify });
@@ -75,12 +75,51 @@ describe("hook runner", () => {
     expect(dropOnce).toHaveBeenCalledTimes(2);
   });
 
-  it("runs the tool when a hook timed out or was killed, since it did start", async () => {
-    mockRun([{ success: false, exitCode: null, stdout: "", stderr: "", timedOut: true }, { success: false, exitCode: null, stdout: "", stderr: "", timedOut: false }]);
-    const runner = createHookRunner({ ...base, chatId: "started", entries: [entry("PreToolUse", "slow.sh")], onNotice: notify });
-    expect(await runner.runHooks("PreToolUse", "write_file", {})).toMatchObject({ action: "error" });
-    expect(await runner.runHooks("PreToolUse", "write_file", {})).toMatchObject({ action: "error" });
-    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "cannotStart" }));
+  it("blocks a tool call whose hook timed out or was killed, and tells the chat once per hook", async () => {
+    const timedOut = { success: false, exitCode: null, stdout: "", stderr: "", timedOut: true };
+    const killed = { success: false, exitCode: null, stdout: "", stderr: "", timedOut: false };
+    mockRun([timedOut, timedOut, killed]);
+    const runner = createHookRunner({ ...base, chatId: "started", entries: [entry("PreToolUse", "slow.sh"), entry("PreToolUse", "oom.sh", "edit_file")], onNotice: notify });
+    const late = 'This call was blocked because the hook "slow.sh" timed out after 30 s. Tell the user; it stays blocked until they fix or turn off the hook.';
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "deny", message: late });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "deny", message: late });
+    mockRun([{ success: true, exitCode: 0 }, killed]);
+    expect(await runner.runHooks("PreToolUse", "edit_file", {})).toEqual({
+      action: "deny",
+      message: 'This call was blocked because the hook "oom.sh" was stopped before it finished. Tell the user; it stays blocked until they fix or turn off the hook.',
+    });
+    expect(notify.mock.calls.map(([notice]) => (notice as { cause: string }).cause)).toEqual(["timedOut", "killed"]);
+  });
+
+  it("treats a hook ended by stopping the chat as a cancel, not a block", async () => {
+    let finish: (value: RunResult) => void = () => {};
+    const run = vi.fn((..._args: unknown[]) => new Promise<RunResult>((resolve) => (finish = resolve)));
+    (window as unknown as { draggy: unknown }).draggy = { hooks: { run, cancel: vi.fn(async () => ({ cancelled: true })) } };
+    const controller = new AbortController();
+    const runner = createHookRunner({ ...base, chatId: "cancelled", entries: [entry("PreToolUse", "slow.sh")], onNotice: notify, signal: controller.signal });
+    const pending = runner.runHooks("PreToolUse", "write_file", {});
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    controller.abort();
+    finish({ success: false, exitCode: null, stdout: "", stderr: "", timedOut: false });
+    expect(await pending).toEqual({ action: "continue" });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("blocks every tool call when a trusted project's hooks file cannot be read, and tells the chat once", async () => {
+    const run = mockRun([]);
+    const loadProject = async () => ({ entries: [], untrusted: false, unreadable: "Unexpected end of JSON input" });
+    const runner = createHookRunner({ ...base, chatId: "unreadable", entries: [entry("PreToolUse", "user.sh", "edit_file")], loadProject, onNotice: notify });
+    const blocked = {
+      action: "deny",
+      message: "This call was blocked because the project's hooks file .draggy/hooks.json cannot be read: Unexpected end of JSON input. Tell the user; it stays blocked until they fix or remove the file.",
+    };
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
+    expect(await runner.runHooks("PreToolUse", "read_file", {})).toEqual(blocked);
+    expect(await runner.runHooks("PostToolUse", "read_file", {}, "ok")).toEqual({ action: "continue" });
+    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "continue" });
+    expect(run).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({ kind: "unreadable", message: "Unexpected end of JSON input" });
   });
 
   it("lets the call through once the broken hook is turned off in settings", async () => {
@@ -103,15 +142,15 @@ describe("hook runner", () => {
     mockRun([{ success: false, error: "gone" }]);
     const runner = createHookRunner({ ...base, chatId: "project", entries: [], loadProject: async () => ({ entries: [entry("PreToolUse", "lint.sh")], untrusted: false }), onNotice: notify });
     await runner.runHooks("PreToolUse", "write_file", {});
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "cannotStart", project: true }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "unanswered", project: true }));
   });
 
-  it("never blocks on a Stop, PostToolUse or SessionStart hook that cannot start, and still tells the chat", async () => {
-    mockRun([{ success: false, error: "no sh" }, { success: false, error: "no sh" }, { success: false, error: "no sh" }]);
+  it("never blocks on a Stop, PostToolUse or SessionStart hook that cannot start or times out, and still tells the chat", async () => {
+    mockRun([{ success: false, error: "no sh" }, { success: false, error: "no sh" }, { success: false, exitCode: null, timedOut: true }]);
     const runner = createHookRunner({ ...base, chatId: "after", entries: [entry("PostToolUse", "log.sh"), entry("SessionStart", "ctx.sh"), entry("Stop", "tests.sh")], onNotice: notify });
     expect(await runner.runHooks("PostToolUse", "write_file", {}, "ok")).toEqual({ action: "error", message: "log.sh: no sh" });
     expect(await runner.runLifecycleHook("SessionStart", false)).toEqual({ action: "error", message: "ctx.sh: no sh" });
-    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "error", message: "tests.sh: no sh" });
+    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "error", message: "tests.sh: hook timed out" });
     expect(notify).toHaveBeenCalledTimes(3);
   });
 
@@ -122,12 +161,17 @@ describe("hook runner", () => {
     expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "a: hook exited with 1" });
   });
 
-  it("writes a cannot-start notice with the cause and the place to fix it", () => {
+  it("writes each notice with the cause and the place to fix it", () => {
     const t = (key: string) => (translations.en as Record<string, string>)[key] ?? key;
-    const notice = { kind: "cannotStart", event: "PreToolUse", command: "./g.sh", message: "./g.sh: 3: jq: not found", project: false } as const;
+    const notice = { kind: "unanswered", event: "PreToolUse", command: "./g.sh", cause: "cannotStart", message: "./g.sh: 3: jq: not found", seconds: 60, project: false } as const;
     expect(hookNoticeText(notice, t)).toBe('The hook "./g.sh" cannot start: ./g.sh: 3: jq: not found. Fix it or turn it off in Settings > Code > Hooks.');
     expect(hookNoticeText({ ...notice, message: "sh is not installed on this computer.", project: true }, t)).toBe(
       'The hook "./g.sh" cannot start: sh is not installed on this computer. Fix it or turn it off in the project\'s .draggy/hooks.json.',
+    );
+    expect(hookNoticeText({ ...notice, cause: "timedOut" }, t)).toBe('The hook "./g.sh" timed out after 60 s. Fix it or turn it off in Settings > Code > Hooks.');
+    expect(hookNoticeText({ ...notice, cause: "killed" }, t)).toBe('The hook "./g.sh" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks.');
+    expect(hookNoticeText({ kind: "unreadable", message: "the file is not a JSON object" }, t)).toBe(
+      "The project's hooks file .draggy/hooks.json cannot be read: the file is not a JSON object. Tool calls in this project stay blocked until you fix the file in an editor or remove it.",
     );
   });
 
@@ -164,12 +208,6 @@ describe("hook runner", () => {
     expect(notify).toHaveBeenCalledWith({ kind: "untrusted" });
   });
 
-  it("shows each hook error in the chat and still lets the call go on", async () => {
-    mockRun([{ success: false, timedOut: true, exitCode: null }]);
-    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "a")], onNotice: notify });
-    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "error", message: "a: hook timed out" });
-    expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "a: hook timed out" });
-  });
 
   it("runs no project hook that the loader did not return", async () => {
     const run = mockRun([]);

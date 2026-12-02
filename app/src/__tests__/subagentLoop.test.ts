@@ -132,6 +132,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -226,10 +227,15 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     // Every call after the parent's fails, so the child's retries never reach a real answer.
     scriptModel([SUBAGENT_CALL, { fail: true }]);
     const host = makeHost();
+    // Fake clocks skip the real retry backoff, about 31 s for the child and the parent together.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let settled = false;
     // The parent's own next call fails too, so the turn rejects after the child has settled.
-    await expect(
+    const turn = expect(
       runAgentTurn({ model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal }, host.host),
-    ).rejects.toThrow();
+    ).rejects.toThrow().finally(() => { settled = true; });
+    while (!settled) await vi.advanceTimersByTimeAsync(1000);
+    await turn;
     const child = host.steps.find((step) => step.type === "subagent");
     expect(child?.subagent?.status).toBe("failed");
     expect(child?.subagent?.summary).toBeTruthy();

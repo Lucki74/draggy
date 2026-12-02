@@ -659,6 +659,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           loadProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]).then((project) => ({
             entries: project.trusted ? project.entries : [],
             untrusted: !project.trusted && project.entries.length > 0,
+            unreadable: project.unreadable,
           })),
         onNotice: (notice) => hookNote(hookNoticeText(notice, host.t)),
         workspaceId,
