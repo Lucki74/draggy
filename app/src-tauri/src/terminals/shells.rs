@@ -287,10 +287,10 @@ pub fn invocation(
         || find(env, shell).ok_or_else(|| format!("{shell} is not installed on this computer."));
     Ok(match shell {
         "pwsh" | "powershell" => {
-            // UTF-8 output and the native exit code passed on. The policy goes in the environment so npm's .ps1 shims run
-            // without a Bypass switch on the command line, which antivirus heuristics flag.
+            // UTF-8 output and the native exit code passed on; an unknown command exits 127 as in POSIX shells. The policy
+            // goes in the environment so npm's .ps1 shims run without a Bypass switch, which antivirus heuristics flag.
             let script = format!(
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {command}\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}"
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {command}\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} elseif ($Error[0].FullyQualifiedErrorId -eq 'CommandNotFoundException') {{ exit 127 }} else {{ exit 1 }}"
             );
             let args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"];
             let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
