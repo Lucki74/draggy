@@ -159,18 +159,17 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Linux only: whether commands in the sandbox VM reach the internet. Network on needs the system passt. */
+/** Linux only: whether commands in the sandbox VM reach the public internet, through Draggy's proxy. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status } = useSandbox();
   if (status.state === "none") return null;
   return (
     <Group title={t("sandboxTitle")}>
-      <Row label={t("sandboxNetwork")} description={status.network ? t("sandboxNetworkHint") : t("sandboxNetworkNoPasst")}>
+      <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
         <Toggle
-          checked={status.network && settings.sandboxNetwork === true}
+          checked={settings.sandboxNetwork === true}
           onChange={(sandboxNetwork) => onUpdate({ sandboxNetwork })}
           label={t("sandboxNetwork")}
-          disabled={!status.network}
         />
       </Row>
     </Group>
