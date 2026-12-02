@@ -22,6 +22,7 @@ interface Choice {
   label: string;
   detail?: string;
   capabilities?: string[];
+  cloud?: boolean;
 }
 
 /** The composer's model list: the engine's models, then each provider's ticked ones under its name.
@@ -33,13 +34,15 @@ export default function ModelChoices({
   t,
 }: {
   open: boolean;
-  model: string;
-  onPick: (name: string) => void;
+  /** The ticked model, or several when comparing. */
+  model: string | string[];
+  onPick: (name: string, cloud: boolean) => void;
   t: Translate;
 }) {
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
   const [groups, setGroups] = useState<ModelGroup[]>(remembered);
   const [query, setQuery] = useState("");
+  const picked = (name: string) => (Array.isArray(model) ? model.includes(name) : name === model);
 
   useEffect(() => {
     if (!open) return;
@@ -77,7 +80,7 @@ export default function ModelChoices({
     ...groups.map((group) => ({
       title: group.label,
       type: group.type,
-      choices: group.models.map((entry) => ({ name: entry.ref, label: entry.name || entry.id })),
+      choices: group.models.map((entry) => ({ name: entry.ref, label: entry.name || entry.id, cloud: entry.cloud })),
     })),
   ];
   const total = sections.reduce((sum, section) => sum + section.choices.length, 0);
@@ -117,10 +120,10 @@ export default function ModelChoices({
                 <button
                   key={choice.name}
                   type="button"
-                  onClick={() => onPick(choice.name)}
-                  aria-current={choice.name === model ? "true" : undefined}
+                  onClick={() => onPick(choice.name, Boolean(choice.cloud))}
+                  aria-current={picked(choice.name) ? "true" : undefined}
                   className={`w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start transition-colors hover:bg-surface-raised ${
-                    choice.name === model ? "bg-surface-tint" : ""
+                    picked(choice.name) ? "bg-surface-tint" : ""
                   }`}
                 >
                   <span className="flex-1 min-w-0 flex items-baseline gap-1.5">
@@ -128,7 +131,7 @@ export default function ModelChoices({
                     {choice.detail && <span className="flex-shrink-0 font-mono text-[11px] text-text-secondary">{choice.detail}</span>}
                   </span>
                   {choice.capabilities && <CapabilityIcons capabilities={choice.capabilities} t={t} size={13} />}
-                  {choice.name === model && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}
+                  {picked(choice.name) && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}
                 </button>
               ))}
             </div>
