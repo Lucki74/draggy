@@ -4,6 +4,8 @@
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
+#[cfg(any(windows, test))]
+mod mux;
 pub mod proxy;
 pub mod wire;
 // Plain process calls, so its unit tests also run on Linux.
@@ -25,8 +27,8 @@ pub const GUEST_PROJECT: &str = "/mnt/project";
 #[derive(Clone, Debug)]
 pub struct VmConfig {
     pub project: PathBuf,
-    /// On, the guest reaches whatever the host can except its loopback addresses: the internet, the LAN, and services
-    /// on the host's other addresses such as Docker, libvirt or VPN interfaces. Off, it has no network.
+    /// Either way the guest has no network device. On, its commands reach public addresses through the host's proxy
+    /// (`proxy.rs`) and `PROXY_ENV`, so only tools that honor proxy variables get out. Off, nothing gets out.
     pub network: bool,
     pub vcpus: u8,
     pub ram_mib: u32,
@@ -37,6 +39,17 @@ impl AsRef<VmConfig> for VmConfig {
         self
     }
 }
+
+/// What every command gets with the network on. The guest's relay listens on 127.0.0.1:3128.
+pub const PROXY_ENV: [(&str, &str); 7] = [
+    ("HTTP_PROXY", "http://127.0.0.1:3128"),
+    ("HTTPS_PROXY", "http://127.0.0.1:3128"),
+    ("http_proxy", "http://127.0.0.1:3128"),
+    ("https_proxy", "http://127.0.0.1:3128"),
+    ("NO_PROXY", "localhost,127.0.0.1"),
+    ("no_proxy", "localhost,127.0.0.1"),
+    ("NODE_USE_ENV_PROXY", "1"),
+];
 
 /// One command: run with `/bin/sh -c` in `cwd`, a folder relative to the project.
 #[derive(Clone, Debug, Default)]
@@ -112,7 +125,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
 }
 
 /// Decodes `cut` followed by `bytes`, keeping in `cut` a character the end of `bytes` splits, so only invalid bytes
-/// become U+FFFD. One `cut` per stream; the wslc backend can share this.
+/// become U+FFFD. One `cut` per stream.
 pub fn decode_split(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
     cut.extend_from_slice(bytes);
     let whole = (cut.len().saturating_sub(3)..cut.len())

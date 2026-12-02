@@ -1,7 +1,6 @@
 //! The Linux backend: a libkrun VM booting the sandbox image. libkrun takes over the process that enters the VM,
 //! so the launcher (`draggy-sandbox --krun`, app/sandbox) runs it as a child and core holds no unsafe code.
 
-use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
@@ -11,16 +10,21 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::task::JoinSet;
 
 use super::git_guard::{self, GitShare};
+use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, guest_request, wire,
+    ExecOutput, ExecRequest, GUEST_PROJECT, PROXY_ENV, Sandbox, SandboxError, VmConfig,
+    guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 
 const AGENT: &str = include_str!("agent.py");
 const AGENT_PORT: u32 = 1100;
+/// The guest's relay connects here, and libkrun carries each connection to the host's proxy socket.
+const PROXY_PORT: u32 = 1101;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Enough of the VM's console to explain a failed boot.
 const LOG_TAIL: usize = 4096;
@@ -43,8 +47,6 @@ pub struct KrunConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
-    /// The passt binary, which network on needs. passt is GPL, so it ships as its own executable, never linked.
-    pub passt: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for KrunConfig {
@@ -55,9 +57,11 @@ impl AsRef<VmConfig> for KrunConfig {
 
 pub struct KrunSandbox {
     child: Child,
-    passt: Option<Child>,
     socket: PathBuf,
-    _dir: VmDir,
+    network: bool,
+    /// The proxy's accept loop when the network is on. Dropping it ends the loop and every connection it serves.
+    _proxy: JoinSet<()>,
+    dir: VmDir,
 }
 
 impl Sandbox for KrunSandbox {
@@ -71,32 +75,29 @@ impl Sandbox for KrunSandbox {
             .map_err(boot)?;
         let agent_dir = dir.0.join("agent");
         std::fs::create_dir(&agent_dir).map_err(boot)?;
-        write_share(&agent_dir, config.vm.network).map_err(boot)?;
+        write_new(&agent_dir.join("agent.py"), AGENT).map_err(boot)?;
         let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
-        let mut args = vec!["-c".to_string(), BOOTSTRAP.into(), AGENT_PORT.to_string()];
-        if let Some(git) = &git {
-            let project = config.vm.project.canonicalize().map_err(boot)?;
-            args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
-        }
         let socket = dir.0.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
-        let (passt, net) = if config.vm.network {
-            // Only the packaged passt has the AppArmor profile Ubuntu 23.10+ requires, so a bundled copy would not start.
-            let passt = config
-                .passt
-                .clone()
-                .unwrap_or_else(|| PathBuf::from(SYSTEM_PASST));
-            if !passt.is_file() {
-                return Err(SandboxError::Boot(format!(
-                    "Network on needs the passt package ({SYSTEM_PASST} is missing); install it with your package manager"
-                )));
-            }
-            // A connected pair, not a listening socket: the passt AppArmor profile on Ubuntu 26.04 denies accept().
-            let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(boot)?;
-            (Some(start_passt(&passt, theirs, &log)?), Some(ours))
-        } else {
-            (None, None)
-        };
+        let mut proxy = JoinSet::new();
+        let mut proxy_spec = serde_json::Value::Null;
+        let mut proxy_port = 0;
+        if config.vm.network {
+            let path = dir.0.join("proxy.sock");
+            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?));
+            proxy_spec = serde_json::json!({"port": PROXY_PORT, "socket": path});
+            proxy_port = PROXY_PORT;
+        }
+        let mut agent_args = vec![
+            "-c".to_string(),
+            BOOTSTRAP.into(),
+            AGENT_PORT.to_string(),
+            proxy_port.to_string(),
+        ];
+        if let Some(git) = &git {
+            let project = config.vm.project.canonicalize().map_err(boot)?;
+            agent_args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
+        }
         let spec = serde_json::json!({
             "lib_dir": config.lib_dir,
             "root_disk": config.root_disk,
@@ -109,20 +110,23 @@ impl Sandbox for KrunSandbox {
             "socket": socket,
             "port": AGENT_PORT,
             "parent": spawn::current_pid(),
-            "net": net.is_some(),
+            "proxy": proxy_spec,
             "exec": "/usr/bin/python3",
-            "args": args,
+            "args": agent_args,
             "env": ["PATH=/usr/bin:/bin"],
         })
         .to_string();
-        let mut child =
-            spawn_with_stdin(&config.launcher, &["--krun", spec.as_str()], net).map_err(boot)?;
+        let mut child = spawn::hidden_command(&config.launcher, &["--krun", spec.as_str()], |_| {})
+            .spawn()
+            .map_err(boot)?;
+        spawn::adopt(child.id());
         let drained = drain(&mut child, &log);
         let mut vm = Self {
             child,
-            passt,
             socket,
-            _dir: dir,
+            network: config.vm.network,
+            _proxy: proxy,
+            dir,
         };
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
@@ -152,7 +156,12 @@ impl Sandbox for KrunSandbox {
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
         let output = request.output.as_ref();
-        let request = guest_request(request)?;
+        let mut request = guest_request(request)?;
+        if self.network {
+            // First, so a variable the run sets itself wins.
+            let proxy = PROXY_ENV.map(|(name, value)| (name.to_string(), value.to_string()));
+            request.env.splice(0..0, proxy);
+        }
         let stream = self.connect().await.map_err(SandboxError::Agent)?;
         wire::run(stream, &request, output, cancel, limits).await
     }
@@ -162,12 +171,6 @@ impl Sandbox for KrunSandbox {
             spawn::kill_tree(pid, false).await;
         }
         let _ = self.child.wait().await;
-        if let Some(mut passt) = self.passt.take() {
-            if let Some(pid) = passt.id() {
-                spawn::kill_tree(pid, false).await;
-            }
-            let _ = passt.wait().await;
-        }
     }
 }
 
@@ -201,9 +204,31 @@ impl KrunSandbox {
         self.child.id()
     }
 
-    /// passt's pid when the network is on, for the same tests.
-    pub fn passt_pid(&self) -> Option<u32> {
-        self.passt.as_ref().and_then(|passt| passt.id())
+    /// The host end of the guest's proxy port, for tests that check a stop closes it.
+    pub fn proxy_socket(&self) -> Option<PathBuf> {
+        self.network.then(|| self.dir.0.join("proxy.sock"))
+    }
+}
+
+/// Serves each connection the guest makes to its proxy port, until the sandbox drops the task.
+async fn accept(listener: UnixListener) {
+    let policy = Policy::default();
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let policy = policy.clone();
+                    connections.spawn(async move { proxy::serve(stream, &SystemResolver, &policy).await });
+                }
+                Err(error) => {
+                    // Running out of descriptors fails every accept; pausing keeps that from spinning.
+                    tracing::debug!(%error, "the proxy socket failed to accept");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+            Some(_) = connections.join_next() => {}
+        }
     }
 }
 
@@ -222,24 +247,6 @@ impl Drop for VmDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// Where distributions install passt together with its AppArmor profile.
-const SYSTEM_PASST: &str = "/usr/bin/passt";
-
-/// Where the guest sends DNS queries; passt forwards them to the host's first nameserver, even a loopback one.
-const DNS_FORWARD: &str = "169.254.1.53";
-
-/// What the agent reads at boot. resolv.conf goes in only with the network on, so network off has no DNS.
-fn write_share(agent_dir: &Path, network: bool) -> io::Result<()> {
-    write_new(&agent_dir.join("agent.py"), AGENT)?;
-    if network {
-        write_new(
-            &agent_dir.join("resolv.conf"),
-            &format!("nameserver {DNS_FORWARD}\n"),
-        )?;
-    }
-    Ok(())
 }
 
 /// The agent's mount arguments for the project's git, which the guest gets read-only. A worktree's `.git` file is
@@ -264,49 +271,6 @@ fn git_mounts(git: &GitShare, project: &Path, agent_dir: &Path) -> io::Result<Ve
 
 fn write_new(path: &Path, text: &str) -> io::Result<()> {
     std::fs::File::create_new(path)?.write_all(text.as_bytes())
-}
-
-fn passt_args() -> [&'static str; 10] {
-    [
-        "--foreground",
-        "--one-off",
-        "--fd",
-        "0",
-        "--map-host-loopback",
-        "none",
-        "--map-guest-addr",
-        "none",
-        "--dns-forward",
-        DNS_FORWARD,
-    ]
-}
-
-/// Starts passt on its end of the VM's network pair. Mapping no host address closes only the host's loopback addresses,
-/// 127.0.0.0/8 and ::1; the guest reaches everything else the host can, as `VmConfig::network` says.
-fn start_passt(
-    passt: &Path,
-    end: std::os::unix::net::UnixStream,
-    log: &Arc<Mutex<String>>,
-) -> Result<Child, SandboxError> {
-    let mut child = spawn_with_stdin(passt, &passt_args(), Some(end))
-        .map_err(|error| SandboxError::Boot(format!("passt did not start: {error}")))?;
-    drain(&mut child, log);
-    Ok(child)
-}
-
-/// Hands `stdin` to the child as fd 0, the one descriptor a child inherits without unsafe code.
-fn spawn_with_stdin<S: AsRef<OsStr>>(
-    program: &Path,
-    args: &[S],
-    stdin: Option<std::os::unix::net::UnixStream>,
-) -> io::Result<Child> {
-    let mut command = spawn::hidden_command(program, args, |_| {});
-    if let Some(stdin) = stdin {
-        command.stdin(std::os::fd::OwnedFd::from(stdin));
-    }
-    let child = command.spawn()?;
-    spawn::adopt(child.id());
-    Ok(child)
 }
 
 /// Output must be drained, or a full pipe stalls the process. The tasks end when the pipes close.
@@ -349,28 +313,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passt_forwards_dns_to_the_address_the_guest_is_given() {
-        let args = passt_args();
-        let forward = args
-            .windows(2)
-            .find(|pair| pair[0] == "--dns-forward")
-            .map(|pair| pair[1]);
-        assert_eq!(forward, Some(DNS_FORWARD));
-        let dir = tempfile::tempdir().expect("temp dir");
-        write_share(dir.path(), true).expect("writes");
-        let resolv = std::fs::read_to_string(dir.path().join("resolv.conf")).expect("shared");
-        assert_eq!(resolv, format!("nameserver {DNS_FORWARD}\n"));
-    }
-
-    #[test]
-    fn network_off_shares_no_resolver() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        write_share(dir.path(), false).expect("writes");
-        assert!(dir.path().join("agent.py").is_file());
-        assert!(!dir.path().join("resolv.conf").exists());
-    }
-
-    #[test]
     fn a_vm_folder_is_private_and_never_reused() {
         use std::os::unix::fs::PermissionsExt;
         let parent = tempfile::tempdir().expect("temp dir");
@@ -394,7 +336,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let target = dir.path().join("target");
         std::os::unix::fs::symlink(&target, dir.path().join("agent.py")).expect("symlink");
-        assert!(write_share(dir.path(), false).is_err());
+        assert!(write_new(&dir.path().join("agent.py"), AGENT).is_err());
         assert!(!target.exists());
     }
 
@@ -468,7 +410,6 @@ mod tests {
             lib_dir: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
-            passt: None,
         };
         let error = KrunSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");

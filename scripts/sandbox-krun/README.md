@@ -8,7 +8,7 @@ Everything comes from [app/scripts/sandbox-krun-pin.json](../../app/scripts/sand
 
 ## What is built
 
-- libkrun 1.19.8 with `BLK=1 NET=1`: virtio-fs and vsock (always on), virtio-block for the root disk and virtio-net for passt. GPU, sound, input, SEV, TDX and the AWS Nitro variant stay off, so the library links only glibc and not virglrenderer, PipeWire, X11, Vulkan or libva as distribution builds do.
+- libkrun 1.19.8 with `BLK=1 NET=1`: virtio-fs and vsock (always on), virtio-block for the root disk and virtio-net, which the sandbox no longer uses (dropping `NET=1` needs a new pin). GPU, sound, input, SEV, TDX and the AWS Nitro variant stay off, so the library links only glibc and not virglrenderer, PipeWire, X11, Vulkan or libva as distribution builds do.
 - libkrunfw 5.6.4 with its own kernel config, kernel 6.12.115. libkrun 1.19.8 loads `libkrunfw.so.5` by name, so libkrunfw 6, which bumps the soname and builds from a moving branch, does not fit.
 
 libkrunfw cannot skip the kernel build: its library is the compiled kernel wrapped in C. The build compiles the kernel from the pinned tarball with the config upstream ships.
@@ -28,7 +28,9 @@ These work as for the guest image (see [../sandbox-image/README.md](../sandbox-i
 
 ## Network on
 
-With the network on, the guest reaches the network through passt, which closes only the host's loopback addresses, 127.0.0.0/8 and ::1. Everything else the host can reach is open to the guest: the internet, other machines on the LAN, and services listening on the host's other addresses, such as Docker and libvirt bridges or a VPN interface. passt has no deny list, so it cannot close more.
+The guest has no network device, with the network on or off. With it on, the guest agent listens on the guest's `127.0.0.1:3128` and carries each connection over vsock to a unix socket in the VM's private folder, where the proxy in core (`core/crates/tools/src/vm/proxy.rs`) answers it. The proxy resolves names on the host and connects only to public addresses: loopback, private, link-local and carrier-grade NAT ranges and the host's own addresses get a `403`, so the LAN, Docker and libvirt bridges and VPN interfaces stay closed.
+
+Commands get `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase forms, so only tools that honor proxy variables get out: curl, wget, pip, npm, cargo, apt and git over HTTPS. ssh, ping, raw sockets and programs that ignore the variables reach nothing. Network on needs nothing installed on the host.
 
 ## Licences and shipping
 
