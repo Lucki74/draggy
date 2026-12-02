@@ -6,7 +6,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{ExecOutput, SandboxError, decode_split};
+use super::{ExecOutput, LiveStream, SandboxError, decode_split};
 use tokio::sync::mpsc;
 
 use crate::spawn::{CancelToken, Capture, CaptureLimits, Captured, Stream};
@@ -22,8 +22,10 @@ pub const STDERR: u8 = b'E';
 /// Guest to host: a JSON `Exit`, the last frame of a run.
 pub const EXIT: u8 = b'X';
 
-/// Larger frames mean a broken peer, not output: the agent sends reads of at most 64 KiB.
+/// The largest frame the host sends, a request with a long command.
 const MAX_FRAME: u32 = 16 << 20;
+/// Larger frames from the guest mean a broken peer, not output: the agent sends reads of at most 64 KiB.
+const MAX_GUEST_FRAME: u32 = 64 << 10;
 
 /// What the agent runs: `argv` in `cwd` with exactly `env` on top of its defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +59,7 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     writer.flush().await
 }
 
-/// Reads one frame, or None at a clean end of stream between frames.
+/// Reads one frame from the guest, or None at a clean end of stream between frames.
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut header = [0u8; 5];
     match reader.read_exact(&mut header).await {
@@ -66,7 +68,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Opti
         Err(error) => return Err(error),
     }
     let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]);
-    if len > MAX_FRAME {
+    if len > MAX_GUEST_FRAME {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "frame too large",
@@ -86,11 +88,11 @@ pub async fn ping<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::Resu
     }
 }
 
-/// One output stream: its capture, plus a character the last frame split.
+/// One output stream: its capture, its live view, plus a character the last frame split.
 struct Sink {
     capture: Capture,
     cut: Vec<u8>,
-    stream: Stream,
+    live: LiveStream,
 }
 
 impl Sink {
@@ -98,23 +100,22 @@ impl Sink {
         Self {
             capture: Capture::new(limits),
             cut: Vec::new(),
-            stream,
+            live: LiveStream::new(stream),
         }
     }
 
-    fn push(&mut self, text: String, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) {
+    fn push(&mut self, text: String, output: Option<&mpsc::Sender<(Stream, String)>>) {
         if text.is_empty() {
             return;
         }
         self.capture.push(&text);
         if let Some(output) = output {
-            // A caller that stopped listening still gets the captured output.
-            let _ = output.send((self.stream, text));
+            self.live.send(output, text);
         }
     }
 
     /// A character still split at the end is invalid, so it becomes U+FFFD.
-    fn finish(mut self, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) -> Captured {
+    fn finish(mut self, output: Option<&mpsc::Sender<(Stream, String)>>) -> Captured {
         let rest = String::from_utf8_lossy(&self.cut).into_owned();
         self.push(rest, output);
         self.capture.finish()
@@ -126,7 +127,7 @@ impl Sink {
 pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: &Request,
-    output: Option<&mpsc::UnboundedSender<(Stream, String)>>,
+    output: Option<&mpsc::Sender<(Stream, String)>>,
     cancel: &CancelToken,
     limits: CaptureLimits,
 ) -> Result<ExecOutput, SandboxError> {

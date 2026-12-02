@@ -10,7 +10,8 @@ use draggy_tools::git::{Git, RepoState};
 use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
 use draggy_tools::vm::git_guard::{GitGuard, Guarded, STATE_FILE};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
-use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, VmConfig};
+use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, VmConfig};
+use tokio::sync::mpsc;
 
 fn config(project: &Path, network: bool) -> Option<KrunConfig> {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
@@ -389,8 +390,22 @@ async fn stopping_ends_the_proxy_and_removes_its_socket() {
     assert_closed_at_once(held).await;
     assert!(!socket.exists(), "the proxy socket outlived the stop");
 }
+
+/// For runs of `yes`: the host reads the guest at full speed, and tests beside measure this process's memory.
+fn small() -> CaptureLimits {
+    CaptureLimits {
+        limit: 1 << 16,
+        head: 1 << 15,
+        tail: 1 << 15,
+    }
+}
+
 /// Cancels `command` after 300 ms and checks the guest has no process named `name` left.
-async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
+async fn assert_cancel_leaves_nothing(
+    command: &str,
+    name: &str,
+    output: Option<mpsc::Sender<(Stream, String)>>,
+) {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
@@ -403,12 +418,13 @@ async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
     });
     let request = ExecRequest {
         command: command.into(),
+        output,
         ..ExecRequest::default()
     };
     let started = Instant::now();
-    let output = vm
-        .exec(&request, &cancel, CaptureLimits::unbounded())
+    let output = tokio::time::timeout(Duration::from_secs(5), vm.exec(&request, &cancel, small()))
         .await
+        .expect("cancel ends the run")
         .expect("ends");
     assert!(output.cancelled);
     assert!(
@@ -435,17 +451,131 @@ async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
 
 #[tokio::test]
 async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
-    assert_cancel_leaves_nothing("sleep 30", "sleep").await;
+    assert_cancel_leaves_nothing("sleep 30", "sleep", None).await;
 }
 
 #[tokio::test]
 async fn cancel_kills_a_run_that_is_printing() {
-    assert_cancel_leaves_nothing("yes", "yes").await;
+    assert_cancel_leaves_nothing("yes", "yes", None).await;
+}
+
+#[tokio::test]
+async fn cancel_kills_a_run_whose_caller_stopped_reading() {
+    let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
+    assert_cancel_leaves_nothing("yes", "yes", Some(sender)).await;
+}
+
+#[tokio::test]
+async fn a_timeout_kills_a_run_whose_caller_stopped_reading() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
+    let request = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let started = Instant::now();
+    let ran = tokio::time::timeout(
+        Duration::from_millis(500),
+        vm.exec(&request, &CancelToken::new(), small()),
+    )
+    .await;
+    assert!(ran.is_err(), "the run ended on its own: {ran:?}");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "took {:?}",
+        started.elapsed()
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let left = run(
+        &vm,
+        "cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^yes$'",
+        "",
+    )
+    .await;
+    assert_eq!(left.stdout.head.trim(), "0", "{left:?}");
+    vm.stop().await;
+}
+
+/// All of a VM's connections share one host thread, so a run whose caller stopped reading must not block it.
+#[tokio::test]
+async fn a_caller_that_stopped_reading_does_not_stall_other_runs() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
+    let flood = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let cancel = CancelToken::new();
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let started = Instant::now();
+        let ran = tokio::time::timeout(Duration::from_secs(5), run(&vm, "echo done", "")).await;
+        cancel.cancel();
+        (ran, started.elapsed())
+    };
+    let (flooded, (ran, took)) = tokio::join!(vm.exec(&flood, &cancel, small()), other);
+    assert!(flooded.expect("ends").cancelled);
+    let ran = ran.expect("the other run is not stalled");
+    eprintln!("the other run took {took:?}");
+    assert_eq!(ran.stdout.head, "done\n");
+    vm.stop().await;
+}
+
+fn resident_bytes() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("readable");
+    let kib = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok())
+        .expect("VmRSS");
+    kib * 1024
+}
+
+/// `yes` for three seconds with a caller that never reads: the host must skip live chunks, not buffer them.
+#[tokio::test]
+async fn a_caller_that_never_reads_keeps_host_memory_bounded() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, unread) = mpsc::channel(OUTPUT_CHUNKS);
+    let request = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let cancel = CancelToken::new();
+    let before = resident_bytes();
+    let watch = async {
+        let started = Instant::now();
+        let mut grown = 0;
+        // Stops early past 1 GiB, so an unbounded channel cannot exhaust the host.
+        while started.elapsed() < Duration::from_secs(3) && grown < 1 << 30 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            grown = grown.max(resident_bytes().saturating_sub(before));
+        }
+        cancel.cancel();
+        (grown, started.elapsed())
+    };
+    let (output, (grown, after)) = tokio::join!(vm.exec(&request, &cancel, small()), watch);
+    drop(unread);
+    eprintln!("resident memory grew {} KiB in {after:?}", grown >> 10);
+    assert!(output.expect("ends").cancelled);
+    assert!(grown < 32 << 20, "grew {} MiB", grown >> 20);
+    vm.stop().await;
 }
 
 #[tokio::test]
 async fn cancel_kills_a_run_whose_output_is_redirected() {
-    assert_cancel_leaves_nothing("exec sleep 300 >/dev/null 2>&1", "sleep").await;
+    assert_cancel_leaves_nothing("exec sleep 300 >/dev/null 2>&1", "sleep", None).await;
 }
 
 #[tokio::test]
@@ -488,7 +618,7 @@ async fn output_streams_in_order_before_the_run_ends() {
     let Some(vm) = boot(project.path(), false).await else {
         return;
     };
-    let (sender, mut chunks) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
     let request = ExecRequest {
         command: "for i in 1 2 3; do echo $i; sleep 0.3; done".into(),
         output: Some(sender),

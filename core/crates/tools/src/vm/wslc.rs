@@ -14,8 +14,8 @@ use tokio::task::JoinHandle;
 use super::git_guard::{self, GitShare};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, decode_split,
-    guest_request, mux, wire,
+    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, Sandbox, SandboxError, VmConfig,
+    decode_split, guest_request, mux, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
@@ -165,10 +165,11 @@ impl Sandbox for WslcSandbox {
                     None => stderr_open = false,
                 },
                 () = cancel.cancelled() => {
+                    // A client nobody reads blocks the session, so the kill below would wait behind it forever.
+                    let _ = child.kill().await;
                     if let Some(args) = guard.args.take() {
                         let _ = spawn::exec_hidden(WSLC, &args, |_| {}).await;
                     }
-                    let _ = child.kill().await;
                     return Ok(sink.finish(None));
                 }
             }
@@ -306,17 +307,19 @@ fn detach(args: Vec<String>) {
 struct Sink<'a> {
     stdout: Capture,
     stderr: Capture,
-    output: Option<&'a mpsc::UnboundedSender<(Stream, String)>>,
+    live: [LiveStream; 2],
+    output: Option<&'a mpsc::Sender<(Stream, String)>>,
 }
 
 impl<'a> Sink<'a> {
-    fn new(
-        limits: CaptureLimits,
-        output: Option<&'a mpsc::UnboundedSender<(Stream, String)>>,
-    ) -> Self {
+    fn new(limits: CaptureLimits, output: Option<&'a mpsc::Sender<(Stream, String)>>) -> Self {
         Self {
             stdout: Capture::new(limits),
             stderr: Capture::new(limits),
+            live: [
+                LiveStream::new(Stream::Stdout),
+                LiveStream::new(Stream::Stderr),
+            ],
             output,
         }
     }
@@ -325,13 +328,13 @@ impl<'a> Sink<'a> {
         if text.is_empty() {
             return;
         }
-        match stream {
-            Stream::Stdout => self.stdout.push(text),
-            Stream::Stderr => self.stderr.push(text),
-        }
+        let (capture, live) = match stream {
+            Stream::Stdout => (&mut self.stdout, &mut self.live[0]),
+            Stream::Stderr => (&mut self.stderr, &mut self.live[1]),
+        };
+        capture.push(text);
         if let Some(output) = self.output {
-            // A caller that stopped listening still gets the captured output.
-            let _ = output.send((stream, text.to_string()));
+            live.send(output, text.to_string());
         }
     }
 
