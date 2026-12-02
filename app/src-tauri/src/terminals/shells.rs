@@ -467,7 +467,7 @@ mod tests {
         std::fs::create_dir_all(&usr_bin).expect("usr bin");
         std::fs::write(usr_bin.join("msys-2.0.dll"), b"").expect("msys dll");
         for folder in [cygwin, portable] {
-            let env = env_with(&[folder.clone()], vec![]);
+            let env = env_with(std::slice::from_ref(&folder), vec![]);
             assert_eq!(
                 find_posix_shell(&env, "bash"),
                 Some(folder.join("bash.exe"))
@@ -481,7 +481,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let apps = fake_wsl_bash(dir.path(), &["Microsoft", "WindowsApps"]);
         std::fs::write(apps.join("powershell.exe"), b"").expect("powershell");
-        let env = env_with(&[apps.clone()], vec![]);
+        let env = env_with(std::slice::from_ref(&apps), vec![]);
         let run = invocation(&env, "", None, Some("bash"), false, &[]).expect("fallback");
         assert_eq!(run.shell, "powershell");
         assert_eq!(run.file, apps.join("powershell.exe"));
