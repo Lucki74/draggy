@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { draggyUrl } from "../appUrl";
 import { Icon, IconButton } from "../ui";
-import { logSwallow } from "../logger";
+import { MediaTile } from "../ui/ImagePreview";
+import { loggedFetch, logSwallow } from "../logger";
 import type { VideoRef } from "../types";
 import { formatDuration, videoFrameKey, videoFrameUrls } from "./videoRef";
 import { startVideoIndex, useVideoIndexState } from "./videoStatus";
@@ -28,6 +29,59 @@ function usePoster(hash: string): string | null {
     };
   }, [hash]);
   return poster;
+}
+
+/** Above this a video plays only from draggy://: the 200MB the app already takes across IPC for a pasted video. */
+const MAX_COPIED_VIDEO_BYTES = 200 * 1024 * 1024;
+
+/** A stored video's bytes, read in the ranges the draggy:// host serves; null when it is over the cap. */
+async function readStoredVideo(url: string): Promise<Blob | null> {
+  const parts: ArrayBuffer[] = [];
+  let read = 0;
+  let size = Infinity;
+  let type = "";
+  while (read < size) {
+    const reply = await loggedFetch(url, { headers: { Range: `bytes=${read}-` } });
+    size = Number(reply.headers.get("content-range")?.split("/")[1]);
+    if (!reply.ok || !(size <= MAX_COPIED_VIDEO_BYTES)) return null;
+    type = reply.headers.get("content-type") ?? "";
+    const part = await reply.arrayBuffer();
+    if (part.byteLength === 0) return null;
+    parts.push(part);
+    read += part.byteLength;
+  }
+  return new Blob(parts, { type });
+}
+
+/** Where a <video> plays a stored video. WebKitGTK's player reads no app scheme, so when draggy:// fails a blob: copy is tried. */
+function useVideoSource(hash: string) {
+  const address = draggyUrl(`video/${hash}`);
+  const [src, setSrc] = useState(address);
+  const [failed, setFailed] = useState(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (src !== address) URL.revokeObjectURL(src);
+    },
+    [src, address],
+  );
+  const onError = () => {
+    if (src !== address) return setFailed(true);
+    readStoredVideo(address)
+      .catch((error) => logSwallow("video.copy", error, "the tile shows the name instead"))
+      .then((blob) => {
+        if (!live.current) return;
+        if (blob) setSrc(URL.createObjectURL(blob));
+        else setFailed(true);
+      });
+  };
+  return { src, failed, onError };
 }
 
 function Thumb({ poster, className }: { poster: string | null; className: string }) {
@@ -74,8 +128,9 @@ export function VideoStepFrames({ hash, times }: { hash: string; times: number[]
   );
 }
 
-/** Composer chip: poster, name, duration and indexing progress, with retry after a failure. */
-export function VideoChip({
+/** Composer tile, the size of an image's: the poster with a play button that plays the video muted in place.
+ * A video the webview cannot decode, such as WebKitGTK without its codecs, shows its name and an icon instead. */
+export function VideoTile({
   video,
   onDelete,
   t,
@@ -86,32 +141,82 @@ export function VideoChip({
 }) {
   const poster = usePoster(video.hash);
   const state = useVideoIndexState(video.hash);
+  const player = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const source = useVideoSource(video.hash);
   const percent = state?.status === "running" ? Math.round(state.progress * 100) : null;
   const failed = state?.status === "failed";
+  const toggle = () => {
+    const element = player.current;
+    if (!element) return;
+    if (!element.paused) element.pause();
+    else element.play().catch((error) => logSwallow("video.tilePlay", error, "the tile stays paused"));
+  };
   return (
-    <span
-      title={video.name}
-      className="inline-flex items-center gap-1.5 h-8 ps-1 pe-1 rounded-pill border border-rule bg-surface-tint text-[12px] text-text-secondary max-w-[260px]"
-    >
-      <Thumb poster={poster} className="w-6 h-6 rounded-full" />
-      <span className="truncate text-text-primary">{video.name}</span>
-      {video.meta && <span className="shrink-0">{formatDuration(video.meta.duration_s)}</span>}
-      {percent !== null && (
-        <span role="status" className="shrink-0 tabular-nums">
-          {t("videoIndexing").replace("{percent}", String(percent))}
-        </span>
-      )}
-      {failed && (
-        <IconButton
-          size="sm"
-          label={t("videoRetryIndex")}
-          title={`${t("videoIndexFailed")}: ${state.error}`}
-          name="arrow-clockwise"
-          onClick={() => void startVideoIndex(video.hash)}
-        />
-      )}
-      <IconButton size="sm" name="x" label={t("remove")} onClick={onDelete} />
-    </span>
+    <MediaTile onDelete={onDelete}>
+      {(className) =>
+        source.failed ? (
+          <span
+            role="img"
+            aria-label={`${t("videoAttached")}: ${video.name}`}
+            title={video.name}
+            data-testid="video-tile"
+            className={`${className} flex flex-col items-center justify-center gap-1 p-1.5 bg-surface-tint text-text-secondary`}
+          >
+            <Icon name="film-strip" size={20} />
+            <span className="w-full truncate text-center text-[11px]">{video.name}</span>
+          </span>
+        ) : (
+          <span title={video.name} data-testid="video-tile" className={`${className} relative block overflow-hidden bg-surface-tint`}>
+            <video
+              ref={player}
+              src={source.src}
+              poster={poster ?? undefined}
+              muted
+              playsInline
+              preload="metadata"
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onError={source.onError}
+              className="block w-full h-full object-cover"
+            />
+            {!poster && !playing && (
+              <span className="absolute inset-0 grid place-items-center text-text-secondary">
+                <Icon name="film-strip" size={20} />
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={toggle}
+              aria-label={t(playing ? "videoPause" : "videoPlay").replace("{name}", video.name)}
+              className={`absolute inset-0 grid place-items-center cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                playing ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""
+              }`}
+            >
+              <span className="grid place-items-center w-8 h-8 rounded-full bg-black/60 text-white">
+                <Icon name={playing ? "pause" : "play"} size={16} />
+              </span>
+            </button>
+            {percent !== null && (
+              <span role="status" className="absolute bottom-1 start-1 px-1 rounded-xs bg-black/60 text-[10px] text-white tabular-nums">
+                {t("videoIndexing").replace("{percent}", String(percent))}
+              </span>
+            )}
+            {failed && (
+              <span className="absolute bottom-0.5 start-0.5 rounded-full bg-surface-base">
+                <IconButton
+                  size="sm"
+                  label={t("videoRetryIndex")}
+                  title={`${t("videoIndexFailed")}: ${state.error}`}
+                  name="arrow-clockwise"
+                  onClick={() => void startVideoIndex(video.hash)}
+                />
+              </span>
+            )}
+          </span>
+        )
+      }
+    </MediaTile>
   );
 }
 
@@ -119,11 +224,13 @@ export function VideoChip({
 export function VideoTurnCard({ video, t }: { video: VideoRef; t: (key: string) => string }) {
   const poster = usePoster(video.hash);
   const [playing, setPlaying] = useState(false);
+  const source = useVideoSource(video.hash);
   return (
     <figure className="flex flex-col gap-1 m-0 max-w-[360px]">
       {playing ? (
         <video
-          src={draggyUrl(`video/${video.hash}`)}
+          src={source.src}
+          onError={source.onError}
           poster={poster ?? undefined}
           controls
           autoPlay

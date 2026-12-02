@@ -284,7 +284,7 @@ export default function ChatScreen({
       onPaste={handlePaste}
       onDrop={handleDrop}
       processFiles={session.processFiles}
-      pickVideos={window.draggy?.video ? session.pickVideos : undefined}
+      pickFiles={window.draggy?.video ? session.pickFiles : undefined}
       setCompactLimit={session.setCompactLimit}
     />
   );

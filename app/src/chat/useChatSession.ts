@@ -4,6 +4,9 @@ import {
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,
+    extensionOf,
+    looksLikeImage,
+    looksLikeVideo,
     planAttachment,
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
@@ -363,14 +366,12 @@ export function useChatSession({
     const visionSupported = modelInfo === null || modelInfo.capabilities.includes("vision");
     const documentsSupported = Boolean(window.draggy);
 
-    const acceptAttribute = ACCEPTED_EXTENSIONS.filter(
+    const acceptedExtensions = ACCEPTED_EXTENSIONS.filter(
         (extension) =>
             documentsSupported ||
             (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
-    )
-        .concat(visionSupported ? IMAGE_EXTENSIONS : [])
-        .map((extension) => "." + extension)
-        .join(",");
+    ).concat(visionSupported ? IMAGE_EXTENSIONS : []);
+    const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
     const videoRefusal = (name: string, reply: { code?: string; error: string }) => {
@@ -397,25 +398,7 @@ export function useChatSession({
             ? [...rejected, t("videoNoVisionNote")]
             : rejected;
 
-    /** The native picker hands over paths, so a video of any size is copied by the backend, never read here. */
-    const pickVideos = async () => {
-        const api = window.draggy?.video;
-        if (!api) return;
-        const picked = await api.pick();
-        if (!picked.success) return;
-        const accepted: Attachment[] = [];
-        const rejected: string[] = [];
-        for (const path of picked.paths) {
-            const name = path.split(/[\\/]/).pop() || "video";
-            const imported = await api.import(path, name);
-            if (imported.success) accepted.push(videoAttachment("", imported));
-            else rejected.push(videoRefusal(name, imported));
-        }
-        if (accepted.length > 0) setAttachedFiles((prev) => [...prev, ...accepted]);
-        setFileErrors(withVisionNote(accepted, rejected));
-    };
-
-    const processFiles = async (files: File[]) => {
+    const readFiles = async (files: File[]) => {
         const accepted: Attachment[] = [];
         const rejected: string[] = [];
 
@@ -493,10 +476,45 @@ export function useChatSession({
             }
         }
 
-        if (accepted.length > 0) {
-            setAttachedFiles((prev) => [...prev, ...accepted]);
-        }
+        return { accepted, rejected };
+    };
+
+    const attach = (accepted: Attachment[], rejected: string[]) => {
+        if (accepted.length > 0) setAttachedFiles((prev) => [...prev, ...accepted]);
         setFileErrors(withVisionNote(accepted, rejected));
+    };
+
+    const processFiles = async (files: File[]) => {
+        const { accepted, rejected } = await readFiles(files);
+        attach(accepted, rejected);
+    };
+
+    /** The native picker hands over paths, so a video of any size is copied by the backend, never read here.
+     * Every other file comes with its bytes and takes the same path as a dropped one. */
+    const pickFiles = async () => {
+        const api = window.draggy?.video;
+        if (!api) return;
+        const picked = await api.pick(acceptedExtensions);
+        if (!picked.success) return;
+        const videos: Attachment[] = [];
+        const rejected: string[] = [];
+        const files: File[] = [];
+        for (const entry of picked.files) {
+            const facts = { name: entry.name, size: entry.size, type: "" };
+            if (looksLikeVideo(facts)) {
+                const imported = await api.import(entry.path, entry.name);
+                if (imported.success) videos.push(videoAttachment("", imported));
+                else rejected.push(videoRefusal(entry.name, imported));
+            } else if (entry.data === null) {
+                rejected.push(`${entry.name} - ${t("fileTooLarge")}`);
+            } else {
+                const bytes = Uint8Array.from(atob(entry.data), (char) => char.charCodeAt(0));
+                const type = looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "";
+                files.push(new File([bytes], entry.name, { type }));
+            }
+        }
+        const read = await readFiles(files);
+        attach([...videos, ...read.accepted], [...rejected, ...read.rejected]);
     };
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);
@@ -662,6 +680,6 @@ export function useChatSession({
         runSlashCommand,
         removeFile,
         processFiles,
-        pickVideos,
+        pickFiles,
     };
 }
