@@ -111,7 +111,7 @@ describe("where commands run", () => {
     ["vm", commandSandbox({ state: "ready" }, false)],
     ["host", commandSandbox({ state: "ready" }, true)],
     ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
-    ["none", commandSandbox({ state: "unavailable", reason: "noWsl" }, false)],
+    ["none", commandSandbox({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 }, false)],
     ["none", commandSandbox({ state: "none" }, false)],
     ["host", commandSandbox({ state: "none" }, true)],
   ];
