@@ -213,9 +213,12 @@ function ProjectHooksGroup({
               ))}
             </div>
             {!loaded.trusted && loaded.entries.length > 0 && (
-              <Button tone="primary" onClick={trust}>
-                {t("hooksTrust")}
-              </Button>
+              <>
+                <p className="text-[13px] leading-5 text-text-secondary">{t("hooksRunOnHost")}</p>
+                <Button tone="primary" onClick={trust}>
+                  {t("hooksTrust")}
+                </Button>
+              </>
             )}
           </div>
         )}
