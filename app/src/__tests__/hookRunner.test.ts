@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHookRunner, hookRunOptions } from "../agent/hookRunner";
+import { createHookRunner } from "../agent/hookRunner";
 import type { HookEntry } from "../agent/hooks";
 
 type RunResult = { success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string };
@@ -23,10 +23,13 @@ afterEach(() => {
 });
 
 describe("hook runner", () => {
-  it("maps run options to the permission mode", () => {
-    expect(hookRunOptions("auto")).toEqual({ sandbox: false, outsideSandbox: true });
-    expect(hookRunOptions("ask")).toEqual({ sandbox: true, outsideSandbox: false });
-    expect(hookRunOptions("turbo")).toEqual({ sandbox: true, outsideSandbox: false });
+  it("denies in every mode and sends no sandbox option, so the hook runs on the host", async () => {
+    for (const permissionMode of ["plan", "ask", "acceptEdits", "turbo", "auto"]) {
+      const run = mockRun([{ success: false, exitCode: 2, stderr: "no writes" }]);
+      const runner = createHookRunner({ ...base, permissionMode, entries: [entry("PreToolUse", "a")] });
+      expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "deny", message: "no writes" });
+      expect(Object.keys(run.mock.calls[0][3] as object).sort()).toEqual(["chatFolder", "chatId", "payload", "timeoutMs"]);
+    }
   });
 
   it("denies a tool call when a hook exits 2 and skips later hooks", async () => {
@@ -48,13 +51,14 @@ describe("hook runner", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("reports a refused run as an error that does not block", async () => {
-    mockRun([{ success: false, error: "The sandbox could not start." }]);
-    const runner = createHookRunner({ ...base, entries: [entry("PostToolUse", "a")] });
-    expect(await runner.runHooks("PostToolUse", "read_file", {}, "out")).toEqual({
+  it("reports a hook that could not start as an error naming it, which does not block", async () => {
+    mockRun([{ success: false, error: "The hook could not start: not found" }]);
+    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "check.sh")], onNotice: notify });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({
       action: "error",
-      message: "The sandbox could not start.",
+      message: "check.sh: The hook could not start: not found",
     });
+    expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "check.sh: The hook could not start: not found" });
   });
 
   it("joins SessionStart output as context", async () => {
@@ -74,7 +78,7 @@ describe("hook runner", () => {
   it("reports a timed out hook as an error", async () => {
     mockRun([{ success: false, timedOut: true, exitCode: null }]);
     const runner = createHookRunner({ ...base, entries: [entry("Stop", "a")] });
-    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "error", message: "hook timed out" });
+    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "error", message: "a: hook timed out" });
   });
 
   it("tells the chat once when project hooks are untrusted", async () => {
@@ -93,8 +97,8 @@ describe("hook runner", () => {
   it("shows each hook error in the chat and still lets the call go on", async () => {
     mockRun([{ success: false, timedOut: true, exitCode: null }]);
     const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "a")], onNotice: notify });
-    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "error", message: "hook timed out" });
-    expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "hook timed out" });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "error", message: "a: hook timed out" });
+    expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "a: hook timed out" });
   });
 
   it("runs no project hook that the loader did not return", async () => {
