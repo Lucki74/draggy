@@ -1,5 +1,6 @@
 {
   "snapshot": "20261130T000000Z",
+  "release": "sandbox-vz-20261130T000000Z-1",
   "suite": "trixie",
   "builder": "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2",
   "packages": { "linux-image-6.12.117+deb13-arm64": "6.12.117-1", "busybox-static": "1:1.37.0-6+b9" },

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the kernel and initramfs as a release named after the snapshot (main only)
+        description: Publish the kernel and initramfs as the release the pin names (main only)
         type: boolean
         default: false
 
@@ -109,9 +109,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Compare lets an empty pin through for bumps, so only pinned files are ever published.
-          node -e "const a=require('./app/scripts/sandbox-vz-pin.json').arm64; if (!a.Image.sha256 || !a['initramfs.cpio.gz'].sha256) process.exit(1)"
-          tag="sandbox-vz-$(node -p "require('./app/scripts/sandbox-vz-pin.json').snapshot")"
+          # Compare lets an empty pin through for bumps, so only pinned files are ever published, under the README's name.
+          tag="$(node -p '
+            const pin = require("./app/scripts/sandbox-vz-pin.json");
+            if (!pin.arm64.Image.sha256 || !pin.arm64["initramfs.cpio.gz"].sha256) throw new Error("the pin has no hashes");
+            const shape = /^[0-9]{8}T[0-9]{6}Z$/.test(pin.snapshot) && new RegExp("^sandbox-vz-" + pin.snapshot + "-[1-9][0-9]*$");
+            if (!shape || !shape.test(pin.release)) throw new Error("release " + pin.release + " is not sandbox-vz-<snapshot>-<n>");
+            pin.release
+          ')"
           gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
             --notes "Kernel and initramfs for the macOS command sandbox. See scripts/sandbox-vz/README.md." \
             "$RUNNER_TEMP"/vz/*

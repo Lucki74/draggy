@@ -13,7 +13,7 @@ The host boots it with the fixed command line `console=hvc0 loglevel=4 panic=-1 
 
 A disk that has been booted `rw` does not boot `ro` again: no VM unmounts it cleanly, so its ext4 journal stays unfinished and a read-only device cannot replay it. Core boots the disk its caller names, writable or not as the caller says, so a caller that boots a disk `rw` must give each VM its own copy and not boot that copy `ro` later.
 
-Everything comes from [app/scripts/sandbox-vz-pin.json](../../app/scripts/sandbox-vz-pin.json): the snapshot.debian.org timestamp (the image's), the exact kernel and busybox package versions, the Debian image that runs the build, and the size and SHA-256 of each built file. The build fixes file modes, owners, times and order in the archive and compresses with `gzip -n`, so two builds from the same pin give the same bytes.
+Everything comes from [app/scripts/sandbox-vz-pin.json](../../app/scripts/sandbox-vz-pin.json): the snapshot.debian.org timestamp (the image's), the release the files are published under, the exact kernel and busybox package versions, the Debian image that runs the build, and the size and SHA-256 of each built file. The build fixes file modes, owners, times and order in the archive and compresses with `gzip -n`, so two builds from the same pin give the same bytes.
 
 ## Build
 
@@ -33,10 +33,11 @@ To check by hand, build and compare each file's size and SHA-256 with the pin.
 ## Update the pin
 
 1. Change `snapshot` to match the image pin. At the new snapshot, take the kernel package that `linux-image-arm64` depends on and the `busybox-static` version, and write both into `packages`.
-2. Set the `size` of both files to 0 and empty their `sha256`, so the workflow skips the pin check.
-3. Run the workflow on the branch. The Compare step prints the size and SHA-256 of each file.
-4. Write them into the pin. The next run then checks every build against it.
+2. Set `release` to `sandbox-vz-<snapshot>-<n>`: `n` starts at 1 for a new snapshot and goes up by one whenever the files change on the same snapshot, such as after an edit to `init` or `pid1.py`. A published release is never replaced, so every change of a hash needs a new name.
+3. Set the `size` of both files to 0 and empty their `sha256`, so the workflow skips the pin check.
+4. Run the workflow on the branch. The Compare step prints the size and SHA-256 of each file.
+5. Write them into the pin. The next run then checks every build against it.
 
 ## Publish
 
-Run the workflow by hand on `main` with `publish` checked. It creates a release named `sandbox-vz-<snapshot>` with both files and `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
+Run the workflow by hand on `main` with `publish` checked. It creates the release named by `release` in the pin with both files and `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
