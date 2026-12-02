@@ -16,13 +16,14 @@
 * Slash commands and agent presets can live in a project's .draggy folder, and load once you trust that folder.
 * With many MCP tools, the model loads the ones it needs when it needs them. Agent turns no longer stop after 75 steps.
 * Long chats fold when a quarter of the model's window is left.
+* Text size is set in pixels, from 7 to 16, and now sizes all text in the app. The size you picked in build 18 carries over.
 * Add files takes videos, which play in the same square tile as images. Cmd or Ctrl with plus and minus zooms the window.
 * Your messages show exactly as you typed them. Answers can draw Mermaid diagrams.
 * The Research tab is gone from Settings. Its options are on the Web page.
 
 **Fixes**
 
-* Chats are saved in Draggy's database again. Chats that build 18 kept in the window's own storage move into it on the first launch.
+* Chats are saved in Draggy's database again, and a database that cannot be opened is left as it is instead of being set aside. Chats that build 18 kept in the window's own storage move into it on the first launch.
 * Escape on an open image or on Settings no longer stops the agent.
 * A message you queue during a reply now waits for the whole reply.
 * File tools can no longer change anything inside a .git folder, and pictures from the web in answers load only after a click.
