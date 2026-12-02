@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { uiText } from "../i18n";
 import { Icon } from "./icons/Icon";
+import { registerOverlay, wholeWindow } from "./overlays";
 import { clampPan, fitScale, wheelFactor, zoomAt, type Size, type View } from "./imageView";
 
 export interface LightboxProps {
@@ -63,6 +64,8 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
     if (!rect) return { x: 0, y: 0 };
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 };
   }, []);
+
+  useEffect(() => (open ? registerOverlay(wholeWindow) : undefined), [open]);
 
   useEffect(() => {
     if (!open) return;

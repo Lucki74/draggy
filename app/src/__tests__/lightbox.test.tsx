@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Lightbox } from "../ui/Lightbox";
+import { escapeIsFree } from "../ui/overlays";
 
 // The viewer opens fitted, zooms from the keyboard and the wheel, and toggles between fit and 100%.
 
@@ -69,5 +70,20 @@ describe("the image viewer", () => {
     fireEvent.pointerUp(stage);
     fireEvent.click(stage);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Lightbox and the agent's Escape", () => {
+  it("keeps Escape from stopping the agent while the image is open", () => {
+    const seen: boolean[] = [];
+    const listen = (event: KeyboardEvent) => seen.push(escapeIsFree(event));
+    document.addEventListener("keydown", listen);
+    const { onClose, view } = open();
+    fireEvent.keyDown(document, { key: "Escape" });
+    view.unmount();
+    fireEvent.keyDown(document, { key: "Escape" });
+    document.removeEventListener("keydown", listen);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(seen).toEqual([false, true]);
   });
 });

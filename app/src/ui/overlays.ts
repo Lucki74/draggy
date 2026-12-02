@@ -29,6 +29,11 @@ export function registerOverlay(area: Area): () => void {
     };
 }
 
+/** Whether Escape is still free to stop the agent: nothing took it and no layer is open to take it. */
+export function escapeIsFree(event: KeyboardEvent): boolean {
+    return !event.defaultPrevented && layers.size === 0;
+}
+
 export function subscribeOverlays(listener: () => void): () => void {
     listeners.add(listener);
     return () => {

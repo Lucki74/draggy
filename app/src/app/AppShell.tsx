@@ -11,6 +11,7 @@ import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
+import { registerOverlay, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
 import { ConfirmDialog } from "../settings/Controls";
@@ -142,6 +143,7 @@ export default function AppShell({
   useEffect(() => {
     logBreadcrumb(`screen:${viewMode}`);
   }, [viewMode]);
+  useEffect(() => (viewMode === "settings" ? registerOverlay(wholeWindow) : undefined), [viewMode]);
   // Read again on leaving settings, where an engine or a model may have been installed.
   const imageEngine = useImageEngine(viewMode);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({
