@@ -77,7 +77,10 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       # The same JSON files run under cargo test in the job above.
       - run: npx vitest run src/__tests__/fixtures
