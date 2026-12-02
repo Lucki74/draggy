@@ -1,6 +1,6 @@
 {
   "area": "sandbox",
-  "description": "Golden policy for one SandboxSpec: the bubblewrap argument list (Linux) and the sandbox-exec Seatbelt profile (macOS) that core/crates/tools/src/sandbox.rs must generate, line for line.",
+  "description": "Golden policy for one SandboxSpec: the sandbox-exec Seatbelt profile (macOS) that core/crates/tools/src/sandbox.rs must generate, line for line.",
   "cases": [
     {
       "name": "project and scratch writable, toolchain read-only, network off",
@@ -13,23 +13,6 @@
         "env": [["PATH", "/usr/bin:/bin"], ["HOME", "/home/u"]],
         "command": ["npm", "test"]
       },
-      "bubblewrap": [
-        "--unshare-all", "--die-with-parent", "--new-session",
-        "--ro-bind-try", "/usr", "/usr",
-        "--ro-bind-try", "/bin", "/bin",
-        "--ro-bind-try", "/sbin", "/sbin",
-        "--ro-bind-try", "/lib", "/lib",
-        "--ro-bind-try", "/lib64", "/lib64",
-        "--ro-bind-try", "/etc", "/etc",
-        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-        "--ro-bind-try", "/opt/node", "/opt/node",
-        "--bind", "/work/app", "/work/app",
-        "--bind", "/scratch/chat-1", "/scratch/chat-1",
-        "--chdir", "/work/app", "--clearenv",
-        "--setenv", "PATH", "/usr/bin:/bin",
-        "--setenv", "HOME", "/home/u",
-        "--", "npm", "test"
-      ],
       "seatbelt": [
         "(version 1)",
         "(deny default)",
@@ -64,23 +47,6 @@
         "env": [["PATH", "/usr/bin:/bin"], ["HOME", "/home/u"]],
         "command": ["npm", "test"]
       },
-      "bubblewrap": [
-        "--unshare-all", "--die-with-parent", "--new-session", "--share-net",
-        "--ro-bind-try", "/usr", "/usr",
-        "--ro-bind-try", "/bin", "/bin",
-        "--ro-bind-try", "/sbin", "/sbin",
-        "--ro-bind-try", "/lib", "/lib",
-        "--ro-bind-try", "/lib64", "/lib64",
-        "--ro-bind-try", "/etc", "/etc",
-        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-        "--ro-bind-try", "/opt/node", "/opt/node",
-        "--bind", "/work/app", "/work/app",
-        "--bind", "/scratch/chat-1", "/scratch/chat-1",
-        "--chdir", "/work/app", "--clearenv",
-        "--setenv", "PATH", "/usr/bin:/bin",
-        "--setenv", "HOME", "/home/u",
-        "--", "npm", "test"
-      ],
       "seatbelt": [
         "(version 1)",
         "(deny default)",

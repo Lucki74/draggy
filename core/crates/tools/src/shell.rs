@@ -6,7 +6,11 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tokio::sync::mpsc;
+
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Captured, SpawnError, SpawnOptions};
+use crate::vm::pool::Pool;
+use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
 
 const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
@@ -50,6 +54,8 @@ pub enum ShellError {
     CmdWindowsOnly,
     #[error("The sandbox is not available, so the command was not run.")]
     SandboxUnavailable,
+    #[error("The sandbox VM could not run the command: {0}")]
+    Vm(String),
     #[error(transparent)]
     Spawn(#[from] SpawnError),
 }
@@ -351,6 +357,113 @@ pub async fn run_command(request: CommandRequest) -> Result<CommandOutput, Shell
         shell: invocation.shell,
         duration: output.duration,
     })
+}
+
+/// Why a VM run stopped before its command ended.
+enum Stop {
+    Cancelled,
+    TimedOut,
+}
+
+/// Runs one command in the project's VM from `pool`, with the same checks, timeout, cancel and output limits as a
+/// host command. Nothing from this process's environment goes in. `on_output` sees each chunk as it arrives.
+pub async fn run_in_vm<B>(
+    pool: &Pool<B>,
+    project: &Path,
+    network: bool,
+    request: CommandRequest,
+    on_output: Option<&(dyn Fn(&str) + Sync)>,
+) -> Result<CommandOutput, ShellError>
+where
+    B: Sandbox + Send + Sync + 'static,
+    B::Config: Send,
+{
+    let text = request.command.as_str();
+    if text.trim().is_empty() {
+        return Err(ShellError::NoCommand);
+    }
+    if text.chars().count() > MAX_COMMAND_CHARS {
+        return Err(ShellError::TooLong);
+    }
+    // Debian's /bin/sh is dash; bash is what the model and the user's own shell usually mean.
+    let (shell, command) = match request.shell.as_deref() {
+        Some("sh") => ("sh", text.to_owned()),
+        None | Some("bash") => ("bash", format!("exec /bin/bash -c {}", sh_quote(text))),
+        Some(other) => return Err(ShellError::NotInstalled(other.to_owned())),
+    };
+    let cwd = request
+        .cwd
+        .strip_prefix(project)
+        .map(Path::to_path_buf)
+        .unwrap_or(request.cwd);
+    let limit = timeout_for(request.timeout_ms);
+    tracing::info!(target: "tools.shell", shell, network, timeout_ms = %limit.as_millis(), "vm command starting");
+    let started = std::time::Instant::now();
+    let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+    let inner = CancelToken::new();
+    let run = async {
+        let exec = ExecRequest {
+            command,
+            cwd,
+            env: NON_INTERACTIVE_ENV
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            output: Some(sender),
+        };
+        let watch = async {
+            let stop = tokio::select! {
+                () = request.cancel.cancelled() => Stop::Cancelled,
+                () = tokio::time::sleep(limit) => Stop::TimedOut,
+            };
+            inner.cancel();
+            stop
+        };
+        let running = pool.exec(project, network, &exec, &inner, OUTPUT_LIMITS);
+        tokio::pin!(running);
+        tokio::select! {
+            result = &mut running => (result, None),
+            stop = watch => (running.await, Some(stop)),
+        }
+    };
+    let collect = async {
+        let mut capture = Capture::new(OUTPUT_LIMITS);
+        while let Some((_, chunk)) = chunks.recv().await {
+            if let Some(on_output) = on_output {
+                on_output(&chunk);
+            }
+            capture.push(&chunk);
+        }
+        capture.finish()
+    };
+    let ((result, stop), captured) = tokio::join!(run, collect);
+    let output = result.map_err(|error| ShellError::Vm(error.to_string()))?;
+    let timed_out = matches!(stop, Some(Stop::TimedOut));
+    let cancelled = matches!(stop, Some(Stop::Cancelled));
+    let exit_code = output.exit.and_then(|exit| exit.code);
+    let signal = output
+        .exit
+        .and_then(|exit| exit.signal)
+        .map(|signal| signal.to_string());
+    let duration = started.elapsed();
+    tracing::info!(target: "tools.shell", duration_ms = %duration.as_millis(), exit_code = ?exit_code, timed_out, cancelled, "vm command finished");
+    let rendered = render(captured);
+    Ok(CommandOutput {
+        success: exit_code == Some(0) && !timed_out && !cancelled,
+        exit_code,
+        signal,
+        timed_out,
+        cancelled,
+        output: rendered.text,
+        truncated: rendered.truncated,
+        shell: shell.to_owned(),
+        duration,
+    })
+}
+
+/// One single-quoted word for a POSIX shell.
+fn sh_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// The environment a login shell gives, as the user's terminal would have it. A marker before and after the listing
@@ -679,5 +792,145 @@ mod tests {
             .await
             .expect("sh starts");
         assert!(env.contains_key("PATH"));
+    }
+}
+
+#[cfg(test)]
+mod vm_tests {
+    use super::*;
+    use crate::spawn::Stream;
+    use crate::vm::{ExecOutput, LiveStream, SandboxError, VmConfig, guest_request, wire};
+    use std::sync::{Arc, Mutex};
+
+    /// Records what reaches the VM and plays the command: `wait` runs until cancelled, anything else prints and exits 3.
+    struct Recorder {
+        seen: Arc<Mutex<Vec<wire::Request>>>,
+    }
+
+    impl Sandbox for Recorder {
+        type Config = Arc<Mutex<Vec<wire::Request>>>;
+
+        async fn start(seen: Self::Config) -> Result<Self, SandboxError> {
+            Ok(Self { seen })
+        }
+
+        async fn exec(
+            &self,
+            request: &ExecRequest,
+            cancel: &CancelToken,
+            _: CaptureLimits,
+        ) -> Result<ExecOutput, SandboxError> {
+            self.seen.lock().expect("log").push(guest_request(request)?);
+            let output = request.output.as_ref().expect("the caller streams");
+            LiveStream::new(Stream::Stdout).send(output, "out ".into());
+            LiveStream::new(Stream::Stderr).send(output, "err".into());
+            let waits = request.command.contains("wait");
+            if waits {
+                cancel.cancelled().await;
+            }
+            Ok(ExecOutput {
+                exit: (!waits).then_some(wire::Exit {
+                    code: Some(3),
+                    signal: None,
+                }),
+                cancelled: waits,
+                stdout: Captured::default(),
+                stderr: Captured::default(),
+            })
+        }
+
+        async fn stop(self) {}
+    }
+
+    fn pool() -> (Arc<Pool<Recorder>>, Arc<Mutex<Vec<wire::Request>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let config = seen.clone();
+        let pool = Pool::new(Duration::from_secs(60), move |_: VmConfig| config.clone());
+        (pool, seen)
+    }
+
+    fn request(command: &str, cwd: &str) -> CommandRequest {
+        CommandRequest {
+            cwd: PathBuf::from(cwd),
+            command: command.into(),
+            shell: None,
+            timeout_ms: None,
+            base_env: Some(vec![("SECRET_TOKEN".into(), "x".into())]),
+            cancel: CancelToken::new(),
+            sandbox: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_runs_in_the_vm_in_bash_without_the_host_environment() {
+        let (pool, seen) = pool();
+        let shown = Mutex::new(String::new());
+        let on_output = |chunk: &str| shown.lock().expect("log").push_str(chunk);
+        let output = run_in_vm(
+            &pool,
+            Path::new("/work/app"),
+            false,
+            request("echo 'hi'", "/work/app/src"),
+            Some(&on_output),
+        )
+        .await
+        .expect("runs");
+        assert_eq!(output.exit_code, Some(3));
+        assert!(!output.success);
+        assert_eq!(output.output, "out err");
+        assert_eq!(*shown.lock().expect("log"), "out err");
+        let seen = seen.lock().expect("log");
+        assert_eq!(seen[0].cwd, "/mnt/project/src");
+        assert_eq!(seen[0].argv[2], r#"exec /bin/bash -c 'echo '\''hi'\'''"#);
+        assert!(seen[0].env.iter().all(|(name, _)| name != "SECRET_TOKEN"));
+        assert!(
+            seen[0]
+                .env
+                .iter()
+                .any(|(name, _)| name == "GIT_TERMINAL_PROMPT")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancel_stops_a_vm_command() {
+        let (pool, _) = pool();
+        let request = request("wait", "/p");
+        let cancel = request.cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.cancel();
+        });
+        let output = run_in_vm(&pool, Path::new("/p"), false, request, None)
+            .await
+            .expect("ends");
+        assert!(output.cancelled);
+        assert!(!output.timed_out);
+        assert_eq!(output.output, "out err", "output before the cancel is kept");
+    }
+
+    #[tokio::test]
+    async fn a_vm_command_past_its_time_limit_is_stopped() {
+        let (pool, _) = pool();
+        let mut request = request("wait", "/p");
+        request.timeout_ms = Some(1.0);
+        let started = std::time::Instant::now();
+        let output = run_in_vm(&pool, Path::new("/p"), false, request, None)
+            .await
+            .expect("ends");
+        assert!(output.timed_out);
+        assert!(!output.cancelled);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_folder_outside_the_project_or_a_windows_shell_is_refused() {
+        let (pool, seen) = pool();
+        let outside = run_in_vm(&pool, Path::new("/p"), false, request("ls", "/etc"), None).await;
+        assert!(matches!(outside, Err(ShellError::Vm(_))), "{outside:?}");
+        let mut pwsh = request("ls", "/p");
+        pwsh.shell = Some("pwsh".into());
+        let pwsh = run_in_vm(&pool, Path::new("/p"), false, pwsh, None).await;
+        assert!(matches!(pwsh, Err(ShellError::NotInstalled(_))), "{pwsh:?}");
+        assert!(seen.lock().expect("log").is_empty());
     }
 }
