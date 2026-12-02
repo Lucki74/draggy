@@ -3,7 +3,7 @@ import { ggufModelName } from "../ai/engineAdapter";
 import { safeJsonParse } from "../utils";
 import type { CompactionState, Message } from "../types";
 import { chatEndpoint } from "../ai/providers";
-import { loggedFetch, logRendererEvent } from "../logger";
+import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 
 /** Folds the older part of a chat into notes, so it never hits the context wall. Appends rather
  * than rewrites, triggers off the model's maximum, and runs after a turn. */
@@ -11,9 +11,11 @@ import { loggedFetch, logRendererEvent } from "../logger";
 /** Roughly how many characters a token is worth, for budget arithmetic. */
 export const CHARS_PER_TOKEN = 4;
 
-/** How full the window may get before folding. Higher and the reply stops fitting; lower and the
- * folds cost more than they save. */
-export const COMPACT_AT = 0.6;
+/** Folding starts once the free space falls to this share of the window: room for the next question and reply. */
+export const COMPACT_RESERVE_SHARE = 0.25;
+
+/** The free space kept never grows past this, so a huge window fills almost to the top. */
+export const COMPACT_RESERVE_MAX = 50_000;
 
 /** Messages kept verbatim at the end, about three turns. Recency is what "it" and "the second one"
  * refer to, and a summary is the wrong shape for that. */
@@ -241,20 +243,69 @@ export function trimSummary(summary: string, budget = SUMMARY_CHAR_BUDGET): stri
 
 export interface CompactionRequest {
   model: string;
-  numCtx: number;
+  /** The summary model's window, which each request must fit; null when its provider does not say. */
+  windowTokens: number | null;
   messages: Message[];
   plan: CompactionPlan;
   existing?: CompactionState | null;
   signal?: AbortSignal;
 }
 
-/** Runs the fold, the only impure thing here. */
+/** Transcript characters one summary request can carry. Counted at two characters a token, as code and
+ * Cyrillic run, with the instructions, the notes so far and the reply taken out. */
+export function summaryRoomChars(windowTokens: number | null, previous: string | null): number {
+  if (windowTokens === null) return Infinity;
+  return (windowTokens - SUMMARY_NUM_PREDICT) * 2 - SUMMARY_SYSTEM.length - (previous?.length ?? 0);
+}
+
+/** The longest run from the start of `plan` whose transcript fits `roomChars`, never less than one message. */
+export function firstChunk(messages: Message[], plan: CompactionPlan, roomChars: number): CompactionPlan {
+  let chars = 0;
+  for (let index = plan.foldFrom; index < plan.foldThrough; index++) {
+    chars += renderTranscript([messages[index]]).length + 2;
+    if (chars > roomChars && index > plan.foldFrom) return { foldFrom: plan.foldFrom, foldThrough: index };
+  }
+  return plan;
+}
+
+/** How many times a refused piece is retried at half its size. */
+const PIECE_HALVINGS = 4;
+
+/** Runs the fold, the only impure thing here. A summariser too small for the whole fold reads it in turns,
+ * and the turns that succeeded are kept when a later one fails. */
 export async function runCompaction(
   request: CompactionRequest,
 ): Promise<CompactionState | null> {
   const end = beginLlamaWork(request.model);
   try {
-    return await fold(request);
+    let state = request.existing ?? null;
+    let progressed = false;
+    let from = request.plan.foldFrom;
+    let cap = Infinity;
+    let halvings = 0;
+    while (from < request.plan.foldThrough) {
+      const room = Math.min(cap, summaryRoomChars(request.windowTokens, state?.summary ?? null));
+      const chunk = firstChunk(request.messages, { foldFrom: from, foldThrough: request.plan.foldThrough }, room);
+      let next: CompactionState | null;
+      try {
+        next = await fold({ ...request, plan: chunk, existing: state });
+      } catch (error) {
+        if (!progressed || request.signal?.aborted) throw error;
+        logSwallow("agent.compaction", error, "summary request threw, the pieces already folded are kept");
+        break;
+      }
+      if (!next) {
+        // A window the provider does not state can still refuse the piece, so a smaller one is tried.
+        if (chunk.foldThrough - chunk.foldFrom < 2 || halvings >= PIECE_HALVINGS) break;
+        cap = renderTranscript(request.messages.slice(chunk.foldFrom, chunk.foldThrough)).length / 2;
+        halvings++;
+        continue;
+      }
+      state = next;
+      progressed = true;
+      from = chunk.foldThrough;
+    }
+    return progressed ? state : null;
   } finally {
     end();
   }
