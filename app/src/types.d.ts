@@ -1847,7 +1847,10 @@ declare global {
         data: Uint8Array,
       ) => Promise<{ success: boolean; text?: string; error?: string }>;
       video: {
-        pick: () => Promise<VideoReply<{ paths: string[] }>>;
+        /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
+        pick: (
+          extensions: string[],
+        ) => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
         import: (
           path: string,
           name?: string,

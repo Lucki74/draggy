@@ -1,27 +1,35 @@
+import type { ReactNode } from "react";
 import { Icon } from "./icons/Icon";
 import { uiText } from "../i18n";
+
+type TileSize = "sm" | "md" | "lg";
 
 interface ImagePreviewProps {
     src: string;
     alt: string;
     onDelete?: () => void;
-    size?: "sm" | "md" | "lg";
+    size?: TileSize;
 }
 
-export function ImagePreview({ src, alt, onDelete, size = "md" }: ImagePreviewProps) {
-    const sizeClasses = {
-        sm: "w-16 h-16 max-w-[64px] max-h-[64px]",
-        md: "w-[100px] h-[100px] max-w-[100px] max-h-[100px]",
-        lg: "w-[100px] h-[100px] max-w-[100px] max-h-[100px]",
-    }[size];
+const SIZE_CLASSES: Record<TileSize, string> = {
+    sm: "w-16 h-16 max-w-[64px] max-h-[64px]",
+    md: "w-[100px] h-[100px] max-w-[100px] max-h-[100px]",
+    lg: "w-[100px] h-[100px] max-w-[100px] max-h-[100px]",
+};
 
+/** The square attachment tile. `children` gets the classes that size and frame the media. */
+export function MediaTile({
+    onDelete,
+    size = "md",
+    children,
+}: {
+    onDelete?: () => void;
+    size?: TileSize;
+    children: (className: string) => ReactNode;
+}) {
     return (
         <div className="relative inline-block group shrink-0">
-            <img
-                src={src}
-                alt={alt}
-                className={`rounded-lg object-cover border border-rule ${sizeClasses}`}
-            />
+            {children(`rounded-lg object-cover border border-rule ${SIZE_CLASSES[size]}`)}
             {onDelete && (
                 <button
                     type="button"
@@ -33,5 +41,13 @@ export function ImagePreview({ src, alt, onDelete, size = "md" }: ImagePreviewPr
                 </button>
             )}
         </div>
+    );
+}
+
+export function ImagePreview({ src, alt, onDelete, size = "md" }: ImagePreviewProps) {
+    return (
+        <MediaTile onDelete={onDelete} size={size}>
+            {(className) => <img src={src} alt={alt} className={className} />}
+        </MediaTile>
     );
 }

@@ -41,6 +41,7 @@ export function ComposerPreview({
     onSendMessage = noop,
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
+    pickFiles,
 }: {
     generating?: boolean;
     variant?: "home" | "dock";
@@ -55,6 +56,7 @@ export function ComposerPreview({
     onSendMessage?: ComposerProps["onSendMessage"];
     clearAttachments?: () => void;
     attachedFiles?: ComposerProps["attachedFiles"];
+    pickFiles?: ComposerProps["pickFiles"];
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
     const [input, setInput] = useState("");
@@ -103,6 +105,7 @@ export function ComposerPreview({
         onPaste: noop,
         onDrop: noop,
         processFiles: async () => {},
+        pickFiles,
         setCompactLimit: () => false,
         workContext,
     } as unknown as ComposerProps;

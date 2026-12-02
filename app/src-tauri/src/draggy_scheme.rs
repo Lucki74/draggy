@@ -561,6 +561,10 @@ async fn video(app: &AppHandle, hash: &str, range: Option<&str>) -> Response<Vec
     let Some((status, size, start, bytes)) = answer else {
         return text(404, "Not found");
     };
+    video_response(status, size, start, bytes)
+}
+
+fn video_response(status: u16, size: u64, start: u64, bytes: Vec<u8>) -> Response<Vec<u8>> {
     let content_range = if status == 416 {
         format!("bytes */{size}")
     } else {
@@ -570,7 +574,9 @@ async fn video(app: &AppHandle, hash: &str, range: Option<&str>) -> Response<Vec
         .status(status)
         .header(header::CONTENT_TYPE, "video/mp4")
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_RANGE, content_range);
+        .header(header::CONTENT_RANGE, content_range)
+        // The page reads the size from Content-Range when it copies a video WebKitGTK's player cannot open.
+        .header("Access-Control-Expose-Headers", "Content-Range");
     with_common(builder, bytes)
 }
 
@@ -700,6 +706,25 @@ mod tests {
             byte_range(Some("bytes=0-"), big),
             Some((0, VIDEO_CHUNK - 1))
         );
+    }
+
+    #[test]
+    fn a_video_range_names_its_span_and_the_size_to_the_page() {
+        let header = |response: &Response<Vec<u8>>, name: &str| {
+            response.headers()[name].to_str().unwrap().to_owned()
+        };
+        let part = video_response(206, 100, 10, vec![0; 5]);
+        assert_eq!(part.status(), 206);
+        assert_eq!(header(&part, "content-range"), "bytes 10-14/100");
+        assert_eq!(header(&part, "content-length"), "5");
+        assert_eq!(header(&part, "accept-ranges"), "bytes");
+        assert_eq!(header(&part, "content-type"), "video/mp4");
+        assert_eq!(
+            header(&part, "access-control-expose-headers"),
+            "Content-Range"
+        );
+        let past_end = video_response(416, 100, 0, Vec::new());
+        assert_eq!(header(&past_end, "content-range"), "bytes */100");
     }
 
     #[test]

@@ -26,11 +26,8 @@ const MAX_IMPORT_BYTES: usize = 200 * 1024 * 1024;
 const INDEX_SLOTS: usize = 2;
 const POSTER_SIDE: u32 = 320;
 const PROGRESS_EVENT: &str = "video-index-progress";
-/// Mirrors `VIDEO_EXTENSIONS` in the renderer's attachments.ts.
-const PICKER_EXTENSIONS: [&str; 15] = [
-    "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts",
-    "m2ts", "ogv",
-];
+/// The renderer's largest cap for a file it reads into memory (documents); bigger files come back as paths only.
+const MAX_PICK_READ_BYTES: u64 = 25 * 1024 * 1024;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "video:pick" => pick);
@@ -319,29 +316,54 @@ fn finish_import(
     }
 }
 
-/// The native picker, so a video of any size arrives as a path instead of bytes over IPC.
-async fn pick(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+/// The Add files picker. Every file comes back as a path, so a video of any size is copied by the backend;
+/// files small enough for the renderer to attach also carry their bytes.
+async fn pick(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let extensions: Vec<String> = request(&args)
+        .get("extensions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|ext| !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_owned)
+        .collect();
     let picker = app.clone();
     let chosen = super::storage::blocking(move || {
-        let mut dialog = picker
-            .dialog()
-            .file()
-            .add_filter("Video", &PICKER_EXTENSIONS);
+        let filter: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        let mut dialog = picker.dialog().file();
+        if !filter.is_empty() {
+            dialog = dialog.add_filter("Files", &filter);
+        }
         if let Some(window) = picker.get_webview_window("main") {
             dialog = dialog.set_parent(&window);
         }
-        dialog.blocking_pick_files()
+        dialog.blocking_pick_files().map(|files| {
+            files
+                .into_iter()
+                .filter_map(|file| file.into_path().ok())
+                .map(|path| picked_file(&path))
+                .collect::<Vec<Value>>()
+        })
     })
     .await?;
-    let Some(files) = chosen else {
-        return Ok(json!({ "success": false, "cancelled": true, "error": "" }));
-    };
-    let paths: Vec<String> = files
-        .into_iter()
-        .filter_map(|file| file.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-    Ok(json!({ "success": true, "paths": paths }))
+    Ok(match chosen {
+        Some(files) => json!({ "success": true, "files": files }),
+        None => json!({ "success": false, "cancelled": true, "error": "" }),
+    })
+}
+
+fn picked_file(path: &Path) -> Value {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let data = (size <= MAX_PICK_READ_BYTES)
+        .then(|| std::fs::read(path).ok())
+        .flatten()
+        .map(|bytes| STANDARD.encode(bytes));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    json!({ "path": path.to_string_lossy(), "name": name, "size": size, "data": data })
 }
 
 async fn import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
