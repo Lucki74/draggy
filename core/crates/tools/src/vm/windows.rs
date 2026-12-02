@@ -343,8 +343,8 @@ struct Ran {
     text: String,
 }
 
-impl From<std::process::Output> for Ran {
-    fn from(output: std::process::Output) -> Self {
+impl From<spawn::Finished> for Ran {
+    fn from(output: spawn::Finished) -> Self {
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr);
         let text = format!("{} {}", stderr.trim(), stdout.trim())

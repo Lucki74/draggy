@@ -121,12 +121,15 @@ pub fn spawn_hidden_with_input<S: AsRef<OsStr>>(
     Ok(child)
 }
 
+/// What `exec_hidden` returns, so callers can name it without naming the process APIs.
+pub type Finished = std::process::Output;
+
 /// Runs a hidden process to the end and returns its whole output, for calls that need no timeout or cancel.
 pub async fn exec_hidden<S: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     args: &[S],
     setup: impl FnOnce(&mut Command),
-) -> io::Result<std::process::Output> {
+) -> io::Result<Finished> {
     hidden_command(program, args, setup).output().await
 }
 

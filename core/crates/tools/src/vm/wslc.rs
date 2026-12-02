@@ -4,7 +4,6 @@
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -318,7 +317,7 @@ pub async fn run_within<S: AsRef<OsStr>>(
     program: &Path,
     args: &[S],
     limit: Duration,
-) -> Result<Output, String> {
+) -> Result<spawn::Finished, String> {
     match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
@@ -336,7 +335,7 @@ pub async fn call<S: AsRef<OsStr>>(
     wslc: &Path,
     args: &[S],
     limit: Duration,
-) -> Result<Output, String> {
+) -> Result<spawn::Finished, String> {
     let mut tries = 1;
     loop {
         let output = run_within(wslc, args, limit).await?;
@@ -350,7 +349,7 @@ pub async fn call<S: AsRef<OsStr>>(
 }
 
 /// WSL names the error by its code after localized words, so the code alone decides.
-fn slow_boot(output: &Output) -> bool {
+fn slow_boot(output: &spawn::Finished) -> bool {
     [&output.stdout, &output.stderr].iter().any(|stream| {
         String::from_utf8_lossy(stream)
             .split_whitespace()
