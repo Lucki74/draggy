@@ -176,7 +176,7 @@ impl Drop for KrunSandbox {
 }
 
 /// Where distributions install passt together with its AppArmor profile.
-const SYSTEM_PASST: &str = "/usr/bin/passt";
+pub const SYSTEM_PASST: &str = "/usr/bin/passt";
 
 /// Where the guest sends DNS queries; passt forwards them to the host's first nameserver, even a loopback one.
 const DNS_FORWARD: &str = "169.254.1.53";

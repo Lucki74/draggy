@@ -3,6 +3,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod krun;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod pool;
 pub mod wire;
 // Plain process calls, so its unit tests also run on Linux.

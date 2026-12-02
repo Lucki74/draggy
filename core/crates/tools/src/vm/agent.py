@@ -103,6 +103,8 @@ def main():
     mount("tmpfs", "/tmp", "tmpfs")
     mount("project", PROJECT, "virtiofs")
     use_resolver()
+    # Everything is read from the agent's share by now; detaching it leaves the project the only host folder.
+    libc.umount2(b"/mnt/agent", 2)
     listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     listener.bind((socket.VMADDR_CID_ANY, int(sys.argv[1])))
     listener.listen(16)
