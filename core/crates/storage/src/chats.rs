@@ -262,8 +262,8 @@ impl Storage {
         }
     }
 
-    /// Saves each session that has an id and skips the rest, as the reference's import reads them.
-    /// Sessions arrive as the renderer sent them, so each is read the way that import reads it.
+    /// Saves each session that has an id and skips the rest. Sessions arrive as the renderer sent them,
+    /// and everything the database can hold is carried, which the reference's import did not do.
     pub fn import_sessions(&self, sessions: &[Value]) -> usize {
         if self.is_closed() {
             return 0;
