@@ -13,8 +13,8 @@ use super::{
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Stream};
 
 const WSLC: &str = "wslc";
-/// The network for runs with the network on. Its subnet holds 169.254.73.254, where WSL relays to the host's
-/// loopback, so packets for it stay on the bridge and the host's local services stay out of reach.
+/// The network for runs with the network on. Its subnet holds 169.254.73.254, WSL's relay to the host's loopback,
+/// so routed packets cannot reach it; dropping NET_RAW stops a raw frame to the gateway reaching it anyway.
 const NETWORK: &str = "draggy-net";
 const NETWORK_SUBNET: &str = "169.254.73.0/24";
 const NETWORK_GATEWAY: &str = "169.254.73.1";
@@ -26,6 +26,7 @@ const INIT: &str =
 /// The command comes on stdin, which has no length limit unlike the Windows command line, and runs with no input.
 const RUN: &str = r#"c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
 /// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
+/// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
@@ -108,13 +109,14 @@ impl Sandbox for WslcSandbox {
         let (mut stdout_open, mut stderr_open) = (true, true);
         let mut stdout_buffer = vec![0u8; 8192];
         let mut stderr_buffer = vec![0u8; 8192];
+        let (mut stdout_cut, mut stderr_cut) = (Vec::new(), Vec::new());
         while stdout_open || stderr_open {
             tokio::select! {
-                read = read_some(&mut stdout_pipe, &mut stdout_buffer), if stdout_open => match read {
+                read = read_some(&mut stdout_pipe, &mut stdout_buffer, &mut stdout_cut), if stdout_open => match read {
                     Some(text) => sink.push(Stream::Stdout, &text),
                     None => stdout_open = false,
                 },
-                read = read_some(&mut stderr_pipe, &mut stderr_buffer), if stderr_open => match read {
+                read = read_some(&mut stderr_pipe, &mut stderr_buffer, &mut stderr_cut), if stderr_open => match read {
                     Some(text) => sink.push(Stream::Stderr, &text),
                     None => stderr_open = false,
                 },
@@ -199,6 +201,9 @@ impl<'a> Sink<'a> {
     }
 
     fn push(&mut self, stream: Stream, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         match stream {
             Stream::Stdout => self.stdout.push(text),
             Stream::Stderr => self.stderr.push(text),
@@ -219,11 +224,31 @@ impl<'a> Sink<'a> {
     }
 }
 
-async fn read_some<R: AsyncRead + Unpin>(pipe: &mut R, buffer: &mut [u8]) -> Option<String> {
+/// Reads one chunk as text. `cut` holds a character the last read split, so only truly invalid bytes become U+FFFD.
+async fn read_some<R: AsyncRead + Unpin>(
+    pipe: &mut R,
+    buffer: &mut [u8],
+    cut: &mut Vec<u8>,
+) -> Option<String> {
     match pipe.read(buffer).await {
-        Ok(0) | Err(_) => None,
-        Ok(count) => Some(String::from_utf8_lossy(&buffer[..count]).into_owned()),
+        Ok(0) | Err(_) if cut.is_empty() => None,
+        Ok(0) | Err(_) => Some(String::from_utf8_lossy(&std::mem::take(cut)).into_owned()),
+        Ok(count) => Some(decode(cut, &buffer[..count])),
     }
+}
+
+/// Decodes `cut` followed by `bytes`, leaving in `cut` a character the end of `bytes` splits.
+fn decode(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
+    cut.extend_from_slice(bytes);
+    let whole = (cut.len().saturating_sub(3)..cut.len())
+        .find(|&start| {
+            std::str::from_utf8(&cut[start..])
+                .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
+        })
+        .unwrap_or(cut.len());
+    let text = String::from_utf8_lossy(&cut[..whole]).into_owned();
+    cut.drain(..whole);
+    text
 }
 
 /// Creates the network-on network once per WSL session, and refuses one of that name that would reach the host.
@@ -292,6 +317,8 @@ fn start_args(name: &str, config: &WslcConfig) -> Result<Vec<String>, SandboxErr
         name,
         "--network",
         network,
+        "--cap-drop",
+        "NET_RAW",
         "--memory",
         &format!("{}m", config.vm.ram_mib),
         "--cpus",
@@ -446,6 +473,29 @@ mod tests {
                 signal: None
             }
         );
+    }
+
+    #[test]
+    fn both_networks_drop_raw_sockets() {
+        for network in [false, true] {
+            let args = start_args("box", &config(network)).expect("args");
+            assert_eq!(after(&args, "--cap-drop"), ["NET_RAW"]);
+        }
+    }
+
+    #[test]
+    fn a_character_split_across_reads_stays_whole() {
+        let bytes = "a€b".as_bytes();
+        for at in 0..=bytes.len() {
+            let mut cut = Vec::new();
+            let mut text = decode(&mut cut, &bytes[..at]);
+            text += &decode(&mut cut, &bytes[at..]);
+            assert_eq!(text, "a€b", "split at {at}");
+            assert!(cut.is_empty());
+        }
+        let mut cut = Vec::new();
+        assert_eq!(decode(&mut cut, b"a\xffb\xe2"), "a\u{FFFD}b");
+        assert_eq!(cut, b"\xe2");
     }
 
     #[test]
