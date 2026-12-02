@@ -309,6 +309,17 @@ test("the wiki now lives at docs.draggy.org, in every language", () => {
   assert.deepEqual(landing("/de/wiki"), { at: "https://docs.draggy.org", hops: 2 });
 });
 
+test("the error pages now live on docs.draggy.org, each at its own entry", () => {
+  // Released apps link to /error/<slug> and /fr/error/<slug>; the slug is the entry's id there.
+  assert.deepEqual(landing("/error"), { at: "https://docs.draggy.org/error", hops: 1 });
+  assert.deepEqual(landing("/error/out-of-memory"), { at: "https://docs.draggy.org/error#out-of-memory", hops: 1 });
+  for (const code of ["fr", "es", "ru"]) {
+    assert.deepEqual(landing(`/${code}/error`), { at: `https://docs.draggy.org/${code}/error`, hops: 1 });
+    assert.deepEqual(landing(`/${code}/error/load-timeout`), { at: `https://docs.draggy.org/${code}/error#load-timeout`, hops: 1 });
+  }
+  assert.deepEqual(landing("/en/error/out-of-memory"), { at: "https://docs.draggy.org/error#out-of-memory", hops: 2 });
+});
+
 test("the old download.html address goes to /download", () => {
   assert.deepEqual(landing("/download.html"), { at: "/download", hops: 1 });
   assert.deepEqual(landing("/en/download.html"), { at: "/download", hops: 1 });
@@ -325,7 +336,6 @@ test("/en and everything under it go to the English address", () => {
   assert.deepEqual(landing("/en/download"), { at: "/download", hops: 1 });
   assert.deepEqual(landing("/en/download/"), { at: "/download/", hops: 1 });
   assert.deepEqual(landing("/en/privacy-policy"), { at: "/privacy-policy", hops: 1 });
-  assert.deepEqual(landing("/en/error/out-of-memory"), { at: "/error/out-of-memory", hops: 1 });
 });
 
 test("the canonical addresses are answered directly, never redirected", () => {
@@ -339,9 +349,6 @@ test("the canonical addresses are answered directly, never redirected", () => {
     "/fr/download",
     "/privacy-policy",
     "/fr/privacy-policy",
-    "/error",
-    "/error/out-of-memory",
-    "/fr/error/out-of-memory",
   ]) {
     assert.equal(redirectFor(path), null, path);
   }

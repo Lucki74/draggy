@@ -12,11 +12,12 @@ This is the documentation for Draggy, a free, open source (Apache 2.0) desktop a
 
 Run `npm run build` and `npm test` before you finish any task. To preview, serve `public/` on port 4174 (`python -m http.server 4174 -d public`). The workspace directory `temp` (at the root of `draggy`) is reserved for running tests and scratch outputs. Keep it clean after tests.
 
-`npm test` runs `docs.test.mjs` (the built pages, links and language parity), `a11y.test.mjs` (axe-core, WCAG 2.2 AA, in en and ru, light and dark) and `layout.test.mjs` (no horizontal scroll at 320, 390, 768 and 1440px, 24px targets, heading order). The browser tests use the global Playwright and skip when it cannot be loaded.
+`npm test` runs `docs.test.mjs` (the built pages, links, language parity and the error reference's ids), `a11y.test.mjs` (axe-core, WCAG 2.2 AA, in en and ru, light and dark) and `layout.test.mjs` (no horizontal scroll at 320, 390, 768 and 1440px, 24px targets, heading order). The browser tests use the global Playwright and skip when it cannot be loaded.
 
 ## Layout
 
 - `src/{en,fr,es,ru}/`: one Markdown file per page and language. English is served at `/`, the other languages at `/fr/`, `/es/` and `/ru/`.
+- `src/<lang>/error.md`: the error reference that error messages in the app link to, as `error#<id>`. Each entry is a `### Title {#id}` heading. `tools/error-ids.json` lists the ids released apps link to; never remove one, and every language has the same entries as English.
 - `nav.json`: the sidebar sections and page order. `site.json`: numbers shared across pages. `locales/`: the interface strings. `icons.json`: icon paths.
 - Pages can use `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]` and `> [!IMPORTANT]` callouts, and a `> [!PLATFORMS]` block with one `- System: text` line per system for the Windows, macOS and Linux picker.
 - `assets/css/docs.css`: the only stylesheet. The build cannot import from the website, so it keeps a copy of the design tokens and `npm run tokens:check` compares them.
