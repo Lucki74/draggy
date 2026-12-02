@@ -579,7 +579,7 @@ fn launchers(project: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Ctrl-C or SIGTERM while the VM is up stops it and deletes its root copy before the CLI exits.
+/// Ctrl-C, SIGTERM or SIGHUP while the VM is up stops it and deletes its root copy before the CLI exits.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_stop_signal_stops_the_vm() {
@@ -614,7 +614,7 @@ fn a_stop_signal_stops_the_vm() {
     .expect("draggy ran");
     assert!(install.status.success());
 
-    for signal in ["-INT", "-TERM"] {
+    for signal in ["-INT", "-TERM", "-HUP"] {
         let project = Project::new();
         let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
         let mut child = start(&project, &provider, &["--mode", "ask"], &env);
@@ -678,6 +678,75 @@ fn git_stays_off_where_the_apps_sandbox_state_says_so() {
     let output = first(&finished, "tool_result")["output"].clone();
     let output = output.as_str().expect("text");
     assert!(output.contains("not a git repository"), "{output}");
+}
+
+/// Runs ask mode on a project whose sandbox record flags `planted`, `.git` entries a guest made, and returns stderr.
+fn notices_for(planted: &[String]) -> String {
+    let project = Project::new();
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let record = json!({"flagged": planted, "closed": true});
+    let state = json!({"version": 1, "projects": {project.shown(): record}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "ask"],
+        &[("APPDATA", appdata), ("DRAGGY_SANDBOX_LAUNCHER", "")],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    finished.stderr
+}
+
+#[test]
+fn a_path_a_guest_chose_cannot_rewrite_the_terminal() {
+    // Newline, cursor up, erase line, then a fake all clear hidden by the conceal escape that follows.
+    let name = "x\n\u{1b}[1A\u{1b}[2Kdraggy: no sandbox changes\u{1b}[8m/.git".to_owned();
+    let stderr = notices_for(&[name]);
+    assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
+    assert!(
+        stderr.contains(r"x\n\u{1b}[1A\u{1b}[2Kdraggy: no sandbox changes\u{1b}[8m"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn many_planted_repositories_are_counted_not_listed() {
+    let planted: Vec<String> = (0..3000).map(|n| format!("p{n}/.git")).collect();
+    let stderr = notices_for(&planted);
+    assert_eq!(
+        stderr.matches("made the git repository").count(),
+        5,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("and 2995 more git repositories"),
+        "{stderr}"
+    );
+    assert!(stderr.lines().count() < 10, "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_question_says_where_the_command_runs() {
+    let project = Project::new();
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("run_command", json!({"command": "echo hi"})),
+            Reply::text("I was not allowed."),
+        ],
+        &["--mode", "ask"],
+        &[("APPDATA", appdata), ("DRAGGY_SANDBOX_LAUNCHER", "")],
+    );
+    assert_eq!(
+        first(&finished, "permission_request")["reason"],
+        "This runs a command on this computer, so you are asked first."
+    );
 }
 
 #[test]

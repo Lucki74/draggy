@@ -1,10 +1,11 @@
 //! One headless turn: the request, the ports, the stop signals, and the summary that ends the output.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{
@@ -26,7 +27,9 @@ use crate::host::{
     Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs, Terminal,
 };
 use crate::model::{self, HttpModel, Sampling, Target};
-use crate::stream::{Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary};
+use crate::stream::{
+    Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary, printable,
+};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT, sandbox};
 
@@ -36,7 +39,7 @@ const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sand
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
 const VM_PROXY_NOTE: &str = " The VM reaches the public internet only through the proxy in HTTP_PROXY and HTTPS_PROXY: tools that ignore those variables get no network, and nothing on the local network or this computer is reachable.";
-const YOLO_NETWORK: &str = "draggy: --network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
+const YOLO_NETWORK: &str = "--network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -151,33 +154,79 @@ pub struct Session {
     runtime: Handle,
     /// Where commands run, when the sandbox VM is set up.
     vm: Option<sandbox::Vm>,
+    pub notices: Notices,
 }
 
-/// Lines already printed, so each path is named once per run.
-static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Repositories named one by one in a notice; past this, a count stands for the rest.
+const NAMED: usize = 5;
 
-/// Prints to stderr what a sandbox did to git in the project: never deleted here, only named, since git run there by
-/// an editor or a terminal could run what such a repository holds.
-pub fn show_git_notice(notice: &Notice) {
-    let planted = notice.planted.iter().map(|path| {
-        format!(
-            "draggy: a sandbox command made the git repository {}. It was left in place; an editor or a terminal that runs git there could run what is in it.",
-            path.display()
-        )
-    });
-    let changed = notice.changed.iter().map(|path| {
-        format!(
-            "draggy: a sandbox command changed the config, hooks or attributes of the git repository {}. An editor or a terminal that runs git there could run what is in it.",
-            path.display()
-        )
-    });
-    let off = notice.git_off.iter().map(|off| format!("draggy: {off}"));
-    let mut shown = SHOWN.lock().unwrap_or_else(|poison| poison.into_inner());
-    for line in planted.chain(changed).chain(off) {
-        if !shown.contains(&line) {
-            eprintln!("{line}");
-            shown.push(line);
+/// What a session tells the user besides the answer: printed to stderr, and kept for the editor to show over ACP.
+#[derive(Clone, Default)]
+pub struct Notices(Arc<Mutex<NoticeLines>>);
+
+#[derive(Default)]
+struct NoticeLines {
+    /// Every line already printed, so each path is named once per session.
+    shown: HashSet<String>,
+    pending: Vec<String>,
+}
+
+impl Notices {
+    /// Prints `text` with control characters escaped, since it can hold a path a sandbox command chose.
+    pub fn line(&self, text: &str) {
+        let line = printable(&format!("draggy: {text}"));
+        eprintln!("{line}");
+        self.lock().pending.push(line);
+    }
+
+    /// What a sandbox did to git in the project: never deleted here, only named, since git run there by an editor or
+    /// a terminal could run what such a repository holds.
+    pub fn git(&self, notice: &Notice) {
+        let planted = notice.planted.iter().map(|path| {
+            format!(
+                "a sandbox command made the git repository {}. It was left in place; an editor or a terminal that runs git there could run what is in it.",
+                path.display()
+            )
+        });
+        let changed = notice.changed.iter().map(|path| {
+            format!(
+                "a sandbox command changed the config, hooks or attributes of the git repository {}. An editor or a terminal that runs git there could run what is in it.",
+                path.display()
+            )
+        });
+        let mut fresh: Vec<String> = Vec::new();
+        {
+            let mut lines = self.lock();
+            for line in planted.chain(changed) {
+                if lines.shown.insert(line.clone()) {
+                    fresh.push(line);
+                }
+            }
         }
+        for line in fresh.iter().take(NAMED) {
+            self.line(line);
+        }
+        if fresh.len() > NAMED {
+            self.line(&format!(
+                "and {} more git repositories a sandbox command made or changed.",
+                fresh.len() - NAMED
+            ));
+        }
+        if let Some(off) = &notice.git_off {
+            let off = off.to_string();
+            if self.lock().shown.insert(off.clone()) {
+                self.line(&off);
+            }
+        }
+    }
+
+    /// The lines printed since the last call.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().pending)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, NoticeLines> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -215,19 +264,20 @@ impl Session {
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
+        let notices = Notices::default();
         if options.network && options.mode == PermissionMode::Auto {
-            eprintln!("{YOLO_NETWORK}");
+            notices.line(YOLO_NETWORK);
         }
-        show_git_notice(&GitGuard::global().notice(&cwd));
+        notices.git(&GitGuard::global().notice(&cwd));
         let vm = if wants_vm(options.mode, &offered) {
-            match sandbox::open(&runtime, &cwd, options.network) {
+            match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
                 Err(reason) => {
                     if !reason.is_empty() {
-                        eprintln!(
-                            "draggy: commands run on this computer, not in the sandbox: {reason}."
-                        );
+                        notices.line(&format!(
+                            "commands run on this computer, not in the sandbox: {reason}."
+                        ));
                     }
                     None
                 }
@@ -243,6 +293,7 @@ impl Session {
             offered,
             runtime,
             vm,
+            notices,
         })
     }
 
@@ -306,7 +357,12 @@ impl Session {
             .collect();
         let failed = Rc::new(Cell::new(false));
         let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
-        let mut host = Host::new(Rc::clone(&sink), asker, commands);
+        let place = if self.vm.is_some() {
+            "in the sandbox VM, which sees only the project folder"
+        } else {
+            "on this computer"
+        };
+        let mut host = Host::new(Rc::clone(&sink), asker, commands, place);
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
@@ -569,7 +625,7 @@ fn run_cost(entry: Option<&CatalogEntry>, model: &str, passes: &[TokenUsage]) ->
     })
 }
 
-/// Stops the run at the deadline, or on Ctrl-C or SIGTERM. A failed hookup leaves the default, which ends the process.
+/// Stops the run at the deadline, or on Ctrl-C, SIGTERM or SIGHUP. A failed hookup leaves the default, which ends the process.
 fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
     let on_deadline = Arc::clone(&halt);
     runtime.spawn(async move {
@@ -584,14 +640,19 @@ fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
     });
     // Ending through the run, not the signal, is what stops the sandbox VM and deletes its root copy.
     #[cfg(unix)]
-    runtime.spawn(async move {
-        use tokio::signal::unix::{SignalKind, signal};
-        if let Ok(mut term) = signal(SignalKind::terminate())
-            && term.recv().await.is_some()
-        {
-            halt.stop(Outcome::Cancelled);
-        }
-    });
+    for kind in [
+        tokio::signal::unix::SignalKind::terminate(),
+        tokio::signal::unix::SignalKind::hangup(),
+    ] {
+        let on_signal = Arc::clone(&halt);
+        runtime.spawn(async move {
+            if let Ok(mut signal) = tokio::signal::unix::signal(kind)
+                && signal.recv().await.is_some()
+            {
+                on_signal.stop(Outcome::Cancelled);
+            }
+        });
+    }
 }
 
 #[cfg(test)]

@@ -748,3 +748,36 @@ fn once_installed_commands_run_in_the_vm_except_in_yolo() {
     assert!(output.contains("host-only-text"), "{output}");
     assert!(system.contains("not in a sandbox"));
 }
+
+#[test]
+fn git_notices_reach_the_editor_as_agent_text() {
+    let dir = project();
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let record = json!({"flagged": ["planted/.git"], "closed": true});
+    let key = shown(dir.path()).to_string_lossy().into_owned();
+    let state = json!({"version": 1, "projects": {key: record}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let provider = MockProvider::start(vec![Reply::text("Done.")]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "read_file"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Hi");
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let text: String = editor
+        .updates("agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(text.contains("made the git repository"), "{text}");
+    assert!(text.contains("planted"), "{text}");
+    assert_eq!(editor.finish(), Some(0));
+}

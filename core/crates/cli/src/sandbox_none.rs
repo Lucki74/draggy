@@ -5,6 +5,8 @@ use std::path::Path;
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
 use tokio::runtime::Handle;
 
+use crate::run::Notices;
+
 const ONLY_LINUX: &str = "draggy: the command sandbox runs only on Linux for now.";
 
 /// Never made off Linux.
@@ -18,7 +20,7 @@ impl Vm {
 }
 
 /// No VM, and no notice: an empty reason, unless the network was asked for.
-pub fn open(_: &Handle, _: &Path, network: bool) -> Result<Vm, String> {
+pub fn open(_: &Handle, _: &Path, network: bool, _: Notices) -> Result<Vm, String> {
     Err(if network {
         "--network needs the command sandbox, which runs only on Linux for now".to_owned()
     } else {

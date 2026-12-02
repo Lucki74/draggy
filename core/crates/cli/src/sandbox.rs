@@ -12,11 +12,14 @@ use draggy_tools::vm::git_guard::GitGuard;
 use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status, Unavailable};
 use tokio::runtime::Handle;
 
+use crate::run::Notices;
+
 /// The VM a run's commands go to.
 #[derive(Clone)]
 pub struct Vm {
     vms: Arc<Vms>,
     network: bool,
+    notices: Notices,
 }
 
 /// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
@@ -43,7 +46,8 @@ impl Vm {
         request: CommandRequest,
     ) -> Result<CommandOutput, ShellError> {
         let result = run_in_vm(&self.vms.pool, project, self.network, request, None).await;
-        crate::run::show_git_notice(&GitGuard::global().notice_settled(project).await);
+        self.notices
+            .git(&GitGuard::global().notice_settled(project).await);
         result
     }
 }
@@ -107,12 +111,21 @@ fn reason(status: &Status) -> String {
                 "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
                     .to_owned()
             }
+            Unavailable::NoZstd => {
+                "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
+                    .to_owned()
+            }
         },
     }
 }
 
 /// The project's VM, already booting, or the reason commands run on this computer instead.
-pub fn open(runtime: &Handle, project: &Path, network: bool) -> Result<Vm, String> {
+pub fn open(
+    runtime: &Handle,
+    project: &Path,
+    network: bool,
+    notices: Notices,
+) -> Result<Vm, String> {
     let setup = setup()?;
     let status = setup.status();
     if status != Status::Ready {
@@ -135,6 +148,7 @@ pub fn open(runtime: &Handle, project: &Path, network: bool) -> Result<Vm, Strin
             runtime: runtime.clone(),
         }),
         network,
+        notices,
     })
 }
 

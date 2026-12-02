@@ -478,6 +478,8 @@ fn run_prompt(
         }),
         editor: (files.read || files.write).then(|| Box::new(editor) as Box<dyn EditorFiles>),
     };
+    // What opening the session printed, such as where commands run; stderr alone may never reach the user.
+    let _ = send_notices(peer, slot);
     let summary = slot.session.prompt(&history, text, grants, outside, halt);
     if let Ok(mut state) = slot.state.lock() {
         state.running = None;
@@ -499,6 +501,20 @@ fn run_prompt(
             .error
             .unwrap_or_else(|| "The turn failed.".to_owned())),
     }
+}
+
+/// Sends the session's notices printed since the last call as agent text, the one kind of message every editor shows.
+fn send_notices(peer: &Peer, slot: &Slot) -> io::Result<()> {
+    for line in slot.session.notices.take() {
+        peer.notify(
+            "session/update",
+            json!({"sessionId": slot.id, "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": format!("\n{line}\n")},
+            }}),
+        )?;
+    }
+    Ok(())
 }
 
 /// The tool call in flight, shared by the updates and the permission requests of one turn.
@@ -596,7 +612,12 @@ impl Report for Updates {
         self.peer.notify(
             "session/update",
             json!({"sessionId": self.slot.id, "update": update}),
-        )
+        )?;
+        // A command's git notices, printed as it ended.
+        if matches!(event, Event::ToolResult { .. }) {
+            send_notices(&self.peer, &self.slot)?;
+        }
+        Ok(())
     }
 }
 
