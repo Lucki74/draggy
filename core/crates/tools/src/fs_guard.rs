@@ -70,6 +70,16 @@ fn has_denied_part(target: &str) -> bool {
         .any(is_denied_name)
 }
 
+/// Ops that change what is on disk. They may not reach into a repository's .git folder.
+const WRITE_OPS: [&str; 4] = ["write", "edit", "move", "remove"];
+
+/// Whether any part of a path is a .git folder, matched case-insensitively for Windows and macOS.
+fn has_git_part(target: &str) -> bool {
+    target
+        .split(['/', '\\'])
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
 /// A refusal the model reads back. Each one is logged at WARN with the op and the rule that matched.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -310,6 +320,16 @@ impl Guard {
             ));
         }
 
+        // Git runs what .git/config and .git/hooks name, so a tool that changes files never touches the repository's own folder.
+        if WRITE_OPS.contains(&op) && has_git_part(&shown) {
+            return Err(refuse_at(
+                op,
+                "git-folder",
+                "That is inside .git, where a change can make git run a program. Tell the user what you need and let them do it.",
+                &resolved,
+            ));
+        }
+
         tracing::debug!(target: "files.guard", op, file = %file_name(&resolved), "allowed");
         Ok(resolved)
     }
@@ -391,6 +411,30 @@ mod tests {
         assert!(is_denied_name(".KEYSTORE"));
         assert!(is_denied_name(".\u{212A}UBE"));
         assert!(!is_denied_name(".\u{212A}eyboard"));
+    }
+
+    #[test]
+    fn writes_never_reach_into_a_git_folder_but_reads_do() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::write(dir.path().join(".git").join("config"), "").unwrap();
+        let roots = [dir.path().to_path_buf()];
+        let guard = Guard::new([]);
+        let check = |path: &str, op: &'static str, must_exist: bool| {
+            let options = ResolveOptions {
+                must_exist,
+                create_parents: true,
+                op,
+            };
+            guard.resolve_within(&roots, path, options).is_ok()
+        };
+        for op in WRITE_OPS {
+            for path in [".git/config", ".GIT/hooks/pre-commit"] {
+                assert!(!check(path, op, false), "{op} {path}");
+            }
+        }
+        assert!(check(".git/config", "read", true));
+        assert!(check("src/.github/x.yml", "write", false));
     }
 
     #[test]
