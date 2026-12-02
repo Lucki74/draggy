@@ -1541,6 +1541,13 @@ export default function AppShell({
         />
 
         <Toast
+          open={Boolean(store.chatStorageProblem)}
+          onClose={store.dismissChatStorageProblem}
+          tone="danger"
+          title={store.chatStorageProblem ? t(store.chatStorageProblem.key).replace("{reason}", store.chatStorageProblem.reason) : undefined}
+        />
+
+        <Toast
           open={Boolean(viewToast)}
           onClose={() => setViewToast(null)}
           duration={1500}

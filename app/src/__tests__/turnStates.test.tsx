@@ -56,10 +56,10 @@ describe("failed replies", () => {
   });
 
   it("shows the help link in the muted detail as a link, not as markdown", () => {
-    renderTurn(baseMessage({ failed: true, errorKind: "context", error: "Too long. [More about this error](https://draggy.org/docs/errors#context-too-long)" }));
+    renderTurn(baseMessage({ failed: true, errorKind: "context", error: "Too long. [More about this error](https://docs.draggy.org/error#context-too-long)" }));
 
     const link = screen.getByRole("link", { name: "More about this error" });
-    expect(link.getAttribute("href")).toBe("https://draggy.org/docs/errors#context-too-long");
+    expect(link.getAttribute("href")).toBe("https://docs.draggy.org/error#context-too-long");
     expect(screen.queryByText(/\[More about this error\]/)).toBeNull();
   });
 

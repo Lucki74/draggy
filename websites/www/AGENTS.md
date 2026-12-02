@@ -21,11 +21,11 @@ Run `npm run build` and `npm test` before you finish any task. To preview, serve
 
 ## Layout
 
-- `tools/pages/*.html`: one `<main>` per page. `build.mjs` writes the head, header, language menu and footer around it once. Besides the home and download pages there are `open-source`, `models` (licenses read from each model's Hugging Face page; re-check them when the app's model list changes), `compare` (every competitor cell is sourced in `docs/overhaul/compare-sources.md`; re-check them when you touch the page), `pricing` (free for all, any later cloud feature billed), `accessibility`, the privacy policy, the error index and the 404 page.
+- `tools/pages/*.html`: one `<main>` per page. `build.mjs` writes the head, header, language menu and footer around it once. Besides the home and download pages there are `open-source`, `models` (licenses read from each model's Hugging Face page; re-check them when the app's model list changes), `compare` (every competitor cell is sourced in `docs/overhaul/compare-sources.md`; re-check them when you touch the page), `pricing` (free for all, any later cloud feature billed), `accessibility`, the privacy policy and the 404 page.
 - `tools/locales/{en,fr,es,ru}.json`: every string, one file per language, loaded by `tools/locales.mjs`. There are no part files. English is served at `/`, the other languages at `/fr/`, `/es/` and `/ru/`. There is no `/en/`: `/en` and `/en/` redirect to `/`.
-- `tools/policy/`, `tools/errors/`: the privacy policy and error pages, one file per language.
-- The documentation at docs.draggy.org lives in `../docs`. `/wiki` on draggy.org redirects there.
-- `assets/css/`: `site.css` (tokens, header, footer, shared parts) plus one file per page type, `home.css`, and `pages.css` (download, 404, errors). `build.mjs` links `site.css` and the one that matches the page.
+- `tools/policy/`: the privacy policy, one file per language.
+- The documentation at docs.draggy.org lives in `../docs`. `/wiki` on draggy.org redirects there, and so do `/error` and `/error/<slug>`, which go to `error#<slug>` on the docs.
+- `assets/css/`: `site.css` (tokens, header, footer, shared parts) plus one file per page type, `home.css`, and `pages.css` (download, 404 and the text pages). `build.mjs` links `site.css` and the one that matches the page.
 - `assets/js/site.js`, `assets/fonts`, `assets/img`, `assets/clips`.
 - `site.config.json`: `starsMin`, and the counts shown on the site (`mcp`, `skills`, `skillsOn`). `tools/counts.mjs` reads the counts from the app repo when it is beside this one. The build fails if they differ from this file, and `npm run counts` writes the new numbers.
 - `release.json`: the release data. `.github/workflows/release-data.yml` refreshes it every hour, and again when a `repository_dispatch` of type `release` arrives. The app's release workflow does not send one yet, so the hourly run is what refreshes it. It commits the file only when it changed.

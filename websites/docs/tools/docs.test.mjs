@@ -104,3 +104,31 @@ test("every breadcrumb list item in the structured data has an item URL", () => 
     }
   }
 });
+
+/** The entry ids on the error reference, in page order. */
+const errorIds = (lang) => [...read(join(base, lang === "en" ? "" : lang, "error.html")).matchAll(/<h3 id="([^"]+)"/g)].map((m) => m[1]);
+
+test("the error reference keeps every id a released app links to, in every language", () => {
+  // Released apps link to error#<id>, so an id in this list can never go away.
+  const shipped = JSON.parse(read(join(docs, "tools", "error-ids.json")));
+  const english = errorIds("en");
+  for (const lang of ["en", "fr", "es", "ru"]) {
+    const ids = errorIds(lang);
+    assert.deepEqual(ids, english, `${lang}/error.md has other entries than English`);
+    for (const id of shipped) assert.ok(ids.includes(id), `${lang}: error#${id} is gone`);
+  }
+});
+
+test("every error the app links to has an entry on the error reference", (t) => {
+  const source = join(docs, "..", "..", "app", "src", "ai", "engineErrors.ts");
+  if (!existsSync(source)) return t.skip(`no ${source}`);
+  const text = read(source);
+  const slugs = new Set([...text.matchAll(/slug:\s*"([a-z-]+)"|withArticle\([^;]*?,\s*"([a-z-]+)",\s*language/g)].map((m) => m[1] ?? m[2]));
+  assert.ok(slugs.size > 20, `${slugs.size} slugs found`);
+  const ids = errorIds("en");
+  for (const slug of slugs) assert.ok(ids.includes(slug), `the app links to error#${slug}, which has no entry`);
+});
+
+test("no heading text is escaped twice in the contents or its labels", () => {
+  for (const file of pages) assert.doesNotMatch(read(file), /&amp;(#39|quot|amp|lt|gt);/, relative(base, file));
+});
