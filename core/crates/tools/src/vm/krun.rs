@@ -14,7 +14,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::UnixStream;
 
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, guest_request, wire,
+    ExecOutput, ExecRequest, GUEST_GIT, GUEST_PROJECT, GitShare, Sandbox, SandboxError, VmConfig,
+    guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 
@@ -25,9 +26,6 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
 const LOG_TAIL: usize = 4096;
 /// Mounts the agent's share and runs it. It goes on the kernel command line, so it stays one short line.
 const BOOTSTRAP: &str = "import ctypes,os;l=ctypes.CDLL(None);l.mount(b'tmpfs',b'/mnt',b'tmpfs',0,0);os.mkdir('/mnt/agent');l.mount(b'agent',b'/mnt/agent',b'virtiofs',0,0);exec(open('/mnt/agent/agent.py').read())";
-
-/// Where a worktree's repository appears in the guest.
-const GUEST_GIT: &str = "/mnt/git";
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 
@@ -234,63 +232,7 @@ fn write_share(agent_dir: &Path, network: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The project's git folder, which the guest gets read-only: git on the host runs hooks and commands named in it.
-#[derive(Debug, PartialEq)]
-struct GitShare {
-    /// The host folder shared under the tag `git`.
-    folder: PathBuf,
-    /// For a worktree's `.git` file, the same pointer aimed at the share's place in the guest.
-    pointer: Option<String>,
-}
-
 impl GitShare {
-    /// Follows a `.git` file to the folder holding the whole repository, so read-only git commands work.
-    fn find(project: &Path) -> Result<Option<Self>, String> {
-        let dot_git = project.join(".git");
-        let refuse = |why: &str| {
-            format!(
-                "{} {why}, so the sandbox cannot share it read-only",
-                dot_git.display()
-            )
-        };
-        let kind = match std::fs::symlink_metadata(&dot_git) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(refuse(&error.to_string())),
-            Ok(meta) => meta.file_type(),
-        };
-        if kind.is_dir() {
-            return Ok(Some(Self {
-                folder: dot_git,
-                pointer: None,
-            }));
-        }
-        if !kind.is_file() {
-            return Err(refuse("is a link or a special file"));
-        }
-        let text = std::fs::read_to_string(&dot_git).map_err(|error| refuse(&error.to_string()))?;
-        let target = text
-            .strip_prefix("gitdir:")
-            .map(|rest| project.join(rest.trim()))
-            .ok_or_else(|| refuse("has no gitdir line"))?;
-        let gitdir = target
-            .canonicalize()
-            .map_err(|error| refuse(&error.to_string()))?;
-        let folder = match std::fs::read_to_string(gitdir.join("commondir")) {
-            Ok(common) => gitdir.join(common.trim()).canonicalize(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(gitdir.clone()),
-            Err(error) => Err(error),
-        }
-        .map_err(|error| refuse(&error.to_string()))?;
-        let inner = gitdir
-            .strip_prefix(&folder)
-            .map_err(|_| refuse("points outside its repository"))?;
-        let pointer = format!("gitdir: {}\n", Path::new(GUEST_GIT).join(inner).display());
-        Ok(Some(Self {
-            folder,
-            pointer: Some(pointer),
-        }))
-    }
-
     /// The agent's mount arguments. A worktree's pointer is covered by a copy in the agent share, which is read-only too.
     fn mounts(&self, agent_dir: &Path) -> io::Result<Vec<String>> {
         let Some(pointer) = &self.pointer else {
@@ -441,12 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn a_project_without_git_shares_nothing_more() {
-        let project = tempfile::tempdir().expect("temp dir");
-        assert_eq!(GitShare::find(project.path()), Ok(None));
-    }
-
-    #[test]
     fn a_git_folder_is_shared_where_it_is() {
         let project = tempfile::tempdir().expect("temp dir");
         std::fs::create_dir(project.path().join(".git")).expect("folder");
@@ -487,18 +423,6 @@ mod tests {
         );
         let copy = std::fs::read_to_string(agent_dir.path().join("dotgit")).expect("copy");
         assert_eq!(copy, "gitdir: /mnt/git/worktrees/wt\n");
-    }
-
-    #[test]
-    fn a_git_link_or_a_pointer_that_leads_nowhere_is_refused() {
-        let project = tempfile::tempdir().expect("temp dir");
-        std::os::unix::fs::symlink(project.path(), project.path().join(".git")).expect("link");
-        assert!(GitShare::find(project.path()).is_err());
-        let project = tempfile::tempdir().expect("temp dir");
-        std::fs::write(project.path().join(".git"), "gitdir: missing\n").expect("pointer");
-        assert!(GitShare::find(project.path()).is_err());
-        std::fs::write(project.path().join(".git"), "something else\n").expect("pointer");
-        assert!(GitShare::find(project.path()).is_err());
     }
 
     #[tokio::test]

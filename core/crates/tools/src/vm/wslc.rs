@@ -2,13 +2,15 @@
 //! One container per sandbox and one `wslc exec` per run, so no guest agent is needed.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, guest_request, wire,
+    ExecOutput, ExecRequest, GUEST_GIT, GUEST_PROJECT, GitShare, Sandbox, SandboxError, VmConfig,
+    guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Stream};
 
@@ -44,6 +46,8 @@ pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
     stopped: bool,
+    /// Holds a worktree's pointer copy while the container has it mounted.
+    _pointer: Option<HostDir>,
 }
 
 impl Sandbox for WslcSandbox {
@@ -59,7 +63,16 @@ impl Sandbox for WslcSandbox {
             spawn::current_pid(),
             NEXT_VM.fetch_add(1, Ordering::Relaxed)
         );
-        let args = start_args(&name, &config)?;
+        let git = GitShare::find(&config.vm.project).map_err(SandboxError::Boot)?;
+        let pointer = match git.as_ref().and_then(|git| git.pointer.as_deref()) {
+            Some(text) => Some(HostDir::with_pointer(&name, text).map_err(boot)?),
+            None => None,
+        };
+        let volumes = match &git {
+            Some(git) => git_volumes(git, pointer.as_ref().map(HostDir::pointer).as_deref())?,
+            None => Vec::new(),
+        };
+        let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
         let output = spawn::exec_hidden(WSLC, &args, |_| {})
             .await
@@ -73,6 +86,7 @@ impl Sandbox for WslcSandbox {
             name,
             runs: AtomicU32::new(0),
             stopped: false,
+            _pointer: pointer,
         })
     }
 
@@ -153,6 +167,28 @@ impl Drop for WslcSandbox {
         if !self.stopped {
             detach(remove_args(&self.name));
         }
+    }
+}
+
+/// A folder of ours in the user's temp folder, removed when dropped.
+struct HostDir(PathBuf);
+
+impl HostDir {
+    fn with_pointer(name: &str, pointer: &str) -> io::Result<Self> {
+        let dir = Self(std::env::temp_dir().join(name));
+        std::fs::create_dir_all(&dir.0)?;
+        std::fs::write(dir.pointer(), pointer)?;
+        Ok(dir)
+    }
+
+    fn pointer(&self) -> PathBuf {
+        self.0.join("git")
+    }
+}
+
+impl Drop for HostDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -302,14 +338,35 @@ fn network_is_ours(inspect: &str) -> bool {
     })
 }
 
-fn start_args(name: &str, config: &WslcConfig) -> Result<Vec<String>, SandboxError> {
-    let project = config
-        .vm
-        .project
+/// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
+/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container.
+fn git_volumes(git: &GitShare, pointer: Option<&Path>) -> Result<Vec<String>, SandboxError> {
+    let folder = host_path(&git.folder)?;
+    Ok(match pointer {
+        None => vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")],
+        Some(pointer) => vec![
+            format!("{folder}:{GUEST_GIT}:ro"),
+            format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
+        ],
+    })
+}
+
+/// A path as wslc takes it, which refuses the `\\?\` prefix of a canonical Windows path.
+fn host_path(path: &Path) -> Result<&str, SandboxError> {
+    let text = path
         .to_str()
-        .ok_or_else(|| SandboxError::Boot("the project path is not valid Unicode".into()))?;
+        .ok_or_else(|| SandboxError::Boot(format!("{} is not valid Unicode", path.display())))?;
+    Ok(text.strip_prefix(r"\\?\").unwrap_or(text))
+}
+
+fn start_args(
+    name: &str,
+    config: &WslcConfig,
+    git_volumes: &[String],
+) -> Result<Vec<String>, SandboxError> {
+    let project = host_path(&config.vm.project)?;
     let network = if config.vm.network { NETWORK } else { "none" };
-    Ok([
+    let mut args: Vec<String> = [
         "run",
         "--detach",
         "--rm",
@@ -319,20 +376,31 @@ fn start_args(name: &str, config: &WslcConfig) -> Result<Vec<String>, SandboxErr
         network,
         "--cap-drop",
         "NET_RAW",
+        "--cap-drop",
+        "MKNOD",
         "--memory",
         &format!("{}m", config.vm.ram_mib),
         "--cpus",
         &config.vm.vcpus.to_string(),
         "--volume",
         &format!("{project}:{GUEST_PROJECT}"),
-        "--entrypoint",
-        "/usr/bin/python3",
-        &config.image,
-        "-c",
-        INIT,
     ]
     .map(String::from)
-    .to_vec())
+    .to_vec();
+    for volume in git_volumes {
+        args.extend(["--volume".into(), volume.clone()]);
+    }
+    args.extend(
+        [
+            "--entrypoint",
+            "/usr/bin/python3",
+            &config.image,
+            "-c",
+            INIT,
+        ]
+        .map(String::from),
+    );
+    Ok(args)
 }
 
 fn exec_args(name: &str, request: &wire::Request, run: &str) -> Vec<String> {
@@ -405,19 +473,19 @@ mod tests {
 
     #[test]
     fn network_off_starts_without_any_network() {
-        let args = start_args("box", &config(false)).expect("args");
+        let args = start_args("box", &config(false), &[]).expect("args");
         assert_eq!(after(&args, "--network"), ["none"]);
     }
 
     #[test]
     fn network_on_uses_the_network_that_hides_the_host() {
-        let args = start_args("box", &config(true)).expect("args");
+        let args = start_args("box", &config(true), &[]).expect("args");
         assert_eq!(after(&args, "--network"), [NETWORK]);
     }
 
     #[test]
     fn only_the_project_is_mounted_and_the_container_is_removed_when_it_stops() {
-        let args = start_args("box", &config(false)).expect("args");
+        let args = start_args("box", &config(false), &[]).expect("args");
         assert_eq!(
             after(&args, "--volume"),
             [r"C:\Users\me\my project:/mnt/project"]
@@ -476,11 +544,45 @@ mod tests {
     }
 
     #[test]
-    fn both_networks_drop_raw_sockets() {
+    fn both_networks_drop_raw_sockets_and_device_nodes() {
         for network in [false, true] {
-            let args = start_args("box", &config(network)).expect("args");
-            assert_eq!(after(&args, "--cap-drop"), ["NET_RAW"]);
+            let args = start_args("box", &config(network), &[]).expect("args");
+            assert_eq!(after(&args, "--cap-drop"), ["NET_RAW", "MKNOD"]);
         }
+    }
+
+    #[test]
+    fn the_git_folder_is_covered_read_only_after_the_project() {
+        let git = GitShare {
+            folder: PathBuf::from(r"\\?\C:\Users\me\my project\.git"),
+            pointer: None,
+        };
+        let volumes = git_volumes(&git, None).expect("volumes");
+        assert_eq!(
+            volumes,
+            [r"C:\Users\me\my project\.git:/mnt/project/.git:ro"]
+        );
+        let args = start_args("box", &config(false), &volumes).expect("args");
+        assert_eq!(
+            after(&args, "--volume"),
+            [r"C:\Users\me\my project:/mnt/project", &volumes[0]]
+        );
+    }
+
+    #[test]
+    fn a_worktree_gets_its_repository_and_a_pointer_copy_read_only() {
+        let git = GitShare {
+            folder: PathBuf::from(r"C:\repo\.git"),
+            pointer: Some("gitdir: /mnt/git/worktrees/wt\n".into()),
+        };
+        let pointer = Path::new(r"C:\Temp\draggy-1-0\git");
+        assert_eq!(
+            git_volumes(&git, Some(pointer)).expect("volumes"),
+            [
+                r"C:\repo\.git:/mnt/git:ro",
+                r"C:\Temp\draggy-1-0\git:/mnt/project/.git:ro"
+            ]
+        );
     }
 
     #[test]

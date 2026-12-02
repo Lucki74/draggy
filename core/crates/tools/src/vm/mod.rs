@@ -10,7 +10,7 @@ pub mod wslc;
 
 use std::future::Future;
 use std::io;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use tokio::sync::mpsc;
 
@@ -18,6 +18,69 @@ use crate::spawn::{CancelToken, CaptureLimits, Captured, Stream};
 
 /// Where the project folder appears inside the guest.
 pub const GUEST_PROJECT: &str = "/mnt/project";
+
+/// Where a worktree's repository appears in the guest.
+pub const GUEST_GIT: &str = "/mnt/git";
+
+/// The project's git folder, which the guest gets read-only: git on the host runs hooks and commands named in it.
+#[derive(Debug, PartialEq)]
+pub struct GitShare {
+    /// The host folder that holds the whole repository.
+    pub folder: PathBuf,
+    /// For a worktree's `.git` file, the same pointer aimed at the share's place in the guest.
+    pub pointer: Option<String>,
+}
+
+impl GitShare {
+    /// Follows a `.git` file to the folder holding the whole repository, so read-only git commands work.
+    pub fn find(project: &Path) -> Result<Option<Self>, String> {
+        let dot_git = project.join(".git");
+        let refuse = |why: &str| {
+            format!(
+                "{} {why}, so the sandbox cannot share it read-only",
+                dot_git.display()
+            )
+        };
+        let kind = match std::fs::symlink_metadata(&dot_git) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(refuse(&error.to_string())),
+            Ok(meta) => meta.file_type(),
+        };
+        if kind.is_dir() {
+            return Ok(Some(Self {
+                folder: dot_git,
+                pointer: None,
+            }));
+        }
+        if !kind.is_file() {
+            return Err(refuse("is a link or a special file"));
+        }
+        let text = std::fs::read_to_string(&dot_git).map_err(|error| refuse(&error.to_string()))?;
+        let target = text
+            .strip_prefix("gitdir:")
+            .map(|rest| project.join(rest.trim()))
+            .ok_or_else(|| refuse("has no gitdir line"))?;
+        let gitdir = target
+            .canonicalize()
+            .map_err(|error| refuse(&error.to_string()))?;
+        let folder = match std::fs::read_to_string(gitdir.join("commondir")) {
+            Ok(common) => gitdir.join(common.trim()).canonicalize(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(gitdir.clone()),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| refuse(&error.to_string()))?;
+        let inner = gitdir
+            .strip_prefix(&folder)
+            .map_err(|_| refuse("points outside its repository"))?;
+        // Joined by hand, since the guest wants `/` even when the host is Windows.
+        let inner: Vec<_> = inner.iter().map(|part| part.to_string_lossy()).collect();
+        let pointer = format!("gitdir: {GUEST_GIT}/{}\n", inner.join("/"));
+        Ok(Some(Self {
+            folder,
+            pointer: Some(pointer),
+        }))
+    }
+}
 
 /// What a VM boots with. Network is fixed for the VM's life, because libkrun sets its devices before boot.
 #[derive(Clone, Debug)]
@@ -328,5 +391,26 @@ mod tests {
         let mut cut = Vec::new();
         assert_eq!(decode_split(&mut cut, b"a\xffb\xe2"), "a\u{FFFD}b");
         assert_eq!(cut, b"\xe2");
+    }
+
+    #[test]
+    fn a_project_without_git_shares_nothing_more() {
+        let project = tempfile::tempdir().expect("temp dir");
+        assert_eq!(GitShare::find(project.path()), Ok(None));
+    }
+
+    #[test]
+    fn a_git_link_or_a_pointer_that_leads_nowhere_is_refused() {
+        #[cfg(unix)]
+        {
+            let project = tempfile::tempdir().expect("temp dir");
+            std::os::unix::fs::symlink(project.path(), project.path().join(".git")).expect("link");
+            assert!(GitShare::find(project.path()).is_err());
+        }
+        let project = tempfile::tempdir().expect("temp dir");
+        std::fs::write(project.path().join(".git"), "gitdir: missing\n").expect("pointer");
+        assert!(GitShare::find(project.path()).is_err());
+        std::fs::write(project.path().join(".git"), "something else\n").expect("pointer");
+        assert!(GitShare::find(project.path()).is_err());
     }
 }
