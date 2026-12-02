@@ -53,10 +53,10 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
 
 /// How long one wslc call may take. Its first call after WSL's VM stopped boots it, 10 to 40 s on a busy machine.
 pub const ANSWER: Duration = Duration::from_secs(90);
-/// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with this error code.
-const SLOW_BOOT: &str = "E_FAIL";
-/// Calls in all for one that fails with SLOW_BOOT, and the pause before each new try. On a test machine with every
-/// core busy, up to six boots in a row failed, each after 20 to 45 s.
+/// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with one of these error codes.
+const BOOT_FAILED: [&str; 2] = ["E_FAIL", "ERROR_TIMEOUT"];
+/// Calls in all for one whose boot failed, and the pause before each new try. On a test machine with every core busy,
+/// up to six boots in a row failed, each after 20 to 60 s.
 pub(super) const TRIES: u32 = 5;
 const RETRY_PAUSE: Duration = Duration::from_secs(1);
 
@@ -354,7 +354,8 @@ pub async fn call<S: AsRef<OsStr>>(
 
 /// Whether wslc said its VM failed to boot. WSL names the error by its code after localized words, so the code decides.
 pub fn boot_failed(said: &str) -> bool {
-    said.split_whitespace().any(|word| word == SLOW_BOOT)
+    said.split_whitespace()
+        .any(|word| BOOT_FAILED.contains(&word))
 }
 
 /// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait.
@@ -633,6 +634,20 @@ mod tests {
             .expect("answers");
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout), "listed\n");
+        assert_eq!(calls(dir.path()), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_boot_that_timed_out_is_tried_again_too() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let body =
+            r#"[ "$n" -eq 1 ] && { echo 'Error code: ERROR_TIMEOUT' >&2; exit 1; }; echo listed"#;
+        let wslc = fake_wslc(dir.path(), body);
+        let output = call(&wslc, &["image", "list"], ANSWER)
+            .await
+            .expect("answers");
+        assert!(output.status.success());
         assert_eq!(calls(dir.path()), 2);
     }
 
