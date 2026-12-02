@@ -140,7 +140,7 @@ fn take_text(carry: &mut Vec<u8>) -> String {
     text
 }
 
-/// Closing the console ends only the processes attached to it, so the shell's job also ends hidden and detached ones.
+/// A stop ends everything the shell started, through its job; killing the shell alone leaves hidden children.
 fn end_job(pid: Option<u32>) -> bool {
     pid.is_some_and(draggy_tools::spawn::end_job)
 }
@@ -304,10 +304,9 @@ impl Host {
             return false;
         };
         session.closed.store(true, Ordering::Relaxed);
-        if !end_job(session.pid) {
-            let mut killer = session.killer;
-            let _ = killer.kill();
-        }
+        // Closing a tab ends the shell only, as before, so a program started from it keeps running.
+        let mut killer = session.killer;
+        let _ = killer.kill();
         true
     }
 
