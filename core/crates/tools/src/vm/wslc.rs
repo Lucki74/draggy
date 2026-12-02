@@ -253,11 +253,14 @@ async fn start_relay(name: &str) -> io::Result<Child> {
 
 /// Serves connections until the sandbox stops, starting the relay again whenever it exits.
 async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
+    // One policy for the sandbox's life, since each holds a connection budget.
+    let policy = Policy::default();
     loop {
         pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
         if let (Some(from), Some(to)) = (child.stdout.take(), child.stdin.take()) {
-            let _ = mux::carry(from, to, |stream| async move {
-                proxy::serve(stream, &SystemResolver, &Policy::default()).await;
+            let _ = mux::carry(from, to, |stream| {
+                let policy = policy.clone();
+                async move { proxy::serve(stream, &SystemResolver, &policy).await }
             })
             .await;
         }

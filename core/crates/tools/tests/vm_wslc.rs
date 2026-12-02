@@ -387,6 +387,41 @@ async fn fifty_requests_at_once_complete() {
     vm.stop().await;
 }
 
+/// One budget of 32 connections for the whole sandbox, not one per connection: the 33rd idle tunnel gets no
+/// upstream connection until one of the others closes.
+#[tokio::test]
+async fn idle_tunnels_share_one_budget_per_sandbox() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let script = format!(
+        "import socket
+def tunnel():
+  s = socket.create_connection(('127.0.0.1', {PROXY_PORT}), 10)
+  s.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n')
+  return s
+def answer(s, wait):
+  s.settimeout(wait)
+  try:
+    return s.recv(100).split(b'\\r\\n')[0].decode()
+  except socket.timeout:
+    return 'none'
+tunnels = [tunnel() for _ in range(32)]
+print(sum(answer(s, 20) == 'HTTP/1.1 200 Connection established' for s in tunnels))
+extra = tunnel()
+print(answer(extra, 5))
+tunnels[0].close()
+print(answer(extra, 20))"
+    );
+    let output = python(&vm, &script).await;
+    assert_eq!(
+        output.stdout.head, "32\nnone\nHTTP/1.1 200 Connection established\n",
+        "{output:?}"
+    );
+    vm.stop().await;
+}
+
 /// Debian's Release file gives the size and SHA-256 of a 38 MB index; the download through the proxy must match.
 #[tokio::test]
 async fn a_large_download_arrives_intact() {
