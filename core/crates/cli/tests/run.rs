@@ -638,6 +638,14 @@ fn a_stop_signal_stops_the_vm() {
             0,
             "{signal} deletes the root copy"
         );
+        let state = std::fs::read_to_string(Path::new(&data).join("Draggy/sandbox-git.json"))
+            .expect("git state");
+        let state: Value = serde_json::from_str(&state).expect("json");
+        assert_eq!(
+            state["projects"][project.shown()]["closed"],
+            json!(true),
+            "{signal} ends the session with its last scan"
+        );
     }
 }
 

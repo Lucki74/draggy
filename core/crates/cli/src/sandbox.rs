@@ -15,8 +15,25 @@ use tokio::runtime::Handle;
 /// The VM a run's commands go to.
 #[derive(Clone)]
 pub struct Vm {
-    pool: Arc<LinuxPool>,
+    vms: Arc<Vms>,
     network: bool,
+}
+
+/// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
+struct Vms {
+    pool: Arc<LinuxPool>,
+    runtime: Handle,
+}
+
+impl Drop for Vms {
+    fn drop(&mut self) {
+        let stop = self.pool.stop_all();
+        if Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.runtime.block_on(stop));
+        } else {
+            self.runtime.block_on(stop);
+        }
+    }
 }
 
 impl Vm {
@@ -25,7 +42,7 @@ impl Vm {
         project: &Path,
         request: CommandRequest,
     ) -> Result<CommandOutput, ShellError> {
-        let result = run_in_vm(&self.pool, project, self.network, request, None).await;
+        let result = run_in_vm(&self.vms.pool, project, self.network, request, None).await;
         crate::run::show_git_notice(&GitGuard::global().notice_settled(project).await);
         result
     }
@@ -112,7 +129,13 @@ pub fn open(runtime: &Handle, project: &Path, network: bool) -> Result<Vm, Strin
     runtime.spawn(async move {
         let _ = booting.prepare(&folder, network).await;
     });
-    Ok(Vm { pool, network })
+    Ok(Vm {
+        vms: Arc::new(Vms {
+            pool,
+            runtime: runtime.clone(),
+        }),
+        network,
+    })
 }
 
 /// `draggy sandbox`: what is set up and what is not.
