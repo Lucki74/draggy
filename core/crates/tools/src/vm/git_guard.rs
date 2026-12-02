@@ -746,17 +746,13 @@ mod tests {
         (state, guard)
     }
 
-    /// The process's guard, loaded once: loading again would forget the sessions of tests running beside.
-    fn global() -> &'static GitGuard {
-        static STATE: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
-            let (state, guard) = (tempfile::tempdir().expect("temp dir"), GitGuard::global());
-            guard
-                .load(&state.path().join(STATE_FILE))
-                .expect("readable");
-            state
-        });
-        LazyLock::force(&STATE);
-        GitGuard::global()
+    /// Loads the process's guard from `state` for one test at a time, since loading forgets the sessions open so far.
+    async fn global(state: &Path) -> tokio::sync::MutexGuard<'static, ()> {
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let turn = TURN.lock().await;
+        let file = state.join(STATE_FILE);
+        GitGuard::global().load(&file).expect("readable");
+        turn
     }
 
     fn pinned(git_dir: PathBuf, work_tree: &Path) -> GitPlan {
@@ -1079,7 +1075,9 @@ mod tests {
         assert!(host_git(&parent, &["commit", "-q", "--allow-empty", "-m", "one"]).await);
         let root = parent.join("app");
         fs::create_dir(&root).expect("subfolder");
-        let guard = global();
+        let (_state, state) = project();
+        let _turn = global(&state).await;
+        let guard = GitGuard::global();
         guard.open(&root).expect("opens");
         assert!(host_git(&root, &["init", "-q", "-b", "planted"]).await);
         assert!(host_git(&root, &["commit", "-q", "--allow-empty", "-m", "two"]).await);
@@ -1132,7 +1130,8 @@ mod tests {
             vcpus: 1,
             ram_mib: 512,
         };
-        global();
+        let (_state, state) = project();
+        let _turn = global(&state).await;
         let vm = Guarded::<Mkdir>::start(config).await.expect("starts");
         let run = |command: &str| ExecRequest {
             command: command.into(),

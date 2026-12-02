@@ -43,13 +43,13 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
 /// A network-off config for a guarded VM, once the git guard has read its state as the app does at startup. Loaded
 /// once per process: loading again would forget the sessions of tests running beside.
 fn guarded(project: &Path) -> Option<KrunConfig> {
-    static STATE: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
-        let state = tempfile::tempdir().expect("temp dir");
-        let file = state.path().join(STATE_FILE);
+    static LOADED: LazyLock<()> = LazyLock::new(|| {
+        // Cargo's scratch folder for this target; each run starts from no state.
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("vm_krun-{STATE_FILE}"));
+        let _ = std::fs::remove_file(&file);
         GitGuard::global().load(&file).expect("readable");
-        state
     });
-    LazyLock::force(&STATE);
+    LazyLock::force(&LOADED);
     config(project, false)
 }
 
