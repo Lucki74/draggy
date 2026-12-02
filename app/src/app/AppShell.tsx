@@ -388,7 +388,7 @@ export default function AppShell({
     browserActions: effectiveSettings.browserActions !== false,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
-    commandSandbox: commandSandbox(sandbox.status),
+    commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
@@ -763,13 +763,12 @@ export default function AppShell({
   const chatId = currentChatId ?? "";
 
   useVmBoot({
-    ready: sandbox.status.state === "ready",
+    commands: environment.commandSandbox,
     runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder),
     workspaceId: active.id,
     chatId: currentChatId ?? undefined,
     chatFolder: Boolean(environment.chatFolder),
     network: effectiveSettings.sandboxNetwork === true,
-    yolo: active.permissionMode === "auto",
   });
 
   const onRegenerateChat = useCallback(

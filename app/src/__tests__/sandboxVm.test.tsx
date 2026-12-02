@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
-import { publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
+import { commandSandbox, publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
 
 /** The Linux sandbox VM in the renderer: the notice that names why commands ask first, the download that waits for a
@@ -68,7 +68,7 @@ describe("the notice when no VM can run commands", () => {
 });
 
 describe("booting the VM when a chat opens", () => {
-  const chat = { ready: true, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false, yolo: false };
+  const chat = { commands: "vm" as const, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
 
   it("boots it for a chat that can run commands, with the network as set", async () => {
     const api = await withStatus({ state: "ready" });
@@ -88,16 +88,26 @@ describe("booting the VM when a chat opens", () => {
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
+  it("does not show a boot failure in YOLO, where commands run on this computer", async () => {
+    const api = await withStatus({ state: "ready" });
+    api.prepare.mockResolvedValueOnce({ success: false, error: "out of memory" });
+    const { rerender } = render(<SandboxNotice t={t} />);
+    renderHook(() => useVmBoot({ ...chat, chatId: "chat-3" }));
+    await screen.findByRole("status");
+    rerender(<SandboxNotice t={t} yolo />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("leaves it alone when it is not set up or the chat runs no commands", async () => {
     const api = await withStatus({ state: "missing", bytes: 1 });
-    renderHook(() => useVmBoot({ ...chat, ready: false }));
+    renderHook(() => useVmBoot({ ...chat, commands: "none" }));
     renderHook(() => useVmBoot({ ...chat, runsCommands: false }));
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
   it("boots none in YOLO, which runs commands on this computer", async () => {
     const api = await withStatus({ state: "ready" });
-    const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: { ...chat, yolo: true } });
+    const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: { ...chat, commands: commandSandbox({ state: "ready" }, true) } });
     expect(api.prepare).not.toHaveBeenCalled();
     rerender(chat);
     expect(api.prepare).toHaveBeenCalledTimes(1);
@@ -123,7 +133,7 @@ describe("the network setting", () => {
 });
 
 describe("what a sandbox did to git", () => {
-  const chat = { ready: false, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false, yolo: false };
+  const chat = { commands: "none" as const, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
   const withValues = (key: string) => `${key} {path}{file}{error}{count}`;
   const none: GitNotice = { planted: [], changed: [], more: 0, gitOff: null };
 
