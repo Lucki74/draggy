@@ -41,12 +41,12 @@ The modes match the app's [permissions](doc:permissions), with one difference: t
 - `plan` reads and refuses everything else.
 - `ask` asks before every edit and every command.
 - `accept-edits` makes edits and asks before commands.
-- `yolo` asks for nothing.
+- `yolo` asks for nothing, and runs commands on your computer, not in the VM.
 
 Draggy asks on the terminal. `y` allows the call once, `a` allows the same path for the rest of the run, and anything else refuses it. For a command it asks every time, and there is no `a`. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
 
 > [!WARNING]
-> On Linux, commands run in a Debian VM that sees only the project folder, once `draggy sandbox install` has set it up (see below). Until then, and on macOS, `run_command` runs them directly on your computer, as you, and `draggy run` prints why. It is not available on Windows yet. Either way, in `ask` and `accept-edits` you are asked before each command, and `yolo` runs them without asking. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands on your computer, and none of your variables reach the VM.
+> On Linux, commands run in a Debian VM that sees only the project folder, once `draggy sandbox install` has set it up (see below). `yolo` never uses the VM: as with YOLO in the app, its commands run directly on your computer. Until the VM is set up, and on macOS, `run_command` runs them directly on your computer, as you, and `draggy run` prints why. It is not available on Windows yet. Either way, in `ask` and `accept-edits` you are asked before each command, and `yolo` runs them without asking. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands on your computer, and none of your variables reach the VM.
 
 ## Sandbox
 
@@ -106,7 +106,7 @@ It takes the flags of `draggy run` that choose the model and the agent: `-p`, `-
 - The default mode is `ask`: every edit and every command becomes a permission question in the editor. You can allow the call once or reject it. For the file tools you can also allow that path for the rest of the session. Draggy asks before every command.
 - When the editor says it can read and write files, `read_file`, `write_file` and `edit_file` go through the editor, so they see unsaved changes and the editor saves the result. Otherwise they work on the disk.
 - Stopping the reply in the editor cancels the turn, including a permission question that is still open.
-- Commands run as they do with `draggy run`: in the sandbox VM on Linux once it is set up, otherwise directly on your computer, and not on Windows yet.
+- Commands run as they do with `draggy run`: in the sandbox VM on Linux once it is set up, except in `yolo`, otherwise directly on your computer, and not on Windows yet.
 
 In Zed, add Draggy as a custom agent in your settings file, then pick it from the new-thread menu of the agent panel:
 

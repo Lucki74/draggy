@@ -52,7 +52,8 @@ Options:
 Tools: {tools}. {commands}
 
 Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
-nothing. Questions are asked on the terminal; when stdin is not a terminal, a call that needs one is refused.
+nothing and runs commands on this computer, never in the VM. Questions are asked on the terminal; when stdin is not
+a terminal, a call that needs one is refused.
 
 The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.
 
@@ -117,7 +118,7 @@ fn usage() -> String {
     let commands = if cfg!(windows) {
         "Commands are not available on Windows yet."
     } else if cfg!(target_os = "linux") {
-        "Commands run in a VM that sees only the project folder once `draggy sandbox install` has set it up; until then they run on this computer as you."
+        "Commands run in a VM that sees only the project folder once `draggy sandbox install` has set it up, except in yolo; until then they run on this computer as you."
     } else {
         "Commands run on this computer as you, with no sandbox."
     };

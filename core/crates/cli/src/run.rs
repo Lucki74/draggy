@@ -12,7 +12,7 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::Grant;
+use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::{Catalog, CatalogEntry};
@@ -150,6 +150,11 @@ pub struct Session {
     vm: Option<sandbox::Vm>,
 }
 
+/// YOLO keeps the host, as in the app; every other mode sends commands to the VM when one is set up.
+fn wants_vm(mode: PermissionMode, offered: &[Tool]) -> bool {
+    mode != PermissionMode::Auto && offered.iter().any(|tool| tool.annotations.executes)
+}
+
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
@@ -179,7 +184,7 @@ impl Session {
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
-        let vm = if offered.iter().any(|tool| tool.annotations.executes) {
+        let vm = if wants_vm(options.mode, &offered) {
             match sandbox::open(&runtime, &cwd, options.network) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
@@ -553,6 +558,14 @@ fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_yolo_a_command_goes_to_the_host_not_the_vm_and_in_ask_mode_with_a_vm_available_it_goes_to_the_vm()
+     {
+        let tools = tools::catalog();
+        assert!(!wants_vm(PermissionMode::Auto, &tools));
+        assert!(wants_vm(PermissionMode::Ask, &tools));
+    }
 
     #[test]
     fn the_first_stop_wins() {

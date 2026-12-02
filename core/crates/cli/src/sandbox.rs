@@ -129,7 +129,7 @@ pub fn status() -> u8 {
             let status = setup.status();
             if status == Status::Ready {
                 println!(
-                    "The sandbox is set up. Commands run in a VM that sees only the project folder."
+                    "The sandbox is set up. Commands run in a VM that sees only the project folder, except in yolo."
                 );
             } else {
                 println!("Commands run on this computer: {}.", reason(&status));
