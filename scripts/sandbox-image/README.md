@@ -15,14 +15,16 @@ It uses Debian trixie's default ext4 features (`has_journal ext_attr resize_inod
 Setup should use it like this:
 
 1. Download `draggy-sandbox-<suite>-<date>-<arch>.ext4.zst` from the release and check its size and SHA-256 against `<arch>.disk` in the pin.
-2. Unpack it with `zstd -d <file> -o root.ext4`. zstd writes the zeros as holes when it writes to a file, so the disk takes about SIZE_REAL on disk, not 8 GiB. Do not unpack through standard output (`zstd -dc > root.ext4`): that writes every zero.
+2. Unpack it with `zstd -d --sparse <file> -o root.ext4`. With `--sparse`, zstd writes the empty part of the file system as holes, so the disk takes about 800 MB on disk. Without it, zstd 1.5.5 (Ubuntu 24.04) and 1.5.7 write all 8 GiB.
 3. Give `root.ext4` to the VM backend.
+
+For the 20261130 snapshot:
 
 | | amd64 | arm64 |
 | --- | --- | --- |
-| compressed | SIZES | |
-| unpacked (apparent) | 8 GiB | 8 GiB |
-| unpacked (on disk) | | |
+| `.ext4.zst` | 154 MB | 148 MB |
+| `root.ext4`, apparent size | 8 GiB | 8 GiB |
+| `root.ext4`, on disk with `--sparse` | 808 MB | 783 MB |
 
 To check a disk by hand, run `e2fsck -fn root.ext4`; it reports no errors and leaves the file alone.
 
