@@ -1,16 +1,5 @@
-//! The host end of `relay.py`, which carries every connection to the guest's proxy port over one pipe pair.
-//! Each connection becomes one in-memory stream for the proxy.
-//!
-//! Frames go both ways as kind (u8), stream id (u32), payload length (u32), payload; integers are big-endian.
-//! - READY, relay to host, once: the relay listens.
-//! - OPEN, relay to host: a new connection, with the next id.
-//! - DATA: bytes of one stream.
-//! - END: the sender sends nothing more on this stream.
-//! - CLOSE: the stream is gone; drop it.
-//! - ACK, payload u32: the receiver delivered that many bytes, so the sender may send that many more.
-//!
-//! Each side keeps at most `WINDOW` bytes unacknowledged per stream. A stalled stream therefore holds at most
-//! `WINDOW` on each side, and neither side stops reading the shared pipe because of it.
+//! The host end of `relay.py`: all connections to the guest's proxy port share one pipe pair as frames of a kind
+//! byte, a big-endian u32 stream id and u32 payload length, then the payload. Each becomes one stream for the proxy.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -24,15 +13,22 @@ use tokio::task::JoinHandle;
 
 /// The relay script; it gets `relay_args` after `-c`.
 pub const RELAY: &str = include_str!("relay.py");
+/// Unacknowledged bytes per stream and direction: a stalled stream holds no more, so the shared pipe never waits.
 const WINDOW: usize = 256 << 10;
 const CHUNK: usize = 32 << 10;
 const MAX_STREAMS: usize = 256;
 
+/// Relay to host, once: it listens.
 const READY: u8 = 0;
+/// Relay to host: a new connection under the next id.
 const OPEN: u8 = 1;
+/// Bytes of one stream.
 const DATA: u8 = 2;
+/// The sender sends nothing more on this stream.
 const END: u8 = 3;
+/// The stream is gone; drop it.
 const CLOSE: u8 = 4;
+/// A u32: that many bytes were delivered, so the sender may send that many more.
 const ACK: u8 = 5;
 
 /// The relay's arguments, so the limits live only here.

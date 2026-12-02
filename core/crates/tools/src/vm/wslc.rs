@@ -1,7 +1,5 @@
-//! The Windows backend: a WSL container from the sandbox image, driven through the `wslc` CLI that WSL ships.
-//! One container per sandbox and one `wslc exec` per run, so no guest agent is needed. Containers never have a
-//! network device. With the network on, one more long-lived `wslc exec` runs `relay.py`, which listens on the
-//! guest's 127.0.0.1:3128 and carries each connection over its stdin and stdout to `proxy::serve` on the host.
+//! The Windows backend: a WSL container from the sandbox image, driven by WSL's `wslc` CLI, one `wslc exec` per run.
+//! It has no network device; network on adds `relay.py`, which carries guest 127.0.0.1:3128 to `proxy::serve`.
 
 use std::io;
 use std::sync::Arc;
