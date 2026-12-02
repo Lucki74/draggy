@@ -77,9 +77,18 @@ afterEach(() => {
 let messages: string[] = [];
 
 /** The app's side of the tabs: a layout that gains a tab per shell, and the pane each tab shows. */
-function Harness() {
+function Harness({ savedShell = "auto" }: { savedShell?: string }) {
   const [layout, setLayout] = useState(createDefaultDockLayout());
-  const tabs = useShellTabs({ workspaceId: "w1", defaultShell: "auto", layout, onLayoutChange: setLayout, onMessage: (text) => messages.push(text), t });
+  const [defaultShell, setDefaultShell] = useState(savedShell);
+  const tabs = useShellTabs({
+    workspaceId: "w1",
+    defaultShell: defaultShell || undefined,
+    layout,
+    onLayoutChange: setLayout,
+    onMessage: (text) => messages.push(text),
+    onDefaultShellGone: () => setDefaultShell(""),
+    t,
+  });
   return (
     <div>
       <button onClick={() => void tabs.openShell()}>new shell</button>
@@ -167,6 +176,23 @@ describe("shell tabs", () => {
 
     await waitFor(() => expect(messages).toContain(translations.en.terminalUnavailable));
     expect(screen.queryAllByTestId("tab")).toHaveLength(0);
+  });
+
+  it("sets a Default shell that is not installed back to Automatic and says so once", async () => {
+    shell.open = vi.fn(async (_workspace: string, options: { defaultShell?: string }) => ({
+      success: true,
+      id: `pty-${++counter}`,
+      shell: "powershell",
+      notice: options.defaultShell ? "bash is not installed, so commands run in PowerShell instead." : undefined,
+    }));
+    render(<Harness savedShell="bash" />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(screen.getAllByTestId("tab")).toHaveLength(1));
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(screen.getAllByTestId("tab")).toHaveLength(2));
+
+    expect(shell.open).toHaveBeenLastCalledWith("w1", { shell: undefined, defaultShell: undefined });
+    expect(messages).toEqual(["Bash is not installed, so the terminal opened Pwsh. Default shell is now Automatic."]);
   });
 
   it("puts a command on the prompt without pressing Enter", async () => {

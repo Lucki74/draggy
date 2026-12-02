@@ -58,10 +58,10 @@ export function subagentLimit(raw: unknown): number {
   return Math.min(4, Math.max(1, value));
 }
 
-/** The most child runs one parent turn may start, kept between 4 and 32. Unset means 8. */
+/** The most child runs one parent turn may start, kept between 4 and 32. Unset or null means no limit. */
 export function subagentTurnCap(raw: unknown): number {
-  const value = typeof raw === "number" && Number.isFinite(raw) ? Math.round(raw) : 8;
-  return Math.min(32, Math.max(4, value));
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return Infinity;
+  return Math.min(32, Math.max(4, Math.round(raw)));
 }
 
 /** Same cut as the live shell output display, so a finished child keeps no more than a live one showed. */

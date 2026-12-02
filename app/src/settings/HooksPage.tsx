@@ -166,7 +166,7 @@ function ProjectHooksGroup({
 
   if (projects.length === 0) {
     return (
-      <Group title={t("hooksProjectGroup")} description={t("hooksProjectDescription")}>
+      <Group title={t("hooksProjectGroup")}>
         <Block>
           <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("hooksNoProjects")}</p>
         </Block>
@@ -181,7 +181,7 @@ function ProjectHooksGroup({
   };
 
   return (
-    <Group title={t("hooksProjectGroup")} description={t("hooksProjectDescription")}>
+    <Group title={t("hooksProjectGroup")}>
       <Row label={t("hooksProject")}>
         <Select
           label={t("hooksProject")}

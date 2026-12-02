@@ -1,7 +1,7 @@
 import { translate } from "../i18n";
 import { translations } from "../translations";
 
-const SITE = "https://draggy.org";
+const DOCS = "https://docs.draggy.org";
 
 /** The phrases llama.cpp prints. Only the image, tool-call and missing-file ones have been seen in Draggy's logs. */
 const BY_TEXT: ReadonlyArray<{ pattern: RegExp; slug: string; key: string }> = [
@@ -73,10 +73,10 @@ function say(language: string, key: string, params: Record<string, string> = {})
   return translate(language, key).replace(/\{(\w+)\}/g, (_, name) => params[name] ?? "");
 }
 
-/** The article for a failure, in the reader's language when the site has one, English otherwise. */
+/** The entry for a failure on the docs' error page, in the reader's language when the docs have one, English otherwise. */
 export function articleUrl(slug: string, language: string): string {
   const folder = language !== "en" && translations[language] ? `${language}/` : "";
-  return `${SITE}/${folder}error/${slug}`;
+  return `${DOCS}/${folder}error#${slug}`;
 }
 
 function withArticle(message: string, slug: string, language: string, options: Options): string {

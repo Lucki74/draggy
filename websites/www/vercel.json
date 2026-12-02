@@ -40,6 +40,10 @@
     { "source": "/:lang(fr|es|ru)/wiki", "destination": "https://docs.draggy.org/:lang", "permanent": true },
     { "source": "/wiki/:slug*", "destination": "https://docs.draggy.org/:slug*", "permanent": true },
     { "source": "/:lang(fr|es|ru)/wiki/:slug*", "destination": "https://docs.draggy.org/:lang/:slug*", "permanent": true },
+    { "source": "/error", "destination": "https://docs.draggy.org/error", "permanent": true },
+    { "source": "/:lang(fr|es|ru)/error", "destination": "https://docs.draggy.org/:lang/error", "permanent": true },
+    { "source": "/error/:slug", "destination": "https://docs.draggy.org/error#:slug", "permanent": true },
+    { "source": "/:lang(fr|es|ru)/error/:slug", "destination": "https://docs.draggy.org/:lang/error#:slug", "permanent": true },
     {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "www.draggy.org" }],

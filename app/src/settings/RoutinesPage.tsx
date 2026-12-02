@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Block, Button, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
+import { FrequencyDialog } from "./FrequencyDialog";
 import PermissionChoice from "./PermissionChoice";
+import { describeFrequency, readFrequency } from "../routines/frequency";
 import { parseSchedule } from "../routines/schedule";
 import { DEFAULT_ROUTINE_MODE, type Routine } from "../routines/store";
 import { workspaceLabel } from "../workspaces";
@@ -20,10 +22,15 @@ interface RoutinesPageProps {
 }
 
 
-/** The sentence a schedule reads as, from its translation key and values. */
+const appLanguage = () => document.documentElement.lang || "en";
+
+/** The sentence a schedule reads as: the Set frequency wording when the dialog can show it. */
 function meaningText(schedule: string, t: Translate): string | null {
-  const parsed = parseSchedule(schedule, document.documentElement.lang || "en");
+  const locale = appLanguage();
+  const parsed = parseSchedule(schedule, locale);
   if (!parsed.ok) return null;
+  const frequency = readFrequency(parsed.cron);
+  if (frequency) return describeFrequency(frequency, t, locale);
   let text = t(parsed.meaning.key);
   for (const [name, value] of Object.entries(parsed.meaning.vars)) text = text.replace(`{${name}}`, value);
   return text;
@@ -37,6 +44,8 @@ interface Draft {
   workspaceId: string;
   permissionMode: PermissionMode;
   enabled: boolean;
+  /** When the scheduler counts the next run from; a new routine counts from its save. */
+  since: number | null;
 }
 
 const blank = (workspaceId: string): Draft => ({
@@ -47,12 +56,14 @@ const blank = (workspaceId: string): Draft => ({
   workspaceId,
   permissionMode: DEFAULT_ROUTINE_MODE,
   enabled: true,
+  since: null,
 });
 
 /** Code > Routines: prompts that run on a schedule, each in its own project and permission mode. */
 export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow, onOpenChat, t }: RoutinesPageProps) {
   const routines = settings.routines;
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [picking, setPicking] = useState(false);
   const nameOf = (id: string) => workspaceLabel(workspaces.find((one) => one.id === id), t);
 
   const save = (next: Routine[]) => onUpdate({ routines: next });
@@ -109,6 +120,8 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
   };
 
   const defaultWorkspace = workspaces[0]?.id ?? "";
+  const draftParsed = draft ? parseSchedule(draft.schedule) : null;
+  const draftCron = draftParsed?.ok ? draftParsed.cron : "";
 
   return (
     <Page title={t("routinesPage")} description={t("routinesPageDescription")}>
@@ -163,6 +176,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
                       workspaceId: routine.workspaceId,
                       permissionMode: routine.permissionMode,
                       enabled: routine.enabled,
+                      since: routine.lastRunAt ?? routine.createdAt,
                     })
                   }
                 >
@@ -204,17 +218,29 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
           <Row
             label={t("routineSchedule")}
             description={
-              meaningText(draft.schedule, t) ?? <span className="text-danger">{t("routineBadSchedule")}</span>
+              meaningText(draft.schedule, t) ?? (
+                <span className="text-danger">
+                  {t("routineBadSchedule")}: {draft.schedule}
+                </span>
+              )
             }
           >
-            <input
-              aria-label={t("routineSchedule")}
-              value={draft.schedule}
-              placeholder={t("routineSchedulePlaceholder")}
-              onChange={(e) => setDraft({ ...draft, schedule: e.target.value })}
-              className={FIELD}
-            />
+            <Button onClick={() => setPicking(true)}>{t("routineSetFrequency")}</Button>
           </Row>
+          {picking && (
+            <FrequencyDialog
+              cron={draftCron}
+              current={meaningText(draft.schedule, t) ?? draft.schedule}
+              since={draft.since}
+              onSave={(cron) => {
+                setDraft({ ...draft, schedule: cron });
+                setPicking(false);
+              }}
+              onClose={() => setPicking(false)}
+              t={t}
+              locale={appLanguage()}
+            />
+          )}
           <Row label={t("routineProject")}>
             <Select
               label={t("routineProject")}
@@ -240,7 +266,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
               <Button
                 tone="primary"
                 onClick={commit}
-                disabled={!parseSchedule(draft.schedule).ok || !draft.prompt.trim() || !draft.workspaceId}
+                disabled={!draftCron || !draft.prompt.trim() || !draft.workspaceId}
               >
                 {t("routineSave")}
               </Button>

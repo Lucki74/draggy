@@ -1,0 +1,66 @@
+name: Sandbox macOS
+
+# Format, clippy and tests for the macOS VM sandbox: the launcher in app/sandbox and core's draggy-tools.
+# Runners cannot start VMs, so the VM tests skip; the rest of core's macOS build stays paused in core.yml.
+on:
+  pull_request:
+    paths:
+      - "app/sandbox/**"
+      - "core/crates/tools/**"
+      - "core/crates/testkit/**"
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - ".github/workflows/sandbox-macos.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/sandbox/**"
+      - "core/crates/tools/**"
+      - "core/crates/testkit/**"
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - ".github/workflows/sandbox-macos.yml"
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same ref makes the older run pointless.
+concurrency:
+  group: sandbox-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Launcher and VM backend (macos-15)
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust with rustfmt and clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            app/sandbox
+            core
+
+      - name: Launcher
+        working-directory: app/sandbox
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test -q
+
+      - name: VM backend
+        working-directory: core
+        run: |
+          cargo clippy -p draggy-tools --all-targets --locked -- -D warnings
+          cargo test -p draggy-tools --locked -q
