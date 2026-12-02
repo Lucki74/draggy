@@ -83,7 +83,7 @@ mod host {
         return setup.status().await;
     }
 
-    /// The status, and on Windows `resume` when the user asked for the setup and only the import is left, as after
+    /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
     /// the restart WSL needs, so the renderer goes on with it.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
@@ -96,21 +96,6 @@ mod host {
             return status;
         }
         status
-    }
-
-    /// Installs WSL behind Windows' administrator prompt. The renderer calls it only after the user agreed.
-    pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        #[cfg(windows)]
-        let result = vms(data_dir, resource_dir).setup.install_wsl().await;
-        #[cfg(not(windows))]
-        let result: Result<(), String> = {
-            let _ = (data_dir, resource_dir);
-            Err("WSL is only for Windows.".into())
-        };
-        match result {
-            Ok(()) => json!({ "success": true }),
-            Err(error) => json!({ "success": false, "error": error }),
-        }
     }
 
     pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
@@ -354,7 +339,7 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
 }
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
-/// the user asked for before Windows restarted. It never runs an administrator step.
+/// the Draggy installer began before Windows restarted. It never runs an administrator step.
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::install(data_dir, resource_dir).await;
@@ -382,7 +367,7 @@ pub async fn prepare(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use host::{VmRun, cancel, install_wsl, run, stop_all};
+pub use host::{VmRun, cancel, run, stop_all};
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {
@@ -391,11 +376,6 @@ pub fn cancel(_run_id: &str) -> bool {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub async fn stop_all() {}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub async fn install_wsl(_data_dir: &Path, _resource_dir: Option<&Path>) -> Value {
-    json!({ "success": false })
-}
 
 #[cfg(test)]
 mod tests {

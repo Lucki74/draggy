@@ -11,7 +11,6 @@ import { GeneralPage } from "../settings/GeneralPages";
 import { installFakeDraggyApi } from "./helpers/draggyApi";
 import { THEME_PALETTES } from "../onboarding/palettes";
 import { defaultSettings } from "../app/settings";
-import { refreshSandbox } from "../app/sandbox";
 import { translations } from "../translations";
 import type { AppSettings, Language } from "../types";
 
@@ -318,45 +317,6 @@ describe("the preferences step", () => {
     await toPreferences();
     fireEvent.click(screen.getByRole("button", { name: en("onbMore") }));
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
-  });
-
-  /** Windows without WSL: the sandbox's status and its two setup calls. */
-  function withoutWsl(api: object) {
-    const sandbox = {
-      status: vi.fn(async () => ({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 })),
-      install: vi.fn(async () => ({ success: true })),
-      installWsl: vi.fn(async () => ({ success: true })),
-    };
-    Object.assign(api, { sandbox });
-    return sandbox;
-  }
-
-  afterEach(async () => {
-    // The sandbox's status is shared by the whole renderer, so the next test starts from none again.
-    (window as unknown as { draggy: object }).draggy = { sandbox: { status: async () => ({ state: "none" }) } };
-    await refreshSandbox();
-  });
-
-  it("offers the sandbox on Windows without WSL and installs it on Continue only while ticked", async () => {
-    const { api } = freshMachine();
-    const sandbox = withoutWsl(api);
-    const { unmount } = render(<Harness onFinish={() => {}} />);
-    await toPreferences();
-    const box = (await screen.findByRole("checkbox", { name: en("onbExtraSandbox") })) as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    fireEvent.click(box);
-    fireEvent.click(continueButton());
-    await screen.findByRole("heading", { name: en("onbReadyTitle") });
-    expect(sandbox.installWsl).not.toHaveBeenCalled();
-    unmount();
-
-    const ticked = withoutWsl(freshMachine().api);
-    render(<Harness onFinish={() => {}} />);
-    await toPreferences();
-    await screen.findByRole("checkbox", { name: en("onbExtraSandbox") });
-    fireEvent.click(continueButton());
-    await waitFor(() => expect(ticked.installWsl).toHaveBeenCalledTimes(1));
-    expect(ticked.install).not.toHaveBeenCalled();
   });
 
   it("queues a ticked extra behind the model", async () => {
