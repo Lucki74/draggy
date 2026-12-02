@@ -4,6 +4,7 @@
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
+pub mod proxy;
 pub mod wire;
 // Plain process calls, so its unit tests also run on Linux.
 #[cfg(any(windows, test))]
