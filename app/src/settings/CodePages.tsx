@@ -166,7 +166,7 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Linux only: whether commands in the sandbox VM reach the public internet, through Draggy's proxy. */
+/** Linux and Windows: whether commands in the sandbox reach the public internet, through Draggy's proxy. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status } = useSandbox();
   if (status.state === "none") return null;

@@ -67,6 +67,67 @@ describe("the notice when no VM can run commands", () => {
   });
 });
 
+describe("setting up the sandbox on Windows", () => {
+  it("says how to set up WSL, which the installer does, and offers no button for it", async () => {
+    for (const [reason, text] of [
+      ["noWsl", "sandboxUnavailableNoWsl"],
+      ["wslOld", "sandboxUnavailableWslOld"],
+    ] as const) {
+      const api = await withStatus({ state: "needsWsl", reason, bytes: 154_000_000 });
+      const { unmount } = render(<SandboxNotice t={t} />);
+      expect(screen.getByRole("status").textContent).toContain(`sandboxFallback ${text}`);
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(api.install).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it("goes on with the download after the restart only when the installer set up WSL", async () => {
+    const asked = await withStatus({ state: "missing", bytes: 154_000_000, resume: true });
+    await waitFor(() => expect(asked.install).toHaveBeenCalledTimes(1));
+    // A download that fails leaves the marker, so the status still says resume: it is not tried again on its own.
+    asked.install.mockResolvedValue({ success: false });
+    await act(async () => {
+      await refreshSandbox();
+    });
+    expect(asked.install).toHaveBeenCalledTimes(1);
+    const notAsked = await withStatus({ state: "missing", bytes: 154_000_000 });
+    expect(notAsked.install).not.toHaveBeenCalled();
+  });
+
+  it("names the restart, missing virtualization and WSL's own error, and offers nothing for them", async () => {
+    for (const [status, text] of [
+      [{ state: "unavailable", reason: "restartPending" }, "sandboxUnavailableRestartPending"],
+      [{ state: "unavailable", reason: "noVirtualization" }, "sandboxUnavailableNoVirtualization"],
+      [{ state: "failed", error: "E_UNEXPECTED" }, "sandboxWslFailed E_UNEXPECTED"],
+    ] as const) {
+      await withStatus(status);
+      const { unmount } = render(<SandboxNotice t={t} />);
+      expect(screen.getByRole("status").textContent).toContain(text);
+      expect(screen.queryByRole("button")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("gives the prompt, the notice and the commands one answer for each Windows state", async () => {
+    const windows = [
+      { state: "needsWsl", reason: "noWsl", bytes: 154_000_000 },
+      { state: "unavailable", reason: "restartPending" },
+      { state: "failed", error: "E_UNEXPECTED" },
+    ] as const;
+    for (const status of windows) {
+      expect(commandSandbox(status, false)).toBe("none");
+      expect(commandSandbox(status, true)).toBe("host");
+      await withStatus(status);
+      for (const [yolo, text] of [[false, "sandboxFallback "], [true, "sandboxFallbackYolo "]] as const) {
+        const { unmount } = render(<SandboxNotice t={t} yolo={yolo} />);
+        expect(screen.getByRole("status").textContent).toContain(text);
+        unmount();
+      }
+    }
+  });
+});
+
 describe("booting the VM when a chat opens", () => {
   const chat = { commands: "vm" as const, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
 

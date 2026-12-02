@@ -1223,8 +1223,8 @@ async function runTurn(
       name = "request_outside_sandbox";
       args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
     }
-    // With no VM on Linux, every command runs on the computer after the user approves it.
-    if (name === "run_command" && mode !== "auto" && environment.commandSandbox === "none") {
+    // With no sandbox, every command runs on the computer after the user approves it.
+    if (name === "run_command" && environment.commandSandbox === "none") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
