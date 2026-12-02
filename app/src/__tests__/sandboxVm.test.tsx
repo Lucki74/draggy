@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
 import { commandSandbox, publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
@@ -15,6 +15,7 @@ async function withStatus(status: SandboxStatus) {
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true })),
+    installWsl: vi.fn(async (): Promise<{ success: boolean; error?: string; declined?: boolean }> => ({ success: true })),
     prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
     gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
@@ -68,7 +69,15 @@ describe("the notice when no VM can run commands", () => {
 });
 
 describe("setting up the sandbox on Windows", () => {
-  it("says how to set up WSL, which the installer does, and offers no button for it", async () => {
+  /** Presses the notice's WSL button and says yes in the dialog. */
+  async function setUpWsl() {
+    fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "sandboxWslSetUp" }));
+    });
+  }
+
+  it("offers WSL's step when WSL is missing or too old, and runs it once only after a yes", async () => {
     for (const [reason, text] of [
       ["noWsl", "sandboxUnavailableNoWsl"],
       ["wslOld", "sandboxUnavailableWslOld"],
@@ -76,13 +85,79 @@ describe("setting up the sandbox on Windows", () => {
       const api = await withStatus({ state: "needsWsl", reason, bytes: 154_000_000 });
       const { unmount } = render(<SandboxNotice t={t} />);
       expect(screen.getByRole("status").textContent).toContain(`sandboxFallback ${text}`);
-      expect(screen.queryByRole("button")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+      expect(screen.getByText("sandboxWslConfirmTitle")).toBeTruthy();
+      fireEvent.click(screen.getAllByRole("button", { name: "cancel" })[0]);
+      expect(api.installWsl).not.toHaveBeenCalled();
+      await setUpWsl();
+      expect(api.installWsl).toHaveBeenCalledTimes(1);
       expect(api.install).not.toHaveBeenCalled();
       unmount();
     }
   });
 
-  it("goes on with the download after the restart only when the installer set up WSL", async () => {
+  it("does nothing on a second press while WSL's step runs", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    let finish = (_: { success: boolean }) => {};
+    api.installWsl.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<SandboxNotice t={t} />);
+    await setUpWsl();
+    const button = screen.getByRole("button", { name: "sandboxInstalling" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.installWsl).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ success: true }));
+  });
+
+  it("names the restart WSL waits for, and goes on with the download when there is none", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.status.mockResolvedValue({ state: "unavailable", reason: "restartPending" });
+    await setUpWsl();
+    expect(screen.getByRole("status").textContent).toContain("sandboxUnavailableRestartPending");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(api.install).not.toHaveBeenCalled();
+
+    const straight = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    straight.status.mockResolvedValue({ state: "missing", bytes: 154_000_000 });
+    await setUpWsl();
+    await waitFor(() => expect(straight.install).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves the notice as it was after a No at the administrator prompt, and shows a real failure", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    const { container } = render(<SandboxNotice t={t} />);
+    const before = container.textContent;
+    api.installWsl.mockResolvedValue({ success: false, declined: true });
+    await setUpWsl();
+    expect(container.textContent).toBe(before);
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+
+    api.installWsl.mockResolvedValue({ success: false, error: "WSL's installer failed: exit code 0x1" });
+    await setUpWsl();
+    expect(screen.getByRole("status").textContent).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1");
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+    expect(api.installWsl).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers WSL's step nowhere else: not on Linux or macOS, not once WSL is there", async () => {
+    for (const status of [
+      { state: "missing", bytes: 164_000_000 },
+      { state: "unavailable", reason: "noKvm" },
+      { state: "none" },
+      { state: "ready" },
+      { state: "unavailable", reason: "noVirtualization" },
+      { state: "failed", error: "E_UNEXPECTED" },
+    ] as const) {
+      await withStatus(status);
+      const { unmount } = render(<SandboxNotice t={t} />);
+      expect(screen.queryByRole("button", { name: "sandboxWslSetUp" })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("goes on with the download after the restart only when WSL's step ran", async () => {
     const asked = await withStatus({ state: "missing", bytes: 154_000_000, resume: true });
     await waitFor(() => expect(asked.install).toHaveBeenCalledTimes(1));
     // A download that fails leaves the marker, so the status still says resume: it is not tried again on its own.
