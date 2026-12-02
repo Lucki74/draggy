@@ -63,7 +63,7 @@ export function ProcessFold({ steps, entries, live, durationMs, view, language, 
         type="button"
         aria-expanded={open}
         onClick={() => setClicked(!open)}
-        className="flex min-h-7 max-w-full items-center gap-1.5 rounded-xs text-start text-[13px] text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="flex min-h-7 max-w-full items-center gap-1.5 rounded-xs text-start text-[0.8125rem] text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2"
       >
         {head && <span data-testid={live ? undefined : "process-time"} className="whitespace-nowrap tabular-nums">{head}</span>}
         {live && time && <span data-testid="process-time" className="whitespace-nowrap tabular-nums text-text-tertiary">{time}</span>}
@@ -80,7 +80,7 @@ export function ProcessFold({ steps, entries, live, durationMs, view, language, 
           </>
         )}
         {!live && !open && edits > 0 && (totals.added > 0 || totals.removed > 0) && (
-          <span className="step-fade ms-1 whitespace-nowrap font-mono text-[12px] tabular-nums">
+          <span className="step-fade ms-1 whitespace-nowrap font-mono text-[0.75rem] tabular-nums">
             <span className="text-ok">+{totals.added}</span> <span className="text-danger">−{totals.removed}</span>
           </span>
         )}

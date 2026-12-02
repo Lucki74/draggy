@@ -50,19 +50,19 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-text-secondary">{t("comparePickModels")}</p>
+          <p className="text-[0.8125rem] text-text-secondary">{t("comparePickModels")}</p>
           <ModelChoices open model={models} onPick={toggle} t={t} />
-          {billed && <p className="text-[12px] text-text-secondary">{t("compareBilled")}</p>}
+          {billed && <p className="text-[0.75rem] text-text-secondary">{t("compareBilled")}</p>}
           <textarea
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             aria-label={t("comparePrompt")}
             placeholder={t("comparePrompt")}
             rows={3}
-            className="w-full resize-none rounded-sm bg-surface-base px-2 py-1.5 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
+            className="w-full resize-none rounded-sm bg-surface-base px-2 py-1.5 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
           />
           <div className="flex items-center justify-end gap-3">
-            {busy && <p className="text-[12px] text-text-secondary">{t("compareBusy")}</p>}
+            {busy && <p className="text-[0.75rem] text-text-secondary">{t("compareBusy")}</p>}
             <Button
               disabled={!ready || starting || busy}
               onClick={() => {
@@ -107,11 +107,11 @@ function CompareColumn({
   return (
     <section aria-label={label(entry.model)} className="flex min-w-0 flex-col gap-2 rounded-md border border-rule p-3">
       <header className="flex items-center gap-2">
-        <h3 className="flex-1 truncate text-[13px] font-semibold text-text-primary">{label(entry.model)}</h3>
-        {metrics && <span className="text-[12px] tabular-nums text-text-secondary">{(metrics.totalMs / 1000).toFixed(1)}s</span>}
+        <h3 className="flex-1 truncate text-[0.8125rem] font-semibold text-text-primary">{label(entry.model)}</h3>
+        {metrics && <span className="text-[0.75rem] tabular-nums text-text-secondary">{(metrics.totalMs / 1000).toFixed(1)}s</span>}
         {running && <IconButton name="stop" label={t("stopGenerating")} size="sm" onClick={() => onStop(entry.chatId)} />}
       </header>
-      <div className="max-h-[55vh] min-h-24 overflow-y-auto text-[13px] text-text-primary">
+      <div className="max-h-[55vh] min-h-24 overflow-y-auto text-[0.8125rem] text-text-primary">
         {answer ? <StreamingMarkdown source={answer} streaming={running} animateOnMount={false} /> : <p className="text-text-secondary">{waiting ?? (reply?.stopped ? t("compareStopped") : "")}</p>}
       </div>
       {metrics && <MetricsFooter metrics={metrics} t={t} />}

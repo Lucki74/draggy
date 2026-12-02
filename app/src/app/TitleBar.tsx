@@ -126,7 +126,7 @@ export function TitleBar({
             onClick={onOpenPlan}
             aria-label={`${t("plan")}: ${planProgress}`}
             title={t("plan")}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] tabular-nums text-text-secondary bg-surface-tint border border-rule hover:bg-surface-raised hover:text-text-primary cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[0.6875rem] tabular-nums text-text-secondary bg-surface-tint border border-rule hover:bg-surface-raised hover:text-text-primary cursor-pointer transition-colors"
           >
             <Icon name="circle-half" size={12} />
             {planProgress}
@@ -137,7 +137,7 @@ export function TitleBar({
             onClick={onOpenDiff}
             aria-label={t("openDiff")}
             title={t("openDiff")}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-mono tabular-nums bg-surface-tint border border-rule hover:bg-surface-raised cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[0.6875rem] font-mono tabular-nums bg-surface-tint border border-rule hover:bg-surface-raised cursor-pointer transition-colors"
           >
             {diffStats.added > 0 && <span className="text-ok font-semibold">+{diffStats.added}</span>}
             {(diffStats.modified ?? 0) > 0 && (
@@ -158,7 +158,7 @@ export function TitleBar({
               <button
                 type="button"
                 {...props}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-pill text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-pill text-[0.75rem] font-medium text-text-secondary hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
               >
                 <span>{t("views")}</span>
                 <Icon name="caret-down" size={16} />

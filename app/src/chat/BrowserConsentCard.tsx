@@ -56,9 +56,9 @@ export default function BrowserConsentCard({ t }: { t: (key: string) => string }
       data-consent={ask.id}
       className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4"
     >
-      <p className="text-[13px] text-warn">{question}</p>
-      <p className="mt-2 text-[15px] font-medium text-text-primary break-all">{ask.host}</p>
-      {ask.detail && <p className="mt-1 text-[13px] text-text-secondary break-words">{ask.detail}</p>}
+      <p className="text-[0.8125rem] text-warn">{question}</p>
+      <p className="mt-2 text-[0.9375rem] font-medium text-text-primary break-all">{ask.host}</p>
+      {ask.detail && <p className="mt-1 text-[0.8125rem] text-text-secondary break-words">{ask.detail}</p>}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button ref={firstChoice} variant="primary" size="dense" disabled={sending} onClick={() => answer("session")}>

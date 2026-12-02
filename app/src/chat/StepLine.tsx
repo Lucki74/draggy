@@ -24,7 +24,7 @@ interface StepLineProps {
 export function StepLine({ verb, target, mono, meta, failed, active, open, onToggle, time, actions, details, hoverCaret, t }: StepLineProps) {
   return (
     <div className={`step-rise${open ? " step-open" : ""}${hoverCaret ? " caret-on-hover" : ""}`}>
-      <div className="rail-row flex min-h-6 items-center gap-[7px] text-[13px] text-text-secondary">
+      <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
         <button
           type="button"
           data-testid={onToggle ? "step-details-toggle" : undefined}
@@ -37,11 +37,11 @@ export function StepLine({ verb, target, mono, meta, failed, active, open, onTog
           {/* A verb with no target carries the whole line, a long URL included, so it is the part that shrinks. */}
           <span className={`${target ? "flex-none" : "min-w-0 truncate"}${active ? " live-sweep" : ""}`}>{verb}</span>
           {target && (
-            <span className={`min-w-0 text-text-tertiary ${open ? "whitespace-pre-wrap wrap-anywhere" : "truncate"}${mono ? " font-mono text-[12px]" : ""}`}>
+            <span className={`min-w-0 text-text-tertiary ${open ? "whitespace-pre-wrap wrap-anywhere" : "truncate"}${mono ? " font-mono text-[0.75rem]" : ""}`}>
               {target}
             </span>
           )}
-          {meta && !active && <span className={`flex-none text-[12px] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
+          {meta && !active && <span className={`flex-none text-[0.75rem] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
           {onToggle && (
             // One line tall and centred in it, so the caret sits on the text whether the row is open or wrapped.
             <span className="step-caret box-content flex h-[1lh] flex-none items-center text-text-tertiary">
@@ -63,4 +63,4 @@ export function StepLine({ verb, target, mono, meta, failed, active, open, onTog
   );
 }
 
-export const linkClass = "text-[12px] text-text-secondary hover:text-text-primary underline-offset-2 hover:underline";
+export const linkClass = "text-[0.75rem] text-text-secondary hover:text-text-primary underline-offset-2 hover:underline";

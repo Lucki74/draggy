@@ -7,6 +7,7 @@ import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
 import type { AppSettings, Language, SearchProvider, StorageStats, UpdaterState, Workspace } from "../types";
 import { swallowed } from "../logger";
+import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
 type Translate = (key: string) => string;
 
@@ -48,15 +49,11 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
           <AccentPicker value={settings.accent} onChange={(accent) => onUpdate({ accent })} t={t} />
         </Row>
         <Row label={t("textSize")}>
-          <Segmented
+          <Select
             label={t("textSize")}
-            value={settings.fontSize}
-            options={[
-              { id: "sm", label: t("textSmall") },
-              { id: "base", label: t("textMedium") },
-              { id: "lg", label: t("textLarge") },
-            ]}
-            onChange={(fontSize) => onUpdate({ fontSize })}
+            value={String(textSizePx(settings.textSize))}
+            options={TEXT_SIZE_OPTIONS}
+            onChange={(size) => onUpdate({ textSize: Number(size) })}
           />
         </Row>
       </Group>
@@ -148,10 +145,10 @@ export function UpdatesPage({ t }: { t: Translate }) {
     <Page title={t("settingsUpdates")}>
       <Group>
         <Row label={t("currentVersion")}>
-          <p className="text-[13px] font-medium tabular-nums text-text-primary">
+          <p className="text-[0.8125rem] font-medium tabular-nums text-text-primary">
             {info ? versionLabel(info.version, t) : "…"}
             {info && !info.packaged && (
-              <span className="ms-2 rounded-pill bg-surface-raised px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+              <span className="ms-2 rounded-pill bg-surface-raised px-2 py-0.5 text-[0.6875rem] font-medium text-text-secondary">
                 {t("development")}
               </span>
             )}
@@ -313,7 +310,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
     <Page title={t("data")}>
       {stats && (
         <section className="space-y-2">
-          <h3 className="text-[13px] font-medium leading-5 text-text-secondary">
+          <h3 className="text-[0.8125rem] font-medium leading-5 text-text-secondary">
             {t("storedOnDisk")}
           </h3>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

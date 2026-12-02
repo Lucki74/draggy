@@ -43,7 +43,7 @@ export default function TelegramPanel({ settings, onUpdate, workspaces, t }: Tel
   }, [pairing]);
 
   if (!api) {
-    return <p className="text-[13px] text-text-tertiary">{t("telegramUnavailable")}</p>;
+    return <p className="text-[0.8125rem] text-text-tertiary">{t("telegramUnavailable")}</p>;
   }
 
   const run = (call: Promise<TelegramStatus>) => void call.then(setStatus).catch(swallowed("extensions", "the main process already logged this call"));
@@ -66,7 +66,7 @@ export default function TelegramPanel({ settings, onUpdate, workspaces, t }: Tel
 
   return (
     <div className="space-y-6">
-      <p className="text-[13px] leading-5 text-text-secondary">{t("telegramDescription")}</p>
+      <p className="text-[0.8125rem] leading-5 text-text-secondary">{t("telegramDescription")}</p>
       <Group title={t("telegramBot")}>
         <Row label={t("telegramToken")} description={status?.hasToken ? t("telegramTokenSaved") : undefined}>
           <div className="flex items-center gap-2">
@@ -78,7 +78,7 @@ export default function TelegramPanel({ settings, onUpdate, workspaces, t }: Tel
               value={token}
               placeholder={status?.hasToken ? "••••••••" : "123456:ABC…"}
               onChange={(e) => setToken(e.target.value)}
-              className={`${FIELD} font-mono text-[12px]`}
+              className={`${FIELD} font-mono text-[0.75rem]`}
             />
             <Button onClick={saveToken} disabled={!token.trim()}>
               {t("telegramSaveToken")}
@@ -120,7 +120,7 @@ export default function TelegramPanel({ settings, onUpdate, workspaces, t }: Tel
       <Group title={t("telegramPaired")}>
         {(status?.paired ?? []).length === 0 ? (
           <Block>
-            <p className="text-[13px] leading-5 text-text-tertiary">{t("telegramNoPaired")}</p>
+            <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("telegramNoPaired")}</p>
           </Block>
         ) : (
           status?.paired.map((chat) => (
@@ -134,13 +134,13 @@ export default function TelegramPanel({ settings, onUpdate, workspaces, t }: Tel
         <Block>
           {codeLive && pairing ? (
             <div className="space-y-1">
-              <p className="font-mono text-[28px] font-semibold tracking-[0.3em] text-text-primary">{pairing.code}</p>
-              <p className="text-[13px] leading-5 text-text-secondary">
+              <p className="font-mono text-[1.75rem] font-semibold tracking-[0.3em] text-text-primary">{pairing.code}</p>
+              <p className="text-[0.8125rem] leading-5 text-text-secondary">
                 {t("telegramPairHelp").replace("{minutes}", String(minutesLeft))}
               </p>
             </div>
           ) : status && status.lockedSecs > 0 ? (
-            <p className="text-[13px] leading-5 text-danger">
+            <p className="text-[0.8125rem] leading-5 text-danger">
               {t("telegramLocked").replace("{minutes}", String(Math.ceil(status.lockedSecs / 60)))}
             </p>
           ) : null}

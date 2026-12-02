@@ -53,7 +53,7 @@ export function MarkdownBlockquote({ children, ...props }: React.ComponentPropsW
     const config = ALERT_CONFIG[alert.type] || ALERT_CONFIG.note;
     return (
       <div className={`my-4 ps-4 py-0.5 border-s-2 ${config.border}`}>
-        <div className={`flex items-center gap-2 mb-1 text-[13px] font-semibold ${config.text}`}>
+        <div className={`flex items-center gap-2 mb-1 text-[0.8125rem] font-semibold ${config.text}`}>
           <Icon name={config.icon} size={16} className="flex-shrink-0" />
           <span>{config.title}</span>
         </div>

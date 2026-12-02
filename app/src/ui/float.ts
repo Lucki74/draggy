@@ -44,7 +44,7 @@ export function useDismiss(
 }
 
 export const FLOAT_CLASSES =
-    "absolute z-50 min-w-44 rounded-sm bg-surface-base shadow-elev-1 text-[13px] text-text-primary float-in";
+    "absolute z-50 min-w-44 rounded-sm bg-surface-base shadow-elev-1 text-[0.8125rem] text-text-primary float-in";
 
 export function floatPosition(align: PopoverAlign, side: PopoverSide) {
     return `${align === "end" ? "end-0" : "start-0"} ${side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"}`;

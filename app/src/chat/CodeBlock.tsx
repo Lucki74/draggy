@@ -31,7 +31,7 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
   return (
     <div dir="ltr" data-code={language} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
       <div data-copy-skip className="flex items-center justify-between h-9 ps-4 pe-2 border-b border-rule">
-        <span className="font-mono text-[12px] text-text-secondary">{language}</span>
+        <span className="font-mono text-[0.75rem] text-text-secondary">{language}</span>
         <div className="flex items-center gap-1">
         {runShell ? (
           <button
@@ -41,7 +41,7 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
               if (event.isTrusted) requestPrefill({ command: value, shell: runShell });
             }}
             title={t("runInTerminal")}
-            className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+            className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
           >
             <Icon name="terminal-window" size={14} />
             <span>{t("runInTerminal")}</span>
@@ -50,7 +50,7 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
         <button
           type="button"
           onClick={copyCode}
-          className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+          className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
         >
           <Icon name={isCopied ? "check" : "copy"} size={14} />
           <span>{isCopied ? t("codeCopied") : t("copyCode")}</span>

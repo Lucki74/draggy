@@ -316,7 +316,7 @@ export default function ComponentGallery() {
         <section className="space-y-3" data-gallery="composer">
           <h2 className="text-sm font-semibold text-text-secondary">Composer</h2>
           <div className="rounded-lg bg-surface-canvas py-10 px-4 flex flex-col items-center">
-            <h1 className="mb-6 display-line text-[32px] leading-10 font-semibold tracking-[-0.01em] text-text-primary">Where should we start?</h1>
+            <h1 className="mb-6 display-line text-[2rem] leading-10 font-semibold tracking-[-0.01em] text-text-primary">Where should we start?</h1>
             <ComposerPreview variant="home" />
           </div>
           <div className="rounded-lg bg-surface-canvas pt-4">

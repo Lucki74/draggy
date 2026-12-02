@@ -517,14 +517,14 @@ export function Composer({
                                         event.preventDefault();
                                         pickMention(path);
                                     }}
-                                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-start text-[13px] ${
+                                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-start text-[0.8125rem] ${
                                         index === mentionIndex ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised"
                                     }`}
                                 >
                                     <Icon name="file" size={16} className="flex-shrink-0 text-text-tertiary" />
-                                    <span className="font-mono text-[12px] text-text-primary flex-shrink-0">{path.slice(cut)}</span>
+                                    <span className="font-mono text-[0.75rem] text-text-primary flex-shrink-0">{path.slice(cut)}</span>
                                     {cut > 0 && (
-                                        <span dir="ltr" className="min-w-0 truncate font-mono text-[12px] text-text-tertiary">
+                                        <span dir="ltr" className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
                                             {path.slice(0, cut - 1)}
                                         </span>
                                     )}
@@ -551,13 +551,13 @@ export function Composer({
                                     event.preventDefault();
                                     pickSlash(command.id);
                                 }}
-                                className={`w-full flex items-baseline gap-3 px-3 py-1.5 text-start text-[13px] ${
+                                className={`w-full flex items-baseline gap-3 px-3 py-1.5 text-start text-[0.8125rem] ${
                                     index === activeSlashIndex ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised"
                                 }`}
                             >
-                                <span className="font-mono text-[12px] text-text-primary flex-shrink-0">/{command.id}</span>
+                                <span className="font-mono text-[0.75rem] text-text-primary flex-shrink-0">/{command.id}</span>
                                 {command.badge && (
-                                    <span className="flex-shrink-0 rounded px-1 text-[11px] text-text-tertiary border border-rule">{command.badge}</span>
+                                    <span className="flex-shrink-0 rounded px-1 text-[0.6875rem] text-text-tertiary border border-rule">{command.badge}</span>
                                 )}
                                 <span className="min-w-0 truncate">{command.description ?? t(command.label)}</span>
                             </button>
@@ -566,7 +566,7 @@ export function Composer({
                 )}
 
                 {noModel && !cloudModels && (
-                    <p role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
+                    <p role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
                         {t("composerNoModelHint")}{" "}
                         <button
                             type="button"
@@ -582,7 +582,7 @@ export function Composer({
                 {surface === "code" && <SandboxGitNotice t={t} />}
 
                 {slowModel && surface === "code" && (
-                    <p role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
+                    <p role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
                         {t("slowCodeNotice")}
                     </p>
                 )}
@@ -601,7 +601,7 @@ export function Composer({
                     />
                 )}
                 {queued && chat.isGenerating && (
-                    <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-secondary">
+                    <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.75rem] text-text-secondary">
                         <span className="inline-flex items-center gap-1.5"><Kbd>Enter</Kbd>{t("queueKeyNext")}</span>
                         <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Enter</Kbd>{t("queueKeyQueue")}</span>
                         <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Shift+Enter</Kbd>{t("queueKeyInterrupt")}</span>
@@ -650,7 +650,7 @@ export function Composer({
                                 attachedFiles.some((f) => !isTile(f))) && (
                                 <div className="flex flex-wrap gap-1.5">
                                     {notice && (
-                                        <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[12px] text-text-secondary">
+                                        <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[0.75rem] text-text-secondary">
                                             <Icon name="check" size={16} />
                                             {notice}
                                         </span>
@@ -659,7 +659,7 @@ export function Composer({
                                         <span
                                             key={message}
                                             role="alert"
-                                            className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-danger/10 text-[12px] text-danger"
+                                            className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-danger/10 text-[0.75rem] text-danger"
                                         >
                                             <Icon name="warning-circle" size={16} />
                                             {message}
@@ -689,7 +689,7 @@ export function Composer({
                             ref={chipLayerRef}
                             aria-hidden="true"
                             data-testid="command-chips"
-                            className="absolute inset-0 px-4 pt-3.5 pb-1 text-[15px] leading-6 whitespace-pre-wrap break-words overflow-y-auto pointer-events-none text-transparent"
+                            className="absolute inset-0 px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 whitespace-pre-wrap break-words overflow-y-auto pointer-events-none text-transparent"
                             style={{ scrollbarColor: "transparent transparent" }}
                         >
                             {chipSegments(input, chipRanges).map((part, index) =>
@@ -786,7 +786,7 @@ export function Composer({
                             }
                         }}
                         placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
-                        className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
+                        className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                         rows={1}
                         style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `${MAX_INPUT_HEIGHT}px` }}
                     />
@@ -909,7 +909,7 @@ export function Composer({
                                                         close();
                                                         onOpenSettings(tab);
                                                     }}
-                                                    className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+                                                    className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[0.6875rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
                                                 >
                                                     <Icon name={tab === "models" ? "cpu" : "plug"} size={12} />
                                                     {t(tab === "models" ? "manageModels" : "providers")}
@@ -925,7 +925,7 @@ export function Composer({
                                                     close();
                                                     onCompare();
                                                 }}
-                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed"
+                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[0.6875rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed"
                                             >
                                                 <Icon name="git-diff" size={12} />
                                                 {t("compareModels")}
@@ -1009,7 +1009,7 @@ export function Composer({
                                                             close();
                                                             if (!current) workContext.onSelectProject!(project.id);
                                                         }}
-                                                        className={`w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[13px] transition-colors hover:bg-surface-raised ${current ? "bg-surface-tint font-medium" : ""}`}
+                                                        className={`w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[0.8125rem] transition-colors hover:bg-surface-raised ${current ? "bg-surface-tint font-medium" : ""}`}
                                                     >
                                                         <Icon name="folder-simple" size={14} />
                                                         <span className="flex-1 min-w-0 truncate">{project.name}</span>
@@ -1032,7 +1032,7 @@ export function Composer({
                                                         close();
                                                         item.run!();
                                                     }}
-                                                    className="w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+                                                    className="w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
                                                 >
                                                     <Icon name={item.icon as never} size={13} />
                                                     {item.label}

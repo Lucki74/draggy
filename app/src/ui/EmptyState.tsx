@@ -19,7 +19,7 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <div className={`flex flex-col items-center justify-center p-8 text-center space-y-3 ${className}`}>
-      <p className="text-[13px] text-text-secondary">{message}</p>
+      <p className="text-[0.8125rem] text-text-secondary">{message}</p>
       {actionLabel && onAction && (
         <Button variant="secondary" size="dense" onClick={onAction} icon={actionIcon}>
           {actionLabel}

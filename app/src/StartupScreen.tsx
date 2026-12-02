@@ -20,7 +20,7 @@ function RecentLog({ label }: { label: string }) {
   }, []);
   if (!lines.length) return null;
   return (
-    <pre aria-label={label} className="max-h-40 w-full select-text overflow-auto rounded-sm bg-surface-raised p-2 text-start font-mono text-[11px] leading-4 text-text-secondary">
+    <pre aria-label={label} className="max-h-40 w-full select-text overflow-auto rounded-sm bg-surface-raised p-2 text-start font-mono text-[0.6875rem] leading-4 text-text-secondary">
       {lines.join("\n")}
     </pre>
   );
@@ -107,8 +107,8 @@ export default function StartupScreen({ modelName, language, onReady, onUseProvi
           <div className="flex max-w-md flex-col items-center gap-4 text-center">
             <Icon name={error.disk ? "hard-drive" : "warning-circle"} size={32} className="text-danger" />
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[15px] font-semibold leading-6">{t("startupFailed")}</h1>
-              <p role="alert" className="text-[13px] leading-5 text-text-secondary">
+              <h1 className="text-[0.9375rem] font-semibold leading-6">{t("startupFailed")}</h1>
+              <p role="alert" className="text-[0.8125rem] leading-5 text-text-secondary">
                 {error.message}
               </p>
             </div>
@@ -130,7 +130,7 @@ export default function StartupScreen({ modelName, language, onReady, onUseProvi
         ) : (
           <>
             <EmberMark />
-            <p role="status" className="mt-2 min-h-5 text-center text-[14px] leading-5 text-text-secondary">
+            <p role="status" className="mt-2 min-h-5 text-center text-[0.875rem] leading-5 text-text-secondary">
               {status}
             </p>
             <div className="mt-4 w-full max-w-[220px]">
@@ -138,7 +138,7 @@ export default function StartupScreen({ modelName, language, onReady, onUseProvi
                 <>
                   <ProgressLine progress={fraction} label={status} />
                   {measured && (
-                    <p className="mt-2 flex justify-between gap-3 text-[12px] leading-4 text-text-tertiary">
+                    <p className="mt-2 flex justify-between gap-3 text-[0.75rem] leading-4 text-text-tertiary">
                       <span className="min-w-0 truncate">{progress.label}</span>
                       <span className="flex-shrink-0 tabular-nums">
                         {formatTransferred(progress.completed, progress.total, language)}

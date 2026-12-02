@@ -20,7 +20,7 @@ export const defaultSettings: AppSettings = {
   // Only a new install gets this: anyone with saved settings keeps the theme they saved.
   theme: "system",
   accent: DEFAULT_ACCENT,
-  fontSize: "base",
+  textSize: 13,
   language: "en",
   // Empty means "not chosen yet": the startup screen adopts whatever is
   // already installed, and sizes a model to the graphics card if nothing is.
@@ -82,7 +82,23 @@ export const defaultSettings: AppSettings = {
   displayCurrency: "USD",
 };
 
-export const FONT_SIZES = { sm: "13px", base: "15px", lg: "18px" };
+const DEFAULT_TEXT_SIZE = 13;
+/** The text size picker's choices: whole pixels from 7 to 16. */
+export const TEXT_SIZE_OPTIONS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((size) => ({ id: String(size), label: `${size} px` }));
+
+/** The text size choices before pixels, by the size nearest their chat text of 13, 15 and 18 px. */
+const LEGACY_TEXT_SIZES: Record<string, number> = { sm: 11, base: 13, lg: 16 };
+
+/** A saved text size as a whole pixel from 7 to 16; anything else reads as the default. */
+export function textSizePx(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_TEXT_SIZE;
+  return Math.min(16, Math.max(7, Math.round(raw)));
+}
+
+/** The root font size for a text size. Styles use rem sized for a 16px root at the default text size. */
+export function rootFontSize(textSize: unknown): string {
+  return `${(textSizePx(textSize) * 16) / DEFAULT_TEXT_SIZE}px`;
+}
 
 export function resolveTheme(setting: AppSettings["theme"], prefersDark: boolean): "light" | "dark" {
   if (setting === "system") return prefersDark ? "dark" : "light";
@@ -203,6 +219,12 @@ export function loadSettings(): AppSettings {
       legacy[key] = EFFORT_DEFAULT;
       migrated = true;
     }
+  }
+  // Text size was Small, Medium or Large for chat text only. The old key stays for older builds.
+  const legacySize = LEGACY_TEXT_SIZES[String((parsed as { fontSize?: unknown }).fontSize)];
+  if (!("textSize" in parsed) && legacySize) {
+    parsed.textSize = legacySize;
+    migrated = true;
   }
   // The per-turn child cap was saved as 8 whether chosen or not, so 8 reads as never chosen and
   // becomes no limit. The old key stays for older builds; the new one's presence marks the move done.
@@ -356,11 +378,8 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     document.documentElement.lang = settings.language;
     document.documentElement.dir = "ltr";
 
-    document.documentElement.style.setProperty(
-      "--chat-font-size",
-      FONT_SIZES[settings.fontSize],
-    );
-  }, [settings.fontSize, settings.language]);
+    document.documentElement.style.fontSize = rootFontSize(settings.textSize);
+  }, [settings.textSize, settings.language]);
 
   return [settings, setSettings] as const;
 }

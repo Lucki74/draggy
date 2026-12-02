@@ -9,7 +9,7 @@ export function HearthPreview() {
     <div className="relative flex h-80 w-full max-w-2xl flex-col items-center justify-center overflow-hidden rounded-md border border-rule bg-surface-canvas">
       <Embers heat={heat} className="absolute inset-0 h-full w-full" />
       <Logo className="relative h-24 w-24 text-text-primary" />
-      <p className="relative mt-6 text-[14px] text-text-secondary">Listening</p>
+      <p className="relative mt-6 text-[0.875rem] text-text-secondary">Listening</p>
       <HearthGlow lit />
     </div>
   );

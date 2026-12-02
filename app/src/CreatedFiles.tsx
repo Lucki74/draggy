@@ -144,7 +144,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     <div className="flex-1 flex flex-col h-full bg-surface-canvas px-6 py-8 overflow-y-auto">
       <div className="max-w-[760px] w-full mx-auto flex flex-col h-full gap-4">
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-[22px] font-semibold text-text-primary">{t("createdFiles")}</h1>
+          <h1 className="text-[1.375rem] font-semibold text-text-primary">{t("createdFiles")}</h1>
           <div className="flex items-center gap-1 flex-shrink-0">
             <IconButton
               name={loading ? "circle-notch" : "arrow-clockwise"}
@@ -170,32 +170,32 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("searchFiles")}
               aria-label={t("searchFiles")}
-              className="h-8 w-full rounded-sm bg-surface-base ps-9 pe-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="h-8 w-full rounded-sm bg-surface-base ps-9 pe-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </div>
         )}
 
         {error && (
-          <p role="alert" className="text-[13px] text-danger">
+          <p role="alert" className="text-[0.8125rem] text-danger">
             {error}
           </p>
         )}
 
         {!loading && files.length === 0 && (
           <div className="flex-1 flex flex-col items-center justify-center gap-1.5 text-center">
-            <p className="text-[15px] font-medium text-text-primary">{t("noFilesYet")}</p>
-            <p className="text-[13px] text-text-secondary max-w-sm">{t("noFilesYetHint")}</p>
+            <p className="text-[0.9375rem] font-medium text-text-primary">{t("noFilesYet")}</p>
+            <p className="text-[0.8125rem] text-text-secondary max-w-sm">{t("noFilesYetHint")}</p>
           </div>
         )}
 
         {files.length > 0 && visibleCount === 0 && (
-          <p className="text-[13px] text-text-secondary">{t("noMatchingFiles")}</p>
+          <p className="text-[0.8125rem] text-text-secondary">{t("noMatchingFiles")}</p>
         )}
 
         <div className="flex flex-col gap-6 pb-6">
           {groups.map(({ group, files: bucket }) => (
             <section key={group} className="flex flex-col">
-              <h2 className="mb-1 text-[12px] font-medium text-text-tertiary">{t(group)}</h2>
+              <h2 className="mb-1 text-[0.75rem] font-medium text-text-tertiary">{t(group)}</h2>
 
               {bucket.map((file) => {
                 const isOpen = openPath === file.path;
@@ -217,8 +217,8 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                         />
                         <Icon name={ICONS[kindOf(file.extension)]} size={20} className="flex-shrink-0 text-text-secondary" />
                         <span className="flex flex-col min-w-0">
-                          <span className="text-[14px] text-text-primary truncate">{file.name}</span>
-                          <span className="text-[12px] text-text-secondary tabular-nums">
+                          <span className="text-[0.875rem] text-text-primary truncate">{file.name}</span>
+                          <span className="text-[0.75rem] text-text-secondary tabular-nums">
                             {formatSize(file.size)} · {new Date(file.modified).toLocaleString(settings.language)}
                           </span>
                         </span>
@@ -257,7 +257,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                       <div className="mb-3 rounded-sm border border-rule bg-surface-base max-h-80 overflow-auto">
                         {PICTURE_EXTENSIONS.has(file.extension) ? (
                           brokenPicture === file.path ? (
-                            <p className="p-4 text-[13px] text-text-secondary">{t("previewUnavailable")}</p>
+                            <p className="p-4 text-[0.8125rem] text-text-secondary">{t("previewUnavailable")}</p>
                           ) : (
                             <img
                               src={draggyUrl(`images/${encodeURIComponent(file.name)}`)}
@@ -268,16 +268,16 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                             />
                           )
                         ) : preview === null ? (
-                          <p className="p-4 text-[13px] text-text-secondary">{t("loading")}</p>
+                          <p className="p-4 text-[0.8125rem] text-text-secondary">{t("loading")}</p>
                         ) : preview.data && !wordFailed ? (
                           <WordPreview base64={preview.data} onFail={failWord} />
                         ) : preview.binary ? (
-                          <p className="p-4 text-[13px] text-text-secondary">{t("previewUnavailable")}</p>
+                          <p className="p-4 text-[0.8125rem] text-text-secondary">{t("previewUnavailable")}</p>
                         ) : (
                           <div>
                             <FilePreview filename={file.name} content={preview.text} t={t} />
                             {preview.truncated && (
-                              <p className="px-4 py-2 text-[12px] text-text-secondary border-t border-rule">
+                              <p className="px-4 py-2 text-[0.75rem] text-text-secondary border-t border-rule">
                                 {t("previewTruncated")}
                               </p>
                             )}

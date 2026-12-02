@@ -91,12 +91,12 @@ export function Toast({
     <div
       role={tone === "danger" ? "alert" : "status"}
       aria-live="polite"
-      className={`fixed bottom-4 end-4 z-[100] flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[13px] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
+      className={`fixed bottom-4 end-4 z-[100] flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[0.8125rem] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
     >
       {icon && <span className="flex-shrink-0">{icon}</span>}
       <div className="min-w-0 flex-1">
         {title && <p className="font-medium text-text-primary">{title}</p>}
-        {description && <p className="text-[12px] leading-4 text-text-secondary">{description}</p>}
+        {description && <p className="text-[0.75rem] leading-4 text-text-secondary">{description}</p>}
         {children}
       </div>
       {action && (

@@ -61,6 +61,22 @@ pub enum StorageError {
     /// The reference's refusal once the database is closed; the window sees it as a refused or empty answer.
     #[error("The chat database is not open.")]
     Closed,
+    #[error(
+        "the chat database has schema version {found}, newer than the {known} this build reads"
+    )]
+    NewerSchema { found: f64, known: i64 },
+}
+
+impl StorageError {
+    /// Whether SQLite itself found the file damaged. Only this sets a database aside; a lock, a refused
+    /// write or a full disk leaves it where it is.
+    pub fn is_damage(&self) -> bool {
+        matches!(
+            self,
+            Self::Sql(rusqlite::Error::SqliteFailure(failure, _))
+                if matches!(failure.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+        )
+    }
 }
 
 /// An open database. Methods take `&self`; calls are serialised on one connection.
@@ -68,6 +84,7 @@ pub struct Storage {
     conn: Mutex<Connection>,
     blob_dir: PathBuf,
     closed: AtomicBool,
+    set_aside: Option<PathBuf>,
 }
 
 /// An existing database after the open steps, before the usability verdict decides whether to keep it.
@@ -78,31 +95,38 @@ struct Opened {
 }
 
 impl Storage {
-    /// Opens `draggy.db` under `user_data`, creating it if needed. A damaged file is set aside as
-    /// `draggy.db.corrupt-<time>` and a fresh one is started with whatever could be rescued from it.
+    /// Opens `draggy.db` under `user_data`, creating it if needed. A file SQLite finds damaged is set aside
+    /// as `draggy.db.corrupt-<time>` and a fresh one is started with whatever could be rescued from it.
+    /// Any other failure, and a schema newer than this build, is returned with the file left as it was.
     pub fn open(user_data: &Path) -> Result<Self, StorageError> {
         let db_path = user_data.join("draggy.db");
         let blob_dir = user_data.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
-        let (conn, schema_before, rebuilt) = match open_existing(&db_path) {
+        let (conn, schema_before, set_aside) = match open_existing(&db_path) {
             Ok(Opened {
                 conn,
                 schema_before,
                 usable: true,
-            }) => (conn, schema_before, false),
+            }) => (conn, schema_before, None),
             Ok(Opened { conn, .. }) => {
                 drop(conn);
-                (recovery::rebuild(&db_path)?, None, true)
+                let (conn, kept) = recovery::rebuild(&db_path)?;
+                (conn, None, Some(kept))
+            }
+            Err(error) if error.is_damage() => {
+                tracing::warn!(target: "storage.open", error = %error, "the database is damaged");
+                let (conn, kept) = recovery::rebuild(&db_path)?;
+                (conn, None, Some(kept))
             }
             Err(error) => {
-                tracing::warn!(target: "storage.open", error = %error, "could not open the database");
-                (recovery::rebuild(&db_path)?, None, true)
+                tracing::error!(target: "storage.open", error = %error, "could not open the database; it is left as it is");
+                return Err(error);
             }
         };
 
-        let migrated =
-            !rebuilt && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
+        let migrated = set_aside.is_none()
+            && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
         // After either path: a rebuilt database has the tables but no rows, and a rescued chat has no workspace.
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
@@ -117,7 +141,13 @@ impl Storage {
             conn: Mutex::new(conn),
             blob_dir,
             closed: AtomicBool::new(false),
+            set_aside,
         })
+    }
+
+    /// Where the damaged database was moved when this open had to start a fresh one.
+    pub fn set_aside(&self) -> Option<&Path> {
+        self.set_aside.as_deref()
     }
 
     /// Closes the database and releases its file. Every later call is refused with `StorageError::Closed`,
@@ -178,6 +208,15 @@ fn error_code(error: &StorageError) -> String {
 
 fn open_existing(db_path: &Path) -> Result<Opened, StorageError> {
     let mut conn = Connection::open(db_path)?;
+    // Read before the schema statements touch the file. An error here (no kv table yet) is met again below.
+    if let Ok(Some(found)) = migrate::schema_version(&conn)
+        && found > SCHEMA_VERSION as f64
+    {
+        return Err(StorageError::NewerSchema {
+            found,
+            known: SCHEMA_VERSION,
+        });
+    }
     conn.execute_batch(schema::SCHEMA)?;
     let schema_before = migrate::schema_version(&conn)?;
     migrate::migrate(&mut conn)?;
@@ -188,7 +227,7 @@ fn open_existing(db_path: &Path) -> Result<Opened, StorageError> {
     for (name, definition) in metrics::COST_COLUMNS {
         migrate::ensure_column(&conn, "metrics", name, definition)?;
     }
-    let usable = recovery::is_usable(&conn);
+    let usable = recovery::is_usable(&conn)?;
     Ok(Opened {
         conn,
         schema_before,

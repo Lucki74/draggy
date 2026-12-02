@@ -145,7 +145,7 @@ export default function StatsPanel({ t, chatId }: StatsPanelProps) {
       {!summary ? (
         <Icon name="circle-notch" size={20} className="animate-spin text-text-secondary" />
       ) : summary.turns === 0 ? (
-        <p className="max-w-[52ch] text-[13px] leading-5 text-text-secondary">
+        <p className="max-w-[52ch] text-[0.8125rem] leading-5 text-text-secondary">
           {t(scoped ? "statsEmptyChat" : "statsEmpty")}
         </p>
       ) : (
@@ -171,8 +171,8 @@ export default function StatsPanel({ t, chatId }: StatsPanelProps) {
 
           <Field label={t("statsByModel")}>
             <div className="overflow-x-auto rounded-md shadow-[0_0_0_1px_var(--rule-strong)]">
-              <table className="w-full text-[13px] tabular-nums">
-                <thead className="text-[12px] text-text-tertiary">
+              <table className="w-full text-[0.8125rem] tabular-nums">
+                <thead className="text-[0.75rem] text-text-tertiary">
                   <tr>
                     <th className="px-3 py-2 text-start font-medium">{t("statsModel")}</th>
                     <th className="px-3 py-2 text-end font-medium">{t("statsTurns")}</th>
@@ -184,7 +184,7 @@ export default function StatsPanel({ t, chatId }: StatsPanelProps) {
                 <tbody>
                   {summary.models.map((model) => (
                     <tr key={model.model} className="border-t border-rule">
-                      <td className="px-3 py-2 font-mono text-[12px] text-text-primary">{model.model}</td>
+                      <td className="px-3 py-2 font-mono text-[0.75rem] text-text-primary">{model.model}</td>
                       <td className="px-3 py-2 text-end">{model.turns}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-end">
                         {model.tokensPerSecond.toFixed(1)} {t("tokensPerSecondShort")}
@@ -202,11 +202,11 @@ export default function StatsPanel({ t, chatId }: StatsPanelProps) {
 
           <Field label={t("statsToolUsage")}>
             {summary.tools.length === 0 ? (
-              <p className="text-[13px] text-text-secondary">{t("statsNoTools")}</p>
+              <p className="text-[0.8125rem] text-text-secondary">{t("statsNoTools")}</p>
             ) : (
               <ul className="space-y-2">
                 {summary.tools.slice(0, TOP_TOOLS).map((tool, index) => (
-                  <li key={tool.name} className="flex items-center gap-3 text-[12px]">
+                  <li key={tool.name} className="flex items-center gap-3 text-[0.75rem]">
                     <span className="w-40 flex-shrink-0 truncate font-mono text-text-secondary" title={tool.name}>
                       {tool.name}
                     </span>
@@ -227,7 +227,7 @@ export default function StatsPanel({ t, chatId }: StatsPanelProps) {
 
             <ul className="space-y-2 pt-2">
               {summary.tasks.buckets.map((bucket) => (
-                <li key={bucket.id} className="flex items-center gap-3 text-[12px]">
+                <li key={bucket.id} className="flex items-center gap-3 text-[0.75rem]">
                   <span className="w-28 flex-shrink-0 text-text-secondary">{t(`statsBucket_${bucket.id}`)}</span>
                   <Bar value={bucket.count} max={busiestBucket} strong={bucket.count === busiestBucket} />
                   <span className="w-10 text-end tabular-nums text-text-primary">{bucket.count}</span>

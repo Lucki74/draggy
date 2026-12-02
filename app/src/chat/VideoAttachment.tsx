@@ -121,7 +121,7 @@ export function VideoStepFrames({ hash, times }: { hash: string; times: number[]
       {times.map((time) => (
         <span key={time} className="flex flex-col items-center gap-0.5">
           <Thumb poster={videoFrameUrls.get(videoFrameKey(hash, time)) ?? null} className="h-12 w-20 rounded" />
-          <span className="font-mono text-[11px] text-text-tertiary">{formatDuration(time)}</span>
+          <span className="font-mono text-[0.6875rem] text-text-tertiary">{formatDuration(time)}</span>
         </span>
       ))}
     </div>
@@ -164,7 +164,7 @@ export function VideoTile({
             className={`${className} flex flex-col items-center justify-center gap-1 p-1.5 bg-surface-tint text-text-secondary`}
           >
             <Icon name="film-strip" size={20} />
-            <span className="w-full truncate text-center text-[11px]">{video.name}</span>
+            <span className="w-full truncate text-center text-[0.6875rem]">{video.name}</span>
           </span>
         ) : (
           <span title={video.name} data-testid="video-tile" className={`${className} relative block overflow-hidden bg-surface-tint`}>
@@ -198,7 +198,7 @@ export function VideoTile({
               </span>
             </button>
             {percent !== null && (
-              <span role="status" className="absolute bottom-1 start-1 px-1 rounded-xs bg-black/60 text-[10px] text-white tabular-nums">
+              <span role="status" className="absolute bottom-1 start-1 px-1 rounded-xs bg-black/60 text-[0.625rem] text-white tabular-nums">
                 {t("videoIndexing").replace("{percent}", String(percent))}
               </span>
             )}

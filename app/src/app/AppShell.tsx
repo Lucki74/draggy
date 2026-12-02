@@ -1545,7 +1545,7 @@ export default function AppShell({
           open={Boolean(store.chatStorageProblem)}
           onClose={store.dismissChatStorageProblem}
           tone="danger"
-          title={store.chatStorageProblem ? t(store.chatStorageProblem.key).replace("{reason}", store.chatStorageProblem.reason) : undefined}
+          title={store.chatStorageProblem ? Object.entries(store.chatStorageProblem.values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(store.chatStorageProblem.key)) : undefined}
         />
 
         <Toast

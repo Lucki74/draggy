@@ -28,7 +28,7 @@ export function ReleaseNotes({ notes, t, showEmpty = false }: ReleaseNotesProps)
     <section aria-label={t("whatsNew")} className="text-sm">
       <h3 className="text-xs font-medium text-text-secondary">{t("whatsNew")}</h3>
       <div
-        className={`prose-notes mt-1.5 text-[13px] leading-relaxed text-[var(--text-muted)] ${
+        className={`prose-notes mt-1.5 text-[0.8125rem] leading-relaxed text-[var(--text-muted)] ${
           collapsed ? "max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]" : ""
         }`}
       >
