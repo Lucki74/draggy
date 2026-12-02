@@ -41,8 +41,8 @@ pub struct Boxed {
     pub network: bool,
 }
 
-/// The program and arguments that run `command` inside the host sandbox: bubblewrap on Linux, sandbox-exec on macOS.
-/// None on any other host, where the caller refuses to run rather than run unboxed.
+/// The program and arguments that run `command` inside the host sandbox: sandbox-exec on macOS. None on any other
+/// host, where the caller refuses to run rather than run unboxed; Linux commands go to the VM in `vm` instead.
 pub fn host_wrap(
     boxed: &Boxed,
     cwd: &std::path::Path,
@@ -66,9 +66,7 @@ pub fn host_wrap(
         read_write = spec.read_write.len(),
         "sandbox policy applied"
     );
-    if cfg!(target_os = "linux") {
-        Some(("bwrap".into(), bubblewrap_args(&spec)))
-    } else if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
         let mut args = vec!["-p".to_string(), seatbelt_profile(&spec), "--".to_string()];
         args.extend(spec.command);
         Some(("/usr/bin/sandbox-exec".into(), args))
@@ -94,42 +92,6 @@ pub fn scrub_env<I: IntoIterator<Item = (String, String)>>(env: I) -> Vec<(Strin
     env.into_iter()
         .filter(|(name, _)| !is_secret_name(name))
         .collect()
-}
-
-/// `--unshare-all` drops the network; `--share-net` gives it back. Anything not bound is not there.
-pub fn bubblewrap_args(spec: &SandboxSpec) -> Vec<String> {
-    let mut args: Vec<String> = ["--unshare-all", "--die-with-parent", "--new-session"]
-        .map(String::from)
-        .to_vec();
-    if spec.network {
-        args.push("--share-net".into());
-    }
-    for system in ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"] {
-        args.extend(["--ro-bind-try".into(), system.into(), system.into()]);
-    }
-    args.extend([
-        "--proc".into(),
-        "/proc".into(),
-        "--dev".into(),
-        "/dev".into(),
-        "--tmpfs".into(),
-        "/tmp".into(),
-    ]);
-    for folder in &spec.read_only {
-        let text = display(folder);
-        args.extend(["--ro-bind-try".into(), text.clone(), text]);
-    }
-    for folder in &spec.read_write {
-        let text = display(folder);
-        args.extend(["--bind".into(), text.clone(), text]);
-    }
-    args.extend(["--chdir".into(), display(&spec.cwd), "--clearenv".into()]);
-    for (name, value) in &spec.env {
-        args.extend(["--setenv".into(), name.clone(), value.clone()]);
-    }
-    args.push("--".into());
-    args.extend(spec.command.iter().cloned());
-    args
 }
 
 /// A `sandbox-exec` profile that denies everything, then allows reading the system, the listed folders and writing
@@ -196,20 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn bubblewrap_drops_the_network_unless_allowed() {
-        assert!(!bubblewrap_args(&spec(false)).contains(&"--share-net".to_string()));
-        assert!(bubblewrap_args(&spec(true)).contains(&"--share-net".to_string()));
-    }
-
-    #[test]
-    fn bubblewrap_binds_the_project_writable_and_toolchains_read_only() {
-        let args = bubblewrap_args(&spec(false)).join(" ");
-        assert!(args.contains("--bind /work/app /work/app"));
-        assert!(args.contains("--ro-bind-try /opt/node /opt/node"));
-        assert!(args.ends_with("-- npm test"));
-    }
-
-    #[test]
     fn seatbelt_denies_by_default_and_writes_only_where_allowed() {
         let profile = seatbelt_profile(&spec(false));
         assert!(profile.contains("(deny default)"));
@@ -220,7 +168,7 @@ mod tests {
     }
 
     /// The golden policy both launchers must generate: shared/fixtures/sandbox/policy.json.
-    fn golden_cases() -> Vec<(SandboxSpec, Vec<String>, Vec<String>)> {
+    fn golden_cases() -> Vec<(SandboxSpec, Vec<String>)> {
         let raw = include_str!("../../../../shared/fixtures/sandbox/policy.json");
         let doc: serde_json::Value = serde_json::from_str(raw).expect("policy.json parses");
         doc["cases"]
@@ -257,25 +205,14 @@ mod tests {
                     env,
                     command: strings(&s["command"]),
                 };
-                (
-                    spec,
-                    strings(&case["bubblewrap"]),
-                    strings(&case["seatbelt"]),
-                )
+                (spec, strings(&case["seatbelt"]))
             })
             .collect()
     }
 
     #[test]
-    fn golden_bubblewrap_args_match_the_fixture() {
-        for (spec, bwrap, _) in golden_cases() {
-            assert_eq!(bubblewrap_args(&spec), bwrap);
-        }
-    }
-
-    #[test]
     fn golden_seatbelt_profile_matches_the_fixture() {
-        for (spec, _, seatbelt) in golden_cases() {
+        for (spec, seatbelt) in golden_cases() {
             let profile = seatbelt_profile(&spec);
             let lines: Vec<&str> = profile.lines().collect();
             let expected: Vec<&str> = seatbelt.iter().map(String::as_str).collect();

@@ -1,0 +1,397 @@
+//! One VM per project: started ahead of the first command, shared by every run in that project, stopped once idle.
+//! Generic over the backend, so each OS only supplies how its VM is configured.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use tokio::sync::OnceCell;
+
+use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
+use crate::spawn::{CancelToken, CaptureLimits};
+
+/// How long a VM with nothing running stays up.
+pub const IDLE_STOP: Duration = Duration::from_secs(5 * 60);
+
+struct Slot<B> {
+    network: bool,
+    vm: OnceCell<B>,
+    busy: AtomicUsize,
+    last_used: Mutex<Instant>,
+}
+
+/// Keeps the slot counted as busy while a start or a run holds it, so an idle stop leaves it alone.
+struct Busy<B> {
+    slot: Arc<Slot<B>>,
+}
+
+impl<B> Drop for Busy<B> {
+    fn drop(&mut self) {
+        if let Ok(mut last) = self.slot.last_used.lock() {
+            *last = Instant::now();
+        }
+        self.slot.busy.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub struct Pool<B: Sandbox> {
+    config: Box<dyn Fn(VmConfig) -> B::Config + Send + Sync>,
+    idle: Duration,
+    slots: Mutex<HashMap<PathBuf, Arc<Slot<B>>>>,
+}
+
+impl<B> Pool<B>
+where
+    B: Sandbox + Send + Sync + 'static,
+    B::Config: Send,
+{
+    /// `config` turns the project and the network choice into what the backend boots with.
+    pub fn new(
+        idle: Duration,
+        config: impl Fn(VmConfig) -> B::Config + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            config: Box::new(config),
+            idle,
+            slots: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Stops idle VMs until the pool is dropped. Needs a Tokio runtime.
+    pub fn watch_idle(self: &Arc<Self>) {
+        let pool: Weak<Self> = Arc::downgrade(self);
+        let tick = (self.idle / 5).clamp(Duration::from_millis(20), Duration::from_secs(30));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(tick).await;
+                let Some(pool) = pool.upgrade() else { return };
+                pool.stop_idle().await;
+            }
+        });
+    }
+
+    /// Takes the project's slot for a start or a run. A slot booted with the other network setting is retired.
+    fn take(&self, project: &Path, network: bool) -> Busy<B> {
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if slots
+            .get(project)
+            .is_some_and(|slot| slot.network != network)
+            && let Some(old) = slots.remove(project)
+        {
+            tokio::spawn(stop_when_free(old));
+        }
+        let slot = slots
+            .entry(project.to_path_buf())
+            .or_insert_with(|| {
+                Arc::new(Slot {
+                    network,
+                    vm: OnceCell::new(),
+                    busy: AtomicUsize::new(0),
+                    last_used: Mutex::new(Instant::now()),
+                })
+            })
+            .clone();
+        slot.busy.fetch_add(1, Ordering::SeqCst);
+        Busy { slot }
+    }
+
+    async fn vm<'a>(&self, busy: &'a Busy<B>, project: &Path) -> Result<&'a B, SandboxError> {
+        busy.slot
+            .vm
+            .get_or_try_init(|| {
+                let config = (self.config)(VmConfig {
+                    project: project.to_path_buf(),
+                    network: busy.slot.network,
+                    vcpus: vcpus(),
+                    ram_mib: RAM_MIB,
+                });
+                tracing::info!(target: "tools.vm", network = busy.slot.network, "vm starting");
+                B::start(config)
+            })
+            .await
+    }
+
+    /// Starts the project's VM if it is not running, so the first command does not wait for the boot.
+    pub async fn prepare(&self, project: &Path, network: bool) -> Result<(), SandboxError> {
+        let busy = self.take(project, network);
+        self.vm(&busy, project).await.map(|_| ())
+    }
+
+    /// Runs one command in the project's VM, starting it first when needed.
+    pub async fn exec(
+        &self,
+        project: &Path,
+        network: bool,
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
+        let busy = self.take(project, network);
+        let vm = self.vm(&busy, project).await?;
+        vm.exec(request, cancel, limits).await
+    }
+
+    /// The projects with a VM running, for tests and diagnostics.
+    pub fn running(&self) -> Vec<PathBuf> {
+        let slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        slots
+            .iter()
+            .filter(|(_, slot)| slot.vm.initialized())
+            .map(|(project, _)| project.clone())
+            .collect()
+    }
+
+    /// Stops every VM with nothing running that has been idle for the pool's limit.
+    pub async fn stop_idle(&self) {
+        let idle: Vec<Arc<Slot<B>>> = {
+            let mut slots = self
+                .slots
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let expired: Vec<PathBuf> = slots
+                .iter()
+                .filter(|(_, slot)| {
+                    slot.busy.load(Ordering::SeqCst) == 0
+                        && slot
+                            .last_used
+                            .lock()
+                            .is_ok_and(|last| last.elapsed() >= self.idle)
+                })
+                .map(|(project, _)| project.clone())
+                .collect();
+            expired
+                .iter()
+                .filter_map(|project| slots.remove(project))
+                .collect()
+        };
+        for slot in idle {
+            tracing::info!(target: "tools.vm", "vm stopped after idling");
+            stop_when_free(slot).await;
+        }
+    }
+
+    /// Stops every VM, for app exit.
+    pub async fn stop_all(&self) {
+        let all: Vec<Arc<Slot<B>>> = {
+            let mut slots = self
+                .slots
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            slots.drain().map(|(_, slot)| slot).collect()
+        };
+        for slot in all {
+            stop_when_free(slot).await;
+        }
+    }
+}
+
+const RAM_MIB: u32 = 2048;
+
+/// Up to four cores, leaving the rest to the app and the model.
+fn vcpus() -> u8 {
+    std::thread::available_parallelism()
+        .map(|cores| cores.get().min(4) as u8)
+        .unwrap_or(1)
+}
+
+/// Waits for runs still holding a retired slot, then stops its VM.
+async fn stop_when_free<B: Sandbox>(mut slot: Arc<Slot<B>>) {
+    loop {
+        match Arc::try_unwrap(slot) {
+            Ok(owned) => {
+                if let Some(vm) = owned.vm.into_inner() {
+                    vm.stop().await;
+                }
+                return;
+            }
+            Err(shared) => {
+                slot = shared;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::wire;
+
+    #[derive(Default)]
+    struct Log {
+        starts: AtomicUsize,
+        stops: AtomicUsize,
+        networks: Mutex<Vec<bool>>,
+    }
+
+    /// Answers every run at once, or after a cancel when the command is `hang`.
+    struct Fake {
+        log: Arc<Log>,
+    }
+
+    impl Sandbox for Fake {
+        type Config = (Arc<Log>, bool);
+
+        async fn start((log, network): Self::Config) -> Result<Self, SandboxError> {
+            log.starts.fetch_add(1, Ordering::SeqCst);
+            log.networks.lock().expect("log").push(network);
+            Ok(Self { log })
+        }
+
+        async fn exec(
+            &self,
+            request: &ExecRequest,
+            cancel: &CancelToken,
+            _: CaptureLimits,
+        ) -> Result<ExecOutput, SandboxError> {
+            let cancelled = request.command == "hang";
+            if cancelled {
+                cancel.cancelled().await;
+            }
+            Ok(ExecOutput {
+                exit: (!cancelled).then_some(wire::Exit {
+                    code: Some(0),
+                    signal: None,
+                }),
+                cancelled,
+                stdout: Default::default(),
+                stderr: Default::default(),
+            })
+        }
+
+        async fn stop(self) {
+            self.log.stops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn pool(idle: Duration) -> (Arc<Pool<Fake>>, Arc<Log>) {
+        let log = Arc::new(Log::default());
+        let config_log = log.clone();
+        let pool = Pool::new(idle, move |vm: VmConfig| (config_log.clone(), vm.network));
+        (pool, log)
+    }
+
+    fn run(command: &str) -> ExecRequest {
+        ExecRequest {
+            command: command.into(),
+            ..ExecRequest::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn one_vm_serves_every_run_in_a_project() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        for _ in 0..3 {
+            pool.exec(
+                project,
+                false,
+                &run("true"),
+                &CancelToken::new(),
+                CaptureLimits::unbounded(),
+            )
+            .await
+            .expect("runs");
+        }
+        pool.exec(
+            Path::new("/q"),
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
+        let mut running = pool.running();
+        running.sort();
+        assert_eq!(running, [PathBuf::from("/p"), PathBuf::from("/q")]);
+    }
+
+    #[tokio::test]
+    async fn an_idle_vm_stops_and_the_next_run_starts_a_new_one() {
+        let (pool, log) = pool(Duration::from_millis(100));
+        pool.watch_idle();
+        let project = Path::new("/p");
+        pool.exec(
+            project,
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1, "stopped once idle");
+        assert!(pool.running().is_empty());
+        pool.exec(
+            project,
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_running_command_keeps_its_vm_past_the_idle_limit() {
+        let (pool, log) = pool(Duration::from_millis(50));
+        pool.watch_idle();
+        let cancel = CancelToken::new();
+        let later = cancel.clone();
+        let run_pool = pool.clone();
+        let running = tokio::spawn(async move {
+            run_pool
+                .exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &cancel,
+                    CaptureLimits::unbounded(),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(log.stops.load(Ordering::SeqCst), 0, "busy VMs are not idle");
+        assert_eq!(
+            pool.running(),
+            [PathBuf::from("/p")],
+            "and stay the project's VM"
+        );
+        later.cancel();
+        let output = running.await.expect("joins").expect("ends");
+        assert!(output.cancelled);
+    }
+
+    #[tokio::test]
+    async fn changing_the_network_setting_boots_a_new_vm() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        pool.exec(
+            project,
+            true,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(*log.networks.lock().expect("log"), [false, true]);
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the old VM is stopped");
+    }
+}
