@@ -938,11 +938,13 @@ export function Composer({
                                         {onCompare && (
                                             <button
                                                 type="button"
+                                                disabled={chat.isGenerating}
+                                                title={chat.isGenerating ? t("compareBusy") : undefined}
                                                 onClick={() => {
                                                     close();
                                                     onCompare();
                                                 }}
-                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed"
                                             >
                                                 <Icon name="git-diff" size={12} />
                                                 {t("compareModels")}

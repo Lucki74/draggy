@@ -13,6 +13,8 @@ interface CompareViewProps {
   getSession: (chatId: string) => ChatSession | undefined;
   label: (model: string) => string;
   t: (key: string) => string;
+  /** The source chat is still replying, and a compare would copy its half-written answer. */
+  busy: boolean;
   onStart: (models: string[], prompt: string) => void;
   onStop: (chatId: string) => void;
   onContinue: (entry: CompareEntry) => void;
@@ -20,7 +22,7 @@ interface CompareViewProps {
 }
 
 /** One prompt to several models: pick them, then read the answers side by side. */
-export function CompareView({ entries, getSession, label, t, onStart, onStop, onContinue, onClose }: CompareViewProps) {
+export function CompareView({ entries, getSession, label, t, busy, onStart, onStop, onContinue, onClose }: CompareViewProps) {
   const [models, setModels] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   // Starting waits on the provider list, and a second click would start a second set of chats.
@@ -49,9 +51,10 @@ export function CompareView({ entries, getSession, label, t, onStart, onStop, on
             rows={3}
             className="w-full resize-none rounded-sm bg-surface-base px-2 py-1.5 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus:ring-2 focus:ring-focus"
           />
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-3">
+            {busy && <p className="text-[12px] text-text-secondary">{t("compareBusy")}</p>}
             <Button
-              disabled={!ready || starting}
+              disabled={!ready || starting || busy}
               onClick={() => {
                 setStarting(true);
                 onStart(models, prompt.trim());

@@ -131,6 +131,7 @@ describe("the compare view", () => {
         getSession={(id) => sessions[id]}
         label={(model) => model}
         t={en}
+        busy={false}
         onStart={vi.fn()}
         onStop={onStop}
         onContinue={onContinue}
@@ -168,12 +169,25 @@ describe("the compare view", () => {
     expect(onContinue).toHaveBeenCalledWith(entries[1]);
   });
 
-  it("asks for at least 2 models and a prompt before starting", async () => {
+  function picking(onStart: (models: string[], prompt: string) => void = vi.fn(), busy = false) {
     const files = ["alpha.gguf", "beta.gguf"].map((filename) => ({ filename, size: 1 }));
     Object.assign(window.draggy!, { gguf: { ...window.draggy!.gguf, listModels: vi.fn(async () => files) } });
+    render(<CompareView entries={null} getSession={() => undefined} label={(m) => m} t={en} busy={busy} onStart={onStart} onStop={vi.fn()} onContinue={vi.fn()} onClose={vi.fn()} />);
+    return () => screen.getByRole("button", { name: /^Compare \d/ }) as HTMLButtonElement;
+  }
+
+  it("waits for the source chat's reply to finish before starting", async () => {
+    const start = picking(vi.fn(), true);
+    fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
+    fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
+    fireEvent.click(screen.getByRole("button", { name: /beta/i }));
+    expect(start().disabled).toBe(true);
+    expect(screen.getByText(en("compareBusy"))).toBeTruthy();
+  });
+
+  it("asks for at least 2 models and a prompt before starting", async () => {
     const onStart = vi.fn();
-    render(<CompareView entries={null} getSession={() => undefined} label={(m) => m} t={en} onStart={onStart} onStop={vi.fn()} onContinue={vi.fn()} onClose={vi.fn()} />);
-    const start = () => screen.getByRole("button", { name: /^Compare \d/ }) as HTMLButtonElement;
+    const start = picking(onStart);
     fireEvent.change(screen.getByLabelText(en("comparePrompt")), { target: { value: "Hi" } });
 
     fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
