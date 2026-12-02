@@ -138,5 +138,5 @@ export function hookNoticeText(notice: HookNotice, t: (key: string) => string): 
   if (notice.kind === "untrusted") return t("hooksUntrustedNotice");
   if (notice.kind === "error") return `${t("hookFailedNotice")} ${notice.event}: ${notice.message}`;
   const error = notice.message.trim().replace(/\.$/, "");
-  return t(notice.project ? "hookCannotStartProject" : "hookCannotStartUser").replace("{command}", notice.command).replace("{error}", error);
+  return t(notice.project ? "hookCannotStartProject" : "hookCannotStartUser").replace("{command}", () => notice.command).replace("{error}", () => error);
 }
