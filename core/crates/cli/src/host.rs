@@ -36,14 +36,22 @@ pub struct Host {
     asker: Box<dyn Asker>,
     /// Tools that run commands. Their questions offer no "always", since command prefixes cannot be read safely yet.
     commands: Vec<String>,
+    /// Where those commands run, for their questions: the engine's reason says the user's computer either way.
+    place: &'static str,
 }
 
 impl Host {
-    pub fn new(sink: Rc<Sink>, asker: Box<dyn Asker>, commands: Vec<String>) -> Self {
+    pub fn new(
+        sink: Rc<Sink>,
+        asker: Box<dyn Asker>,
+        commands: Vec<String>,
+        place: &'static str,
+    ) -> Self {
         Self {
             sink,
             asker,
             commands,
+            place,
         }
     }
 }
@@ -126,6 +134,14 @@ impl TurnHost for Host {
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
         let remembers = !self.commands.contains(&request.tool);
+        let mut request = request.clone();
+        if !remembers {
+            request.reason = format!(
+                "This runs a command {}, so you are asked first.",
+                self.place
+            );
+        }
+        let request = &request;
         let answer = self.asker.ask(request, remembers);
         let decision = match answer {
             Some(ApprovalAnswer::Once) => Decision::AllowOnce,
