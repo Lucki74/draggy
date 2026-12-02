@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { useChatSession } from "../chat/useChatSession";
 import { formatVideoRef } from "../chat/videoRef";
@@ -23,6 +23,7 @@ const sizeOf = (element: Element) => element.className.split(/\s+/).filter((name
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete (window as { draggy?: unknown }).draggy;
 });
 
@@ -117,22 +118,78 @@ describe("the video tile", () => {
     expect(screen.getByRole("button", { name: "Play clip.mp4" })).toBeTruthy();
   });
 
-  it("shows the name and an icon, not a player, when the video cannot be decoded", () => {
+  /** The draggy:// host as WebKitGTK's page sees it: ranges of at most `chunk` bytes of a `size`-byte video. */
+  const serveStored = (size: number, chunk = size) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { headers: Record<string, string> }) => {
+        const start = Number(/bytes=(\d+)-/.exec(init.headers.Range)![1]);
+        const end = Math.min(size, start + chunk) - 1;
+        return {
+          ok: true,
+          headers: new Headers({ "content-range": `bytes ${start}-${end}/${size}`, "content-type": "video/mp4" }),
+          arrayBuffer: async () => new ArrayBuffer(end - start + 1),
+        };
+      }),
+    );
+  const blobs = () => {
+    const made = vi.fn((_blob: Blob) => "blob:copy");
+    const revoked = vi.fn();
+    Object.assign(URL, { createObjectURL: made, revokeObjectURL: revoked });
+    return { made, revoked };
+  };
+  const nameTile = () => screen.findByRole("img", { name: "Video attached: clip.mp4" });
+
+  it("plays a blob: copy of the stored bytes when the webview cannot open draggy://, and frees it on removal", async () => {
+    serveStored(6, 4);
+    const { made, revoked } = blobs();
+    const { unmount } = renderTile();
+    expect(video().getAttribute("src")).toBe(`draggy://video/${HASH}`);
+    expect(fetch).not.toHaveBeenCalled();
+
+    fireEvent.error(video());
+    await waitFor(() => expect(video().getAttribute("src")).toBe("blob:copy"));
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => (init?.headers as Record<string, string>).Range)).toEqual(["bytes=0-", "bytes=4-"]);
+    expect(made.mock.calls[0][0].size).toBe(6);
+    expect(screen.getByRole("button", { name: "Play clip.mp4" })).toBeTruthy();
+
+    unmount();
+    expect(revoked).toHaveBeenCalledWith("blob:copy");
+  });
+
+  it("shows the name and an icon, not a player, when the copy cannot be decoded either", async () => {
+    serveStored(6);
+    blobs();
     renderTile();
     fireEvent.error(video());
+    await waitFor(() => expect(video().getAttribute("src")).toBe("blob:copy"));
+    fireEvent.error(video());
 
-    expect(screen.getByRole("img", { name: "Video attached: clip.mp4" }).textContent).toContain("clip.mp4");
+    expect((await nameTile()).textContent).toContain("clip.mp4");
     expect(screen.queryByRole("button", { name: "Play clip.mp4" })).toBeNull();
     expect(screen.getByTestId("video-tile").querySelector("video")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
   });
 
-  it("is the image tile's size while loading, playable and broken", () => {
+  it("copies nothing over 200MB and shows the name instead", async () => {
+    serveStored(200 * 1024 * 1024 + 1, 4 * 1024 * 1024);
+    const { made } = blobs();
+    renderTile();
+    fireEvent.error(video());
+
+    await nameTile();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("is the image tile's size while loading, playable and broken", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline"))));
     renderTile();
     const image = sizeOf(screen.getByRole("img", { name: "shot.png" }));
     expect(image).toContain("w-[100px]");
     expect(sizeOf(screen.getByTestId("video-tile"))).toEqual(image);
     fireEvent.error(video());
+    await nameTile();
     expect(sizeOf(screen.getByTestId("video-tile"))).toEqual(image);
   });
 });

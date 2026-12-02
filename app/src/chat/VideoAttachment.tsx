@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { draggyUrl } from "../appUrl";
 import { Icon, IconButton } from "../ui";
 import { MediaTile } from "../ui/ImagePreview";
-import { logSwallow } from "../logger";
+import { loggedFetch, logSwallow } from "../logger";
 import type { VideoRef } from "../types";
 import { formatDuration, videoFrameKey, videoFrameUrls } from "./videoRef";
 import { startVideoIndex, useVideoIndexState } from "./videoStatus";
@@ -29,6 +29,59 @@ function usePoster(hash: string): string | null {
     };
   }, [hash]);
   return poster;
+}
+
+/** Above this a video plays only from draggy://: the 200MB the app already takes across IPC for a pasted video. */
+const MAX_COPIED_VIDEO_BYTES = 200 * 1024 * 1024;
+
+/** A stored video's bytes, read in the ranges the draggy:// host serves; null when it is over the cap. */
+async function readStoredVideo(url: string): Promise<Blob | null> {
+  const parts: ArrayBuffer[] = [];
+  let read = 0;
+  let size = Infinity;
+  let type = "";
+  while (read < size) {
+    const reply = await loggedFetch(url, { headers: { Range: `bytes=${read}-` } });
+    size = Number(reply.headers.get("content-range")?.split("/")[1]);
+    if (!reply.ok || !(size <= MAX_COPIED_VIDEO_BYTES)) return null;
+    type = reply.headers.get("content-type") ?? "";
+    const part = await reply.arrayBuffer();
+    if (part.byteLength === 0) return null;
+    parts.push(part);
+    read += part.byteLength;
+  }
+  return new Blob(parts, { type });
+}
+
+/** Where a <video> plays a stored video. WebKitGTK's player reads no app scheme, so when draggy:// fails a blob: copy is tried. */
+function useVideoSource(hash: string) {
+  const address = draggyUrl(`video/${hash}`);
+  const [src, setSrc] = useState(address);
+  const [failed, setFailed] = useState(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (src !== address) URL.revokeObjectURL(src);
+    },
+    [src, address],
+  );
+  const onError = () => {
+    if (src !== address) return setFailed(true);
+    readStoredVideo(address)
+      .catch((error) => logSwallow("video.copy", error, "the tile shows the name instead"))
+      .then((blob) => {
+        if (!live.current) return;
+        if (blob) setSrc(URL.createObjectURL(blob));
+        else setFailed(true);
+      });
+  };
+  return { src, failed, onError };
 }
 
 function Thumb({ poster, className }: { poster: string | null; className: string }) {
@@ -90,7 +143,7 @@ export function VideoTile({
   const state = useVideoIndexState(video.hash);
   const player = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const [broken, setBroken] = useState(false);
+  const source = useVideoSource(video.hash);
   const percent = state?.status === "running" ? Math.round(state.progress * 100) : null;
   const failed = state?.status === "failed";
   const toggle = () => {
@@ -102,7 +155,7 @@ export function VideoTile({
   return (
     <MediaTile onDelete={onDelete}>
       {(className) =>
-        broken ? (
+        source.failed ? (
           <span
             role="img"
             aria-label={`${t("videoAttached")}: ${video.name}`}
@@ -117,14 +170,14 @@ export function VideoTile({
           <span title={video.name} data-testid="video-tile" className={`${className} relative block overflow-hidden bg-surface-tint`}>
             <video
               ref={player}
-              src={draggyUrl(`video/${video.hash}`)}
+              src={source.src}
               poster={poster ?? undefined}
               muted
               playsInline
               preload="metadata"
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
-              onError={() => setBroken(true)}
+              onError={source.onError}
               className="block w-full h-full object-cover"
             />
             {!poster && !playing && (
@@ -171,11 +224,13 @@ export function VideoTile({
 export function VideoTurnCard({ video, t }: { video: VideoRef; t: (key: string) => string }) {
   const poster = usePoster(video.hash);
   const [playing, setPlaying] = useState(false);
+  const source = useVideoSource(video.hash);
   return (
     <figure className="flex flex-col gap-1 m-0 max-w-[360px]">
       {playing ? (
         <video
-          src={draggyUrl(`video/${video.hash}`)}
+          src={source.src}
+          onError={source.onError}
           poster={poster ?? undefined}
           controls
           autoPlay
