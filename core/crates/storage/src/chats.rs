@@ -22,15 +22,19 @@ const SEARCH_BODY_UNITS: usize = 20_000;
 const SEARCH_LIMIT: i64 = 50;
 
 const UPSERT_CHAT: &str =
-    "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan,
+       pinned, generation, view)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
      ON CONFLICT(id) DO UPDATE SET
        title = excluded.title,
        updated_at = excluded.updated_at,
        is_out_of_context = excluded.is_out_of_context,
        compaction = excluded.compaction,
        workspace_id = excluded.workspace_id,
-       plan = excluded.plan";
+       plan = excluded.plan,
+       pinned = excluded.pinned,
+       generation = excluded.generation,
+       view = excluded.view";
 
 const INSERT_MESSAGE: &str =
     "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -93,6 +97,19 @@ pub struct Chat {
     pub is_generating: bool,
     #[serde(default)]
     pub compaction: Option<Value>,
+    /// Left out of a loaded chat when false or missing, so builds before these fields read the same shape.
+    #[serde(
+        default,
+        deserialize_with = "de_flag",
+        skip_serializing_if = "is_false"
+    )]
+    pub pinned: bool,
+    /// The model and effort last chosen in this chat. Stored only when it is an object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<Value>,
+    /// How much work the transcript shows. Stored only when it is text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<Value>,
     /// None when the session had no list of messages, which a save refuses.
     #[serde(default, deserialize_with = "de_messages")]
     pub messages: Option<Vec<Message>>,
@@ -138,6 +155,9 @@ struct ChatRow {
     compaction: Option<String>,
     workspace_id: Option<String>,
     plan: Option<String>,
+    pinned: bool,
+    generation: Option<String>,
+    view: Option<String>,
 }
 
 impl Storage {
@@ -315,6 +335,15 @@ fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result<(), Storag
         .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
         .map(serde_json::to_string)
         .transpose()?;
+    let generation = match &chat.generation {
+        Some(value @ Value::Object(_)) => Some(serde_json::to_string(value)?),
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            tracing::warn!(target: "storage.chats", chat = ?chat.id, "model choice is not an object, so it is not stored");
+            None
+        }
+    };
+    let view = chat.view.as_ref().and_then(Value::as_str);
 
     conn.prepare_cached(UPSERT_CHAT)?.execute(params![
         chat.id,
@@ -323,7 +352,10 @@ fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result<(), Storag
         chat.is_out_of_context,
         compaction,
         workspace_id,
-        plan
+        plan,
+        chat.pinned,
+        generation,
+        view
     ])?;
     conn.execute("DELETE FROM messages WHERE chat_id = ?1", [&chat.id])?;
     conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [&chat.id])?;
@@ -412,7 +444,7 @@ fn indexed_text(value: Option<&Value>) -> String {
 
 fn chat_rows(conn: &Connection) -> rusqlite::Result<Vec<ChatRow>> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan
+        "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan, pinned, generation, view
          FROM chats ORDER BY updated_at DESC",
     )?;
     statement
@@ -425,6 +457,9 @@ fn chat_rows(conn: &Connection) -> rusqlite::Result<Vec<ChatRow>> {
                 compaction: row.get(4)?,
                 workspace_id: row.get(5)?,
                 plan: row.get(6)?,
+                pinned: row.get::<_, i64>(7)? != 0,
+                generation: row.get(8)?,
+                view: row.get(9)?,
             })
         })?
         .collect()
@@ -456,6 +491,9 @@ fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, Sto
         is_out_of_context: row.is_out_of_context,
         is_generating: false,
         compaction: parse_compaction(row.compaction.as_deref()),
+        pinned: row.pinned,
+        generation: parse_json(row.generation.as_deref()).filter(Value::is_object),
+        view: row.view.map(Value::String),
         messages: Some(messages),
     })
 }
@@ -495,6 +533,10 @@ fn parse_compaction(text: Option<&str>) -> Option<Value> {
         .and_then(Value::as_str)
         .is_some_and(|summary| !summary.is_empty());
     (anchored && has_text).then_some(value)
+}
+
+fn is_false(flag: &bool) -> bool {
+    !flag
 }
 
 fn or_default_workspace(value: Option<String>) -> String {
@@ -538,8 +580,8 @@ fn de_messages<'de, D: Deserializer<'de>>(
         .map(Some)
 }
 
-/// One session as the reference's import saves it: only the fields that import reads, with each defaulted
-/// the way its `||` default reads. The reference drops a session's plan and summary on import.
+/// One session as the reference's import saves it, with each field defaulted the way its `||` default reads.
+/// Unlike the reference, the plan, summary, pin, model choice and view are kept: build 18 left them in localStorage.
 fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
     let or = |key: &str, fallback: Value| {
         session
@@ -559,6 +601,11 @@ fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
         "updatedAt": or("updatedAt", json!(now_millis())),
         "workspaceId": or("workspaceId", json!(DEFAULT_WORKSPACE_ID)),
         "isOutOfContext": session.get("isOutOfContext").is_some_and(is_truthy),
+        "plan": session.get("plan"),
+        "compaction": session.get("compaction"),
+        "pinned": session.get("pinned").is_some_and(is_truthy),
+        "generation": session.get("generation"),
+        "view": session.get("view"),
         "messages": messages,
     }))
 }

@@ -38,6 +38,9 @@ pub fn write_dataset(out_dir: &Path) -> Result<(), Box<dyn Error>> {
             "workspaceId": "project",
             "isOutOfContext": false,
             "plan": [{"id": "p1", "text": "Do the thing", "status": "doing"}],
+            "pinned": true,
+            "generation": {"model": "qwen3-8b", "effort": "high"},
+            "view": "verbose",
             "messages": [
                 {
                     "id": "m1",
