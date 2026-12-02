@@ -739,6 +739,26 @@ async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
 }
 
 #[tokio::test]
+async fn network_on_proxies_while_git_stays_read_only_and_raw_sockets_stay_closed() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let https = run(&vm, &fetch("https://example.com"), "").await;
+    assert_eq!(code(&https), Some(0), "{https:?}");
+    let hook = run(&vm, "touch .git/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let raw = "python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_TCP)'";
+    let output = run(&vm, raw, "").await;
+    assert!(
+        output.stderr.head.contains("Operation not permitted"),
+        "{output:?}"
+    );
+    vm.stop().await;
+    assert!(!project.path().join(".git/hooks/x").exists());
+}
+
+#[tokio::test]
 async fn guest_root_keeps_its_file_powers() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
