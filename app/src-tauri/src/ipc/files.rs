@@ -390,8 +390,8 @@ mod watcher_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// The changes a real watcher reports while `act` runs in a fresh repository.
-    fn reported(act: impl FnOnce(&std::path::Path)) -> usize {
+    /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
+    fn reported(act: impl FnOnce(&std::path::Path)) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
@@ -432,10 +432,12 @@ mod watcher_tests {
         events
             .try_iter()
             .flat_map(|event| event.paths)
-            .filter(|path| {
-                !ignored_change(&path.strip_prefix(root).unwrap_or(path).to_string_lossy())
+            .map(|path| {
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+                rel.replace('\\', "/")
             })
-            .count()
+            .filter(|rel| !ignored_change(rel))
+            .collect()
     }
 
     #[test]
@@ -447,8 +449,11 @@ mod watcher_tests {
                 .output()
                 .unwrap();
         };
-        assert_eq!(reported(status), 0);
-        assert!(reported(|root| std::fs::write(root.join("readme.md"), "changed\n").unwrap()) > 0);
+        assert_eq!(reported(status), Vec::<String>::new());
+        assert!(
+            !reported(|root| std::fs::write(root.join("readme.md"), "changed\n").unwrap())
+                .is_empty()
+        );
     }
 
     #[test]
