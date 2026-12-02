@@ -11,7 +11,6 @@ import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
 import HooksPage from "./HooksPage";
 import RoutinesPage from "./RoutinesPage";
-import { ResearchPage } from "./ResearchPage";
 import ApiServerField from "./ApiServerField";
 import StatsPanel from "../stats/StatsPanel";
 import BudgetsGroup from "./BudgetsGroup";
@@ -208,7 +207,6 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             {tab === "web" && <WebSearchPage settings={settings} onUpdate={onUpdate} t={t} />}
 
-            {tab === "research" && <ResearchPage sessions={props.sessions ?? []} onFollowUp={props.onResearchFollowUp ?? (() => {})} t={t} />}
 
             {tab === "usage" && (
               <Page title={t("statistics")}>
@@ -304,7 +302,6 @@ export default function SettingsPage(props: SettingsPageProps) {
                 onSetPermissionMode={props.onSetPermissionMode}
                 onRevokeGrant={props.onRevokeGrant}
                 onRemove={props.onRemoveProject}
-                onEditMemory={props.onEditProjectMemory}
                 t={t}
               />
             )}

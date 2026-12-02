@@ -77,6 +77,7 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     let timeout_ms = timeout_ms(options);
 
     let launch = match host_launch(
+        &Env::system(),
         &command,
         opt_text(options, "shell").as_deref(),
         opt_text(options, "defaultShell").as_deref(),
@@ -100,14 +101,16 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     Ok(result)
 }
 
-/// Hooks come from the user's settings or a trusted project file, so they run on the host in every mode.
+/// Hooks come from the user's settings or a trusted project file, so they run on the host in every mode. With no
+/// shell named they get the one `run_command` gets: a Windows bash, else PowerShell (macOS and Linux: bash, else sh).
 fn host_launch(
+    env: &Env,
     command: &str,
     shell: Option<&str>,
     default_shell: Option<&str>,
     root: &Path,
 ) -> Result<Launch, String> {
-    let invocation = shells::invocation(&Env::system(), command, shell, default_shell)?;
+    let invocation = shells::invocation(env, command, shell, default_shell)?;
     Ok(Launch::direct(&Spawn {
         file: &invocation.file,
         args: &invocation.args,
@@ -430,7 +433,7 @@ mod tests {
         } else {
             ("sh", format!("cat '{}' >&2; exit 2", outside.display()))
         };
-        let launch = host_launch(&command, Some(shell), None, &project).unwrap();
+        let launch = host_launch(&Env::system(), &command, Some(shell), None, &project).unwrap();
         let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(result["exitCode"], json!(2), "{result}");
@@ -440,6 +443,27 @@ mod tests {
                 .unwrap_or_default()
                 .contains("host-fact")
         );
+    }
+
+    #[test]
+    fn a_hook_with_no_shell_named_never_runs_in_the_wsl_launcher() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let apps = dir.path().join("WindowsApps");
+        std::fs::create_dir_all(&apps).expect("apps");
+        for program in ["bash.exe", "powershell.exe"] {
+            std::fs::write(apps.join(program), b"").expect(program);
+        }
+        let env = Env {
+            path: apps.to_string_lossy().into_owned(),
+            pathext: ".EXE".into(),
+            ..Env::default()
+        };
+        let picked = host_launch(&env, "exit 2", None, None, dir.path()).map(|launch| launch.file);
+        if cfg!(windows) {
+            assert_eq!(picked, Ok(apps.join("powershell.exe")));
+        } else {
+            assert_ne!(picked, Ok(apps.join("bash.exe")));
+        }
     }
 
     #[tokio::test]

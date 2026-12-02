@@ -1,5 +1,5 @@
-//! Which shells a terminal can open and how each one starts. On Windows, Git for Windows supplies bash and sh and
-//! the WSL bash in System32 is refused because it cannot see the project folder. On macOS and Linux they come from PATH.
+//! Which shells a terminal can open and how each one starts. On Windows, bash and sh come from Git for Windows, MSYS2
+//! or Cygwin; WSL's bash.exe is refused, as it runs commands inside Linux. On macOS and Linux they come from PATH.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,6 +58,11 @@ fn path_dirs(path: &str) -> Vec<PathBuf> {
 /// An executable on PATH. The extensions come from PATHEXT unless the name already has one; an empty PATHEXT
 /// (macOS and Linux) looks for the bare name.
 pub fn find_on_path(env: &Env, name: &str) -> Option<PathBuf> {
+    on_path(env, name).next()
+}
+
+/// Every file on PATH that `name` could start, in PATH order.
+fn on_path<'a>(env: &Env, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
     let extensions: Vec<String> = if Path::new(name).extension().is_some() || env.pathext.is_empty()
     {
         vec![String::new()]
@@ -70,12 +75,13 @@ pub fn find_on_path(env: &Env, name: &str) -> Option<PathBuf> {
     };
     path_dirs(&env.path)
         .into_iter()
-        .flat_map(|dir| {
+        .flat_map(move |dir| {
             extensions
                 .iter()
-                .map(move |ext| dir.join(format!("{name}{ext}")))
+                .map(|ext| dir.join(format!("{name}{ext}")))
+                .collect::<Vec<_>>()
         })
-        .find(|candidate| candidate.is_file())
+        .filter(|candidate| candidate.is_file())
 }
 
 /// The Git for Windows folder that holds git.exe: a standard install first, then the one PATH points at.
@@ -107,7 +113,7 @@ pub fn git_root(env: &Env) -> Option<PathBuf> {
     None
 }
 
-/// bash or sh from Git for Windows. A PATH hit in System32 is WSL's bash, which cannot reach the project.
+/// bash or sh from Git for Windows, else the first one on PATH that runs on Windows (see `is_windows_posix`).
 pub fn find_posix_shell(env: &Env, name: &str) -> Option<PathBuf> {
     let roots: Vec<PathBuf> = git_root(env)
         .into_iter()
@@ -123,11 +129,25 @@ pub fn find_posix_shell(env: &Env, name: &str) -> Option<PathBuf> {
             }
         }
     }
-    find_on_path(env, name).filter(|found| {
-        !found
-            .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case("system32"))
-    })
+    // PATHEXT is empty only on macOS and Linux, where any bash on PATH will do.
+    on_path(env, name).find(|found| env.pathext.is_empty() || is_windows_posix(found))
+}
+
+/// A Windows bash needs MSYS2's or Cygwin's runtime DLL beside it, or in `..\usr\bin` for Git's `bin` launchers.
+/// WSL's bash.exe, in System32 or as a WindowsApps alias, has neither.
+fn is_windows_posix(found: &Path) -> bool {
+    let Some(dir) = found.parent() else {
+        return false;
+    };
+    let usr_bin = dir.parent().map(|root| root.join("usr").join("bin"));
+    [Some(dir.to_path_buf()), usr_bin]
+        .into_iter()
+        .flatten()
+        .any(|folder| {
+            ["msys-2.0.dll", "cygwin1.dll"]
+                .iter()
+                .any(|dll| folder.join(dll).is_file())
+        })
 }
 
 pub fn find(env: &Env, name: &str) -> Option<PathBuf> {
@@ -383,6 +403,94 @@ mod tests {
             find_posix_shell(&env_with(&[system32], vec![]), "bash"),
             None
         );
+    }
+
+    /// An empty bash.exe in `folders`, as WSL installs it.
+    fn fake_wsl_bash(root: &Path, folders: &[&str]) -> PathBuf {
+        let dir = folders
+            .iter()
+            .fold(root.to_path_buf(), |dir, part| dir.join(part));
+        std::fs::create_dir_all(&dir).expect("launcher dir");
+        std::fs::write(dir.join("bash.exe"), b"").expect("launcher");
+        dir
+    }
+
+    #[test]
+    fn the_wsl_alias_in_windows_apps_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let apps = fake_wsl_bash(dir.path(), &["Microsoft", "WindowsApps"]);
+        let env = env_with(&[apps], vec![]);
+        assert_eq!(find_posix_shell(&env, "bash"), None);
+        assert!(!available(&env).iter().any(|shell| shell == "bash"));
+    }
+
+    #[test]
+    fn git_bash_on_path_is_found_past_the_wsl_launcher_before_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let system32 = fake_wsl_bash(dir.path(), &["System32"]);
+        let usr_bin = fake_wsl_bash(dir.path(), &["Git", "usr", "bin"]);
+        std::fs::write(usr_bin.join("msys-2.0.dll"), b"").expect("dll");
+        let env = env_with(&[system32, usr_bin.clone()], vec![]);
+        assert_eq!(
+            find_posix_shell(&env, "bash"),
+            Some(usr_bin.join("bash.exe"))
+        );
+    }
+
+    #[test]
+    fn cygwin_and_portable_git_bash_are_known_by_their_runtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cygwin = fake_wsl_bash(dir.path(), &["cygwin64", "bin"]);
+        std::fs::write(cygwin.join("cygwin1.dll"), b"").expect("cygwin dll");
+        let portable = fake_wsl_bash(dir.path(), &["PortableGit", "bin"]);
+        let usr_bin = dir.path().join("PortableGit").join("usr").join("bin");
+        std::fs::create_dir_all(&usr_bin).expect("usr bin");
+        std::fs::write(usr_bin.join("msys-2.0.dll"), b"").expect("msys dll");
+        for folder in [cygwin, portable] {
+            let env = env_with(std::slice::from_ref(&folder), vec![]);
+            assert_eq!(
+                find_posix_shell(&env, "bash"),
+                Some(folder.join("bash.exe"))
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_saved_bash_default_that_is_only_wsl_falls_back_to_powershell_with_a_notice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let apps = fake_wsl_bash(dir.path(), &["Microsoft", "WindowsApps"]);
+        std::fs::write(apps.join("powershell.exe"), b"").expect("powershell");
+        let env = env_with(std::slice::from_ref(&apps), vec![]);
+        let run = invocation(&env, "", None, Some("bash"), false, &[]).expect("fallback");
+        assert_eq!(run.shell, "powershell");
+        assert_eq!(run.file, apps.join("powershell.exe"));
+        assert_eq!(
+            run.notice.as_deref(),
+            Some(
+                "bash is not installed, so commands run in PowerShell instead. Change the default shell in Settings."
+            )
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn this_computers_wsl_launcher_is_not_bash() {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let launchers = [
+            Path::new(&var("SystemRoot"))
+                .join("System32")
+                .join("bash.exe"),
+            Path::new(&var("SystemRoot"))
+                .join("Sysnative")
+                .join("bash.exe"),
+            Path::new(&var("LOCALAPPDATA")).join(r"Microsoft\WindowsApps\bash.exe"),
+        ];
+        let found = find(&Env::system(), "bash");
+        for launcher in launchers.iter().filter(|path| path.is_file()) {
+            assert!(!is_windows_posix(launcher), "{}", launcher.display());
+            assert_ne!(found.as_ref(), Some(launcher));
+        }
     }
 
     #[test]

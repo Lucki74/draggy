@@ -32,7 +32,7 @@ Run every command below from `app/`.
 npm run check
 ```
 
-Typecheck, lint, and run the test suite (`tsc -b`, `eslint .`, `vitest run`). Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS.
+Typecheck, lint, and run the test suite (`tsc -b`, `eslint .`, `vitest run`). Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS. For the macOS VM sandbox, `sandbox-macos.yml` runs the same three in `app/sandbox/`, and clippy and the tests of `draggy-tools`, on macOS for pull requests and pushes to `main` that touch them.
 
 ```bash
 npm run tauri:dev
@@ -95,6 +95,8 @@ The renderer runs under the CSP in `app/src-tauri/tauri.conf.json` (`app.securit
 The browser pane has its own capability file, so its permissions stay separate from the main window's.
 
 Sandboxed agent commands run in a VM that shares only the project folder (`core/crates/tools/src/vm/`, wired in `app/src-tauri/src/terminals/vm.rs`): a libkrun VM on Linux, a WSL container on Windows (`vm/wslc.rs`, set up by `vm/windows.rs`). One per project, booted when a chat that can run commands opens, stopped after five idle minutes, with a throwaway root. On Linux the `draggy-sandbox` launcher (`app/sandbox/`) and libkrun ship in the packages and the guest's disk is downloaded after the user agrees. On Windows WSL is installed behind one UAC prompt after the user agrees, then a restart, and the image tarball is imported as the user, never elevated, since an elevated process has its own WSL image store; `wslc` is called by its full path, because a process started before the install has the old PATH. Where no VM can start, the renderer marks `commandSandbox: "none"` and every command becomes a request the user approves. macOS has no sandbox yet: a sandboxed command is refused there and the model asks to run it outside. Hooks never run in a sandbox: outside YOLO they are refused.
+
+On macOS the same launcher also boots the VM for core's VM sandbox (`draggy-sandbox --vz`, `core/crates/tools/src/vm/vz.rs`), which nothing uses yet. It follows the Linux backend: no network device in the guest, the proxy for the network, the project's git shared read-only. Apple's Virtualization framework needs the `com.apple.security.virtualization` entitlement, so only the launcher carries it, from `app/sandbox/vz.entitlements`, never the app.
 
 ## Architectural invariants enforced by tests
 

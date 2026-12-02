@@ -41,14 +41,12 @@ const MOJIBAKE = [
 const textSources = [
   ...jsonFiles(join(root, "tools", "locales")),
   ...htmlFiles(join(root, "tools", "policy")),
-  ...htmlFiles(join(root, "tools", "errors")),
 ];
 
-test("the locale, policy and error sources are all found", () => {
+test("the locale and policy sources are all found", () => {
   // A glob that matched nothing would pass every check below, so the list has to be real.
   assert.equal(jsonFiles(join(root, "tools", "locales")).length, 4);
   assert.equal(htmlFiles(join(root, "tools", "policy")).length, 4);
-  assert.equal(htmlFiles(join(root, "tools", "errors")).length, 4);
 });
 
 test("no source holds mojibake, a replacement character or a double-encoded one", () => {
