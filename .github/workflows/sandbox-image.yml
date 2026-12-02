@@ -2,8 +2,6 @@ name: Sandbox image
 
 # Builds the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
 on:
-  push:
-    branches: [sandbox-image-ext4]
   pull_request:
     paths:
       - "scripts/sandbox-image/**"
