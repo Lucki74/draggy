@@ -113,6 +113,7 @@ export interface ComposerProps {
     onSendMessage: (content: string, attachments?: Attachment[], typedText?: string) => void;
     onStopGeneration: () => void;
     onSelectModel: (name: string) => void;
+    onCompare?: () => void;
     onOpenSettings: (tab: SettingsTab) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     onPermissionMode?: (mode: PermissionMode) => void;
@@ -201,6 +202,7 @@ export function Composer({
     onSendMessage,
     onStopGeneration,
     onSelectModel,
+    onCompare,
     onOpenSettings,
     onPatchSettings,
     onPermissionMode,
@@ -936,6 +938,21 @@ export function Composer({
                                                 </button>
                                             ))}
                                         </div>
+                                        {onCompare && (
+                                            <button
+                                                type="button"
+                                                disabled={chat.isGenerating}
+                                                title={chat.isGenerating ? t("compareBusy") : undefined}
+                                                onClick={() => {
+                                                    close();
+                                                    onCompare();
+                                                }}
+                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed"
+                                            >
+                                                <Icon name="git-diff" size={12} />
+                                                {t("compareModels")}
+                                            </button>
+                                        )}
                                     </>
                                 )}
                             </Popover>

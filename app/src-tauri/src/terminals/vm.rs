@@ -16,8 +16,7 @@ mod linux {
 
     use draggy_tools::shell::{CommandRequest, run_in_vm};
     use draggy_tools::spawn::CancelToken;
-    use draggy_tools::vm::linux::{Download, LinuxVm, Setup, Status};
-    use draggy_tools::vm::pool::Pool;
+    use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status};
     use serde_json::{Value, json};
 
     /// One command for the project's VM, as `commands:run` hands it over.
@@ -39,7 +38,7 @@ mod linux {
 
     struct Vms {
         setup: Arc<Setup>,
-        pool: Arc<Pool<LinuxVm>>,
+        pool: Arc<LinuxPool>,
     }
 
     static VMS: OnceLock<Vms> = OnceLock::new();
@@ -64,10 +63,8 @@ mod linux {
     }
 
     pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        let mut status = serde_json::to_value(vms(data_dir, resource_dir).setup.status())
-            .unwrap_or_else(|_| json!({ "state": "none" }));
-        status["network"] = json!(Setup::network_available());
-        status
+        serde_json::to_value(vms(data_dir, resource_dir).setup.status())
+            .unwrap_or_else(|_| json!({ "state": "none" }))
     }
 
     pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
@@ -266,7 +263,7 @@ mod linux {
 }
 
 /// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
-/// `none` off Linux. `network` says whether network on can work.
+/// `none` off Linux.
 pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(target_os = "linux")]
     return linux::status(data_dir, resource_dir);

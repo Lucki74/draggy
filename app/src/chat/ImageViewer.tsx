@@ -243,6 +243,8 @@ export function ImageViewer({ image, origin, onClose, t }: ImageViewerProps) {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      // Ctrl or Cmd with these keys zooms the whole window, so the picture stays as it is.
+      if (event.ctrlKey || event.metaKey) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         minimize();

@@ -5,16 +5,16 @@
 use std::collections::BTreeMap;
 
 use draggy_agent::compaction::{
-    CHARS_PER_TOKEN, COMPACT_AT, CompactionPlan, CompactionState, KEEP_RECENT_MESSAGES,
-    MIN_FOLD_MESSAGES, PlanOptions, SUMMARY_CHAR_BUDGET, append_summary, build_summary_messages,
-    compaction_survives, conversation_chars, folded_tokens, message_chars, plan_compaction,
-    plan_manual_compaction, render_compaction_block, render_transcript, summary_from_response,
-    summary_request_body, trim_summary,
+    CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, CompactionPlan, CompactionState,
+    KEEP_RECENT_MESSAGES, MIN_FOLD_MESSAGES, PlanOptions, SUMMARY_CHAR_BUDGET, append_summary,
+    build_summary_messages, compaction_survives, conversation_chars, folded_tokens, message_chars,
+    plan_compaction, plan_manual_compaction, render_compaction_block, render_transcript,
+    summary_from_response, summary_request_body, trim_summary,
 };
 use draggy_agent::context_breakdown::{
     ContextBreakdown, ContextDetails, ContextWindowInput, LoadedSkillName, MIN_COMPACT_LIMIT,
-    PAID_COMPACT_CAP, PromptParts, TokenCount, compact_threshold, context_details,
-    describe_context_window, format_token_count, max_limit_for, measure_breakdown,
+    PAID_COMPACT_CAP, PromptParts, TokenCount, compact_budget_chars, compact_threshold,
+    context_details, describe_context_window, format_token_count, max_limit_for, measure_breakdown,
     parse_token_count, tokens_of,
 };
 use draggy_agent::json::canonical;
@@ -116,7 +116,8 @@ fn compaction(input: &Value) -> Value {
     match input["op"].as_str().unwrap_or_default() {
         "constants" => json!({
             "CHARS_PER_TOKEN": CHARS_PER_TOKEN,
-            "COMPACT_AT": COMPACT_AT,
+            "COMPACT_RESERVE_SHARE": COMPACT_RESERVE_SHARE,
+            "COMPACT_RESERVE_MAX": COMPACT_RESERVE_MAX,
             "KEEP_RECENT_MESSAGES": KEEP_RECENT_MESSAGES,
             "MIN_FOLD_MESSAGES": MIN_FOLD_MESSAGES,
             "SUMMARY_CHAR_BUDGET": SUMMARY_CHAR_BUDGET,
@@ -222,19 +223,28 @@ fn context_breakdown(input: &Value) -> Value {
                 draft_tokens: raw["draftTokens"].as_f64().unwrap_or(0.0),
                 exact: raw["exact"].as_bool().unwrap_or(true),
                 window_tokens: raw["windowTokens"].as_i64().unwrap_or(0),
+                window_unknown: raw["windowUnknown"].as_bool().unwrap_or(false),
                 limit_tokens: raw["limitTokens"].as_i64(),
                 paid: raw["paid"].as_bool().unwrap_or(false),
             };
             to_value(&describe_context_window(&window))
         }
-        "compactThreshold" => {
-            let threshold = compact_threshold(
-                input["window"].as_i64().unwrap_or(0),
-                input["limit"].as_i64(),
-                input["paid"].as_bool().unwrap_or(false),
-            );
-            json!({"tokens": threshold.tokens, "source": source_name(threshold.source)})
-        }
+        "compactThreshold" => match compact_threshold(
+            input["window"].as_i64(),
+            input["limit"].as_i64(),
+            input["paid"].as_bool().unwrap_or(false),
+        ) {
+            Some(threshold) => {
+                json!({"tokens": threshold.tokens, "source": source_name(threshold.source)})
+            }
+            None => Value::Null,
+        },
+        "compactBudgetChars" => json!(compact_budget_chars(
+            input["window"].as_i64(),
+            input["limit"].as_i64(),
+            input["paid"].as_bool().unwrap_or(false),
+            input["fixed"].as_i64().unwrap_or(0),
+        )),
         "maxLimitFor" => json!(max_limit_for(input["window"].as_i64().unwrap_or(0))),
         "parseTokenCount" => match parse_token_count(input["raw"].as_str().unwrap_or("")) {
             TokenCount::Limit(value) => json!(value),

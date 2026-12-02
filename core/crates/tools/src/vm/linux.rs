@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::krun::{KrunConfig, KrunSandbox, SYSTEM_PASST};
+use super::git_guard::Guarded;
+use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
@@ -183,11 +184,6 @@ impl Setup {
         Status::Ready
     }
 
-    /// Whether network on can work: it needs the system passt, which carries the AppArmor profile it runs under.
-    pub fn network_available() -> bool {
-        Path::new(SYSTEM_PASST).is_file()
-    }
-
     /// Fetches the root disk with `fetch`, checks its SHA-256 against the pin, then unpacks it. Run it only after
     /// the user agreed to the download.
     pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
@@ -279,14 +275,13 @@ impl Setup {
                     .map(|image| self.root_image(&image))
                     .unwrap_or_default(),
                 root_read_only: false,
-                passt: None,
             },
             runs: self.runs(),
         }
     }
 
-    /// A pool whose VMs boot from this setup and stop after five idle minutes.
-    pub fn pool(self: Arc<Self>) -> Arc<Pool<LinuxVm>> {
+    /// A pool whose VMs boot from this setup and stop after five idle minutes, each with the `.git` checks around it.
+    pub fn pool(self: Arc<Self>) -> Arc<LinuxPool> {
         Pool::new(IDLE_STOP, move |vm| self.config(vm))
     }
 }
@@ -318,11 +313,19 @@ async fn run_tool(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Strin
     ))
 }
 
+pub type LinuxPool = Pool<Guarded<LinuxVm>>;
+
 #[derive(Clone, Debug)]
 pub struct LinuxConfig {
     pub krun: KrunConfig,
     /// Where each VM's own copy of the root disk goes; next to the image, so a reflink copy is possible.
     pub runs: PathBuf,
+}
+
+impl AsRef<VmConfig> for LinuxConfig {
+    fn as_ref(&self) -> &VmConfig {
+        &self.krun.vm
+    }
 }
 
 /// A VM's copy of the root disk, deleted with the VM, so nothing the guest wrote outside the project survives.

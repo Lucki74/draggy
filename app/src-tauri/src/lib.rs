@@ -31,6 +31,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use draggy_diagnostics::{Config, Diagnostics, SystemClock};
+use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
 
@@ -65,6 +66,11 @@ fn open_log(data_dir: &Path) -> Diagnostics {
         config,
         Arc::new(SystemClock::default()),
     )
+}
+
+/// Reads the sandbox's git state, which the CLI shares, before any git call. An unreadable file turns git off by itself.
+fn load_git_state(data_dir: &Path) -> Result<(), GitOff> {
+    GitGuard::global().load(&data_dir.join(STATE_FILE))
 }
 
 /// Sets the window colour from the saved theme, then shows it, so no wrong-coloured frame flashes.
@@ -165,6 +171,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .data_directory(profile)
             .shadow(true)
             .visible(false)
+            .zoom_hotkeys_enabled(true)
             .on_navigation(move |url| {
                 if is_app_page(url) || is_about_page(url) {
                     return true;
@@ -345,6 +352,9 @@ pub fn run() {
             let diag = Arc::new(open_log(&data_dir));
             terminals::install_diagnostics(Arc::clone(&diag));
             terminals::sandbox::sweep_specs(&data_dir);
+            if let Err(off) = load_git_state(&data_dir) {
+                diag.warn("sandbox", &off.to_string(), None);
+            }
             for note in &adopted {
                 diag.info("appData", note, None);
             }
@@ -491,5 +501,27 @@ mod tests {
         let other =
             tauri::Url::parse("https://example.com/index.html?onboarding=true").expect("url");
         assert!(!is_app_page(&other));
+    }
+
+    #[test]
+    fn git_stays_off_where_the_sandbox_state_in_the_data_folder_says_so() {
+        let (data, folder) = (
+            tempfile::tempdir().expect("temp"),
+            tempfile::tempdir().expect("temp"),
+        );
+        let real = folder.path().canonicalize().expect("real path");
+        // The guard keys projects by real path, without Windows' `\\?\` prefix.
+        let text = real.to_string_lossy();
+        let project = std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
+        for part in ["objects", "refs"] {
+            std::fs::create_dir_all(project.join(".git").join(part)).expect("layout");
+        }
+        std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+        let projects = serde_json::json!({ project.to_string_lossy(): {"pin": null} });
+        let state = serde_json::json!({"version": 1, "projects": projects});
+        std::fs::write(data.path().join(STATE_FILE), state.to_string()).expect("state");
+        load_git_state(data.path()).expect("readable");
+        let notice = GitGuard::global().notice(&project);
+        assert_eq!(notice.git_off, Some(GitOff::Unpinned(project.join(".git"))));
     }
 }

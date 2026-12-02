@@ -640,3 +640,92 @@ fn a_stop_signal_stops_the_vm() {
         );
     }
 }
+
+#[test]
+fn git_stays_off_where_the_apps_sandbox_state_says_so() {
+    let project = Project::new();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(project.path())
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+    // The app's data folder, with a sandbox session that pinned no repository for this project.
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let state = json!({"version": 1, "projects": {project.shown(): {"pin": null}}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("git_status", json!({})),
+            Reply::text("Done."),
+        ],
+        &["--tools", "git_status"],
+        &[("APPDATA", appdata)],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let output = first(&finished, "tool_result")["output"].clone();
+    let output = output.as_str().expect("text");
+    assert!(output.contains("not a git repository"), "{output}");
+}
+
+#[test]
+fn network_with_yolo_says_it_does_nothing() {
+    let project = Project::new();
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "yolo", "--network"],
+        &[],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let line = "draggy: --network does nothing with --mode yolo";
+    assert_eq!(
+        finished.stderr.matches(line).count(),
+        1,
+        "{}",
+        finished.stderr
+    );
+}
+
+/// A repository a sandbox made while the app had the project is named at the start, with git off, and left alone.
+#[test]
+fn a_repository_a_sandbox_made_is_named_on_stderr_and_kept() {
+    let project = Project::new();
+    let planted = project.path().join(".git");
+    for folder in ["objects", "refs"] {
+        std::fs::create_dir_all(planted.join(folder)).expect("planted");
+    }
+    std::fs::write(planted.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let record = json!({"pin": null, "flagged": [".git"], "closed": true});
+    let state = json!({"version": 1, "projects": {project.shown(): record}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "yolo"],
+        &[("APPDATA", appdata)],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let planted = Path::new(&project.shown()).join(".git");
+    let made = format!(
+        "a sandbox command made the git repository {}",
+        planted.display()
+    );
+    assert!(finished.stderr.contains(&made), "{}", finished.stderr);
+    assert!(
+        finished
+            .stderr
+            .contains("Draggy's git stays off for this project"),
+        "{}",
+        finished.stderr
+    );
+    assert!(project.path().join(".git/objects").is_dir());
+}

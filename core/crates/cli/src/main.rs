@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use draggy_agent::permissions::PermissionMode;
+use draggy_tools::app_data;
+use draggy_tools::vm::git_guard::{GitGuard, STATE_FILE};
 
 use crate::stream::Format;
 
@@ -38,7 +40,7 @@ Options:
       --cwd <dir>        The project folder the tools work in (default: the current folder)
       --tools <list>     all, none, or names joined by commas (default: all)
       --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
-      --network          Let commands in the sandbox VM reach the internet (needs passt)
+      --network          Let commands in the sandbox VM reach the public internet through a proxy
       --max-turns <n>    Most model requests in one run
       --output <format>  text, json or stream-json (default: text)
       --json             Same as --output json
@@ -337,6 +339,16 @@ fn sandbox_args(args: &[String]) -> Result<Command, String> {
     }
 }
 
+/// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
+/// away from git here too. An unreadable file turns git off by itself; the error is only shown.
+fn load_git_state() -> Result<(), String> {
+    let file = app_data::data_dir(std::env::var_os("APPDATA"))?.join(STATE_FILE);
+    if let Err(off) = GitGuard::global().load(&file) {
+        eprintln!("draggy: {off}");
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let env = |name: &str| std::env::var(name).ok();
@@ -345,7 +357,14 @@ fn main() -> ExitCode {
         io::stdin().read_to_string(&mut text)?;
         Ok(text)
     };
-    match parse_args(&args, &env, &mut read_stdin) {
+    let command = parse_args(&args, &env, &mut read_stdin);
+    if let Ok(Command::Run(_) | Command::Acp(_)) = &command
+        && let Err(message) = load_git_state()
+    {
+        eprintln!("draggy: {message}");
+        return ExitCode::FAILURE;
+    }
+    match command {
         Ok(Command::Help) => {
             println!("{}", usage());
             ExitCode::SUCCESS

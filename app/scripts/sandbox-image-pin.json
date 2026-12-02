@@ -13,6 +13,6 @@
     "file": "draggy-sandbox-trixie-20261130-arm64.tar.zst",
     "size": 147156850,
     "sha256": "65bc0b2529b248a97ad3f20882d0b4073c8bdacec3fa59c9afc583551de7eee6",
-    "disk": { "file": "", "size": 0, "sha256": "" }
+    "disk": { "file": "draggy-sandbox-trixie-20261130-arm64.ext4.zst", "size": 147958980, "sha256": "acf3aa9ac478940a35ed337887656106b963feb1a622439c4195eefc1e2509d5" }
   }
 }

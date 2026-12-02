@@ -18,6 +18,7 @@ use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
 use draggy_providers::types::{FinishReason, TokenUsage, UsageSource};
+use draggy_tools::vm::git_guard::{GitGuard, Notice};
 
 use tokio::runtime::Handle;
 
@@ -34,6 +35,8 @@ const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sand
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
+const VM_PROXY_NOTE: &str = " The VM reaches the public internet only through the proxy in HTTP_PROXY and HTTPS_PROXY: tools that ignore those variables get no network, and nothing on the local network or this computer is reachable.";
+const YOLO_NETWORK: &str = "draggy: --network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -150,6 +153,34 @@ pub struct Session {
     vm: Option<sandbox::Vm>,
 }
 
+/// Lines already printed, so each path is named once per run.
+static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Prints to stderr what a sandbox did to git in the project: never deleted here, only named, since git run there by
+/// an editor or a terminal could run what such a repository holds.
+pub fn show_git_notice(notice: &Notice) {
+    let planted = notice.planted.iter().map(|path| {
+        format!(
+            "draggy: a sandbox command made the git repository {}. It was left in place; an editor or a terminal that runs git there could run what is in it.",
+            path.display()
+        )
+    });
+    let changed = notice.changed.iter().map(|path| {
+        format!(
+            "draggy: a sandbox command changed the config, hooks or attributes of the git repository {}. An editor or a terminal that runs git there could run what is in it.",
+            path.display()
+        )
+    });
+    let off = notice.git_off.iter().map(|off| format!("draggy: {off}"));
+    let mut shown = SHOWN.lock().unwrap_or_else(|poison| poison.into_inner());
+    for line in planted.chain(changed).chain(off) {
+        if !shown.contains(&line) {
+            eprintln!("{line}");
+            shown.push(line);
+        }
+    }
+}
+
 /// YOLO keeps the host, as in the app; every other mode sends commands to the VM when one is set up.
 fn wants_vm(mode: PermissionMode, offered: &[Tool]) -> bool {
     mode != PermissionMode::Auto && offered.iter().any(|tool| tool.annotations.executes)
@@ -184,6 +215,10 @@ impl Session {
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
+        if options.network && options.mode == PermissionMode::Auto {
+            eprintln!("{YOLO_NETWORK}");
+        }
+        show_git_notice(&GitGuard::global().notice(&cwd));
         let vm = if wants_vm(options.mode, &offered) {
             match sandbox::open(&runtime, &cwd, options.network) {
                 Ok(vm) => Some(vm),
@@ -340,7 +375,11 @@ fn turn_request(
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
     if runs_commands && in_vm {
-        let offline = if options.network { "" } else { VM_OFFLINE_NOTE };
+        let offline = if options.network {
+            VM_PROXY_NOTE
+        } else {
+            VM_OFFLINE_NOTE
+        };
         instructions.push(format!("{VM_NOTE}{offline}"));
     } else if runs_commands {
         instructions.push(UNBOXED_NOTE.to_owned());

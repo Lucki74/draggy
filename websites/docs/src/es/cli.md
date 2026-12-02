@@ -23,7 +23,7 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 | `--cwd <dir>` | La carpeta de proyecto en la que trabajan las herramientas | la carpeta actual |
 | `--tools <list>` | `all`, `none`, o nombres de herramientas separados por comas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` o `yolo` | `ask` |
-| `--network` | Deja que los comandos de la VM aislada accedan a internet. Solo Linux; necesita el paquete `passt` | desactivado |
+| `--network` | Deja que los comandos de la VM aislada accedan a internet a través de un proxy. Solo Linux; no hace nada con `--mode yolo` | desactivado |
 | `--max-turns <n>` | Máximo de peticiones al modelo en una ejecución | |
 | `--output <format>` | `text`, `json` o `stream-json` | `text` |
 | `--json` | Igual que `--output json` | |
@@ -52,7 +52,7 @@ Draggy pregunta en la terminal. `y` permite la llamada una vez, `a` permite la m
 
 `draggy sandbox` te dice dónde se ejecutan los comandos. `draggy sandbox install` descarga el disco del invitado (unos 155 MB) de las versiones publicadas de Draggy, compara su SHA-256 con el que Draggy tiene fijado y lo descomprime con `zstd`. Necesita acceso a `/dev/kvm` y libkrun en una carpeta `krun` junto a `draggy` o en la carpeta que indique `DRAGGY_KRUN_LIB_DIR`. Con `--from <dir>` toma el mismo archivo de una carpeta en lugar de descargarlo. La VM guarda sus archivos en la carpeta de datos de Draggy.
 
-Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
+Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
 
 ## Códigos de salida
 

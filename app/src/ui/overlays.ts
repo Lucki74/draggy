@@ -21,12 +21,19 @@ function notify() {
 
 /** Registers an open layer by the area it covers. Returns the call that unregisters it. */
 export function registerOverlay(area: Area): () => void {
-    layers.add(area);
+    // Its own entry per call: two layers can pass the same function, and closing one must keep the other.
+    const entry: Area = () => area();
+    layers.add(entry);
     notify();
     return () => {
-        layers.delete(area);
+        layers.delete(entry);
         notify();
     };
+}
+
+/** Whether Escape is still free to stop the agent: nothing took it and no layer is open to take it. */
+export function escapeIsFree(event: KeyboardEvent): boolean {
+    return !event.defaultPrevented && layers.size === 0;
 }
 
 export function subscribeOverlays(listener: () => void): () => void {
