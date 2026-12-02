@@ -377,6 +377,105 @@ async fn a_timeout_kills_the_run_in_the_container() {
     vm.stop().await;
 }
 
+/// For runs of `yes`: the host reads the container at full speed, and tests beside measure this process's memory.
+fn small() -> CaptureLimits {
+    CaptureLimits {
+        limit: 1 << 16,
+        head: 1 << 15,
+        tail: 1 << 15,
+    }
+}
+
+/// A run whose caller stopped reading keeps reading wslc and answers cancel; other runs go on meanwhile.
+#[tokio::test]
+async fn a_caller_that_stopped_reading_does_not_stall_other_runs() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, _unread) = tokio::sync::mpsc::channel(OUTPUT_CHUNKS);
+    let flood = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let cancel = CancelToken::new();
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let started = Instant::now();
+        let ran = tokio::time::timeout(Duration::from_secs(5), run(&vm, "echo done", "")).await;
+        cancel.cancel();
+        (ran, started.elapsed())
+    };
+    let flooded = tokio::time::timeout(Duration::from_secs(10), vm.exec(&flood, &cancel, small()));
+    let (flooded, (ran, took)) = tokio::join!(flooded, other);
+    let flooded = flooded.expect("cancel ends the run").expect("ends");
+    assert!(flooded.cancelled);
+    let ran = ran.expect("the other run is not stalled");
+    eprintln!("the other run took {took:?}");
+    assert_eq!(ran.stdout.head, "done\n");
+    assert_eq!(count(&vm, "yes").await, "0");
+    vm.stop().await;
+}
+
+/// This process's committed private memory, asked of PowerShell so the tests need no Windows API crate.
+async fn private_bytes() -> u64 {
+    let pid = std::process::id().to_string();
+    let output = spawn::exec_hidden(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-Process -Id {pid}).PrivateMemorySize64"),
+        ],
+        |_| {},
+    )
+    .await
+    .expect("powershell runs");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .expect("a byte count")
+}
+
+/// `yes` for three seconds with a caller that never reads: the host must skip live chunks, not buffer them.
+#[tokio::test]
+async fn a_caller_that_never_reads_keeps_host_memory_bounded() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, unread) = tokio::sync::mpsc::channel(OUTPUT_CHUNKS);
+    let request = ExecRequest {
+        command: "yes".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let cancel = CancelToken::new();
+    let before = private_bytes().await;
+    let watch = async {
+        let started = Instant::now();
+        let mut grown = 0;
+        // Stops early past 1 GiB, so an unbounded buffer cannot exhaust the host.
+        while started.elapsed() < Duration::from_secs(3) && grown < 1 << 30 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            grown = grown.max(private_bytes().await.saturating_sub(before));
+        }
+        cancel.cancel();
+        (grown, started.elapsed())
+    };
+    let (output, (grown, after)) = tokio::join!(vm.exec(&request, &cancel, small()), watch);
+    drop(unread);
+    eprintln!("private memory grew {} KiB in {after:?}", grown >> 10);
+    let output = output.expect("ends");
+    assert!(output.cancelled);
+    let read = output.stdout.head.len() + output.stdout.tail.len() + output.stdout.cut;
+    eprintln!("read {} MiB from the container", read >> 20);
+    assert!(read > (OUTPUT_CHUNKS + 1) * 8192, "read {read} bytes");
+    assert!(grown < 32 << 20, "grew {} MiB", grown >> 20);
+    vm.stop().await;
+}
+
 #[tokio::test]
 async fn long_commands_with_newlines_and_quotes_work() {
     let project = tempfile::tempdir().expect("temp dir");
