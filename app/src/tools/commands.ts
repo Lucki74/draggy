@@ -5,6 +5,7 @@ import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
+import { publishGitNotice } from "../app/sandbox";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
  * tests and builds. Every call goes through the permission engine as a command. */
@@ -158,6 +159,7 @@ async function runInBox(
         ...sandboxOptions(ctx.permissionMode, outside),
         ...(elevated ? { elevated: true } : {}),
         chatFolder: Boolean(ctx.environment?.chatFolder),
+        vmNetwork: ctx.settings?.sandboxNetwork === true,
       })
       .finally(() => {
         ctx.signal.removeEventListener("abort", stop);
@@ -166,6 +168,7 @@ async function runInBox(
         clearTimeout(redraw);
       });
 
+    publishGitNotice(ctx.workspaceId, result.gitNotice);
     if (result.error && result.exitCode === undefined) {
       finishAgentBlock(runId, { status: "failed" });
       ctx.patchStep(stepId, {

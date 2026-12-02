@@ -475,6 +475,7 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     ipc::api_server::stop_all();
     tauri::async_runtime::block_on(state.engines.shutdown());
     terminals::stop_all();
+    tauri::async_runtime::block_on(terminals::vm::stop_all());
     tauri::async_runtime::block_on(state.mcp.stop_all());
     ipc::code_runner::stop_all();
     state.diag.end_session(true);

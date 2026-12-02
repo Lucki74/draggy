@@ -155,6 +155,9 @@ export const COMMANDS_PROMPT = `Execute terminal commands in the project folder 
 Environment: Windows. Commands run in bash (Git for Windows) when it is installed and in PowerShell otherwise; the result names the shell that ran. Write POSIX syntax for bash and PowerShell syntax for pwsh, or pass shell to choose. Commands already start in the project folder, so do not cd into it; in bash, write Windows paths with forward slashes (C:/dir).
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success.`;
 
+/** Linux with the sandbox VM: the project is mounted in the guest, so host paths and the Windows line do not apply. */
+export const VM_COMMANDS_PROMPT = `Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it; the Windows line above does not apply. Node tools such as npm work there. Background tasks are not available in the VM.`;
+
 export const PLAN_PROMPT = `For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist.`;
 
 export const VOICE_SEARCH_MARKER = /^\s*SEARCH\s*:\s*(.*)/i;
@@ -311,6 +314,7 @@ export function buildSystemPrompt(
 
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
+    if (environment.commandSandbox === "vm") parts.push(VM_COMMANDS_PROMPT);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);

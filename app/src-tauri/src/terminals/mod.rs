@@ -8,6 +8,7 @@ pub mod sandbox;
 pub mod sanitize;
 pub mod shells;
 pub mod tasks;
+pub mod vm;
 
 use std::sync::{Arc, LazyLock, OnceLock};
 

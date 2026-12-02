@@ -108,6 +108,7 @@ import { sameGeneration, startingEffort, useChatGeneration, type Generation } fr
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
+import { commandSandbox, refreshSandbox, useSandbox, useVmBoot } from "./sandbox";
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
 
@@ -377,11 +378,17 @@ export default function AppShell({
     };
   }, [active.id, viewMode, mode]);
 
+  const sandbox = useSandbox();
+  useEffect(() => {
+    void refreshSandbox();
+  }, []);
+
   const environment: ToolEnvironment = {
     webMode: effectiveSettings.webMode,
     browserActions: effectiveSettings.browserActions !== false,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
+    commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
@@ -754,6 +761,15 @@ export default function AppShell({
 
   const { regenerate, switchVersion, editMessage } = runs;
   const chatId = currentChatId ?? "";
+
+  useVmBoot({
+    commands: environment.commandSandbox,
+    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder),
+    workspaceId: active.id,
+    chatId: currentChatId ?? undefined,
+    chatFolder: Boolean(environment.chatFolder),
+    network: effectiveSettings.sandboxNetwork === true,
+  });
 
   const onRegenerateChat = useCallback(
     (idx: number) => {

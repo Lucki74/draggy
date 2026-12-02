@@ -15,12 +15,75 @@ use crate::terminals::commands::{self, Request};
 use crate::terminals::elevate;
 use crate::terminals::sandbox::{self, Extras};
 use crate::terminals::tasks::StartOptions;
+use crate::terminals::vm;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:run" => commands_run);
     register!(registry, "commands:detach" => commands_detach);
     register!(registry, "commands:resetState" => commands_reset_state);
     register!(registry, "commands:cancel" => commands_cancel);
+    register!(registry, "sandbox:status" => sandbox_status);
+    register!(registry, "sandbox:install" => sandbox_install);
+    register!(registry, "sandbox:prepare" => sandbox_prepare);
+    register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
+}
+
+/// Where the model's commands run: a project folder, or the chat's own folder for a chat with none.
+async fn command_root(
+    app: &AppHandle,
+    workspace: &str,
+    chat_id: &str,
+    chat_folder: bool,
+) -> Result<(PathBuf, bool), String> {
+    match workspace_root(app, workspace).await {
+        Some(root) => Ok((root, false)),
+        None if chat_folder => chat_dir(app, chat_id).map(|dir| (dir, true)),
+        None => Err("Commands run inside a project, and this conversation has none.".to_owned()),
+    }
+}
+
+fn data_dir(app: &AppHandle) -> PathBuf {
+    app.state::<AppState>().storage.data_dir().to_path_buf()
+}
+
+async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()))
+}
+
+/// Downloads the sandbox. The renderer calls it only after the user agreed to the download.
+async fn sandbox_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// Boots the VM for a chat that can run commands, so its first command does not wait for the boot.
+async fn sandbox_prepare(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace = text(args.first());
+    let options = args.get(1);
+    let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
+    let Ok((root, from_chat)) =
+        command_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await
+    else {
+        return Ok(json!({ "success": false }));
+    };
+    let network = !from_chat && flag(options, "vmNetwork");
+    Ok(vm::prepare(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        &root,
+        network,
+    )
+    .await)
+}
+
+/// What a sandbox did to git in the chat's folder, for the notice shown when a chat opens.
+async fn sandbox_git_notice(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace = text(args.first());
+    let options = args.get(1);
+    let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
+    match command_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
+        Ok((root, _)) => Ok(vm::git_notice(&root).await),
+        Err(_) => Ok(Value::Null),
+    }
 }
 
 async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -32,21 +95,11 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let chat_id = opt_text(options, "chatId")
         .or_else(|| (!workspace.is_empty()).then(|| workspace.clone()))
         .unwrap_or_else(|| "default".to_owned());
-    let chat_folder = flag(options, "chatFolder");
-    let real = workspace_root(&app, &workspace).await;
-    let from_chat = real.is_none() && chat_folder;
-    let root = match real {
-        Some(root) => root,
-        None if from_chat => match chat_dir(&app, &chat_id) {
-            Ok(dir) => dir,
+    let (root, from_chat) =
+        match command_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
+            Ok(found) => found,
             Err(error) => return Ok(refused(&error)),
-        },
-        None => {
-            return Ok(refused(
-                "Commands run inside a project, and this conversation has none.",
-            ));
-        }
-    };
+        };
 
     if flag(options, "elevated") && !from_chat {
         let timeout = option(options, "timeoutMs").and_then(Value::as_f64);
@@ -67,9 +120,37 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     } else {
         flag(options, "sandbox") && !outside
     };
+    // On Linux the sandbox is the project's VM: the project read-write, the network as the user's setting says.
+    #[cfg(target_os = "linux")]
+    if sandboxed {
+        if flag(options, "background") {
+            return Ok(refused(
+                "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
+            ));
+        }
+        let output_app = app.clone();
+        let output_run = run_id.clone();
+        let run = vm::VmRun {
+            run_id: run_id.clone(),
+            root,
+            command,
+            shell: opt_text(options, "shell"),
+            timeout: option(options, "timeoutMs").and_then(Value::as_f64),
+            network: !from_chat && flag(options, "vmNetwork"),
+            on_output: Arc::new(move |chunk: &str| {
+                emit(
+                    &output_app,
+                    "commands:output",
+                    json!({ "runId": output_run, "chunk": chunk }),
+                );
+            }),
+        };
+        return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
+    }
+
     let sandbox_options = sandboxed.then(|| sandbox::Options {
         project: root.clone(),
-        data_dir: app.state::<AppState>().storage.data_dir().to_path_buf(),
+        data_dir: data_dir(&app),
         chat_key: chat_id.clone(),
         launcher: sandbox::launcher(resource_dir(&app).as_deref()),
         network: !from_chat && flag(options, "network"),
@@ -144,7 +225,8 @@ async fn commands_reset_state(_app: AppHandle, args: Vec<Value>) -> Result<Value
 }
 
 async fn commands_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!({ "success": commands::cancel(&text(args.first())) }))
+    let run_id = text(args.first());
+    Ok(json!({ "success": vm::cancel(&run_id) || commands::cancel(&run_id) }))
 }
 
 pub(super) fn opt_text(options: Option<&Value>, name: &str) -> Option<String> {

@@ -1212,10 +1212,15 @@ async function runTurn(
     }
     const pre = await host.runHooks?.("PreToolUse", name, args);
     if (pre?.action === "deny") return pre.message;
-    // Node runners hang in the sandbox, so they go straight to the outside request and its approval.
-    if (name === "run_command" && mode !== "auto" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
+    // Node runners hang in the Windows sandbox, so they go straight to the outside request and its approval.
+    if (name === "run_command" && mode !== "auto" && environment.commandSandbox !== "vm" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
       name = "request_outside_sandbox";
       args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
+    }
+    // With no VM on Linux, every command runs on the computer after the user approves it.
+    if (name === "run_command" && mode !== "auto" && environment.commandSandbox === "none") {
+      name = "request_outside_sandbox";
+      args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
     toolCalls[name] = (toolCalls[name] ?? 0) + 1;
 

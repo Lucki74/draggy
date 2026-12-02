@@ -13,6 +13,7 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import LintChecksSection from "./LintChecksSection";
 import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
+import { useSandbox } from "../app/sandbox";
 
 type Translate = (key: string) => string;
 
@@ -118,6 +119,8 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         </Row>
       </Group>
 
+      <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
+
       <Group title={t("defaultPermission")}>
         <Block>
           <PermissionChoice
@@ -154,6 +157,23 @@ interface ProjectsPageProps {
   onRemove: (id: string) => void;
   onEditMemory: (id: string) => void;
   t: Translate;
+}
+
+/** Linux only: whether commands in the sandbox VM reach the public internet, through Draggy's proxy. */
+export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
+  const { status } = useSandbox();
+  if (status.state === "none") return null;
+  return (
+    <Group title={t("sandboxTitle")}>
+      <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
+        <Toggle
+          checked={settings.sandboxNetwork === true}
+          onChange={(sandboxNetwork) => onUpdate({ sandboxNetwork })}
+          label={t("sandboxNetwork")}
+        />
+      </Row>
+    </Group>
+  );
 }
 
 export function ProjectsPage({

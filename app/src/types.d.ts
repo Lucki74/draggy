@@ -291,6 +291,8 @@ export interface CommandResult {
   shell?: string;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
+  /** Linux sandbox VM: what the guest did to git in the project so far. */
+  gitNotice?: SandboxGitNotice;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
   background?: boolean;
@@ -1514,6 +1516,28 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
+/** Where the model's commands can run on Linux. */
+export type SandboxStatus =
+  | { state: "ready" }
+  | { state: "missing"; bytes: number }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" | "noZstd" }
+  | { state: "none" };
+
+/** Why Draggy's own git does not run for a project, one case per reason core gives. */
+export type SandboxGitOff =
+  | { reason: "unpinned"; path: string }
+  | { reason: "unreadable"; file: string; error: string };
+
+/** What a sandbox did to git in a project: repositories it made, ones whose config, hooks or attributes it changed,
+ * and why Draggy's git is off. Nothing in it is ever deleted. */
+export interface SandboxGitNotice {
+  /** At most five paths across `planted` and `changed`; `more` counts the rest. */
+  planted: string[];
+  changed: string[];
+  more: number;
+  gitOff: SandboxGitOff | null;
+}
+
 export interface AppSettings {
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
@@ -1623,6 +1647,8 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
+  /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
+  sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
 }
@@ -2157,6 +2183,20 @@ declare global {
         ) => Promise<{ success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string; notice?: string }>;
       };
 
+      sandbox: {
+        /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
+        status: () => Promise<SandboxStatus>;
+        /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
+        install: () => Promise<{ success: boolean; error?: string }>;
+        /** Boots the VM of the chat's folder ahead of its first command. */
+        prepare: (
+          workspaceId: string,
+          options: { chatId?: string; chatFolder?: boolean; vmNetwork?: boolean },
+        ) => Promise<{ success: boolean; error?: string }>;
+        /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
+        gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
+      };
+
       commands: {
         /** Runs a command in the workspace's own folder. The id lets it be stopped. */
         run: (
@@ -2183,6 +2223,8 @@ declare global {
             elevated?: boolean;
             /** A chat with no project: run in its own folder, in the sandbox, with the network off. */
             chatFolder?: boolean;
+            /** Linux: the sandbox VM gets the network. */
+            vmNetwork?: boolean;
           },
         ) => Promise<CommandResult>;
         cancel: (runId: string) => Promise<{ success: boolean }>;

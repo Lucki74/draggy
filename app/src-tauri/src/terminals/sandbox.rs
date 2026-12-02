@@ -100,9 +100,14 @@ impl Launch {
 
 /// The launcher binary: packaged next to the app's resources, else (debug builds only) the dev build.
 pub fn launcher(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    find_launcher(resource_dir, LAUNCHER)
+}
+
+/// The launcher built as `name`; Linux's VM launcher has no `.exe`.
+pub fn find_launcher(resource_dir: Option<&Path>, name: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(dir) = resource_dir {
-        candidates.push(dir.join("sandbox").join(LAUNCHER));
+        candidates.push(dir.join("sandbox").join(name));
     }
     // The source tree's build is a dev convenience: a release app must never run a binary from there.
     #[cfg(debug_assertions)]
@@ -112,7 +117,7 @@ pub fn launcher(resource_dir: Option<&Path>) -> Option<PathBuf> {
             .join("sandbox")
             .join("target")
             .join("release")
-            .join(LAUNCHER),
+            .join(name),
     );
     candidates.into_iter().find(|path| path.is_file())
 }
