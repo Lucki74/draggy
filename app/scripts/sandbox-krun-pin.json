@@ -1,0 +1,12 @@
+{
+  "snapshot": "20261130T000000Z",
+  "builder": "rust:1.91-slim-trixie@sha256:f75071363e7f4771769d4cf81b1b7b290e607f4d4459e8731f6abdcee9982dc8",
+  "libkrun": { "version": "1.19.8", "commit": "c4d283c233bc0ae1993c289ec2a1b4da2242f1f8" },
+  "libkrunfw": { "version": "5.6.4", "commit": "b31ee3033103aaabdfef63e3d12a6ada873ace92" },
+  "kernel": {
+    "url": "https://github.com/libkrun/linux/archive/refs/tags/v5.6.4-6.12.115.tar.gz",
+    "sha256": "050fcea96b607e49f135f270472bc95346c172c9d6df5f9256aeb6f7972675d5"
+  },
+  "amd64": { "file": "", "size": 0, "sha256": "" },
+  "arm64": { "file": "", "size": 0, "sha256": "" }
+}
