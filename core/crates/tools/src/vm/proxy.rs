@@ -6,19 +6,23 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// The request line and headers, read whole before anything is forwarded.
 const MAX_HEAD: usize = 16 << 10;
 
 /// Open connections across every VM. A macOS GUI app can start with only 256 file descriptors.
-static CONNECTIONS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(128)));
+static CONNECTIONS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(128));
+
+/// Open connections for one VM, so one VM cannot use up `CONNECTIONS` for the others.
+const VM_CONNECTIONS: usize = 32;
 
 /// Dropped from a forwarded request: they describe the guest's hop, and the proxy sets its own Host and Connection.
 const HOP_HEADERS: [&str; 5] = [
@@ -46,6 +50,7 @@ impl Resolve for SystemResolver {
 }
 
 /// What the proxy lets through and how long it waits. The default is what the app runs with.
+/// A backend makes one per sandbox and reuses it for every `serve` call; one per connection would defeat the VM budget.
 #[derive(Clone, Debug)]
 pub struct Policy {
     /// Exact addresses exempt from the address rules but not from the own-address check. Empty in the app.
@@ -53,7 +58,9 @@ pub struct Policy {
     pub head_timeout: Duration,
     /// Covers resolving the name and connecting.
     pub connect_timeout: Duration,
-    /// One permit per open connection; a connection over the limit waits for one.
+    /// A tunnel with no bytes moving either way for this long is closed.
+    pub idle_timeout: Duration,
+    /// This VM's permits, one per open connection; a connection over the limit waits for one.
     pub connections: Arc<Semaphore>,
 }
 
@@ -63,7 +70,8 @@ impl Default for Policy {
             allow: Vec::new(),
             head_timeout: Duration::from_secs(10),
             connect_timeout: Duration::from_secs(10),
-            connections: Arc::clone(&CONNECTIONS),
+            idle_timeout: Duration::from_secs(5 * 60),
+            connections: Arc::new(Semaphore::new(VM_CONNECTIONS)),
         }
     }
 }
@@ -80,12 +88,14 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     resolver: &impl Resolve,
     policy: &Policy,
 ) {
-    let _permit = policy.connections.acquire().await;
+    // The VM's own permit first, so a VM at its limit holds none of the shared ones.
+    let _vm_permit = policy.connections.acquire().await;
+    let _permit = CONNECTIONS.acquire().await;
     match open(&mut guest, resolver, policy).await {
         Ok((mut upstream, first)) => {
             let spliced = async {
                 upstream.write_all(&first).await?;
-                tokio::io::copy_bidirectional(&mut guest, &mut upstream).await
+                splice(&mut guest, upstream, policy.idle_timeout).await
             };
             if let Err(error) = spliced.await {
                 tracing::debug!(%error, "proxied connection ended with an error");
@@ -101,6 +111,67 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 tracing::debug!(%error, "the guest left before the proxy's answer");
             }
         }
+    }
+}
+
+/// Copies both ways until both sides finish sending, or until nothing has moved either way for `idle`.
+async fn splice<S: AsyncRead + AsyncWrite + Unpin>(
+    guest: &mut S,
+    upstream: TcpStream,
+    idle: Duration,
+) -> io::Result<()> {
+    let moved = Moved(Instant::now(), AtomicU64::new(0));
+    let (guest_read, guest_write) = tokio::io::split(guest);
+    let (upstream_read, upstream_write) = upstream.into_split();
+    let both = async {
+        tokio::try_join!(
+            pump(guest_read, upstream_write, &moved),
+            pump(upstream_read, guest_write, &moved),
+        )
+    };
+    let idle_out = async {
+        loop {
+            let deadline = moved.last() + idle;
+            if Instant::now() >= deadline {
+                return;
+            }
+            sleep_until(deadline).await;
+        }
+    };
+    tokio::select! {
+        result = both => result.map(drop),
+        () = idle_out => Err(io::Error::new(io::ErrorKind::TimedOut, "no bytes moved for the idle timeout")),
+    }
+}
+
+/// When a tunnel last carried bytes: its start and the milliseconds after it.
+struct Moved(Instant, AtomicU64);
+
+impl Moved {
+    fn now(&self) {
+        let since = u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.1.store(since, Ordering::Relaxed);
+    }
+
+    fn last(&self) -> Instant {
+        self.0 + Duration::from_millis(self.1.load(Ordering::Relaxed))
+    }
+}
+
+/// Copies one way, then passes on the end of the stream so the other way can keep going.
+async fn pump(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    moved: &Moved,
+) -> io::Result<()> {
+    let mut buffer = vec![0u8; 16 << 10];
+    loop {
+        let read = from.read(&mut buffer).await?;
+        if read == 0 {
+            return to.shutdown().await;
+        }
+        moved.now();
+        to.write_all(&buffer[..read]).await?;
     }
 }
 
@@ -236,9 +307,7 @@ fn is_refused_v6(ip: Ipv6Addr) -> bool {
         // IPv4-mapped, SIIT's IPv4-translated ::ffff:0:0/96, and NAT64.
         [0, 0, 0, 0, 0, 0xffff, hi, lo]
         | [0, 0, 0, 0, 0xffff, 0, hi, lo]
-        | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => {
-            is_refused_v4(v4(hi, lo))
-        }
+        | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => is_refused_v4(v4(hi, lo)),
         // Local-use NAT64 only exists inside private networks.
         [0x64, 0xff9b, 1, ..] => true,
         [0x2002, hi, lo, ..] => is_refused_v4(v4(hi, lo)),
@@ -837,33 +906,96 @@ mod tests {
         target_os = "macos",
         ignore = "macOS has only 127.0.0.1 on its loopback interface"
     )]
-    async fn a_connection_over_the_limit_waits_for_one_to_finish() {
+    async fn a_vm_at_its_budget_waits_while_another_vm_still_connects() {
         let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
         let port = listener.local_addr().expect("has an address").port();
         let resolver = Fixed(vec![ip("127.0.0.2")]);
-        let policy = Policy {
+        let full = Policy {
             connections: Arc::new(Semaphore::new(1)),
             ..allowing(&["127.0.0.2"])
         };
-        let start = |guest| {
+        let other = allowing(&["127.0.0.2"]);
+        let start = |guest, policy: &Policy| {
             let (resolver, policy) = (resolver.clone(), policy.clone());
             tokio::spawn(async move { serve(guest, &resolver, &policy).await })
         };
         let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
         let (mut first, first_host) = tokio::io::duplex(1024);
-        let first_served = start(first_host);
+        let first_served = start(first_host, &full);
         first.write_all(request.as_bytes()).await.expect("writes");
         let (upstream, _) = listener.accept().await.expect("accepts the first");
         let (mut second, second_host) = tokio::io::duplex(1024);
-        let second_served = start(second_host);
+        let second_served = start(second_host, &full);
         second.write_all(request.as_bytes()).await.expect("writes");
         assert_no_connection(&listener).await;
+        let (mut third, third_host) = tokio::io::duplex(1024);
+        let third_served = start(third_host, &other);
+        third.write_all(request.as_bytes()).await.expect("writes");
+        let accepted = timeout(Duration::from_secs(5), listener.accept()).await;
+        assert!(accepted.is_ok(), "the other VM never connected");
+        drop((third, accepted));
+        third_served.await.expect("the third ends");
         drop((first, upstream));
         first_served.await.expect("the first ends");
         let accepted = timeout(Duration::from_secs(5), listener.accept()).await;
         assert!(accepted.is_ok(), "the second never connected");
         drop((second, accepted));
         second_served.await.expect("the second ends");
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn an_idle_tunnel_is_closed_and_gives_back_its_permit() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            idle_timeout: Duration::from_millis(200),
+            ..allowing(&["127.0.0.2"])
+        };
+        let (mut guest, host) = tokio::io::duplex(1024);
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        guest.write_all(request.as_bytes()).await.expect("writes");
+        let accepting = async { listener.accept().await.expect("accepts") };
+        let served = timeout(Duration::from_secs(5), async {
+            tokio::join!(serve(host, &resolver, &policy), accepting).1
+        })
+        .await;
+        assert!(served.is_ok(), "the idle tunnel stayed open");
+        assert_eq!(policy.connections.available_permits(), VM_CONNECTIONS);
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn a_tunnel_that_keeps_trickling_outlives_the_idle_timeout() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let trickle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                socket.write_all(b".").await.expect("writes");
+            }
+        });
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            idle_timeout: Duration::from_millis(300),
+            ..allowing(&["127.0.0.2"])
+        };
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        // The guest sends nothing after its head, so only the upstream's bytes keep the tunnel open.
+        let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+        assert_eq!(
+            answer,
+            "HTTP/1.1 200 Connection established\r\n\r\n.........."
+        );
+        trickle.await.expect("joins");
     }
 
     #[test]
