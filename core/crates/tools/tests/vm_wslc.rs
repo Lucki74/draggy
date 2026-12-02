@@ -362,6 +362,21 @@ async fn network_on_reaches_the_internet_only_through_the_proxy() {
     vm.stop().await;
 }
 
+#[tokio::test]
+async fn with_the_network_on_every_command_gets_the_relay_as_its_proxy() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let proxy = run(&vm, "echo $HTTPS_PROXY $http_proxy", "").await;
+    assert_eq!(
+        proxy.stdout.head,
+        format!("http://127.0.0.1:{PROXY_PORT} http://127.0.0.1:{PROXY_PORT}\n"),
+        "{proxy:?}"
+    );
+    vm.stop().await;
+}
+
 /// The host's loopback and LAN address, WSL's host relay, a LAN neighbour and the cloud metadata address, each asked
 /// for with CONNECT and with a plain GET: every one gets 403, and the host's listener sees nothing.
 #[tokio::test]

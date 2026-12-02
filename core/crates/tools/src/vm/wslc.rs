@@ -3,8 +3,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -14,12 +14,13 @@ use tokio::task::JoinHandle;
 use super::git_guard::{self, GitShare};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, Sandbox, SandboxError, VmConfig,
+    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox, SandboxError, VmConfig,
     decode_split, guest_request, mux, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
-const WSLC: &str = "wslc";
+/// Called by full path: a process started before WSL was installed still has the PATH from before.
+static WSLC: LazyLock<PathBuf> = LazyLock::new(|| wsl_dir().join("wslc.exe"));
 /// Where a worktree's repository appears in the container.
 const GUEST_GIT: &str = "/mnt/git";
 /// Where the relay listens in the guest; commands use `http://127.0.0.1:3128` as their proxy.
@@ -37,6 +38,17 @@ const RUN: &str = r#"c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
 /// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
 /// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
+
+/// %ProgramFiles%\WSL, where WSL 3 installs `wsl.exe` and `wslc.exe`.
+pub fn wsl_dir() -> PathBuf {
+    wsl_dir_in(std::env::var_os("ProgramFiles"))
+}
+
+fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
+    program_files
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join("WSL")
+}
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 /// WSL 3.0.5 fails some of several `wslc run` calls with bind mounts that start at once (E_UNEXPECTED).
@@ -94,12 +106,12 @@ impl Sandbox for WslcSandbox {
         };
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
-        let output = spawn::exec_hidden(WSLC, &args, |_| {})
+        let output = spawn::exec_hidden(WSLC.as_path(), &args, |_| {})
             .await
             .map_err(boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
-            let _ = spawn::exec_hidden(WSLC, &remove_args(&name), |_| {}).await;
+            let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
         let mut sandbox = Self {
@@ -126,11 +138,11 @@ impl Sandbox for WslcSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
-        let guest = guest_request(request)?;
+        let guest = with_proxy(guest_request(request)?, self.relay.is_some());
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
-        let mut child =
-            spawn::spawn_hidden_with_input(WSLC, &args, |_| {}).map_err(SandboxError::Agent)?;
+        let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &args, |_| {})
+            .map_err(SandboxError::Agent)?;
         // Killing wslc leaves the run going in the container, so a dropped exec kills it there.
         let mut guard = RunGuard {
             args: Some(kill_args(&self.name, &run)),
@@ -168,7 +180,7 @@ impl Sandbox for WslcSandbox {
                     // A client nobody reads blocks the session, so the kill below would wait behind it forever.
                     let _ = child.kill().await;
                     if let Some(args) = guard.args.take() {
-                        let _ = spawn::exec_hidden(WSLC, &args, |_| {}).await;
+                        let _ = spawn::exec_hidden(WSLC.as_path(), &args, |_| {}).await;
                     }
                     return Ok(sink.finish(None));
                 }
@@ -185,7 +197,7 @@ impl Sandbox for WslcSandbox {
             relay.abort();
             let _ = relay.await;
         }
-        let _ = spawn::exec_hidden(WSLC, &remove_args(&self.name), |_| {}).await;
+        let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&self.name), |_| {}).await;
     }
 }
 
@@ -250,7 +262,7 @@ impl Drop for RunGuard {
 
 /// Starts the relay's `wslc exec` and waits for its READY frame. It carries no run mark, so cancel leaves it alone.
 async fn start_relay(name: &str) -> io::Result<Child> {
-    let mut child = spawn::spawn_hidden_with_input(WSLC, &relay_args(name), |_| {})?;
+    let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &relay_args(name), |_| {})?;
     let ready = match child.stdout.as_mut() {
         Some(from) => tokio::time::timeout(RELAY_READY, mux::ready(from))
             .await
@@ -295,7 +307,7 @@ async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
 fn detach(args: Vec<String>) {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let _guard = runtime.enter();
-        if let Ok(mut child) = spawn::spawn_hidden(WSLC, &args, |_| {}) {
+        if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
             runtime.spawn(async move {
                 let _ = child.wait().await;
             });
@@ -441,6 +453,16 @@ fn start_args(
     Ok(args)
 }
 
+/// With the network on, every run gets the relay as its proxy, as libkrun's runs do.
+fn with_proxy(mut request: wire::Request, network: bool) -> wire::Request {
+    if network {
+        // First, so a variable the run sets itself wins.
+        let proxy = PROXY_ENV.map(|(name, value)| (name.to_string(), value.to_string()));
+        request.env.splice(0..0, proxy);
+    }
+    request
+}
+
 fn exec_args(name: &str, request: &wire::Request, run: &str) -> Vec<String> {
     let mut args: Vec<String> = ["exec", "--interactive", "--workdir", &request.cwd]
         .map(String::from)
@@ -518,6 +540,14 @@ mod tests {
     }
 
     #[test]
+    fn wslc_is_called_by_its_full_path_in_program_files() {
+        let dir = wsl_dir_in(Some(r"D:\Apps".into()));
+        assert_eq!(dir, Path::new(r"D:\Apps").join("WSL"));
+        assert_eq!(WSLC.parent(), Some(wsl_dir().as_path()));
+        assert_eq!(WSLC.file_name(), Some("wslc.exe".as_ref()));
+    }
+
+    #[test]
     fn no_container_gets_a_network_device() {
         for network in [false, true] {
             let args = start_args("box", &config(network), &[]).expect("args");
@@ -559,6 +589,23 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some(RUN));
         assert_eq!(kill_args("box", "7")[5..], ["kill", "7"]);
         assert!(KILL.contains(&format!("{RUN_MARK}=$1")));
+    }
+
+    #[test]
+    fn with_the_network_on_every_run_gets_the_relay_as_its_proxy() {
+        let request = || wire::Request {
+            argv: vec![],
+            cwd: GUEST_PROJECT.into(),
+            env: vec![("HTTP_PROXY".into(), "mine".into())],
+        };
+        assert_eq!(with_proxy(request(), false).env, request().env);
+        let env = with_proxy(request(), true).env;
+        assert_eq!(env.len(), PROXY_ENV.len() + 1);
+        assert!(env.contains(&(
+            "HTTPS_PROXY".into(),
+            format!("http://127.0.0.1:{PROXY_PORT}")
+        )));
+        assert_eq!(env.last(), Some(&("HTTP_PROXY".into(), "mine".into())));
     }
 
     #[test]

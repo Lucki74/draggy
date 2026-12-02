@@ -10,6 +10,9 @@ pub mod linux;
 mod mux;
 pub mod pool;
 pub mod proxy;
+pub mod setup;
+#[cfg(any(windows, test))]
+pub mod windows;
 pub mod wire;
 // Plain process calls, so its unit tests also run on Linux.
 #[cfg(any(windows, test))]
