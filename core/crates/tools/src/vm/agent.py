@@ -64,27 +64,41 @@ def serve(conn):
 
 
 def pump(conn, child):
-    streams = selectors.DefaultSelector()
-    streams.register(child.stdout, selectors.EVENT_READ, b"O")
-    streams.register(child.stderr, selectors.EVENT_READ, b"E")
-    # Any byte or a hang-up from the host means cancel.
-    streams.register(conn, selectors.EVENT_READ, None)
-    open_pipes = 2
-    while open_pipes:
-        for key, _ in streams.select():
-            if key.data is None:
-                os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
-                return
-            chunk = os.read(key.fd, 65536)
-            if chunk:
-                send(conn, key.data, chunk)
-            else:
-                streams.unregister(key.fileobj)
-                open_pipes -= 1
-    code = child.wait()
-    exit = {"code": code, "signal": None} if code >= 0 else {"code": None, "signal": -code}
-    send(conn, b"X", json.dumps(exit).encode())
+    try:
+        finished = relay(conn, child)
+    finally:
+        # Every way out kills the group, before the leader is reaped so its id cannot belong to another run yet.
+        os.killpg(child.pid, signal.SIGKILL)
+        code = child.wait()
+    if finished:
+        exit = {"code": code, "signal": None} if code >= 0 else {"code": None, "signal": -code}
+        send(conn, b"X", json.dumps(exit).encode())
+
+
+def relay(conn, child):
+    """Forwards output until the child has exited and both pipes are closed. False means the host cancelled."""
+    exited = os.pidfd_open(child.pid)
+    with selectors.DefaultSelector() as streams:
+        streams.register(child.stdout, selectors.EVENT_READ, b"O")
+        streams.register(child.stderr, selectors.EVENT_READ, b"E")
+        streams.register(exited, selectors.EVENT_READ, b"X")
+        # Any byte or a hang-up from the host means cancel.
+        streams.register(conn, selectors.EVENT_READ, None)
+        waiting = 3
+        try:
+            while waiting:
+                for key, _ in streams.select():
+                    if key.data is None:
+                        return False
+                    chunk = os.read(key.fd, 65536) if key.data != b"X" else b""
+                    if chunk:
+                        send(conn, key.data, chunk)
+                    else:
+                        streams.unregister(key.fileobj)
+                        waiting -= 1
+        finally:
+            os.close(exited)
+    return True
 
 
 def use_resolver():
@@ -105,7 +119,7 @@ def main():
     use_resolver()
     listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     listener.bind((socket.VMADDR_CID_ANY, int(sys.argv[1])))
-    listener.listen(16)
+    listener.listen(128)
     while True:
         conn, _ = listener.accept()
         threading.Thread(target=serve, args=(conn,), daemon=True).start()
