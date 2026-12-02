@@ -67,6 +67,8 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
   const images = useContext(ChatImagesContext);
   const [origin, setOrigin] = useState<HTMLElement | null>(null);
   const [broken, setBroken] = useState(false);
+  // A web picture loads only on a click: an answer steered by a page could otherwise send data out in its address.
+  const [allowed, setAllowed] = useState(false);
   const wanted = String(src ?? "").trim();
   const web = WEB.test(wanted);
   const created = CREATED.exec(wanted)?.[1];
@@ -81,6 +83,14 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
         <span>{uiText("imageWebUnavailable")}</span>
         <span className="text-text-tertiary">{hostnameOf(wanted)}</span>
       </span>
+    );
+  if (web && !allowed)
+    return (
+      <button type="button" className="img-missing" onClick={() => setAllowed(true)}>
+        <Icon name="image" size={14} />
+        <span>{uiText("imageWebLoad")}</span>
+        <span className="text-text-tertiary">{hostnameOf(wanted)}</span>
+      </button>
     );
   // An ID the chat does not have draws nothing rather than a broken icon.
   if (!shown || broken) return null;
