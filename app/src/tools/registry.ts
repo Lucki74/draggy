@@ -28,6 +28,9 @@ export interface ToolParameter {
   enum?: string[];
 }
 
+/** Linux and Windows: `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO. */
+export type CommandSandbox = "vm" | "none" | "host";
+
 export interface ToolEnvironment {
   webMode: AppSettings["webMode"];
   /** Whether the model may start research on its own. When false, it may not. */
@@ -52,8 +55,8 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
-  /** Linux and Windows: `vm` when commands run in the sandbox, `none` when none can start and each one asks first. */
-  commandSandbox?: "vm" | "none";
+  /** Linux and Windows: where commands run. */
+  commandSandbox?: CommandSandbox;
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;
   /** Whether the chat model can read pictures, which is what lets it look at one of the chat's images. */

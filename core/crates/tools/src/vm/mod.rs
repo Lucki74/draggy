@@ -120,7 +120,8 @@ pub struct ExecOutput {
 pub enum SandboxError {
     #[error("the working folder must be inside the project: {0}")]
     Cwd(PathBuf),
-    #[error("the VM did not start: {0}")]
+    /// Only the reason: the app's notice and the CLI's command error already say the VM failed.
+    #[error("{0}")]
     Boot(String),
     #[error("the guest agent is unreachable: {0}")]
     Agent(#[source] io::Error),
@@ -190,6 +191,12 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::io::DuplexStream;
+
+    #[test]
+    fn a_boot_failure_reads_as_its_reason_alone() {
+        let error = SandboxError::Boot("the guest agent did not answer".into());
+        assert_eq!(error.to_string(), "the guest agent did not answer");
+    }
 
     /// Plays the agent's side of each run from a script, so the host side runs without a VM.
     struct FakeSandbox {

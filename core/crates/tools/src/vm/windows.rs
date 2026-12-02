@@ -25,6 +25,8 @@ const REBOOT_PENDING: &str =
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
 /// Written when the user asked for the whole setup, so the import continues on its own after the restart.
 const REQUESTED: &str = "setup-requested";
+/// Windows' code for a UAC prompt the user declined (ERROR_CANCELLED), which the install script exits with.
+const DECLINED: i32 = 1223;
 /// What WSL says when it cannot start its VM. The second came, measured, with Virtual Machine Platform off.
 const NO_VIRTUALIZATION: [&str; 3] = [
     "HCS_E_HYPERV_NOT_INSTALLED",
@@ -65,6 +67,13 @@ impl Setup {
 
     fn wslc(&self) -> PathBuf {
         self.wsl.join("wslc.exe")
+    }
+
+    fn powershell(&self) -> PathBuf {
+        self.system
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe")
     }
 
     fn requested(&self) -> PathBuf {
@@ -139,12 +148,31 @@ impl Setup {
         let answer = run(&self.wslc(), &["image", "inspect", &image], PROBE).await;
         match answer {
             Ok(output) if output.success => Status::Ready,
-            Ok(output) if output.text.contains("not found") => Status::Missing {
-                bytes: download.size,
+            // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
+            Ok(output) => match self.has_image(&image).await {
+                Some(false) => Status::Missing {
+                    bytes: download.size,
+                },
+                _ => self.failed(output.text).await,
             },
-            Ok(output) => self.failed(output.text).await,
             Err(error) => self.failed(error).await,
         }
+    }
+
+    /// Whether WSL lists `image`, or None when its list cannot be read.
+    async fn has_image(&self, image: &str) -> Option<bool> {
+        let args = ["image", "list", "--format", "json"];
+        let output = run(&self.wslc(), &args, PROBE).await.ok()?;
+        if !output.success {
+            return None;
+        }
+        let mut found = false;
+        for line in output.stdout.lines().filter(|line| !line.trim().is_empty()) {
+            let row: serde_json::Value = serde_json::from_str(line).ok()?;
+            let name = format!("{}:{}", row["Repository"].as_str()?, row["Tag"].as_str()?);
+            found |= name == image;
+        }
+        Some(found)
     }
 
     /// Why WSL answered with an error: a restart it still waits for, no virtualization, or its own words.
@@ -169,15 +197,6 @@ impl Setup {
             .is_ok_and(|output| output.success)
     }
 
-    /// Whether this process runs as administrator, whose WSL session is not the one Draggy uses.
-    async fn elevated(&self) -> bool {
-        // fltmc lists filter drivers only for an administrator; its exit code does not depend on the language.
-        let fltmc = self.system.join("fltmc.exe");
-        run(&fltmc, &[], PROBE)
-            .await
-            .is_ok_and(|output| output.success)
-    }
-
     /// Installs WSL, or updates one too old for containers, as administrator: Windows shows its UAC prompt. Run it
     /// only after the user agreed; Windows then needs a restart, after which `install` imports the image.
     pub async fn install_wsl(&self) -> Result<(), String> {
@@ -187,27 +206,16 @@ impl Setup {
         };
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         std::fs::write(self.requested(), "").map_err(|error| error.to_string())?;
-        let powershell = self
-            .system
-            .join("WindowsPowerShell")
-            .join("v1.0")
-            .join("powershell.exe");
         let script = elevate_script(&self.system.join("wsl.exe"), reason);
         let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
-        let output = run(&powershell, &args, IMPORT).await;
+        let output = run(&self.powershell(), &args, IMPORT).await;
         self.forget();
         let output = output.inspect_err(|_| {
             let _ = std::fs::remove_file(self.requested());
         })?;
         if !output.success {
             let _ = std::fs::remove_file(self.requested());
-            let said = output.text;
-            if said.contains("canceled by the user") {
-                return Err(
-                    "Windows did not get administrator rights, so WSL was not installed.".into(),
-                );
-            }
-            return Err(format!("WSL's installer failed: {said}"));
+            return Err(install_failure(output.code, &output.text));
         }
         if !self.wslc().is_file() {
             return Err("WSL's installer finished, but WSL containers are still missing.".into());
@@ -232,9 +240,6 @@ impl Setup {
                 return Err(format!("The sandbox cannot start here ({reason:?})."));
             }
             Status::Failed { error } => return Err(error),
-        }
-        if self.elevated().await {
-            return Err("Run this as yourself, not as administrator: an image imported as administrator is not the one Draggy uses.".into());
         }
         let (Some(download), Some(image)) = (self.download(), self.image()) else {
             return Err("The sandbox does not run on this processor.".into());
@@ -267,24 +272,43 @@ impl Setup {
 
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
     pub async fn sweep_runs(&self) {
-        let Ok(listed) = run(&self.wslc(), &["list", "--all"], PROBE).await else {
-            return;
+        let args = ["list", "--all", "--format", "json"];
+        let listed = match run(&self.wslc(), &args, PROBE).await {
+            Ok(listed) if listed.success => listed,
+            _ => return,
         };
         let names = container_names(&listed.stdout);
         if names.is_empty() {
             return;
         }
-        let tasklist = self.system.join("tasklist.exe");
-        let Ok(running) = run(&tasklist, &["/FO", "CSV", "/NH"], PROBE).await else {
+        // Without the list of running processes, any container could belong to one, so none is removed.
+        let Some(alive) = self.process_ids().await else {
             return;
         };
-        let alive = process_ids(&running.stdout);
         for (name, pid) in names {
             if !alive.contains(&pid) {
                 tracing::info!(target: "tools.vm", %name, "leftover container removed");
                 let _ = run(&self.wslc(), &["remove", "--force", &name], PROBE).await;
             }
         }
+    }
+
+    /// Every running process's id, or None when the list cannot be read or lacks this process. Get-Process works
+    /// with the restricted tokens that make `tasklist` answer "Access denied".
+    async fn process_ids(&self) -> Option<Vec<u32>> {
+        let args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-Process).Id",
+        ];
+        let output = run(&self.powershell(), &args, PROBE).await.ok()?;
+        let ids: Vec<u32> = output
+            .stdout
+            .lines()
+            .filter_map(|line| line.trim().parse().ok())
+            .collect();
+        (output.success && ids.contains(&spawn::current_pid())).then_some(ids)
     }
 
     /// What a container for `vm.project` starts with.
@@ -305,6 +329,7 @@ impl Setup {
 /// What a program that ran to the end said. `text` has both streams, since wslc prints some errors to stdout.
 struct Ran {
     success: bool,
+    code: Option<i32>,
     stdout: String,
     text: String,
 }
@@ -320,6 +345,7 @@ async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Ran, Stri
                 .to_string();
             Ok(Ran {
                 success: output.status.success(),
+                code: output.status.code(),
                 stdout,
                 text,
             })
@@ -333,37 +359,46 @@ async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Ran, Stri
     }
 }
 
-/// PowerShell that starts WSL's install elevated, so Windows shows its UAC prompt, and passes its exit code on.
+/// PowerShell that starts WSL's install elevated, so Windows shows its UAC prompt, and passes its exit code on. A
+/// declined prompt exits with DECLINED from the error's code: Start-Process would drop the code, and the words vary.
 fn elevate_script(wsl: &Path, reason: Unavailable) -> String {
     let args = if reason == Unavailable::WslOld {
-        "'--update'"
+        "--update"
     } else {
-        "'--install','--no-distribution'"
+        "--install --no-distribution"
     };
     format!(
-        "$p = Start-Process -FilePath '{}' -ArgumentList {args} -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+        "$s = New-Object Diagnostics.ProcessStartInfo -Property @{{ FileName = '{}'; Arguments = '{args}'; \
+         Verb = 'runas'; UseShellExecute = $true }}; try {{ $p = [Diagnostics.Process]::Start($s) }} \
+         catch {{ $e = $_.Exception; while ($e -and $e -isnot [ComponentModel.Win32Exception]) {{ $e = $e.InnerException }}; \
+         if ($e.NativeErrorCode -eq {DECLINED}) {{ exit {DECLINED} }}; throw }}; $p.WaitForExit(); exit $p.ExitCode",
         wsl.display().to_string().replace('\'', "''")
     )
 }
 
-/// Containers named `draggy-<pid>-<n>` in `wslc list` output, with the pid of the process that started each.
-fn container_names(listed: &str) -> Vec<(String, u32)> {
-    listed
-        .split_whitespace()
-        .filter_map(|word| {
-            let mut parts = word.strip_prefix("draggy-")?.split('-');
-            let pid = parts.next()?.parse().ok()?;
-            let _: u32 = parts.next()?.parse().ok()?;
-            parts.next().is_none().then(|| (word.to_string(), pid))
-        })
-        .collect()
+/// Why the elevated install failed, from its exit code: Windows words the declined prompt in the user's language.
+fn install_failure(code: Option<i32>, said: &str) -> String {
+    if code == Some(DECLINED) {
+        "Windows did not get administrator rights, so WSL was not installed.".into()
+    } else {
+        format!("WSL's installer failed: {said}")
+    }
 }
 
-/// The process ids in `tasklist /FO CSV /NH` output: the second quoted field of each line.
-fn process_ids(listed: &str) -> Vec<u32> {
+/// Containers named `draggy-<pid>-<n>` in `wslc list --format json` output, one object per line, with the pid of
+/// the process that started each.
+fn container_names(listed: &str) -> Vec<(String, u32)> {
     listed
         .lines()
-        .filter_map(|line| line.split("\",\"").nth(1)?.parse().ok())
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|row| row["Names"].as_str().map(str::to_owned))
+        .flat_map(|names| names.split(',').map(str::to_owned).collect::<Vec<_>>())
+        .filter_map(|name| {
+            let mut parts = name.strip_prefix("draggy-")?.split('-');
+            let pid = parts.next()?.parse().ok()?;
+            let _: u32 = parts.next()?.parse().ok()?;
+            parts.next().is_none().then_some((name.clone(), pid))
+        })
         .collect()
 }
 
@@ -382,9 +417,11 @@ mod tests {
 
     #[test]
     fn only_containers_named_by_a_pid_are_found() {
-        let listed = "CONTAINER ID   IMAGE   NAMES\n83fa  draggy-sandbox:trixie  draggy-3084-0\n\
-                      1978  draggy-sandbox:trixie  draggy-6988-12\n3e49  debian  draggy-net\n\
-                      4444  debian  draggy-1-2-3 mine draggy-x-1";
+        let listed = r#"{"ID":"83fa","Image":"draggy-sandbox:trixie","Names":"draggy-3084-0","State":"running"}
+{"ID":"1978","Image":"draggy-sandbox:trixie","Names":"draggy-6988-12","State":"created"}
+{"ID":"3e49","Image":"debian","Names":"draggy-net"}
+{"ID":"4444","Image":"debian","Names":"draggy-1-2-3,mine,draggy-x-1"}
+CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         assert_eq!(
             container_names(listed),
             [
@@ -392,8 +429,25 @@ mod tests {
                 ("draggy-6988-12".to_string(), 6988)
             ]
         );
-        let tasks = "\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"\r\n\"draggy.exe\",\"3084\",\"Console\",\"1\",\"9,000 K\"\r\n";
-        assert_eq!(process_ids(tasks), [0, 3084]);
+    }
+
+    #[test]
+    fn a_declined_prompt_is_known_by_its_code_in_any_language() {
+        let french = "Start-Process : L'opération a été annulée par l'utilisateur.";
+        assert_eq!(
+            install_failure(Some(DECLINED), french),
+            "Windows did not get administrator rights, so WSL was not installed."
+        );
+        let english = "The operation was canceled by the user.";
+        assert_eq!(
+            install_failure(Some(1), english),
+            format!("WSL's installer failed: {english}")
+        );
+        let script = elevate_script(Path::new("wsl.exe"), Unavailable::NoWsl);
+        assert!(
+            script.contains("if ($e.NativeErrorCode -eq 1223) { exit 1223 }; throw"),
+            "{script}"
+        );
     }
 
     #[test]
@@ -401,16 +455,16 @@ mod tests {
         let wsl = Path::new(r"C:\Windows\System32\wsl.exe");
         let install = elevate_script(wsl, Unavailable::NoWsl);
         assert!(
-            install.contains(r"-FilePath 'C:\Windows\System32\wsl.exe'"),
+            install.contains(r"FileName = 'C:\Windows\System32\wsl.exe'"),
             "{install}"
         );
         assert!(
-            install.contains("'--install','--no-distribution' -Verb RunAs -Wait"),
+            install.contains("Arguments = '--install --no-distribution'; Verb = 'runas'"),
             "{install}"
         );
         assert!(
             elevate_script(wsl, Unavailable::WslOld)
-                .contains("-ArgumentList '--update' -Verb RunAs")
+                .contains("Arguments = '--update'; Verb = 'runas'")
         );
     }
 
@@ -432,10 +486,8 @@ mod tests {
                 for dir in ["wsl", "system/WindowsPowerShell/v1.0", "data"] {
                     std::fs::create_dir_all(machine.root.path().join(dir)).expect("mkdir");
                 }
-                // A process that is not elevated, and no restart waiting.
-                machine.program("system/fltmc.exe", "exit 1");
+                // No restart waiting.
                 machine.program("system/reg.exe", "exit 1");
-                machine.program("system/tasklist.exe", "exit 0");
                 machine
             }
 
@@ -443,15 +495,22 @@ mod tests {
                 self.root.path().join(name)
             }
 
-            /// Writes `name` as a script that logs `name args` to `calls`, then runs `body`.
+            /// Makes `name` a script that logs `name args` to `calls`, then runs `body`. The script is written once and
+            /// sources the body, since running a file just written can fail with "Text file busy" in parallel tests.
             pub fn program(&self, name: &str, body: &str) {
                 let path = self.path(name);
+                let source = path.with_extension("body");
+                std::fs::write(&source, body).expect("writes");
+                if path.exists() {
+                    return;
+                }
                 let log = self.path("calls");
-                std::fs::write(
-                    &path,
-                    format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n{body}\n", log.display()),
-                )
-                .expect("writes");
+                let script = format!(
+                    "#!/bin/sh\necho \"$0 $*\" >> '{}'\n. '{}'\n",
+                    log.display(),
+                    source.display()
+                );
+                std::fs::write(&path, script).expect("writes");
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                     .expect("chmod");
             }
@@ -476,7 +535,10 @@ mod tests {
         assert_eq!(status().await, needs(Unavailable::NoWsl));
         machine.program("wsl/wsl.exe", "exit 0");
         assert_eq!(status().await, needs(Unavailable::WslOld));
-        machine.program("wsl/wslc.exe", "echo \"Image 'x' not found.\"; exit 1");
+        machine.program(
+            "wsl/wslc.exe",
+            &french_wslc("echo '{\"Repository\":\"debian\",\"Tag\":\"13\"}'"),
+        );
         assert_eq!(status().await, Status::Missing { bytes });
         machine.program("wsl/wslc.exe", "exit 0");
         assert_eq!(status().await, Status::Ready);
@@ -500,10 +562,46 @@ mod tests {
         let wslc = machine.path("wsl/wslc.exe");
         for line in machine.calls().lines().filter(|line| line.contains("wslc")) {
             assert!(
-                line.starts_with(&format!("{} image inspect draggy-sandbox:", wslc.display())),
+                line.starts_with(&format!("{} image ", wslc.display())),
                 "{line}"
             );
         }
+    }
+
+    /// wslc as on French Windows: `image inspect` fails in French, `image list` prints what `list` prints.
+    #[cfg(unix)]
+    fn french_wslc(list: &str) -> String {
+        format!(
+            r#"case "$2" in inspect) echo "Image '$3' introuvable."; exit 1;; list) {list};; esac; exit 0"#
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_image_is_missing_only_when_a_list_that_works_lacks_it() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wsl.exe", "exit 0");
+        let setup = machine.setup();
+        let image = setup.image().expect("pinned");
+        let (repository, tag) = image.split_once(':').expect("tagged");
+        let bytes = setup.download().expect("pinned").size;
+        let status = || async { machine.setup().status().await };
+
+        machine.program("wsl/wslc.exe", &french_wslc("exit 0"));
+        assert_eq!(status().await, Status::Missing { bytes });
+        let listed = format!(r#"echo '{{"Repository":"{repository}","Tag":"{tag}"}}'"#);
+        machine.program("wsl/wslc.exe", &french_wslc(&listed));
+        let failed = Status::Failed {
+            error: format!("Image '{image}' introuvable."),
+        };
+        assert_eq!(status().await, failed, "listed, yet inspect failed");
+        machine.program(
+            "wsl/wslc.exe",
+            &french_wslc("echo 'Доступ запрещён.' >&2; exit 1"),
+        );
+        assert_eq!(status().await, failed, "the list itself failed");
+        machine.program("wsl/wslc.exe", &french_wslc("echo 'REPOSITORY TAG'"));
+        assert_eq!(status().await, failed, "a list that is not JSON");
     }
 
     #[cfg(unix)]
@@ -543,22 +641,15 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn the_image_is_imported_as_the_user_and_never_as_administrator() {
+    async fn the_image_is_imported_and_its_tarball_deleted() {
         let machine = fake::Machine::new();
         machine.program(
             "wsl/wslc.exe",
-            r#"case "$1" in image) echo "Image 'x' not found."; exit 1;; import) exit 0;; esac"#,
+            r#"case "$1 $2" in "image inspect") echo "Образ не найден."; exit 1;; "image list") exit 0;; import*) exit 0;; esac"#,
         );
         let fetch = |_: Download, dest: PathBuf| async move {
             std::fs::write(dest, "image").map_err(|error| error.to_string())
         };
-        machine.program("system/fltmc.exe", "exit 0");
-        let elevated = machine.setup().with_download(download_of("image"));
-        let error = elevated.install(fetch).await.expect_err("elevated");
-        assert!(error.contains("not as administrator"), "{error}");
-        assert!(!machine.calls().contains(" import "), "{}", machine.calls());
-
-        machine.program("system/fltmc.exe", "exit 1");
         std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
         let setup = machine.setup().with_download(download_of("image"));
         assert!(setup.resume_pending());
@@ -600,53 +691,63 @@ mod tests {
             .filter(|line| line.contains("powershell"))
             .collect();
         assert_eq!(elevated.len(), 1, "{calls}");
-        assert!(elevated[0].contains("-Verb RunAs"), "{calls}");
+        assert!(elevated[0].contains("Verb = 'runas'"), "{calls}");
         assert!(
             elevated[0].contains(&format!("'{}'", machine.path("system/wsl.exe").display())),
             "{calls}"
         );
         assert!(setup.resume_pending());
 
-        let declined = fake::Machine::new();
-        declined.program(
+        let broken = fake::Machine::new();
+        broken.program(
             "system/WindowsPowerShell/v1.0/powershell.exe",
-            "echo 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' >&2; exit 1",
+            "echo 'Le service ne répond pas.' >&2; exit 1",
         );
-        let setup = declined.setup();
-        let error = setup.install_wsl().await.expect_err("declined");
-        assert!(
-            error.contains("did not get administrator rights"),
-            "{error}"
+        let error = broken.setup().install_wsl().await.expect_err("failed");
+        assert_eq!(error, "WSL's installer failed: Le service ne répond pas.");
+    }
+
+    /// The containers `sweep_runs` removed when Get-Process answers with `processes`.
+    #[cfg(unix)]
+    async fn swept(processes: &str) -> Vec<String> {
+        let machine = fake::Machine::new();
+        let ours = spawn::current_pid();
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(
+                r#"[ "$1" = list ] && printf '%s\n' '{{"Names":"draggy-{ours}-0"}}' '{{"Names":"draggy-4294967295-3"}}'; exit 0"#
+            ),
         );
-        assert!(!setup.resume_pending());
+        machine.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            &processes.replace("OURS", &ours.to_string()),
+        );
+        machine.setup().sweep_runs().await;
+        let wslc = machine.path("wsl/wslc.exe");
+        machine
+            .calls()
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("{} remove --force ", wslc.display())))
+            .map(str::to_owned)
+            .collect()
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn containers_of_gone_processes_are_swept() {
-        let machine = fake::Machine::new();
-        let ours = spawn::current_pid();
-        machine.program(
-            "wsl/wslc.exe",
-            &format!("[ \"$1\" = list ] && echo 'ID IMAGE NAMES\na draggy-sandbox:t draggy-{ours}-0\nb draggy-sandbox:t draggy-4294967295-3'; exit 0"),
-        );
-        machine.program(
-            "system/tasklist.exe",
-            &format!("echo '\"draggy.exe\",\"{ours}\",\"Console\",\"1\",\"9 K\"'"),
-        );
-        machine.setup().sweep_runs().await;
-        let removed: Vec<String> = machine
-            .calls()
-            .lines()
-            .filter(|line| line.contains(" remove "))
-            .map(str::to_owned)
-            .collect();
         assert_eq!(
-            removed,
-            [format!(
-                "{} remove --force draggy-4294967295-3",
-                machine.path("wsl/wslc.exe").display()
-            )]
+            swept("printf '0\\r\\n4\\r\\nOURS\\r\\n'").await,
+            ["draggy-4294967295-3"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_swept_when_the_processes_cannot_be_listed() {
+        assert!(swept("echo 'Accès refusé.' >&2; exit 1").await.is_empty());
+        assert!(
+            swept("echo 4; exit 0").await.is_empty(),
+            "a list without this process"
         );
     }
 }

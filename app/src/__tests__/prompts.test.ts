@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { buildSystemPrompt, modelIdentityNote } from "../prompts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { commandSandbox } from "../app/sandbox";
+import { buildSystemPrompt, modelIdentityNote, VM_COMMANDS_PROMPT } from "../prompts";
+import { registerCommandTools } from "../tools/commands";
 import type { ToolEnvironment } from "../tools/registry";
 import type { AppSettings } from "../types";
 
@@ -91,6 +93,23 @@ describe("a project", () => {
 
     expect(prompt).toContain("Call me by my name.");
     expect(prompt).toContain("Use tabs.");
+  });
+});
+
+describe("where commands run on Linux", () => {
+  beforeAll(registerCommandTools);
+  const withCommands = (yolo: boolean): ToolEnvironment => ({
+    ...PROJECT,
+    canRunCommands: true,
+    commandSandbox: commandSandbox({ state: "ready" }, yolo),
+  });
+
+  it("names the VM when commands go there", () => {
+    expect(buildSystemPrompt(SETTINGS, MODE, withCommands(false))).toContain(VM_COMMANDS_PROMPT);
+  });
+
+  it("does not claim a VM in YOLO, where commands run on this computer", () => {
+    expect(buildSystemPrompt(SETTINGS, MODE, withCommands(true))).not.toContain(VM_COMMANDS_PROMPT);
   });
 });
 
