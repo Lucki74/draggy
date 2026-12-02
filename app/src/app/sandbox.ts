@@ -3,6 +3,7 @@
  * nothing here changes how it runs commands. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
+import type { CommandSandbox } from "../tools/registry";
 import type { SandboxGitNotice, SandboxStatus } from "../types";
 
 export interface SandboxState {
@@ -111,24 +112,26 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** What the agent is told: commands go to the sandbox, or ask first because none can start. Undefined on macOS. */
-export function commandSandbox(status: SandboxStatus): "vm" | "none" | undefined {
+/** Where the model's commands run on Linux and Windows: the sandbox, on this computer after a yes because no sandbox
+ * can start, or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined
+ * on macOS. */
+export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
   if (status.state === "none") return undefined;
+  if (yolo) return "host";
   return status.state === "ready" ? "vm" : "none";
 }
 
-/** A VM's first start takes seconds, so it boots as soon as a chat that can run commands is open, unless YOLO runs
- * them on this computer. The chat's git notice is read then too, since an earlier VM may have left a repository. */
+/** A VM's first start takes seconds, so it boots as soon as a chat whose commands go to it is open. The chat's git
+ * notice is read then too, since an earlier VM may have left a repository. */
 export function useVmBoot(chat: {
-  ready: boolean;
+  commands: CommandSandbox | undefined;
   runsCommands: boolean;
   workspaceId: string;
   chatId?: string;
   chatFolder: boolean;
   network: boolean;
-  yolo: boolean;
 }): void {
-  const { ready, runsCommands, workspaceId, chatId, chatFolder, network, yolo } = chat;
+  const { commands, runsCommands, workspaceId, chatId, chatFolder, network } = chat;
   useEffect(() => {
     publish({ workspaceId });
     if (!runsCommands) return;
@@ -138,10 +141,10 @@ export function useVmBoot(chat: {
       .catch(swallowed("sandbox", "the next command reports the git notice"));
   }, [runsCommands, workspaceId, chatId, chatFolder]);
   useEffect(() => {
-    if (!ready || !runsCommands || yolo) return;
+    if (commands !== "vm" || !runsCommands) return;
     void window.draggy?.sandbox
       ?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network })
       .then((answer) => publish({ bootFailure: answer.success ? null : (answer.error ?? null) }))
       .catch(swallowed("sandbox", "the first command boots the VM instead"));
-  }, [ready, runsCommands, workspaceId, chatId, chatFolder, network, yolo]);
+  }, [commands, runsCommands, workspaceId, chatId, chatFolder, network]);
 }

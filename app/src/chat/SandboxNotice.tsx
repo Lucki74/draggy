@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
+import { commandSandbox, installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -59,7 +59,8 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
   const { status, installing, failure, bootFailure } = useSandbox();
   const [asking, setAsking] = useState(false);
-  if (status.state === "ready" && bootFailure !== null) {
+  const commands = commandSandbox(status, yolo);
+  if (commands === "vm" && bootFailure !== null) {
     return <div role="status" className="mb-2 px-1 text-[13px] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
   }
   if (status.state === "none" || status.state === "ready") return null;
@@ -73,7 +74,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   const offered = status.state === "missing" || status.state === "needsWsl";
   return (
     <div role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
-      {t(yolo ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
+      {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
       {offered && (
         <>
           {" "}
