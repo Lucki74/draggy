@@ -28,7 +28,7 @@ export interface ToolParameter {
   enum?: string[];
 }
 
-/** Linux: `vm` in the sandbox VM, `none` on this computer after a yes because no VM can start, `host` in YOLO. */
+/** Linux and Windows: `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO. */
 export type CommandSandbox = "vm" | "none" | "host";
 
 export interface ToolEnvironment {
@@ -55,7 +55,7 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
-  /** Linux only: where commands run. */
+  /** Linux and Windows: where commands run. */
   commandSandbox?: CommandSandbox;
   /** Whether the VM gets the network through the proxy, as the setting says. */
   sandboxNetwork?: boolean;

@@ -67,3 +67,13 @@ Core's Linux backend (`core/crates/tools/src/vm/krun.rs`) boots the image as an 
 The network-on tests reach example.com and python.org through the host proxy, so they need the internet but nothing installed.
 
 The user needs access to `/dev/kvm`.
+
+## Boot it with Virtualization.framework (macOS)
+
+Core's macOS backend (`core/crates/tools/src/vm/vz.rs`) boots the arm64 image as an ext4 root disk on Apple silicon, with the same shares, proxy and git protection as the Linux backend: the guest has no network device, and with the network on its commands reach public addresses only through the host's proxy. Its tests in `core/crates/tools/tests/vm_vz.rs` are skipped unless four variables are set:
+
+- `DRAGGY_VZ_LAUNCHER`: `draggy-sandbox` built from `app/sandbox` with `cargo build --release`, then signed ad hoc with the virtualization entitlement: `codesign --force --sign - --entitlements app/sandbox/vz.entitlements app/sandbox/target/release/draggy-sandbox`. Without the entitlement the framework refuses to start a VM.
+- `DRAGGY_VZ_KERNEL` and `DRAGGY_VZ_INITRAMFS`: the arm64 kernel `Image` and `initramfs.cpio.gz` that [scripts/sandbox-vz](../sandbox-vz/README.md) builds. The initramfs `/init` mounts the root disk and starts the agent, as libkrun's own init does on Linux.
+- `DRAGGY_VZ_ROOT_DISK`: the arm64 disk unpacked as in [The ext4 disk](#the-ext4-disk), `root.ext4`. Each test VM boots its own writable clone of it, which APFS makes at once, so the file itself is never written.
+
+The network-on tests reach example.com and python.org through the host proxy, and `network_off_has_no_relay_and_no_way_out` looks up example.com on the host to show the guest cannot reach it, so those tests need the internet but nothing installed; the others need no network. Each test VM gets 512 MiB, so run them a few at a time on a small Mac: `cargo test -p draggy-tools --test vm_vz -- --test-threads=4`.

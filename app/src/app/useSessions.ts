@@ -10,7 +10,13 @@ import {
   storageBackend,
 } from "../storage";
 import { workspaceIdOf } from "../workspaces";
-import { swallowed } from "../logger";
+import { logRendererEvent, swallowed } from "../logger";
+
+/** Why conversations are not being saved, said once per launch: the translation key and the reason. */
+export interface ChatStorageProblem {
+  key: "chatsNotLoaded" | "chatNotSaved";
+  reason: string;
+}
 
 /** The conversations and their persistence. Everything here is about state on disk; what a running
  * turn does to a conversation lives in the task manager. */
@@ -19,6 +25,8 @@ export interface SessionStore {
   hydrated: boolean;
   storageWarning: string | null;
   setStorageWarning: (warning: string | null) => void;
+  chatStorageProblem: ChatStorageProblem | null;
+  dismissChatStorageProblem: () => void;
   getSession: (chatId: string) => ChatSession | undefined;
   addSession: (session: ChatSession) => void;
   updateSession: (
@@ -43,6 +51,15 @@ export function useSessions(): SessionStore {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [chatStorageProblem, setChatStorageProblem] = useState<ChatStorageProblem | null>(null);
+  const warned = useRef(false);
+  // Every later failure has the same cause and is in the log, so one notice is enough.
+  const warnOnce = useCallback((problem: ChatStorageProblem) => {
+    if (warned.current) return;
+    warned.current = true;
+    setChatStorageProblem(problem);
+  }, []);
+  const dismissChatStorageProblem = useCallback(() => setChatStorageProblem(null), []);
 
   const sessionsRef = useRef(sessions);
 
@@ -54,8 +71,16 @@ export function useSessions(): SessionStore {
     let cancelled = false;
 
     (async () => {
-      await migrateFromLocalStorage();
-      const restored = await storageBackend().loadSessions();
+      const merge = await migrateFromLocalStorage();
+      if (merge.error) logRendererEvent("storage", "ERROR", "chats in localStorage not merged", { reason: merge.error });
+      let restored: ChatSession[] = [];
+      try {
+        restored = await storageBackend().loadSessions();
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        logRendererEvent("storage", "ERROR", "chats not loaded", { reason });
+        warnOnce({ key: "chatsNotLoaded", reason });
+      }
       if (cancelled) return;
 
       markSessionsSaved(restored);
@@ -66,17 +91,11 @@ export function useSessions(): SessionStore {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [warnOnce]);
 
   const persistSession = useCallback((session: ChatSession) => {
-    queueSessionSave(session, (_saved, reason) =>
-      setStorageWarning(
-        reason
-          ? `Could not save this conversation: ${reason}`
-          : "Could not save this conversation to disk.",
-      ),
-    );
-  }, []);
+    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", reason }));
+  }, [warnOnce]);
 
   useEffect(() => {
     const flush = () => flushSessionSaves(sessionsRef.current);
@@ -218,6 +237,8 @@ export function useSessions(): SessionStore {
     hydrated,
     storageWarning,
     setStorageWarning,
+    chatStorageProblem,
+    dismissChatStorageProblem,
     getSession,
     addSession,
     updateSession,

@@ -1,9 +1,11 @@
-//! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on
-//! Linux, WSL containers on Windows. `pool` keeps one VM per project; issue #278 has the design and the measurements.
+//! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on Linux,
+//! Virtualization.framework on macOS, WSL containers on Windows. `pool` keeps one VM per project; issue #278 explains.
 
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod launch;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(any(windows, test))]
@@ -11,6 +13,8 @@ mod mux;
 pub mod pool;
 pub mod proxy;
 pub mod setup;
+#[cfg(target_os = "macos")]
+pub mod vz;
 #[cfg(any(windows, test))]
 pub mod windows;
 pub mod wire;

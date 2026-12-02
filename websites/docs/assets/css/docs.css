@@ -1155,6 +1155,13 @@ h3:hover .anchor,
   .brand-docs {
     display: none;
   }
+  /* Two neighbours with long titles do not fit side by side on a phone. */
+  .pager {
+    grid-template-columns: 1fr;
+  }
+  .pn.next {
+    grid-column: 1;
+  }
 }
 
 /* 404: a big number that glitches and is scanned by a line. Static with reduced motion. */

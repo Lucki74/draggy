@@ -55,11 +55,9 @@ const read = (file) => readFileSync(file, "utf8");
 /** The repository the site links to for its source, contribution guide and security policy. */
 const REPO_URL = "https://github.com/Lucki74/draggy";
 
-/** Every error page, as the English file names it. The build refuses a language that differs, so English is the list. */
-const errorSlugs = [...read(join(root, "tools", "errors", "en.html")).matchAll(/^<!--#\s*([a-z-]+)\s*\|/gm)].map((m) => m[1]);
 
-test("the build wrote all 184 pages", () => {
-  assert.equal(pages.length, 184);
+test("the build wrote all 32 pages", () => {
+  assert.equal(pages.length, 32);
 });
 
 test("the privacy policy is at /privacy-policy in every language, and linked from every footer", () => {
@@ -94,7 +92,6 @@ test("no source or page holds UTF-8 that was read as CP437 or CP850, or a replac
   const garbled = (code) => code === 0xc3 || (code >= 0x2500 && code <= 0x259f) || code === 0xfffd;
   const sources = [
     ...walk(join(root, "tools", "locales")),
-    ...walk(join(root, "tools", "errors")),
     ...walk(join(root, "tools", "policy")),
     ...walk(join(root, "tools", "pages")),
     ...pages,
@@ -114,7 +111,6 @@ test("no source or page holds UTF-8 that was read as CP437 or CP850, or a replac
   const latin1 = (code) => (code >= 0xa0 && code <= 0xb6) || (code >= 0xb8 && code <= 0xff);
   const russian = [
     join(root, "tools", "locales", "ru.json"),
-    join(root, "tools", "errors", "ru.html"),
     join(root, "tools", "policy", "ru.html"),
     ...pages.filter((file) => file.startsWith(join(out, "ru", ""))),
   ];
@@ -299,7 +295,6 @@ test("every dropped-language URL in the sitemap resolves through vercel.json to 
     "",
     "/download",
     "/privacy-policy",
-    "/error",
   ];
 
   // Helper matching the two vercel.json dropped-language redirect rules
@@ -353,12 +348,6 @@ test("every URL in the URL contract exists after the build", () => {
     assert.ok(statSync(join(out, lang, "open-source", "index.html")).isFile());
     assert.ok(statSync(join(out, lang, "compare", "index.html")).isFile());
     assert.ok(statSync(join(out, lang, "accessibility", "index.html")).isFile());
-    assert.ok(statSync(join(out, lang, "error", "index.html")).isFile());
-
-    for (const slug of errorSlugs) {
-      const p = join(out, lang, "error", slug, "index.html");
-      assert.ok(statSync(p).isFile(), `Missing error page: ${p}`);
-    }
   }
 
   assert.ok(statSync(join(out, "404.html")).isFile());
@@ -379,37 +368,6 @@ const fileFor = (from, path) => {
   const target = resolve(dirname(from), path);
   return target.endsWith(".html") ? target : join(target, "index.html");
 };
-
-test("the /error index links every error page, in every language, and nothing else", () => {
-  for (const lang of ["", "fr/", "es/", "ru/"]) {
-    const index = read(join(out, lang, "error", "index.html"));
-    for (const slug of errorSlugs) {
-      assert.ok(index.includes(`error/${slug}"`), `${lang || "en/"}error/index.html does not link ${slug}`);
-    }
-    assert.equal((index.match(/<li><a href="[^"]*\/error\/[^"]*"/g) ?? []).length, errorSlugs.length, `${lang || "en/"}error/index.html`);
-  }
-});
-
-test("every error slug in engineErrors.ts has a page in all four languages", (t) => {
-  const engineErrorsCandidates = [
-    join(app, "app", "src", "ai", "engineErrors.ts"),
-    join(app, "src", "ai", "engineErrors.ts"),
-  ];
-  const engineErrorsPath = engineErrorsCandidates.find(existsSync) || engineErrorsCandidates[0];
-  if (!existsSync(engineErrorsPath)) return t.skip(`no ${engineErrorsPath}; set DRAGGY_APP to the app repo`);
-
-  const content = readFileSync(engineErrorsPath, "utf8");
-  const slugs = new Set([...content.matchAll(/slug:\s*"([a-z-]+)"/g)].map((m) => m[1]));
-  assert.ok(slugs.size > 0);
-
-  const languages = ["", "fr/", "es/", "ru/"];
-  for (const slug of slugs) {
-    for (const lang of languages) {
-      const p = join(out, lang, "error", slug, "index.html");
-      assert.ok(existsSync(p), `Missing error page for slug '${slug}' in ${lang || "en"}`);
-    }
-  }
-});
 
 test("every draggy.org link in the app README resolves", (t) => {
   const readmePath = join(app, "README.md");

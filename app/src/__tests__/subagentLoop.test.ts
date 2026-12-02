@@ -343,16 +343,27 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     expect(lateStarted).toBe(true);
   });
 
-  it("refuses the ninth child in a turn without a model call for it", async () => {
+  it("refuses the fifth child in a turn capped at 4, without a model call for it", async () => {
     const turns: Turn[] = [];
-    for (let i = 0; i < 8; i++) turns.push(SUBAGENT_CALL, { content: "ok" });
+    for (let i = 0; i < 4; i++) turns.push(SUBAGENT_CALL, { content: "ok" });
     turns.push(SUBAGENT_CALL, { content: "Done." });
     const requests = scriptModel(turns);
-    const { steps } = await runTurn();
-    expect(steps.filter((step) => step.type === "subagent")).toHaveLength(8);
-    // 9 parent calls, 8 child calls and the parent's reply after the refusal: no child call for the ninth.
-    expect(requests).toHaveLength(18);
+    const { steps } = await runTurn({ ...SETTINGS, subagentTurnLimit: 4 });
+    expect(steps.filter((step) => step.type === "subagent")).toHaveLength(4);
+    // 5 parent calls, 4 child calls and the parent's reply after the refusal: no child call for the fifth.
+    expect(requests).toHaveLength(10);
     expect(JSON.stringify(requests[requests.length - 1].messages)).toContain("TOOL ERROR");
+  });
+
+  it("starts every child a turn asks for when there is no limit", async () => {
+    const turns: Turn[] = [];
+    for (let i = 0; i < 40; i++) turns.push(SUBAGENT_CALL, { content: "ok" });
+    turns.push({ content: "Done." });
+    const requests = scriptModel(turns);
+    const { steps } = await runTurn({ ...SETTINGS, subagentTurnLimit: null });
+    expect(steps.filter((step) => step.type === "subagent" && step.subagent?.status === "done")).toHaveLength(40);
+    expect(requests).toHaveLength(81);
+    expect(JSON.stringify(requests[requests.length - 1].messages)).not.toContain("TOOL ERROR");
   });
 
   it("does not start a child when subagents are turned off", async () => {

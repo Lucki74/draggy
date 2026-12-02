@@ -291,8 +291,8 @@ async fn db_stats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> 
 }
 
 async fn db_load_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let empty = json!({ "success": true, "chats": [] });
-    with_storage(&app, "db", empty, |storage| {
+    // A closed database is reported, not read as an empty one, so the renderer can say chats are not saved.
+    with_storage(&app, "db", closed(), |storage| {
         Ok(json!({ "success": true, "chats": storage.load_chats()? }))
     })
     .await

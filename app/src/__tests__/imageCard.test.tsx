@@ -92,13 +92,13 @@ describe("the image card", () => {
   it("shows a failure in words, with its link", () => {
     render(
       <ImageCard
-        step={step({ prompt: "big", status: "error", error: "Not enough memory. [More about this error](https://draggy.org/error/image-out-of-memory)" })}
+        step={step({ prompt: "big", status: "error", error: "Not enough memory. [More about this error](https://docs.draggy.org/error#image-out-of-memory)" })}
         t={t}
       />,
     );
     expect(screen.getByText("Image failed")).toBeTruthy();
     expect(screen.getByRole("link", { name: "More about this error" }).getAttribute("href")).toBe(
-      "https://draggy.org/error/image-out-of-memory",
+      "https://docs.draggy.org/error#image-out-of-memory",
     );
   });
 

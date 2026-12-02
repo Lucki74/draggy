@@ -26,7 +26,7 @@ describe("imageFailure", () => {
       [{ code: "E_MODEL_HASH" }, "image-model-damaged"],
     ];
     for (const [result, slug] of cases) {
-      expect(imageFailure(result), slug).toContain(`https://draggy.org/error/${slug}`);
+      expect(imageFailure(result), slug).toContain(`https://docs.draggy.org/error#${slug}`);
     }
   });
 
@@ -42,7 +42,7 @@ describe("imageFailure", () => {
 
   it("links to the article in the reader's language", () => {
     lang = "fr";
-    expect(imageFailure({ code: "E_VRAM", params: { needGB: "2" } }, { markdown: true })).toContain("](https://draggy.org/fr/error/image-out-of-memory)");
+    expect(imageFailure({ code: "E_VRAM", params: { needGB: "2" } }, { markdown: true })).toContain("](https://docs.draggy.org/fr/error#image-out-of-memory)");
   });
 });
 

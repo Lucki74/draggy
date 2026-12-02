@@ -7,7 +7,6 @@ import type { ChatSession, Message } from "../types";
 
 /** Saves are debounced, so a quit has to write the last ones itself before storage closes. */
 
-// Storage picks its backend on import, so the bridge exists before the imports run.
 const bridge = vi.hoisted(() => {
   const state = {
     saved: [] as ChatSession[],

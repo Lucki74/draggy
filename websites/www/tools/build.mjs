@@ -92,8 +92,6 @@ const PAGES = [
   { id: "accessibility", file: "accessibility/index.html", source: "accessibility.html", clean: "accessibility", depth: 1, nav: null },
   // /pricing: what is free and what will be billed.
   { id: "pricing", file: "pricing/index.html", source: "pricing.html", clean: "pricing", depth: 1, nav: "pricing" },
-  // /error, the list of every page an error in the app links to, so /error/<slug> has a parent.
-  { id: "errors", file: "error/index.html", source: "errors.html", clean: "error", depth: 1, nav: null },
   // Served by Vercel for any address that does not exist, so it is rendered
   // under a URL nobody can predict. Every link on it has to be absolute.
   { id: "notFound", file: "404.html", nav: null, rooted: true },
@@ -103,66 +101,6 @@ const ALL_PAGES = PAGES;
 
 /** The documentation lives on its own site. */
 const DOCS = "https://docs.draggy.org";
-
-/**
- * The pages an error message in the app links to, at /error/<slug> and
- * /fr/error/<slug>. They are kept out of PAGES on purpose: nothing on the
- * site links to them, the sitemap does not list them, and they are noindex, so
- * they are reached only by the link inside the error. English decides which
- * slugs exist, and a language that misses one, or adds one, fails the build.
- */
-function readErrors(code) {
-  const name = `errors/${code}.html`;
-  const source = readFileSync(join(here, "errors", `${code}.html`), "utf8");
-  const pages = [];
-
-  for (const line of source.split(/\r?\n/)) {
-    const marker = line.match(/^<!--#\s*([a-z-]+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*-->$/);
-
-    if (marker) {
-      const [, slug, title, description] = marker;
-      pages.push({
-        id: `error.${slug}`,
-        error: slug,
-        title,
-        description,
-        file: `error/${slug}/index.html`,
-        nav: null,
-        // error/<slug>/index.html sits two folders below the language's own folder.
-        depth: 2,
-        lines: [],
-      });
-    } else if (pages.length) {
-      pages[pages.length - 1].lines.push(line);
-    }
-  }
-
-  if (!pages.length) throw new Error(`${name}: no <!--# slug | title | description --> block`);
-
-  const slugs = pages.map((page) => page.error);
-  const twice = slugs.find((slug, at) => slugs.indexOf(slug) !== at);
-  if (twice) throw new Error(`${name}: ${twice} is written twice`);
-
-  for (const page of pages) {
-    page.body = page.lines.join("\n").trim();
-    if (!page.body) throw new Error(`${name}: ${page.error} has no text`);
-    delete page.lines;
-  }
-
-  return pages;
-}
-
-const ERRORS = Object.fromEntries(LANGUAGES.map((language) => [language.code, readErrors(language.code)]));
-const ERROR_SLUGS = ERRORS.en.map((page) => page.error);
-
-for (const language of LANGUAGES) {
-  const have = ERRORS[language.code].map((page) => page.error);
-  const missing = ERROR_SLUGS.filter((slug) => !have.includes(slug));
-  const extra = have.filter((slug) => !ERROR_SLUGS.includes(slug));
-
-  if (missing.length) throw new Error(`errors/${language.code}.html: missing ${missing.join(", ")}`);
-  if (extra.length) throw new Error(`errors/${language.code}.html: ${extra.join(", ")} is not in English`);
-}
 
 /** "" at the root, "fr/" in a language folder. Used for both paths and URLs. */
 const folder = (code) => (code === "en" ? "" : `${code}/`);
@@ -178,8 +116,6 @@ const depthOf = (code, page) => (page.depth ?? 0) + (code === "en" ? 0 : 1);
  */
 function url(code, page) {
   if (page.clean) return `${SITE}/${folder(code)}${page.clean}`;
-
-  if (page.error) return `${SITE}/${folder(code)}error/${page.error}`;
 
   if (page.file === "index.html") {
     return code === "en" ? `${SITE}/` : `${SITE}/${code}`;
@@ -203,7 +139,6 @@ function links(code, page) {
       home,
       page: (file, lang = code) => (file === "index.html" ? home(lang) : `/${folder(lang)}${file}`),
       docs: (slug, lang = code) => `${DOCS}${lang === "en" ? "" : `/${lang}`}${slug ? `/${slug}` : ""}`,
-      error: (slug, lang = code) => `/${folder(lang)}error/${slug}`,
       clean: (slug, lang = code) => `/${folder(lang)}${slug}`,
     };
   }
@@ -225,7 +160,6 @@ function links(code, page) {
     // No trailing slash: Vercel is set to strip them, so one here is a
     // redirect on every link that has it.
     docs: (slug, lang = code) => `${DOCS}${lang === "en" ? "" : `/${lang}`}${slug ? `/${slug}` : ""}`,
-    error: (slug, lang = code) => `${up}${folder(lang)}error/${slug}`,
     // A page that lives at a folder of its own, such as /privacy-policy.
     clean: (slug, lang = code) => `${up}${folder(lang)}${slug}`,
   };
@@ -253,8 +187,6 @@ function languageMenu(code, page, t, to) {
     const mine = language.code === code ? ' aria-current="true"' : "";
     const href = page.rooted
       ? to.home(language.code)
-      : page.error
-      ? to.error(page.error, language.code)
       : page.clean
         ? to.clean(page.clean, language.code)
         : to.page(page.file, language.code);
@@ -283,25 +215,21 @@ function head(code, page, t, to) {
 
   // A 404 is reached by mistake, so it is kept out of the index and out of the
   // hreflang graph rather than offered as a page in twelve languages.
-  // An error page is reached from the app and nowhere else, so it stays out of the index too.
-  const findable = page.rooted || page.error
+  const findable = page.rooted
     ? `    <meta name="robots" content="noindex" />`
     : `    <link rel="canonical" href="${url(code, page)}" />\n${alternates(page)}`;
 
   // SoftwareApplication and WebSite blocks, on the page that actually describes the app.
   const jsonLd = page.id === "index" ? structuredData(code, page, t) : "";
 
-  // An error page carries its own title and summary in its file. Every value
-  // here is escaped once, where it lands in the attribute or the title.
+  // Every value here is escaped once, where it lands in the attribute or the title.
   // A page title that does not already name the product gets it as a suffix, so
   // short titles such as "Pricing" are not left bare in search results.
   const branded = (title) => (/draggy/i.test(title) ? title : `${title} · Draggy`);
-  const fullTitle = page.error
-    ? `${escapeAttr(page.title)} · Draggy`
-    : escapeAttr(branded(t(`${page.id}.title`)));
-  const ogTitle = page.error ? fullTitle : escapeAttr(t(`${page.id}.ogTitle`));
-  const summary = escapeAttr(page.error ? page.description : t(`${page.id}.description`));
-  const ogSummary = page.error ? summary : escapeAttr(t(`${page.id}.ogDescription`));
+  const fullTitle = escapeAttr(branded(t(`${page.id}.title`)));
+  const ogTitle = escapeAttr(t(`${page.id}.ogTitle`));
+  const summary = escapeAttr(t(`${page.id}.description`));
+  const ogSummary = escapeAttr(t(`${page.id}.ogDescription`));
 
   return `<!doctype html>
 <html lang="${htmlLang(code)}">
@@ -357,9 +285,9 @@ ${findable}${jsonLd}
     </script>
     <script type="application/json" id="draggy-strings">${strings(t)}</script>
     <script src="${to.asset("assets/js/site.js")}" defer></script>
-${page.error ? "" : `    <!-- Vercel Web Analytics: cookieless page counts, served from this site. See the privacy policy. -->
+    <!-- Vercel Web Analytics: cookieless page counts, served from this site. See the privacy policy. -->
     <script src="/_vercel/insights/script.js" defer></script>
-`}  </head>
+  </head>
 `;
 }
 
@@ -566,7 +494,7 @@ function footer(code, page, t, to) {
 }
 
 /**
- * Every table in the privacy policy or an error page sits in one scroll box. A table cannot be
+ * Every table in the privacy policy sits in one scroll box. A table cannot be
  * narrowed, so on a phone it scrolls, and the box takes focus so a keyboard can scroll it too.
  * A wrapper a fragment already has is replaced, not doubled.
  */
@@ -579,134 +507,6 @@ function wrapTables(html, t) {
     /<div class="wiki-table">\s*<table>([\s\S]*?)<\/table>\s*<\/div>|<table>([\s\S]*?)<\/table>/g,
     (_, wrapped, bare) => box(wrapped ?? bare),
   );
-}
-
-/* ---------- the error pages ---------- */
-
-/**
- * The body of an error page: what it means and what to do, from its own file,
- * and the same closing section on all of them, so that a person who is still
- * stuck knows where the logs are and where to report it.
- */
-function errorPage(page, t) {
-  return `    <main class="wiki">
-      <section class="page-head">
-        <div class="wrap">
-          <img class="page-logo" src="{{root}}assets/img/draggy-icon-128.png" width="96" height="96" alt="Draggy" />
-          <h1>${page.title}</h1>
-          <p class="lede">${page.description}</p>
-        </div>
-      </section>
-      <div class="wrap">
-      <article class="wiki-body">
-${page.body}
-
-        <h2>${t("error.stuck.title")}</h2>
-
-        <p>${t("error.stuck.body")}</p>
-
-        <p><a class="btn" href="{{page:index.html}}">${t("error.home")}</a></p>
-      </article>
-      </div>
-    </main>
-`;
-}
-
-/** The four failure domains error pages sit in on /error. Every English slug belongs to exactly one. */
-const ERROR_GROUPS = [
-  {
-    key: "engine",
-    slugs: [
-      "engine-unreachable",
-      "engine-would-not-start",
-      "load-timeout",
-      "engine-stopped-loading",
-      "another-model-started",
-      "port-in-use",
-      "out-of-memory",
-      "unsupported-architecture",
-      "tool-call-unreadable",
-      "unknown-engine-error",
-      "colibri-out-of-memory",
-      "colibri-unsupported-model",
-      "colibri-blocked-by-windows",
-      "image-out-of-memory",
-      "image-engine-would-not-start",
-      "image-engine-unsupported-cpu",
-    ],
-  },
-  {
-    key: "models",
-    slugs: [
-      "missing-model-file",
-      "model-parts-missing",
-      "damaged-model-file",
-      "model-still-loading",
-      "image-not-supported",
-      "context-too-long",
-      "colibri-disk-read",
-      "colibri-model-format",
-      "image-model-damaged",
-    ],
-  },
-  {
-    key: "providers",
-    slugs: [
-      "provider-unreachable",
-      "provider-invalid-key",
-      "provider-no-credit",
-      "provider-rate-limited",
-      "provider-model-not-found",
-      "provider-context-too-long",
-      "provider-refused",
-      "provider-region-unavailable",
-      "provider-unknown-error",
-    ],
-  },
-  {
-    key: "accounts",
-    slugs: [
-      "account-signed-out",
-      "account-limit-reached",
-      "account-runtime-unavailable",
-    ],
-  },
-];
-
-/*
- * The groups have to cover the English pages exactly. A new error page that is not in a
- * group would be built and linked from nowhere, and a group that names a slug with no page
- * would print nothing where a card belongs.
- */
-{
-  const grouped = ERROR_GROUPS.flatMap((group) => group.slugs);
-  const ungrouped = ERROR_SLUGS.filter((slug) => !grouped.includes(slug));
-  const unknown = grouped.filter((slug) => !ERROR_SLUGS.includes(slug));
-  const twice = grouped.find((slug, at) => grouped.indexOf(slug) !== at);
-
-  if (ungrouped.length) throw new Error(`ERROR_GROUPS has no group for ${ungrouped.join(", ")}`);
-  if (unknown.length) throw new Error(`ERROR_GROUPS names ${unknown.join(", ")}, which has no error page`);
-  if (twice) throw new Error(`ERROR_GROUPS lists ${twice} twice`);
-}
-
-/** Every error page in one language, grouped in four categories, for /error. */
-function errorList(code, t, to) {
-  const pagesBySlug = new Map(ERRORS[code].map((page) => [page.error, page]));
-
-  return ERROR_GROUPS.map((group) => {
-    const cards = group.slugs
-      .map((slug) => {
-        const page = pagesBySlug.get(slug);
-        if (!page) throw new Error(`${code}/errors: ${slug} has no page`);
-        return `            <li><a href="${to.error(page.error)}">${page.title}</a><span>${page.description}</span></li>`;
-      })
-      .join("\n");
-
-    return `        <h2>${t(`errors.group.${group.key}`)}</h2>
-        <ul class="error-list">
-${cards}
-        </ul>`;
-  }).join("\n\n");
 }
 
 /* ---------- putting one page together ---------- */
@@ -1028,7 +828,7 @@ function render(code, page) {
   const t = lookup(code);
   const to = links(code, page);
 
-  const template = page.error ? errorPage(page, t) : templates[page.id];
+  const template = templates[page.id];
 
   // {{docs:slug}} and {{page:file}} rather than a written-out path: a page
   // links to its own language's copy, and the translator never sees one.
@@ -1037,13 +837,8 @@ function render(code, page) {
     .replace(/{{include:([a-z-]+)}}/g, (_, name) => readFileSync(join(here, "pages", `_${name}.html`), "utf8").trimEnd())
     .replace(/\{\{t:([a-zA-Z0-9.]+)\}\}/g, (_, key) => t(key))
     .replace("{{policy}}", () => wrapTables(policies[code], t))
-    .replace("{{errorlist}}", () => errorList(code, t, to))
     .replace(/\{\{root\}\}/g, to.asset(""))
     .replace(/{{docs:([a-z/-]*)}}/g, (_, slug) => to.docs(slug))
-    .replace(/\{\{error:([a-z-]+)\}\}/g, (_, slug) => {
-      if (!ERROR_SLUGS.includes(slug)) throw new Error(`${page.file} (${code}): no error page called ${slug}`);
-      return to.error(slug);
-    })
     .replace(/\{\{page:([a-zA-Z0-9.-]+)\}\}/g, (_, file) => to.page(file))
     .replace(/\{\{clean:([a-z-]+)\}\}/g, (_, slug) => to.clean(slug))
     .replace(/\{\{shot:([a-z-]+)\|([a-zA-Z.]+)(?:\|(eager))?\}\}/g, (_, name, alt, loading) => picture(t, to, name, alt, loading, code))
@@ -1058,7 +853,7 @@ function render(code, page) {
       Number.isFinite(release.stars) && release.stars >= config.starsMin
         ? `<span class="star-count"><svg class="icon" aria-hidden="true"><use href="#i-star" /></svg>${release.stars.toLocaleString("en-US")}</span>`
         : "")
-    // Again for the policy and error pages, whose sources are spliced in above.
+    // Again for the policy, whose source is spliced in above.
     .replace(/\{\{t:([a-zA-Z0-9.]+)\}\}/g, (_, key) => t(key));
 
   body = withNumbers(body).replace(/<main(?![^>]*id=)/, '<main id="main" tabindex="-1"');
@@ -1202,7 +997,7 @@ try {
     const into = join(out, folder(language.code));
     mkdirSync(into, { recursive: true });
 
-    for (const page of [...ALL_PAGES, ...ERRORS[language.code]]) {
+    for (const page of ALL_PAGES) {
       const file = join(into, page.file);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, render(language.code, page));
@@ -1242,7 +1037,6 @@ try {
 const shown = target.startsWith(`${root}${sep}`) ? relative(root, target) : target;
 
 console.log(
-  `built ${LANGUAGES.length * (ALL_PAGES.length + ERROR_SLUGS.length)} pages into ${shown}/: ` +
-    `${PAGES.length} pages and ${ERROR_SLUGS.length} unlisted error pages in ` +
-    `${LANGUAGES.length} languages, plus sitemap.xml, robots.txt, llms.txt and security.txt`,
+  `built ${LANGUAGES.length * ALL_PAGES.length} pages into ${shown}/: ` +
+    `${PAGES.length} pages in ${LANGUAGES.length} languages, plus sitemap.xml, robots.txt, llms.txt and security.txt`,
 );
