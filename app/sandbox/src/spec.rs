@@ -5,6 +5,8 @@ use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+// Only the Windows container reads every field; elsewhere the spec is just checked.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Spec {
     /// Container name; one per project and access level.
     pub identity: String,

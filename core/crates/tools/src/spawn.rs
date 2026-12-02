@@ -245,8 +245,9 @@ fn decode_read(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Stream {
+/// Which pipe a chunk of output came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
     Stdout,
     Stderr,
 }

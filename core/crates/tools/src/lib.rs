@@ -1,5 +1,6 @@
 //! Tool runtime: process spawning, shell commands, file tools, git and skills.
 
+pub mod app_data;
 pub mod files;
 pub mod fs_guard;
 pub mod git;
@@ -10,3 +11,4 @@ pub mod skills;
 pub mod spawn;
 pub mod task_text;
 pub mod tasks;
+pub mod vm;

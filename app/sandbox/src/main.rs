@@ -3,6 +3,9 @@
 
 mod spec;
 
+#[cfg(target_os = "linux")]
+mod krun;
+
 #[cfg(windows)]
 mod container;
 #[cfg(windows)]
@@ -12,6 +15,17 @@ mod grant;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // `--krun <json>` becomes a libkrun VM for core's Linux sandbox backend (core/crates/tools/src/vm/krun.rs).
+    #[cfg(target_os = "linux")]
+    if args.get(1).is_some_and(|flag| flag == "--krun") {
+        let result = serde_json::from_str(args.get(2).map_or("", String::as_str))
+            .map_err(|error| format!("bad VM spec: {error}"))
+            .and_then(|spec| krun::run(&spec));
+        if let Err(message) = result {
+            eprintln!("sandbox: {message}");
+        }
+        std::process::exit(65);
+    }
     #[cfg(windows)]
     if args.get(1).is_some_and(|flag| flag == "--diagnose-child") {
         std::process::exit(diagnose::child());

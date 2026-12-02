@@ -55,3 +55,15 @@ To compare by hand, build twice into two folders and compare the hashes.
 ## Publish
 
 Run the workflow by hand on `main` with `publish` checked. It creates a release named `sandbox-image-<snapshot>` with both tarballs, both disks and `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
+
+## Boot it with libkrun (Linux)
+
+Core's Linux backend (`core/crates/tools/src/vm/krun.rs`) boots the image as an ext4 root disk. Its tests in `core/crates/tools/tests/vm_krun.rs` are skipped unless three variables are set:
+
+- `DRAGGY_KRUN_LIB_DIR`: a folder holding `libkrun.so.1` (1.19.8) and `libkrunfw.so.5` (5.6.2). Without root, take them from Fedora's RPMs: `docker run --rm -v $PWD:/out fedora:latest sh -c 'cd /out && dnf download libkrun libkrunfw && for r in *.rpm; do rpm2archive - < $r | tar -xz; done'`, then use `usr/lib64`.
+- `DRAGGY_KRUN_ROOT_DISK`: the published disk unpacked as in [The ext4 disk](#the-ext4-disk), `root.ext4`.
+- `DRAGGY_KRUN_LAUNCHER`: `draggy-sandbox` built from `app/sandbox` with `cargo build --release`.
+
+The network-on tests also need `DRAGGY_KRUN_PASST`: the [passt](https://passt.top/) binary, which gives the guest the host's network apart from its loopback addresses. Install it with `sudo apt install passt` and use `/usr/bin/passt`. A copy unpacked elsewhere does not work on Ubuntu 23.10 and later: its AppArmor profile only covers `/usr/bin/passt`, and without it passt cannot create the namespaces it sandboxes itself in.
+
+The user needs access to `/dev/kvm`.
