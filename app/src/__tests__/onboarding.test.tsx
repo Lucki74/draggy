@@ -267,6 +267,15 @@ describe("from the setup into the app", () => {
     expect(window.location.search).toBe("");
     expect(machine.api.onboarding.complete).toHaveBeenCalledWith("local");
   });
+
+  it("opens the app with no model on the launch after Skip", async () => {
+    installFakeDraggyApi();
+    window.history.pushState(null, "", "/");
+
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
+  });
 });
 
 describe("running the setup again", () => {

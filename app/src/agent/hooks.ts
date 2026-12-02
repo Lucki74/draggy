@@ -138,7 +138,8 @@ export function buildHookPayload(event: HookEvent, context: Omit<HookPayload, "h
 export type HookDecision =
   | { action: "continue"; context?: string }
   | { action: "deny"; message: string }
-  | { action: "error"; message: string };
+  | { action: "error"; message: string }
+  | { action: "cannotStart"; message: string };
 
 /** Exit 2 blocks with stderr, or stdout if empty; other non-zero exits are errors. */
 export function decideFromExit(

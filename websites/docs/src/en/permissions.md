@@ -33,7 +33,7 @@ On Linux, commands run in a Debian virtual machine that sees only the project fo
 
 On macOS, commands do not run in a sandbox yet. Each one asks you first and then runs directly on your computer, except in **YOLO**, which asks for none.
 
-Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later. If a hook cannot start, times out or fails, the tool call goes ahead and the chat names the hook and the error.
+Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later. If a PreToolUse hook cannot start, because its shell is not installed, the shell cannot find or run its command, or the project folder is missing, the tool call it checks does not run. The same happens when the hook script starts but a command it runs is not installed, because the shell reports both cases the same way. The chat shows the cause and where to fix or turn off the hook, once per chat. Stop, PostToolUse and SessionStart hooks that cannot start only show this notice. If a hook starts but times out or fails in another way, the tool call goes ahead and the chat names the hook and the error.
 
 ## Reading never asks
 

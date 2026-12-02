@@ -10,6 +10,7 @@ import { registerPlanTools } from "../tools/plan";
 import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
+import { createHookRunner } from "../agent/hookRunner";
 import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
 import { setRun } from "../research/session";
 import { BUILTIN_TOOLS } from "../tools/builtin";
@@ -720,6 +721,32 @@ describe("PreToolUse hooks", () => {
     await run([userMessage("q")], undefined, host).promise;
     expect(toolCalls).toEqual([]);
     expect(toolMessage(requests)).toBe("blocked by policy");
+  });
+
+  it("blocks the call in every mode, YOLO too, when the hook cannot start, and runs it when the hook starts", async () => {
+    const notices = vi.fn((..._args: unknown[]) => true);
+    // Read-only, so plan mode would run it too.
+    resetRegistry();
+    registerTool({ ...fakeSearch, annotations: { readOnly: true, readOnlyHint: true } });
+    for (const mode of ["plan", "ask", "acceptEdits", "turbo", "auto"] as const) {
+      for (const started of [false, true]) {
+        toolCalls = [];
+        const result = started ? { success: true, exitCode: 0 } : { success: false, error: "bash is not installed on this computer." };
+        const { requests } = installFetch(searchCall, ["tools"]);
+        (window as unknown as { draggy: { hooks: unknown } }).draggy.hooks = { run: async () => result };
+        const host = makeHost();
+        const hooks = createHookRunner({ entries: [{ event: "PreToolUse", matcher: "", command: "guard.sh", timeout: 5, enabled: true }], onNotice: notices, workspaceId: "/p", chatId: "blocked-chat", cwd: "/p", permissionMode: mode });
+        host.host.runHooks = hooks.runHooks;
+        await runAgentTurn({ model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode, grants: [] }, signal: new AbortController().signal }, host.host);
+        if (started) {
+          expect(toolCalls, mode).toHaveLength(1);
+        } else {
+          expect(toolCalls, mode).toEqual([]);
+          expect(toolMessage(requests), mode).toContain('This call was blocked because the hook "guard.sh" could not start: bash is not installed on this computer.');
+        }
+      }
+    }
+    expect(notices).toHaveBeenCalledTimes(1);
   });
 
   it("runs the tool when a hook fails and tells the model which hook failed", async () => {
