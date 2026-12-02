@@ -64,6 +64,8 @@ pub enum Unavailable {
     NoLauncher,
     /// libkrun is not installed with the program.
     NoLibkrun,
+    /// The root disk still has to be downloaded, and `zstd`, which unpacks it, is not on PATH.
+    NoZstd,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -87,6 +89,8 @@ pub struct Setup {
     launcher: Option<PathBuf>,
     lib_dir: Option<PathBuf>,
     kvm: PathBuf,
+    /// Where `zstd` is looked for, PATH unless a test sets it.
+    path: Option<std::ffi::OsString>,
 }
 
 impl Setup {
@@ -96,6 +100,7 @@ impl Setup {
             launcher,
             lib_dir,
             kvm: PathBuf::from("/dev/kvm"),
+            path: std::env::var_os("PATH"),
         }
     }
 
@@ -103,6 +108,19 @@ impl Setup {
     pub fn with_kvm(mut self, kvm: PathBuf) -> Self {
         self.kvm = kvm;
         self
+    }
+
+    /// For tests: `zstd` is looked for in `path` instead of PATH.
+    pub fn with_path(mut self, path: std::ffi::OsString) -> Self {
+        self.path = Some(path);
+        self
+    }
+
+    fn zstd(&self) -> Option<PathBuf> {
+        std::env::split_paths(self.path.as_ref()?)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map(|dir| dir.join("zstd"))
+            .find(|candidate| candidate.is_file())
     }
 
     fn arch() -> Option<&'static str> {
@@ -178,10 +196,15 @@ impl Setup {
                 reason: Unavailable::NoLibkrun,
             };
         }
-        if !self.root_image(&image).is_file() {
-            return Status::Missing { bytes: image.size };
+        if self.root_image(&image).is_file() {
+            return Status::Ready;
         }
-        Status::Ready
+        if self.zstd().is_none() {
+            return Status::Unavailable {
+                reason: Unavailable::NoZstd,
+            };
+        }
+        Status::Missing { bytes: image.size }
     }
 
     /// Fetches the root disk with `fetch`, checks its SHA-256 against the pin, then unpacks it. Run it only after
@@ -198,13 +221,14 @@ impl Setup {
         if root.is_file() {
             return Ok(());
         }
+        let zstd = self.zstd().ok_or("zstd is not installed.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let part = self.fetch_checked(&fetch, &image).await?;
         let unpacking = self.dir.join("root.unpacking");
         let _ = std::fs::remove_file(&unpacking);
         // zstd 1.5.7 writes every zero unless told otherwise; with --sparse the 8 GiB disk takes under 1 GB.
         let result = run_tool(
-            Path::new("zstd"),
+            &zstd,
             &[
                 "-d".as_ref(),
                 "-q".as_ref(),
@@ -399,8 +423,12 @@ mod tests {
             std::fs::write(lib_dir.join("libkrun.so.1"), "").expect("writes");
         }
         // /dev/null opens read-write for anyone, so it stands in for a usable /dev/kvm.
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("mkdir");
+        std::fs::write(bin.join("zstd"), "").expect("writes");
         Setup::new(dir.join("vm"), Some(launcher_path), Some(lib_dir))
             .with_kvm(PathBuf::from("/dev/null"))
+            .with_path(bin.into_os_string())
     }
 
     #[test]
@@ -441,6 +469,15 @@ mod tests {
         assert_eq!(
             setup(dir.path(), true).status(),
             Status::Missing { bytes: image.size }
+        );
+        let no_zstd = dir.path().join("empty");
+        assert_eq!(
+            setup(dir.path(), true)
+                .with_path(no_zstd.into_os_string())
+                .status(),
+            Status::Unavailable {
+                reason: Unavailable::NoZstd
+            }
         );
     }
 
