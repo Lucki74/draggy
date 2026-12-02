@@ -6,6 +6,8 @@ pub mod git_guard;
 pub mod krun;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(any(windows, test))]
+mod mux;
 pub mod pool;
 pub mod proxy;
 pub mod wire;
@@ -58,14 +60,49 @@ pub struct ExecRequest {
     pub command: String,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
-    /// Gets every chunk as it arrives, whole; the returned output is still captured within the limits. Make it with
-    /// `OUTPUT_CHUNKS`. A caller that stops reading stalls the command, and with libkrun every run in its VM.
+    /// Gets the output live, in order, in chunks of at most 64 KiB; past `OUTPUT_CHUNKS` behind, chunks are skipped
+    /// and a one-line marker says how many bytes. The returned output is still captured whole, within the limits.
     pub output: Option<mpsc::Sender<(Stream, String)>>,
 }
 
-/// Capacity for `ExecRequest::output`. A chunk is one guest read of at most 64 KiB (`wire::MAX_GUEST_FRAME`), so a
-/// caller that stops reading holds at most 2 MiB of a run's output.
+/// Capacity for `ExecRequest::output`, so a caller that stops reading holds at most 2 MiB of a run's output. A backend
+/// never waits on it: it sends each chunk through `LiveStream`, which drops what does not fit and reports it.
 pub const OUTPUT_CHUNKS: usize = 32;
+
+/// One stream's live output. A send never waits: with libkrun, a blocked connection would stall every run in its VM.
+#[derive(Debug)]
+pub struct LiveStream {
+    stream: Stream,
+    skipped: usize,
+}
+
+impl LiveStream {
+    pub fn new(stream: Stream) -> Self {
+        Self { stream, skipped: 0 }
+    }
+
+    /// Sends `text`, first a marker for any bytes skipped since the last send that fit, or counts it skipped.
+    pub fn send(&mut self, output: &mpsc::Sender<(Stream, String)>, text: String) {
+        let len = text.len();
+        let mut chunks = Vec::with_capacity(2);
+        if self.skipped > 0 {
+            // A diagnostic inside command output, like the shell's own messages, so it stays English.
+            chunks.push(format!("[{} bytes of live output skipped]\n", self.skipped));
+        }
+        chunks.push(text);
+        match output.try_reserve_many(chunks.len()) {
+            Ok(permits) => {
+                for (permit, chunk) in permits.zip(chunks) {
+                    permit.send((self.stream, chunk));
+                }
+                self.skipped = 0;
+            }
+            Err(mpsc::error::TrySendError::Full(())) => self.skipped += len,
+            // A caller that stopped listening still gets the captured output.
+            Err(mpsc::error::TrySendError::Closed(())) => {}
+        }
+    }
+}
 
 /// How a run ended. `exit` is None when it was cancelled.
 #[derive(Debug)]
@@ -131,7 +168,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
 }
 
 /// Decodes `cut` followed by `bytes`, keeping in `cut` a character the end of `bytes` splits, so only invalid bytes
-/// become U+FFFD. One `cut` per stream; the wslc backend can share this.
+/// become U+FFFD. One `cut` per stream.
 pub fn decode_split(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
     cut.extend_from_slice(bytes);
     let whole = (cut.len().saturating_sub(3)..cut.len())
@@ -367,62 +404,102 @@ mod tests {
         assert_eq!(output.stdout.head, "line 1\n");
     }
 
-    #[tokio::test]
-    async fn a_slow_caller_gets_every_chunk_in_order() {
-        let vm = FakeSandbox::start(numbered_chunks_then_exit)
-            .await
-            .expect("starts");
+    #[test]
+    fn a_caller_that_keeps_up_gets_every_chunk_in_order() {
         let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
-        let request = ExecRequest {
-            output: Some(sender),
-            ..request("make", "")
-        };
-        let reader = tokio::spawn(async move {
-            let mut seen = Vec::new();
-            while let Some(chunk) = chunks.recv().await {
-                tokio::time::sleep(Duration::from_millis(1)).await;
+        let mut stdout = LiveStream::new(Stream::Stdout);
+        let mut stderr = LiveStream::new(Stream::Stderr);
+        let mut seen = Vec::new();
+        // The caller reads whenever the channel is full, never falling further behind.
+        for burst in numbered_chunks().chunks(OUTPUT_CHUNKS) {
+            for (stream, text) in burst {
+                let live = if *stream == Stream::Stdout {
+                    &mut stdout
+                } else {
+                    &mut stderr
+                };
+                live.send(&sender, text.clone());
+            }
+            while let Ok(chunk) = chunks.try_recv() {
                 seen.push(chunk);
             }
-            seen
-        });
-        let output = vm
-            .exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
-            .await
-            .expect("runs");
-        drop(request);
-        assert_eq!(reader.await.expect("joins"), numbered_chunks());
-        assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+        }
+        assert_eq!(seen, numbered_chunks());
+    }
+
+    #[test]
+    fn skipped_output_is_reported_once_per_stream_when_the_caller_reads_again() {
+        let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+        let mut stdout = LiveStream::new(Stream::Stdout);
+        let mut stderr = LiveStream::new(Stream::Stderr);
+        for _ in 0..OUTPUT_CHUNKS {
+            stdout.send(&sender, "a".into());
+        }
+        stdout.send(&sender, "bb".into());
+        stderr.send(&sender, "c".into());
+        stdout.send(&sender, "ddd".into());
+        for _ in 0..OUTPUT_CHUNKS {
+            assert_eq!(chunks.try_recv(), Ok((Stream::Stdout, "a".into())));
+        }
+        stdout.send(&sender, "next".into());
+        stdout.send(&sender, "more".into());
+        stderr.send(&sender, "err".into());
+        let mut rest = Vec::new();
+        while let Ok(chunk) = chunks.try_recv() {
+            rest.push(chunk);
+        }
+        let chunk = |stream, text: &str| (stream, text.to_string());
+        assert_eq!(
+            rest,
+            [
+                chunk(Stream::Stdout, "[5 bytes of live output skipped]\n"),
+                chunk(Stream::Stdout, "next"),
+                chunk(Stream::Stdout, "more"),
+                chunk(Stream::Stderr, "[1 bytes of live output skipped]\n"),
+                chunk(Stream::Stderr, "err"),
+            ]
+        );
     }
 
     #[tokio::test]
-    async fn a_caller_that_stopped_listening_still_gets_the_whole_output() {
-        let vm = FakeSandbox::start(numbered_chunks_then_exit)
-            .await
-            .expect("starts");
-        let (sender, chunks) = mpsc::channel(OUTPUT_CHUNKS);
-        drop(chunks);
-        let request = ExecRequest {
-            output: Some(sender),
-            ..request("make", "")
-        };
-        let output = tokio::time::timeout(
-            Duration::from_secs(5),
-            vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded()),
-        )
-        .await
-        .expect("the run does not wait for the caller")
-        .expect("runs");
+    async fn a_caller_that_stopped_reading_still_gets_the_whole_output() {
         let stdout: String = numbered_chunks()
             .into_iter()
             .filter(|(stream, _)| *stream == Stream::Stdout)
             .map(|(_, text)| text)
             .collect();
-        assert_eq!(output.stdout.head, stdout);
-        assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+        for listening in [false, true] {
+            let vm = FakeSandbox::start(numbered_chunks_then_exit)
+                .await
+                .expect("starts");
+            let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+            if !listening {
+                chunks.close();
+            }
+            let request = ExecRequest {
+                output: Some(sender),
+                ..request("make", "")
+            };
+            let output = tokio::time::timeout(
+                Duration::from_secs(5),
+                vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded()),
+            )
+            .await
+            .expect("the run does not wait for the caller")
+            .expect("runs");
+            assert_eq!(output.stdout.head, stdout);
+            assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+            drop(request);
+            let mut live = 0;
+            while chunks.try_recv().is_ok() {
+                live += 1;
+            }
+            assert_eq!(live, if listening { OUTPUT_CHUNKS } else { 0 });
+        }
     }
 
     #[tokio::test]
-    async fn cancel_ends_a_run_waiting_on_a_caller_that_stopped_reading() {
+    async fn cancel_ends_a_run_whose_caller_stopped_reading() {
         let vm = FakeSandbox::start(print_forever).await.expect("starts");
         let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
         let request = ExecRequest {
@@ -435,16 +512,20 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             later.cancel();
         });
-        let output = tokio::time::timeout(
-            Duration::from_secs(5),
-            vm.exec(&request, &cancel, CaptureLimits::unbounded()),
-        )
-        .await
-        .expect("cancel ends the run")
-        .expect("ends");
+        let limits = CaptureLimits {
+            limit: 1 << 16,
+            head: 1 << 15,
+            tail: 1 << 15,
+        };
+        let output =
+            tokio::time::timeout(Duration::from_secs(5), vm.exec(&request, &cancel, limits))
+                .await
+                .expect("cancel ends the run")
+                .expect("ends");
         assert!(output.cancelled);
-        // The run filled the channel and then stopped reading the guest.
-        assert_eq!(output.stdout.head.len(), (OUTPUT_CHUNKS + 1) * 4096);
+        // The run kept reading the guest after the channel filled.
+        let read = output.stdout.head.len() + output.stdout.tail.len() + output.stdout.cut;
+        assert!(read > (OUTPUT_CHUNKS + 1) * 4096, "read {read} bytes");
     }
 
     #[test]

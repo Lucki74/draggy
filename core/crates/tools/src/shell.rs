@@ -799,7 +799,7 @@ mod tests {
 mod vm_tests {
     use super::*;
     use crate::spawn::Stream;
-    use crate::vm::{ExecOutput, SandboxError, VmConfig, guest_request, wire};
+    use crate::vm::{ExecOutput, LiveStream, SandboxError, VmConfig, guest_request, wire};
     use std::sync::{Arc, Mutex};
 
     /// Records what reaches the VM and plays the command: `wait` runs until cancelled, anything else prints and exits 3.
@@ -822,8 +822,8 @@ mod vm_tests {
         ) -> Result<ExecOutput, SandboxError> {
             self.seen.lock().expect("log").push(guest_request(request)?);
             let output = request.output.as_ref().expect("the caller streams");
-            let _ = output.send((Stream::Stdout, "out ".into())).await;
-            let _ = output.send((Stream::Stderr, "err".into())).await;
+            LiveStream::new(Stream::Stdout).send(output, "out ".into());
+            LiveStream::new(Stream::Stderr).send(output, "err".into());
             let waits = request.command.contains("wait");
             if waits {
                 cancel.cancelled().await;
