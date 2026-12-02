@@ -44,7 +44,7 @@ pub struct Setup {
     dir: PathBuf,
     /// %ProgramFiles%\WSL, where WSL 3 puts `wsl.exe` and `wslc.exe`.
     wsl: PathBuf,
-    /// %SystemRoot%\System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
+    /// System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
     system: PathBuf,
     /// The pinned tarball, or for tests another file.
     pin: Option<Download>,
@@ -53,9 +53,7 @@ pub struct Setup {
 
 impl Setup {
     pub fn new(dir: PathBuf) -> Self {
-        let root = std::env::var_os("SystemRoot")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        Self::with_dirs(dir, wslc::wsl_dir(), root.join("System32"))
+        Self::with_dirs(dir, wslc::wsl_dir(), system_dir())
     }
 
     /// For tests: WSL and System32 stand in from other folders.
@@ -445,9 +443,51 @@ fn container_names(listed: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
+/// System32 as Windows reports it. SystemRoot is the user's to change, and the UAC prompt must name the real `wsl.exe`.
+fn system_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(dir) = known_folders::get_known_folder_path(known_folders::KnownFolder::System) {
+        return dir;
+    }
+    PathBuf::from(r"C:\Windows\System32")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BOGUS_ROOT: &str = "DRAGGY_BOGUS_SYSTEM_ROOT";
+
+    /// Reruns itself with SystemRoot pointing elsewhere, since this edition makes changing the environment unsafe.
+    #[tokio::test]
+    async fn system32_does_not_follow_system_root() {
+        if let Some(bogus) = std::env::var_os(BOGUS_ROOT) {
+            let system = Setup::new(PathBuf::new()).system;
+            assert!(!system.starts_with(&bogus), "{system:?}");
+            assert!(system.to_string_lossy().ends_with("System32"), "{system:?}");
+            #[cfg(windows)]
+            assert!(system.join("cmd.exe").is_file(), "{system:?}");
+            return;
+        }
+        let bogus = tempfile::tempdir().expect("tempdir");
+        let me = std::env::current_exe().expect("test binary");
+        let args = [
+            "vm::windows::tests::system32_does_not_follow_system_root",
+            "--exact",
+        ];
+        let child = spawn::spawn_hidden(&me, &args, |command| {
+            command
+                .env(BOGUS_ROOT, bogus.path())
+                .env("SystemRoot", bogus.path());
+        })
+        .expect("starts");
+        let output = child.wait_with_output().await.expect("runs");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+    }
 
     #[test]
     fn the_image_is_named_after_the_pinned_tarball() {
