@@ -115,6 +115,24 @@ describe("setting up the sandbox on Windows", () => {
       unmount();
     }
   });
+
+  it("gives the prompt, the notice and the commands one answer for each Windows state", async () => {
+    const windows = [
+      { state: "needsWsl", reason: "noWsl", bytes: 154_000_000 },
+      { state: "unavailable", reason: "restartPending" },
+      { state: "failed", error: "E_UNEXPECTED" },
+    ] as const;
+    for (const status of windows) {
+      expect(commandSandbox(status, false)).toBe("none");
+      expect(commandSandbox(status, true)).toBe("host");
+      await withStatus(status);
+      for (const [yolo, text] of [[false, "sandboxFallback "], [true, "sandboxFallbackYolo "]] as const) {
+        const { unmount } = render(<SandboxNotice t={t} yolo={yolo} />);
+        expect(screen.getByRole("status").textContent).toContain(text);
+        unmount();
+      }
+    }
+  });
 });
 
 describe("booting the VM when a chat opens", () => {
