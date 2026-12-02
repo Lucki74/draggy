@@ -3,11 +3,12 @@
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use draggy_tools::git::{Git, RepoState};
 use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
-use draggy_tools::vm::git_guard::Guarded;
+use draggy_tools::vm::git_guard::{GitGuard, Guarded, STATE_FILE};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
 use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, VmConfig};
 
@@ -37,6 +38,19 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         root_read_only: true,
         passt: var("DRAGGY_KRUN_PASST"),
     })
+}
+
+/// A network-off config for a guarded VM, once the git guard has read its state as the app does at startup. Loaded
+/// once per process: loading again would forget the sessions of tests running beside.
+fn guarded(project: &Path) -> Option<KrunConfig> {
+    static STATE: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
+        let state = tempfile::tempdir().expect("temp dir");
+        let file = state.path().join(STATE_FILE);
+        GitGuard::global().load(&file).expect("readable");
+        state
+    });
+    LazyLock::force(&STATE);
+    config(project, false)
 }
 
 async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
@@ -606,7 +620,7 @@ async fn a_planted_repository_never_reaches_draggys_git(
     cwd: &Path,
     branch: Option<String>,
 ) {
-    let Some(config) = config(project, false) else {
+    let Some(config) = guarded(project) else {
         return;
     };
     let outside = tempfile::tempdir().expect("temp dir");
@@ -676,4 +690,69 @@ async fn a_repository_the_guest_makes_inside_a_parent_repository_is_never_used()
         Some(branch.trim().into()),
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_repository_inside_the_project_is_read_only_where_it_sits() {
+    let project = repository();
+    let root = project.path();
+    std::fs::write(root.join("a.txt"), "one\n").expect("a.txt");
+    host_git(root, &["add", "a.txt"]);
+    host_git(root, &["commit", "-qm", "a"]);
+    std::fs::rename(root.join(".git"), root.join("store")).expect("moved");
+    std::fs::write(root.join(".git"), "gitdir: store\n").expect("pointer");
+    let Some(config) = guarded(root) else {
+        return;
+    };
+    let outside = tempfile::tempdir().expect("temp dir");
+    let marker = outside.path().join("marker");
+    let vm = Guarded::<KrunSandbox>::start(config)
+        .await
+        .expect("the VM boots");
+    let hook = run(&vm, "touch store/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let filter = format!(
+        "echo 'a.txt filter=x' > .gitattributes && echo two > a.txt \
+         && printf '[filter \"x\"]\\n\\tclean = touch {}\\n' >> store/config",
+        marker.display()
+    );
+    let output = run(&vm, &filter, "").await;
+    assert_ne!(code(&output), Some(0), "{output:?}");
+
+    let git = Git::default();
+    let state = git.status(root).await.expect("status");
+    let _ = git.diff(root, ".", false, |_| true).await;
+    assert!(matches!(state, RepoState::Repo { .. }), "{state:?}");
+    assert!(!marker.exists());
+    vm.stop().await;
+    assert!(!root.join("store/hooks/x").exists());
+    let host_config = std::fs::read_to_string(root.join("store/config")).expect("config");
+    assert!(!host_config.contains("filter"), "{host_config}");
+}
+
+#[tokio::test]
+async fn a_hook_the_guest_adds_to_a_nested_repository_is_reported_as_changed() {
+    let project = repository();
+    let nested = project.path().join("vendor/x");
+    std::fs::create_dir_all(&nested).expect("nested");
+    host_git(&nested, &["init", "-q"]);
+    let Some(config) = guarded(project.path()) else {
+        return;
+    };
+    let vm = Guarded::<KrunSandbox>::start(config)
+        .await
+        .expect("the VM boots");
+    let command = "printf '#!/bin/sh\\n' > vendor/x/.git/hooks/post-checkout";
+    let output = run(&vm, command, "").await;
+    assert_eq!(
+        code(&output),
+        Some(0),
+        "nested repositories stay writable: {output:?}"
+    );
+    let notice = vm.notice().await;
+    let changed = nested.join(".git").canonicalize().expect("nested");
+    assert_eq!(notice.changed, [changed], "{notice:?}");
+    assert!(notice.planted.is_empty(), "{notice:?}");
+    vm.stop().await;
+    assert!(nested.join(".git/hooks/post-checkout").exists());
 }
