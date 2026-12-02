@@ -165,6 +165,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .data_directory(profile)
             .shadow(true)
             .visible(false)
+            .zoom_hotkeys_enabled(true)
             .on_navigation(move |url| {
                 if is_app_page(url) || is_about_page(url) {
                     return true;
