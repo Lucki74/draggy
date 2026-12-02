@@ -88,12 +88,6 @@ jobs:
 
       - run: npm run check
 
-      # The Linux packages carry the VM sandbox launcher, so the bundle config needs it built.
-      - name: Build the sandbox launcher
-        if: runner.os == 'Linux'
-        working-directory: app/sandbox
-        run: cargo build --release
-
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build
 
@@ -171,6 +165,12 @@ jobs:
           cp -R "$RUNNER_TEMP/${archive%.tar.*}/lib/node_modules/npm" vendor/node/npm
           touch vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe
           TAURI_ENV_DEBUG=true bash "$STAGE"
+
+      # The Linux packages carry the VM sandbox launcher, so the bundle config needs it built.
+      - name: Build the sandbox launcher
+        if: runner.os == 'Linux'
+        working-directory: app/sandbox
+        run: cargo build --release
 
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build
