@@ -41,12 +41,12 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 - `plan` (**Plan seulement**) lit et refuse tout le reste.
 - `ask` (**Demander d'abord**) demande avant chaque modification et chaque commande.
 - `accept-edits` (**Accepter les modifications**) applique les modifications et demande avant les commandes.
-- `yolo` (**YOLO**) ne demande rien.
+- `yolo` (**YOLO**) ne demande rien et lance les commandes sur votre ordinateur, pas dans la VM.
 
 Draggy pose la question dans le terminal. `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, et toute autre réponse le refuse. Pour une commande, il demande à chaque fois, et `a` n'existe pas. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Sous Linux, les commandes s'exécutent dans une VM Debian qui ne voit que le dossier du projet, une fois que `draggy sandbox install` l'a installée (voir plus bas). D'ici là, et sous macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits, et `draggy run` indique pourquoi. Il n'est pas encore disponible sous Windows. Dans les deux cas, en `ask` et `accept-edits`, Draggy vous demande avant chaque commande, et `yolo` les lance sans demander. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes lancées sur votre ordinateur, et aucune de vos variables n'entre dans la VM.
+> Sous Linux, les commandes s'exécutent dans une VM Debian qui ne voit que le dossier du projet, une fois que `draggy sandbox install` l'a installée (voir plus bas). `yolo` n'utilise jamais la VM : comme YOLO dans l'application, il lance les commandes directement sur votre ordinateur. Tant que la VM n'est pas installée, et sous macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits, et `draggy run` indique pourquoi. Il n'est pas encore disponible sous Windows. Dans les deux cas, en `ask` et `accept-edits`, Draggy vous demande avant chaque commande, et `yolo` les lance sans demander. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes lancées sur votre ordinateur, et aucune de vos variables n'entre dans la VM.
 
 ## Bac à sable
 
@@ -106,7 +106,7 @@ Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `
 - Le mode par défaut est `ask` : chaque modification et chaque commande devient une question d'autorisation dans l'éditeur. Vous pouvez autoriser l'appel une fois ou le refuser. Pour les outils de fichiers, vous pouvez aussi autoriser ce chemin pour le reste de la session. Pour une commande, il demande à chaque fois.
 - Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
 - Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
-- Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux une fois installée, sinon directement sur votre ordinateur, et pas encore sous Windows.
+- Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux une fois installée, sauf en `yolo`, sinon directement sur votre ordinateur, et pas encore sous Windows.
 
 Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
 

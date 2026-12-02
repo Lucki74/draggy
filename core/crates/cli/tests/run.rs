@@ -521,14 +521,15 @@ fn without_the_sandbox_commands_run_here_and_say_why() {
     let project = Project::new();
     let data = tempfile::tempdir().expect("temp dir");
     let data = data.path().to_string_lossy().into_owned();
-    let (finished, provider) = run_with(
+    let env = [
+        ("XDG_DATA_HOME", data.as_str()),
+        ("DRAGGY_SANDBOX_LAUNCHER", ""),
+    ];
+    let (finished, _provider) = run_with(
         &project,
-        vec![
-            Reply::tool_call("run_command", json!({"command": "echo draggy-echo-ok"})),
-            Reply::text("Done."),
-        ],
-        &["--mode", "yolo"],
-        &[("XDG_DATA_HOME", &data), ("DRAGGY_SANDBOX_LAUNCHER", "")],
+        vec![Reply::text("Done.")],
+        &["--mode", "ask"],
+        &env,
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
     assert!(
@@ -538,60 +539,12 @@ fn without_the_sandbox_commands_run_here_and_say_why() {
         "{}",
         finished.stderr
     );
-    let output = first(&finished, "tool_result")["output"].clone();
-    assert!(output.as_str().unwrap().contains("draggy-echo-ok"));
-    let system = provider.requests()[0]["messages"][0]["content"].clone();
-    assert!(system.as_str().unwrap().contains("not in a sandbox"));
-}
 
-/// Sets the sandbox up from a local copy of the pinned disk, then lets the model run commands in it. Runs only when
-/// DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR are set, as for core's VM tests.
-#[cfg(target_os = "linux")]
-#[test]
-fn once_installed_commands_run_in_the_vm() {
-    let (Ok(files), Ok(launcher), Ok(_)) = (
-        std::env::var("DRAGGY_SANDBOX_FILES"),
-        std::env::var("DRAGGY_KRUN_LAUNCHER"),
-        std::env::var("DRAGGY_KRUN_LIB_DIR"),
-    ) else {
-        eprintln!(
-            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
-        );
-        return;
-    };
-    let data = tempfile::tempdir().expect("temp dir");
-    let data = data.path().to_string_lossy().into_owned();
-    let env = [
-        ("XDG_DATA_HOME", data.as_str()),
-        ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
-    ];
-    let install = spawn_task_blocking(
-        Path::new(env!("CARGO_BIN_EXE_draggy")),
-        &["sandbox".into(), "install".into(), "--from".into(), files],
-        Path::new("."),
-        std::env::vars_os().chain(
-            env.iter()
-                .map(|(name, value)| ((*name).into(), (*value).into())),
-        ),
-    )
-    .expect("start draggy")
-    .wait_with_output()
-    .expect("draggy ran");
-    assert!(
-        install.status.success(),
-        "{}",
-        String::from_utf8_lossy(&install.stderr)
-    );
-
-    let project = Project::new();
-    let outside = tempfile::tempdir().expect("temp dir");
-    let secret = outside.path().join("secret.txt");
-    std::fs::write(&secret, "host-only-text").expect("writes");
-    let command = format!("cat /etc/os-release notes.txt; cat {}", secret.display());
+    // yolo never looks for the VM, so it has nothing to explain.
     let (finished, provider) = run_with(
         &project,
         vec![
-            Reply::tool_call("run_command", json!({ "command": command })),
+            Reply::tool_call("run_command", json!({"command": "echo draggy-echo-ok"})),
             Reply::text("Done."),
         ],
         &["--mode", "yolo"],
@@ -604,13 +557,9 @@ fn once_installed_commands_run_in_the_vm() {
         finished.stderr
     );
     let output = first(&finished, "tool_result")["output"].clone();
-    let output = output.as_str().unwrap();
-    assert!(output.contains("Debian GNU/Linux"), "{output}");
-    assert!(output.contains("remember the milk"), "{output}");
-    assert!(output.contains("No such file or directory"), "{output}");
-    assert!(!output.contains("host-only-text"), "{output}");
+    assert!(output.as_str().unwrap().contains("draggy-echo-ok"));
     let system = provider.requests()[0]["messages"][0]["content"].clone();
-    assert!(system.as_str().unwrap().contains("/mnt/project"));
+    assert!(system.as_str().unwrap().contains("not in a sandbox"));
 }
 
 /// The pids of VM launchers serving `project`, found by the project path in their arguments.
@@ -668,7 +617,7 @@ fn a_stop_signal_stops_the_vm() {
     for signal in ["-INT", "-TERM"] {
         let project = Project::new();
         let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
-        let mut child = start(&project, &provider, &["--mode", "yolo"], &env);
+        let mut child = start(&project, &provider, &["--mode", "ask"], &env);
         let started = Instant::now();
         while launchers(project.path()).is_empty()
             || std::fs::read_dir(&runs).map_or(0, Iterator::count) == 0

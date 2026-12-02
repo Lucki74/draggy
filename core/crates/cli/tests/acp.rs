@@ -33,6 +33,10 @@ impl Editor {
     }
 
     fn with_tools(provider: &MockProvider, dir: &Path, tools: &str) -> Self {
+        Self::with_env(provider, dir, &["--tools", tools], &[])
+    }
+
+    fn with_env(provider: &MockProvider, dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> Self {
         let args: Vec<String> = [
             "acp",
             "-p",
@@ -41,17 +45,19 @@ impl Editor {
             provider.url(),
             "-m",
             "mock-model",
-            "--tools",
-            tools,
         ]
         .iter()
+        .chain(extra)
         .map(|arg| (*arg).to_owned())
         .collect();
+        let env = env
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()));
         let mut child = spawn_task_blocking(
             Path::new(env!("CARGO_BIN_EXE_draggy")),
             &args,
             dir,
-            std::env::vars_os(),
+            std::env::vars_os().chain(env),
         )
         .expect("start draggy acp");
         let stdin = child.stdin.take();
@@ -653,4 +659,92 @@ fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
         "a refused read is a failed call"
     );
     assert_eq!(editor.finish(), Some(0));
+}
+
+/// Sets the sandbox up from a local copy of the pinned disk, then runs one command per mode: the editor allows it in
+/// ask mode and it runs in the VM; in yolo it runs on this computer. Runs only when the VM variables are set.
+#[cfg(target_os = "linux")]
+#[test]
+fn once_installed_commands_run_in_the_vm_except_in_yolo() {
+    let (Ok(files), Ok(launcher), Ok(_)) = (
+        std::env::var("DRAGGY_SANDBOX_FILES"),
+        std::env::var("DRAGGY_KRUN_LAUNCHER"),
+        std::env::var("DRAGGY_KRUN_LIB_DIR"),
+    ) else {
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
+        );
+        return;
+    };
+    let data = tempfile::tempdir().expect("temp dir");
+    let data = data.path().to_string_lossy().into_owned();
+    let env = [
+        ("XDG_DATA_HOME", data.as_str()),
+        ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
+    ];
+    let install = spawn_task_blocking(
+        Path::new(env!("CARGO_BIN_EXE_draggy")),
+        &["sandbox".into(), "install".into(), "--from".into(), files],
+        Path::new("."),
+        std::env::vars_os().chain(
+            env.iter()
+                .map(|(name, value)| ((*name).into(), (*value).into())),
+        ),
+    )
+    .expect("start draggy")
+    .wait_with_output()
+    .expect("draggy ran");
+    assert!(
+        install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+
+    let outside = tempfile::tempdir().expect("temp dir");
+    let secret = outside.path().join("secret.txt");
+    std::fs::write(&secret, "host-only-text").expect("writes");
+    let command = format!("cat /etc/os-release notes.txt; cat {}", secret.display());
+    let run = |mode: &str| {
+        let dir = project();
+        let provider = MockProvider::start(vec![
+            Reply::tool_call("run_command", json!({ "command": command })),
+            Reply::text("Done."),
+        ]);
+        let mut editor = Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "run_command", "--mode", mode],
+            &env,
+        );
+        editor.init(false);
+        let session = editor.session(dir.path());
+        let prompt = editor.prompt(&session, "Run it");
+        if mode == "ask" {
+            let ask = editor.until(is_request("session/request_permission"));
+            editor.answer(&ask, select("allow_once"));
+        }
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+        let output = editor.updates("tool_call_update").pop().expect("a result")["content"][0]
+            ["content"]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let system = provider.requests()[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(editor.finish(), Some(0));
+        (output, system)
+    };
+
+    let (output, system) = run("ask");
+    assert!(output.contains("Debian GNU/Linux"), "{output}");
+    assert!(output.contains("remember the milk"), "{output}");
+    assert!(output.contains("No such file or directory"), "{output}");
+    assert!(!output.contains("host-only-text"), "{output}");
+    assert!(system.contains("/mnt/project"));
+
+    let (output, system) = run("yolo");
+    assert!(output.contains("host-only-text"), "{output}");
+    assert!(system.contains("not in a sandbox"));
 }
