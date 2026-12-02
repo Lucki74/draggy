@@ -233,7 +233,10 @@ fn is_refused_v6(ip: Ipv6Addr) -> bool {
     match ip.segments() {
         // ::/96 holds the unspecified and loopback addresses and the deprecated IPv4-compatible form.
         [0, 0, 0, 0, 0, 0, _, _] => true,
-        [0, 0, 0, 0, 0, 0xffff, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => {
+        // IPv4-mapped, SIIT's IPv4-translated ::ffff:0:0/96, and NAT64.
+        [0, 0, 0, 0, 0, 0xffff, hi, lo]
+        | [0, 0, 0, 0, 0xffff, 0, hi, lo]
+        | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => {
             is_refused_v4(v4(hi, lo))
         }
         // Local-use NAT64 only exists inside private networks.
@@ -499,12 +502,13 @@ mod tests {
         assert!(accepted.is_err(), "the proxy connected: {accepted:?}");
     }
 
-    fn embedded(v4: Ipv4Addr) -> [Ipv6Addr; 5] {
+    fn embedded(v4: Ipv4Addr) -> [Ipv6Addr; 6] {
         let bits = u32::from(v4);
         let (hi, lo) = ((bits >> 16) as u16, bits as u16);
         let public = 0x0808;
         [
             v4.to_ipv6_mapped(),
+            Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, hi, lo),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, hi, lo),
             Ipv6Addr::new(0x2002, hi, lo, 0, 0, 0, 0, 1),
             Ipv6Addr::new(0x2001, 0, hi, lo, 0, 0, !public, !public),
