@@ -278,12 +278,7 @@ pub(crate) async fn run_hook_for(
             let code = status.ok().and_then(|status| status.code());
             if let Some(code) = code.filter(|code| command_missing(shell, *code)) {
                 // The shell's own line names the command, such as "./g.sh: 3: jq: not found".
-                return match stderr
-                    .lines()
-                    .rev()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-                {
+                return match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
                     Some(said) => cannot_start(said),
                     None => cannot_start(&format!(
                         "{shell} could not find or run the command (exit {code})."
