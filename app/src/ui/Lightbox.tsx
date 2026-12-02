@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { uiText } from "../i18n";
 import { Icon } from "./icons/Icon";
+import { registerOverlay, wholeWindow } from "./overlays";
 import { clampPan, fitScale, wheelFactor, zoomAt, type Size, type View } from "./imageView";
 
 export interface LightboxProps {
@@ -64,9 +65,13 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 };
   }, []);
 
+  useEffect(() => (open ? registerOverlay(wholeWindow) : undefined), [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl or Cmd with these keys zooms the whole window, so the picture stays as it is.
+      if (e.ctrlKey || e.metaKey) return;
       const arrows: Record<string, [number, number]> = {
         ArrowLeft: [PAN_STEP, 0],
         ArrowRight: [-PAN_STEP, 0],

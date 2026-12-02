@@ -15,10 +15,13 @@ pub struct VmSpec {
     pub vcpus: u8,
     pub ram_mib: u32,
     pub project: String,
+    /// The project's git folder, shared read-only under the tag `git`, since the host runs hooks and config from it.
+    #[serde(default)]
+    pub git: Option<String>,
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
-    /// Core's pid, to check core still runs once the VM is set to die with it.
+    /// Core's pid; the VM exits once its parent is no longer this process.
     pub parent: u32,
     /// With the network on, stdin is this VM's end of a socket pair whose other end passt holds.
     pub net: bool,
@@ -43,11 +46,8 @@ extern "C" {
     fn dup(fd: c_int) -> c_int;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn getppid() -> c_int;
-    fn prctl(option: c_int, ...) -> c_int;
+    fn _exit(code: c_int) -> !;
 }
-
-const PR_SET_PDEATHSIG: c_int = 1;
-const SIGKILL: std::ffi::c_ulong = 9;
 
 fn last_dl_error() -> String {
     // SAFETY: dlerror returns null or a valid C string owned by libdl.
@@ -118,18 +118,21 @@ pub fn validate(spec: &VmSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// Has the kernel kill this process when core's spawning thread ends; passt then sees its socket close and quits.
+/// Exits once core does; passt then sees its socket close and quits. The parent death signal would fire when
+/// core's spawning thread ends instead, which tokio retires while the VM runs.
 fn die_with(parent: u32) -> Result<(), String> {
-    // SAFETY: plain calls with integer arguments.
-    let set = unsafe { prctl(PR_SET_PDEATHSIG, SIGKILL) };
-    if set != 0 {
-        return Err(format!("prctl: {}", std::io::Error::last_os_error()));
-    }
-    // A parent that died before prctl sent no signal, but it left this process with a new parent.
     // SAFETY: getppid cannot fail.
-    if u32::try_from(unsafe { getppid() }).ok() != Some(parent) {
+    let alive = move || u32::try_from(unsafe { getppid() }).ok() == Some(parent);
+    if !alive() {
         return Err("core exited before the VM started".into());
     }
+    std::thread::spawn(move || {
+        while alive() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        // SAFETY: ends the process at once, as the guest's own exit does.
+        unsafe { _exit(1) }
+    });
     Ok(())
 }
 
@@ -231,6 +234,19 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             "krun_add_virtiofs project",
             symbol::<AddFs>(lib, "krun_add_virtiofs")?(ctx, project_tag.as_ptr(), project.as_ptr()),
         )?;
+        if let Some(git) = &spec.git {
+            let (git_tag, git) = (cstr("git")?, cstr(git)?);
+            check(
+                "krun_add_virtiofs3 git",
+                symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                    ctx,
+                    git_tag.as_ptr(),
+                    git.as_ptr(),
+                    0,
+                    true,
+                ),
+            )?;
+        }
         // The implicit vsock carries TSI, which reaches the host's localhost, so it never runs; passt is the network.
         check(
             "krun_disable_implicit_vsock",
@@ -292,6 +308,7 @@ mod tests {
             vcpus: 1,
             ram_mib: 512,
             project: String::new(),
+            git: None,
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,

@@ -5,6 +5,7 @@ import RemoteServers from "./RemoteServers";
 import SkillsTab from "./SkillsTab";
 import ImportTab from "./ImportTab";
 import TelegramPanel from "./TelegramPanel";
+import { Group, Row, Select } from "../settings/Controls";
 import type { AppSettings, McpServerConfig, Workspace } from "../types";
 import { swallowed } from "../logger";
 
@@ -74,6 +75,21 @@ export default function ExtensionsPanel({ t, settings, onUpdate, workspaces }: E
         aria-label={TABS.find((one) => one.id === tab)?.label}
       >
         {tab === "servers" && <McpPanel t={t} />}
+
+        {tab === "servers" && settings && onUpdate && (
+          <div className="mt-6">
+            <Group>
+              <Row label={t("toolSearchThreshold")} description={t("toolSearchThresholdHint")}>
+                <Select
+                  label={t("toolSearchThreshold")}
+                  value={String(settings.toolSearchThreshold ?? 0)}
+                  options={["0", "10", "20", "40", "80"].map((value) => ({ id: value, label: value === "0" ? t("toolSearchOff") : value }))}
+                  onChange={(value) => onUpdate({ toolSearchThreshold: Number(value) })}
+                />
+              </Row>
+            </Group>
+          </div>
+        )}
 
         {tab === "remote" && (
           <RemoteServers

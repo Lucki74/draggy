@@ -8,7 +8,8 @@ import type { Grant } from "../agent/permissions";
 import { parsePlan } from "../plan/plan";
 import { registerPlanTools } from "../tools/plan";
 import type { PlanItem } from "../plan/plan";
-import { registerTool, resetRegistry } from "../tools/registry";
+import { registerTool, registerTools, resetRegistry } from "../tools/registry";
+import { toolSearch } from "../tools/toolSearch";
 import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
 import { setRun } from "../research/session";
 import { BUILTIN_TOOLS } from "../tools/builtin";
@@ -3174,5 +3175,168 @@ describe("a stopped reply in history", () => {
   it("leaves a finished reply untouched", () => {
     const wire = toWireMessage({ id: "a", role: "assistant", content: "Done." } as never, false);
     expect(wire.content).toBe("Done.");
+  });
+});
+
+describe("loading MCP tools on demand", () => {
+  const ran: string[] = [];
+  const external = (index: number): ToolSpec => {
+    const name = `srv__tool_${String(index).padStart(2, "0")}`;
+    return {
+      name,
+      group: "external",
+      description: `Does job ${index} for the srv server.`,
+      parameters: { n: { type: "string", description: "Anything." } },
+      required: [],
+      usage: "{} → done",
+      annotations: { readOnly: true, readOnlyHint: true },
+      run: async () => {
+        ran.push(name);
+        return `TOOL RESULT (${name}): done`;
+      },
+    };
+  };
+  const DEFERRING = { ...SETTINGS, toolSearchThreshold: 20 } as AppSettings;
+  const OFF = { ...SETTINGS, toolSearchThreshold: 0 } as AppSettings;
+  const declared = (body: Record<string, unknown>) =>
+    (body.tools as { function: { name: string } }[] | undefined)?.map((entry) => entry.function.name);
+  const systemOf = (body: Record<string, unknown>) => (body.messages as { content: string }[])[0].content;
+
+  function install(count: number) {
+    ran.length = 0;
+    registerTools([...Array.from({ length: count }, (_, index) => external(index)), toolSearch]);
+  }
+
+  it("declares only the built-ins and tool_search past the threshold, and lists the rest by name", async () => {
+    install(30);
+    const { requests } = installFetch([{ content: ["ok"] }], ["tools"]);
+
+    await run([userMessage("hi")], undefined, makeHost(), DEFERRING).promise;
+
+    expect(declared(requests[0])).toEqual(["search_web", "tool_search"]);
+    for (let index = 0; index < 30; index++) expect(systemOf(requests[0])).toContain(external(index).name);
+  });
+
+  it("declares a found tool from the next request of the same turn, and runs it", async () => {
+    install(30);
+    const { requests } = installFetch(
+      [
+        { toolCalls: [{ function: { name: "tool_search", arguments: { query: "srv__tool_07" } } }] },
+        { toolCalls: [{ function: { name: "srv__tool_07", arguments: {} } }] },
+        { content: ["done"] },
+      ],
+      ["tools"],
+    );
+
+    await run([userMessage("use tool 7")], undefined, makeHost(), DEFERRING).promise;
+
+    expect(declared(requests[1])).toContain("srv__tool_07");
+    expect(declared(requests[1])).not.toContain("srv__tool_08");
+    expect(ran).toEqual(["srv__tool_07"]);
+  });
+
+  it("keeps a loaded tool in later turns, also once compaction folded the turn that loaded it", async () => {
+    install(30);
+    installFetch(
+      [{ toolCalls: [{ function: { name: "tool_search", arguments: { query: "srv__tool_07" } } }] }, { content: ["loaded"] }],
+      ["tools"],
+    );
+    const first = run([userMessage("load tool 7")], undefined, makeHost(), DEFERRING);
+    await first.promise;
+    const history = [userMessage("load tool 7"), { ...assistantMessage("loaded"), steps: first.host.steps }, userMessage("now use it")];
+
+    const later = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run(history, undefined, makeHost(), DEFERRING).promise;
+    expect(declared(later.requests[0])).toEqual(["search_web", "srv__tool_07", "tool_search"]);
+
+    const folded = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run(history, undefined, makeHost(), DEFERRING, { throughIndex: 2, summary: "Loaded a tool.", updatedAt: 0 }).promise;
+    expect(declared(folded.requests[0])).toContain("srv__tool_07");
+  });
+
+  it("keeps the system prompt byte for byte across turns while a load changes only the declared tools", async () => {
+    install(30);
+    const first = installFetch(
+      [{ toolCalls: [{ function: { name: "tool_search", arguments: { query: "srv__tool_07" } } }] }, { content: ["loaded"] }],
+      ["tools"],
+    );
+    const loading = run([userMessage("load tool 7")], undefined, makeHost(), DEFERRING);
+    await loading.promise;
+    const history = [userMessage("load tool 7"), { ...assistantMessage("loaded"), steps: loading.host.steps }, userMessage("now use it")];
+
+    const later = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run(history, undefined, makeHost(), DEFERRING).promise;
+
+    expect(declared(later.requests[0])).toContain("srv__tool_07");
+    expect(systemOf(first.requests[1])).toBe(systemOf(first.requests[0]));
+    expect(systemOf(later.requests[0])).toBe(systemOf(first.requests[0]));
+  });
+
+  it("puts a found tool in the next text-channel grammar of the same turn, and runs it", async () => {
+    install(30);
+    installFetch([], ["completion"]);
+    await getModelInfo(MODEL);
+    forgetModelInfo(MODEL);
+    const { requests } = installFetch(
+      [
+        { content: ['<tool>{"name": "tool_search", "args": {"query": "srv__tool_07"}}</tool>'] },
+        { content: ['<tool>{"name": "srv__tool_07", "args": {}}</tool>'] },
+        { content: ["done"] },
+      ],
+      null,
+    );
+
+    await run([userMessage("use tool 7")], undefined, makeHost(), DEFERRING).promise;
+
+    expect(requests[0].grammar).not.toMatch(/srv__tool_07/);
+    expect(requests[1].grammar).toMatch(/srv__tool_07/);
+    expect(requests[1].grammar).not.toMatch(/srv__tool_08/);
+    expect(ran).toEqual(["srv__tool_07"]);
+  });
+
+  it("changes nothing at or under the threshold", async () => {
+    install(20);
+    const deferring = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run([userMessage("hi")], undefined, makeHost(), DEFERRING).promise;
+    const off = installFetch([{ content: ["ok"] }], ["tools"]);
+    await run([userMessage("hi")], undefined, makeHost(), OFF).promise;
+
+    expect(declared(deferring.requests[0])).toHaveLength(21);
+    expect(deferring.requests[0].tools).toEqual(off.requests[0].tools);
+    expect(systemOf(deferring.requests[0])).toBe(systemOf(off.requests[0]));
+  });
+
+  it("never defers for an agent that names its tools", async () => {
+    install(30);
+    const { requests } = installFetch([{ content: ["ok"] }], ["tools"]);
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: DEFERRING,
+        environment: ENVIRONMENT,
+        messages: [userMessage("hi")],
+        compaction: null,
+        signal: new AbortController().signal,
+        agent: { id: "triage", tools: ["search_web", "srv__tool_29"], permissions: "auto", errors: [] },
+      },
+      makeHost().host,
+    );
+
+    expect(declared(requests[0])).toEqual(["search_web", "srv__tool_29"]);
+    expect(systemOf(requests[0])).not.toContain("MORE TOOLS");
+  });
+
+  it("gives a local text-channel model a grammar again once the tools are deferred", async () => {
+    install(30);
+    installFetch([], ["completion"]);
+    await getModelInfo(MODEL);
+    forgetModelInfo(MODEL);
+    const deferring = installFetch([{ content: ["ok"] }], null);
+    await run([userMessage("hi")], undefined, makeHost(), DEFERRING).promise;
+    const off = installFetch([{ content: ["ok"] }], null);
+    await run([userMessage("hi")], undefined, makeHost(), OFF).promise;
+
+    expect(deferring.requests[0].grammar).toMatch(/tool_search/);
+    expect(off.requests[0].grammar).toBeUndefined();
   });
 });

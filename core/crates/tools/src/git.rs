@@ -13,6 +13,7 @@ use tokio::sync::OnceCell;
 use crate::fs_guard::relative_text;
 use crate::js;
 use crate::spawn::{self, CancelToken, CaptureLimits, SpawnError, SpawnOptions};
+use crate::vm::git_guard::{GitGuard, GitPlan};
 
 /// How long one git call may take before it is treated as hung.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,7 +57,24 @@ pub trait GitRunner {
 pub struct SpawnRunner;
 
 impl GitRunner for SpawnRunner {
+    /// The one place Draggy starts git. A folder a sandbox had gets the repository pinned at its VM start, or no git.
     async fn run(&self, args: &[String], cwd: &Path) -> GitRun {
+        let mut argv: Vec<OsString> = Vec::new();
+        // `--version` reads no repository, and its answer is kept for the whole process.
+        if args != ["--version"] {
+            match GitGuard::global().plan(cwd).await {
+                GitPlan::Free => {}
+                GitPlan::Pinned(pin) => argv = pin.flags(),
+                GitPlan::Off(off) => {
+                    return GitRun {
+                        code: 128,
+                        stderr: off.to_string(),
+                        ..GitRun::default()
+                    };
+                }
+            }
+        }
+        argv.extend(args.iter().map(OsString::from));
         let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(key, _)| {
                 !matches!(
@@ -80,7 +98,7 @@ impl GitRunner for SpawnRunner {
                 tail: 0,
             },
         };
-        match spawn::run("git", args, options).await {
+        match spawn::run("git", &argv, options).await {
             Ok(output) => {
                 // A run that was stopped, or never exited, counts as a failure with code 1, as Node reports it.
                 let stopped = output.timed_out || output.cancelled;
