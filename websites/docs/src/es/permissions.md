@@ -29,6 +29,8 @@ En Windows, los comandos se ejecutan en un entorno aislado. En **Preguntar antes
 
 Las herramientas de Node como npm, npx y vitest no funcionan dentro del entorno aislado. Cuando el modelo ejecuta una, Draggy pregunta una vez y, tras tu sí, se ejecuta fuera del entorno aislado. Preparar el entorno aislado puede necesitar permisos de administrador la primera vez. Windows los pide una vez por equipo, no en cada inicio.
 
+En Linux, los comandos se ejecutan en una máquina virtual Debian que solo ve la carpeta del proyecto, en todos los modos menos **YOLO**. Cada proyecto tiene su propia VM: arranca al abrir un chat que puede ejecutar comandos, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio, así que solo duran los cambios en la carpeta del proyecto. La carpeta del proyecto se puede escribir en todos los modos. La VM no tiene red salvo que actives **Red en el entorno aislado** en la configuración de Code, lo que necesita el paquete passt. La primera vez, Draggy te pregunta antes de descargar libkrun y la imagen de Debian, unos 165 MB, y comprueba cada archivo con el hash que lleva Draggy. Hasta entonces, o si la VM no puede arrancar (por ejemplo, sin /dev/kvm), una línea encima del cuadro de mensaje te dice por qué y cada comando te pide permiso. Las tareas en segundo plano todavía no se ejecutan en la VM.
+
 ## Leer nunca pregunta
 
 En cualquier modo, incluido el de planificar: leer y listar archivos, buscarlos, el estado de git y las diferencias, la búsqueda web, tu biblioteca de documentos, cargar una habilidad, escribir el plan.

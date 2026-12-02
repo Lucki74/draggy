@@ -29,6 +29,8 @@ Sous Windows, les commandes s'exécutent dans un bac à sable. En **Demander d'a
 
 Les outils Node comme npm, npx et vitest ne fonctionnent pas dans le bac à sable. Quand le modèle en lance un, Draggy demande une fois, et après votre accord il s'exécute hors du bac à sable. La mise en place du bac à sable peut demander les droits administrateur la première fois. Windows les demande une fois par ordinateur, et non à chaque lancement.
 
+Sous Linux, les commandes s'exécutent dans une machine virtuelle Debian qui ne voit que le dossier du projet, dans tous les modes sauf **YOLO**. Chaque projet a sa propre VM : elle démarre quand vous ouvrez une conversation qui peut lancer des commandes, s'arrête après cinq minutes d'inactivité et repart chaque fois d'un disque propre, si bien que seules les modifications dans le dossier du projet restent. Le dossier du projet est accessible en écriture dans tous les modes. La VM n'a pas de réseau, sauf si vous activez **Réseau dans le bac à sable** dans les réglages de Code, ce qui demande le paquet passt. La première fois, Draggy vous demande avant de télécharger libkrun et l'image Debian, environ 165 Mo, et vérifie chaque fichier avec l'empreinte intégrée à Draggy. D'ici là, ou si la VM ne peut pas démarrer (par exemple sans /dev/kvm), une ligne au-dessus de la zone de message en donne la raison, et chaque commande vous demande votre accord. Les tâches en arrière-plan ne s'exécutent pas encore dans la VM.
+
 ## Lire ne demande jamais
 
 Dans tous les modes, y compris le mode plan : lire et lister des fichiers, y chercher, l'état et les diffs git, la recherche web, votre bibliothèque de documents, charger une compétence, écrire le plan.

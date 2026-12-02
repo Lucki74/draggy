@@ -1512,6 +1512,13 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
+/** Where the model's commands can run on Linux. `network` says whether the network setting can work. */
+export type SandboxStatus =
+  | { state: "ready"; network: boolean }
+  | { state: "missing"; bytes: number; network: boolean }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher"; network: boolean }
+  | { state: "none" };
+
 export interface AppSettings {
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
@@ -1619,6 +1626,8 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
+  /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
+  sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
 }
@@ -2153,6 +2162,18 @@ declare global {
         ) => Promise<{ success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string; notice?: string }>;
       };
 
+      sandbox: {
+        /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
+        status: () => Promise<SandboxStatus>;
+        /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
+        install: () => Promise<{ success: boolean; error?: string }>;
+        /** Boots the VM of the chat's folder ahead of its first command. */
+        prepare: (
+          workspaceId: string,
+          options: { chatId?: string; chatFolder?: boolean; vmNetwork?: boolean },
+        ) => Promise<{ success: boolean; error?: string }>;
+      };
+
       commands: {
         /** Runs a command in the workspace's own folder. The id lets it be stopped. */
         run: (
@@ -2179,6 +2200,8 @@ declare global {
             elevated?: boolean;
             /** A chat with no project: run in its own folder, in the sandbox, with the network off. */
             chatFolder?: boolean;
+            /** Linux: the sandbox VM gets the network. */
+            vmNetwork?: boolean;
           },
         ) => Promise<CommandResult>;
         cancel: (runId: string) => Promise<{ success: boolean }>;

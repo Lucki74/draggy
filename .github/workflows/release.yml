@@ -285,6 +285,11 @@ jobs:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
 
+      # The packages carry the VM sandbox launcher; the app downloads libkrun and the guest image itself.
+      - name: Build the sandbox launcher
+        working-directory: app/sandbox
+        run: cargo build --release
+
       - name: Build the Tauri app
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

@@ -52,6 +52,8 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
+  /** Linux: `vm` when commands run in the sandbox VM, `none` when no VM can start and each one asks first. */
+  commandSandbox?: "vm" | "none";
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;
   /** Whether the chat model can read pictures, which is what lets it look at one of the chat's images. */

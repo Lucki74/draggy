@@ -3176,3 +3176,65 @@ describe("a stopped reply in history", () => {
     expect(wire.content).toBe("Done.");
   });
 });
+
+describe("commands on Linux, with and without the sandbox VM", () => {
+  async function commandTurn(commandSandbox: "vm" | "none", command: string) {
+    const ran: string[] = [];
+    for (const name of ["run_command", "request_outside_sandbox"]) {
+      registerTool({
+        name,
+        group: "shell",
+        description: name,
+        parameters: { command: { type: "string", description: "Command." } },
+        required: ["command"],
+        usage: "",
+        annotations: { executes: true, outsideSandbox: name === "request_outside_sandbox" },
+        run: async () => {
+          ran.push(name);
+          return `TOOL RESULT (${name}): Exit code 0.`;
+        },
+      });
+    }
+    installFetch(
+      [{ toolCalls: [{ function: { name: "run_command", arguments: { command } } }] }, { content: ["Done."] }],
+      ["tools"],
+    );
+    const base = makeHost();
+    const asked: ApprovalRequest[] = [];
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: { ...ENVIRONMENT, commandSandbox },
+        messages: [userMessage("go")],
+        permission: { mode: "turbo", grants: [] },
+        signal: new AbortController().signal,
+      },
+      {
+        ...base.host,
+        requestApproval: async (request) => {
+          asked.push(request);
+          return "once";
+        },
+      },
+    );
+    return { ran, asked };
+  }
+
+  it("runs a command in the VM without asking in Turbo", async () => {
+    const { ran, asked } = await commandTurn("vm", "make test");
+    expect(ran).toEqual(["run_command"]);
+    expect(asked).toEqual([]);
+  });
+
+  it("keeps Node tools in the VM, where they do not hang", async () => {
+    const { ran } = await commandTurn("vm", "npm test");
+    expect(ran).toEqual(["run_command"]);
+  });
+
+  it("asks before each command when no VM can start", async () => {
+    const { ran, asked } = await commandTurn("none", "make test");
+    expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
+    expect(ran).toEqual(["request_outside_sandbox"]);
+  });
+});

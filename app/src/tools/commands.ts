@@ -158,6 +158,7 @@ async function runInBox(
         ...sandboxOptions(ctx.permissionMode, outside),
         ...(elevated ? { elevated: true } : {}),
         chatFolder: Boolean(ctx.environment?.chatFolder),
+        vmNetwork: ctx.settings?.sandboxNetwork === true,
       })
       .finally(() => {
         ctx.signal.removeEventListener("abort", stop);

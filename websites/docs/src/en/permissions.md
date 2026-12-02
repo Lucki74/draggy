@@ -29,6 +29,8 @@ On Windows, commands run in a sandbox. In **Ask first** and **Accept edits** the
 
 Node tools such as npm, npx and vitest do not work inside the sandbox. When the model runs one, Draggy asks once, and after your yes it runs outside the sandbox. Setting up the sandbox can need administrator rights the first time. Windows asks for them once per computer, not at every launch.
 
+On Linux, commands run in a Debian virtual machine that sees only the project folder, in every mode but **YOLO**. Each project gets one VM, which starts when you open a chat that can run commands, stops after five idle minutes and starts from a clean disk each time, so only changes in the project folder last. The project folder is writable in every mode. The VM has no network unless you turn on **Network in the sandbox** in Code's settings, which needs the passt package. The first time, Draggy asks before downloading libkrun and the Debian image, about 165 MB, and checks each file against the hash built into Draggy. Until then, or where the VM cannot start (without /dev/kvm, for example), a line above the message box says why and every command asks you first. Background tasks do not run in the VM yet.
+
 ## Reading never asks
 
 In any mode, plan mode included: reading and listing files, searching them, git status and diffs, web search, your document library, loading a skill, writing the plan.

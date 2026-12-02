@@ -110,6 +110,16 @@ describe("running as administrator", () => {
   });
 });
 
+describe("the sandbox VM's network on Linux", () => {
+  it("stays off unless the setting turns it on", async () => {
+    const { calls } = stubCommands(async () => ({ success: true, exitCode: 0, output: "" }));
+    const { context } = harness();
+    await runTool("run_command", { command: "curl example.com" }, context, CODE);
+    await runTool("run_command", { command: "curl example.com" }, { ...context, settings: { sandboxNetwork: true } as never }, CODE);
+    expect(calls.map((call) => (call.options as { vmNetwork?: boolean }).vmNetwork)).toEqual([false, true]);
+  });
+});
+
 describe("running one", () => {
   it("runs in the conversation's workspace and hands the model the output", async () => {
     const { calls } = stubCommands(async () => ({
