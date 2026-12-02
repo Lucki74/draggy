@@ -1487,7 +1487,7 @@ export const translations: Record<string, Record<string, string>> = {
     subagentModelMedium: "Medium",
     subagentModelStrong: "Strong",
     hooksPage: "Hooks",
-    hooksPageDescription: "Commands that run before and after agent actions, at session start and when a reply is finished.",
+    hooksPageDescription: "Commands that run on this computer with your rights, in every mode, before and after agent actions, at session start and when a reply is finished.",
     hooksUserGroup: "Your hooks",
     hooksNone: "No hooks yet.",
     hooksEnabled: "Enabled",
@@ -1572,6 +1572,7 @@ export const translations: Record<string, Record<string, string>> = {
     hookFailedNotice: "A hook failed and was skipped:",
     hooksSkipped: "Some entries are invalid and were skipped.",
     hooksTrust: "Trust this file",
+    hooksRunOnHost: "Trusted hooks run on this computer with your rights in every mode, outside the sandbox. A hook can run a script in the project, and that script can change after you trust this file.",
 },
   fr: {
     extensionServers: "Serveurs",
@@ -3052,7 +3053,7 @@ export const translations: Record<string, Record<string, string>> = {
     subagentModelMedium: "Moyen",
     subagentModelStrong: "Fort",
     hooksPage: "Crochets",
-    hooksPageDescription: "Commandes exécutées avant et après les actions de l'agent, au démarrage de la session et à la fin d'une réponse.",
+    hooksPageDescription: "Commandes exécutées sur cet ordinateur avec vos droits, dans tous les modes, avant et après les actions de l'agent, au démarrage de la session et à la fin d'une réponse.",
     hooksUserGroup: "Vos crochets",
     hooksNone: "Aucun crochet pour l'instant.",
     hooksEnabled: "Activé",
@@ -3137,6 +3138,7 @@ export const translations: Record<string, Record<string, string>> = {
     hookFailedNotice: "Un crochet a échoué et a été ignoré :",
     hooksSkipped: "Certaines entrées sont invalides et ont été ignorées.",
     hooksTrust: "Approuver ce fichier",
+    hooksRunOnHost: "Les crochets approuvés s'exécutent sur cet ordinateur avec vos droits, dans tous les modes, hors du bac à sable. Un crochet peut lancer un script du projet, et ce script peut changer après que vous avez approuvé ce fichier.",
 },
   es: {
     extensionServers: "Servidores",
@@ -4617,7 +4619,7 @@ export const translations: Record<string, Record<string, string>> = {
     subagentModelMedium: "Medio",
     subagentModelStrong: "Fuerte",
     hooksPage: "Ganchos",
-    hooksPageDescription: "Comandos que se ejecutan antes y después de las acciones del agente, al iniciar la sesión y al terminar una respuesta.",
+    hooksPageDescription: "Comandos que se ejecutan en este equipo con tus permisos, en todos los modos, antes y después de las acciones del agente, al iniciar la sesión y al terminar una respuesta.",
     hooksUserGroup: "Tus ganchos",
     hooksNone: "Todavía no hay ganchos.",
     hooksEnabled: "Activado",
@@ -4702,6 +4704,7 @@ export const translations: Record<string, Record<string, string>> = {
     hookFailedNotice: "Un gancho falló y se omitió:",
     hooksSkipped: "Algunas entradas no son válidas y se omitieron.",
     hooksTrust: "Confiar en este archivo",
+    hooksRunOnHost: "Los ganchos de confianza se ejecutan en este equipo con tus permisos en todos los modos, fuera del entorno aislado. Un gancho puede ejecutar un script del proyecto, y ese script puede cambiar después de que confíes en este archivo.",
 },
   ru: {
     extensionServers: "Серверы",
@@ -6181,7 +6184,7 @@ export const translations: Record<string, Record<string, string>> = {
     subagentModelMedium: "Средняя",
     subagentModelStrong: "Сильная",
     hooksPage: "Хуки",
-    hooksPageDescription: "Команды, которые запускаются до и после действий агента, при старте сессии и по завершении ответа.",
+    hooksPageDescription: "Команды, которые запускаются на этом компьютере с вашими правами в любом режиме: до и после действий агента, при старте сессии и по завершении ответа.",
     hooksUserGroup: "Ваши хуки",
     hooksNone: "Хуков пока нет.",
     hooksEnabled: "Включён",
@@ -6266,5 +6269,6 @@ export const translations: Record<string, Record<string, string>> = {
     hookFailedNotice: "Хук завершился с ошибкой и был пропущен:",
     hooksSkipped: "Некоторые записи некорректны и были пропущены.",
     hooksTrust: "Доверять этому файлу",
+    hooksRunOnHost: "Доверенные хуки запускаются на этом компьютере с вашими правами в любом режиме, вне песочницы. Хук может запустить скрипт из проекта, а этот скрипт может измениться после того, как вы доверились этому файлу.",
 }
 };

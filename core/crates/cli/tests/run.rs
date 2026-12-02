@@ -417,7 +417,7 @@ fn yolo_runs_a_command() {
     assert!(output.contains("Exit code 0."), "{output}");
     assert!(output.contains("draggy-echo-ok"), "{output}");
     let system = provider.requests()[0]["messages"][0]["content"].clone();
-    assert!(system.as_str().unwrap().contains("not in a sandbox"));
+    assert_runs_on_this_computer(system.as_str().unwrap(), &provider.requests()[0]["tools"]);
 }
 
 #[cfg(unix)]
@@ -559,7 +559,7 @@ fn without_the_sandbox_commands_run_here_and_say_why() {
     let output = first(&finished, "tool_result")["output"].clone();
     assert!(output.as_str().unwrap().contains("draggy-echo-ok"));
     let system = provider.requests()[0]["messages"][0]["content"].clone();
-    assert!(system.as_str().unwrap().contains("not in a sandbox"));
+    assert_runs_on_this_computer(system.as_str().unwrap(), &provider.requests()[0]["tools"]);
 }
 
 /// The pids of VM launchers serving `project`, found by the project path in their arguments.
@@ -805,4 +805,19 @@ fn a_repository_a_sandbox_made_is_named_on_stderr_and_kept() {
         finished.stderr
     );
     assert!(project.path().join(".git/objects").is_dir());
+}
+
+/// What the model is told when commands run on this computer: that, and no other mention of a sandbox in the prompt or the tools.
+#[cfg(unix)]
+fn assert_runs_on_this_computer(system: &str, tools: &Value) {
+    assert!(
+        system.contains("Commands run directly on this machine, not in a sandbox."),
+        "{system}"
+    );
+    let told = format!("{system}\n{tools}")
+        .replace("not in a sandbox", "")
+        .to_lowercase();
+    for claim in ["sandbox", "/mnt/project", "environment: windows"] {
+        assert!(!told.contains(claim), "{claim} in {told}");
+    }
 }
