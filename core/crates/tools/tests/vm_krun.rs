@@ -115,8 +115,8 @@ async fn nothing_outside_the_project_is_visible() {
     vm.stop().await;
 }
 
-/// Tries every address that could lead to the host's loopback: 127.0.0.1 and the guest's gateway.
-async fn assert_host_loopback_unreachable(vm: &KrunSandbox) {
+/// Connects to a port on the host's 127.0.0.1, by that address and by the guest's gateway.
+async fn assert_host_127_0_0_1_unreachable(vm: &KrunSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();
     let connect = format!(
@@ -136,19 +136,19 @@ async fn assert_host_loopback_unreachable(vm: &KrunSandbox) {
 }
 
 #[tokio::test]
-async fn network_off_reaches_neither_host_loopback_nor_dns() {
+async fn network_off_reaches_neither_the_hosts_127_0_0_1_nor_dns() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
     };
-    assert_host_loopback_unreachable(&vm).await;
+    assert_host_127_0_0_1_unreachable(&vm).await;
     let dns = run(&vm, "getent hosts example.com", "").await;
     assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
     vm.stop().await;
 }
 
 #[tokio::test]
-async fn network_on_reaches_the_internet_but_not_host_loopback() {
+async fn network_on_reaches_example_com_but_not_the_hosts_127_0_0_1() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), true).await else {
         return;
@@ -162,7 +162,7 @@ async fn network_on_reaches_the_internet_but_not_host_loopback() {
     )
     .await;
     assert_eq!(code(&https), Some(0), "HTTPS connect failed: {https:?}");
-    assert_host_loopback_unreachable(&vm).await;
+    assert_host_127_0_0_1_unreachable(&vm).await;
     let passt = vm.passt_pid().expect("passt runs");
     vm.stop().await;
     assert!(
@@ -171,8 +171,8 @@ async fn network_on_reaches_the_internet_but_not_host_loopback() {
     );
 }
 
-#[tokio::test]
-async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
+/// Cancels `command` after 300 ms and checks the guest has no process named `name` left.
+async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
@@ -184,7 +184,7 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
         later.cancel();
     });
     let request = ExecRequest {
-        command: "sleep 30".into(),
+        command: command.into(),
         ..ExecRequest::default()
     };
     let started = Instant::now();
@@ -202,7 +202,7 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let left = run(
         &vm,
-        "cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^sleep$'",
+        &format!("cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^{name}$'"),
         "",
     )
     .await;
@@ -213,6 +213,21 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
         !Path::new(&format!("/proc/{pid}")).exists(),
         "the VM outlived stop"
     );
+}
+
+#[tokio::test]
+async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
+    assert_cancel_leaves_nothing("sleep 30", "sleep").await;
+}
+
+#[tokio::test]
+async fn cancel_kills_a_run_that_is_printing() {
+    assert_cancel_leaves_nothing("yes", "yes").await;
+}
+
+#[tokio::test]
+async fn cancel_kills_a_run_whose_output_is_redirected() {
+    assert_cancel_leaves_nothing("exec sleep 300 >/dev/null 2>&1", "sleep").await;
 }
 
 #[tokio::test]
@@ -289,4 +304,284 @@ async fn output_streams_in_order_before_the_run_ends() {
         seen[0].0
     );
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn multi_byte_text_longer_than_one_chunk_arrives_whole() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    // 270 kB with characters of 2, 3 and 4 bytes, so chunk ends fall inside characters.
+    let script = "import sys; sys.stdout.write('a' + 'é€😀' * 30000); sys.stderr.write('b' + '€😀é' * 30000)";
+    let output = run(&vm, &format!("python3 -c \"{script}\""), "").await;
+    assert_eq!(code(&output), Some(0));
+    for (got, want) in [
+        (&output.stdout.head, format!("a{}", "é€😀".repeat(30000))),
+        (&output.stderr.head, format!("b{}", "€😀é".repeat(30000))),
+    ] {
+        assert!(
+            *got == want,
+            "{} U+FFFD in {} bytes",
+            got.matches('\u{FFFD}').count(),
+            got.len()
+        );
+    }
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn the_agent_share_is_read_only() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let output = run(&vm, "echo x > /mnt/agent/planted", "").await;
+    assert_ne!(code(&output), Some(0), "{output:?}");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn sixty_runs_at_once_all_complete() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let vm = std::sync::Arc::new(vm);
+    let mut runs = tokio::task::JoinSet::new();
+    for index in 0..60 {
+        let vm = vm.clone();
+        runs.spawn(async move {
+            let request = ExecRequest {
+                command: format!("echo {index}"),
+                ..ExecRequest::default()
+            };
+            vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+                .await
+        });
+    }
+    let mut done = 0;
+    while let Some(result) = runs.join_next().await {
+        let output = result.expect("joins").expect("the run completes");
+        assert_eq!(code(&output), Some(0), "{output:?}");
+        done += 1;
+    }
+    assert_eq!(done, 60);
+    std::sync::Arc::into_inner(vm)
+        .expect("one owner")
+        .stop()
+        .await;
+}
+
+/// Not a check on its own: the host crash test runs it in a child process that boots a VM and waits to be killed.
+#[tokio::test]
+async fn helper_boots_a_networked_vm_and_waits() {
+    if std::env::var_os("DRAGGY_KRUN_HELPER").is_none() {
+        return;
+    }
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let pids = (vm.pid().expect("launcher"), vm.passt_pid().expect("passt"));
+    println!("pids {} {}", pids.0, pids.1);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+#[tokio::test]
+async fn a_host_crash_takes_the_vm_and_passt_with_it() {
+    use std::io::BufRead;
+    let project = tempfile::tempdir().expect("temp dir");
+    if config(project.path(), true).is_none_or(|config| config.passt.is_none()) {
+        return;
+    }
+    let mut helper = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "helper_boots_a_networked_vm_and_waits",
+            "--nocapture",
+        ])
+        .env("DRAGGY_KRUN_HELPER", "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the helper starts");
+    let stdout = std::io::BufReader::new(helper.stdout.take().expect("piped"));
+    let pids: Vec<u32> = stdout
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            line.strip_prefix("pids ").map(|rest| {
+                rest.split(' ')
+                    .map(|pid| pid.parse().expect("a pid"))
+                    .collect()
+            })
+        })
+        .expect("the helper booted a VM");
+    // A crash leaves the VM's folder behind; find it in the launcher's spec to clean up after the check.
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", pids[0])).expect("the launcher runs");
+    let spec = cmdline.split(|byte| *byte == 0).nth(2).expect("the spec");
+    let spec: serde_json::Value = serde_json::from_slice(spec).expect("JSON");
+    let socket = PathBuf::from(spec["socket"].as_str().expect("a socket path"));
+    helper.kill().expect("SIGKILL");
+    helper.wait().expect("reaped");
+    let gone = |pid: &u32| {
+        // A killed child stays a zombie until its new parent reaps it, which counts as gone.
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        state.is_empty() || state.contains(") Z ")
+    };
+    let started = Instant::now();
+    while !pids.iter().all(gone) && started.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(pids.iter().all(gone), "{pids:?} outlived the host");
+    std::fs::remove_dir_all(socket.parent().expect("the VM folder")).expect("removed");
+}
+
+#[tokio::test]
+async fn the_vm_outlives_the_thread_that_started_it() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let path = project.path().to_path_buf();
+    let Some(vm) = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(boot(&path, false))
+    })
+    .join()
+    .expect("the thread ends") else {
+        return;
+    };
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let output = run(&vm, "echo alive", "").await;
+    assert_eq!(output.stdout.head, "alive\n", "{output:?}");
+    vm.stop().await;
+}
+
+/// Runs git on the host, as a person would in the project.
+fn host_git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn repository() -> tempfile::TempDir {
+    let project = tempfile::tempdir().expect("temp dir");
+    host_git(project.path(), &["init", "-q"]);
+    host_git(
+        project.path(),
+        &["commit", "-q", "--allow-empty", "-m", "first commit"],
+    );
+    project
+}
+
+/// Calls `call` through ctypes in the guest and prints `ok` or the errno.
+fn syscall_script(call: &str) -> String {
+    format!(
+        "python3 -c \"import ctypes,os,struct; l=ctypes.CDLL(None,use_errno=True); \
+         print('ok' if ({call}) >= 0 else os.strerror(ctypes.get_errno()))\""
+    )
+}
+
+#[tokio::test]
+async fn guest_root_cannot_write_the_projects_git_folder() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let hook = run(&vm, "touch .git/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let config = run(&vm, "git config core.fsmonitor x", "").await;
+    assert_ne!(code(&config), Some(0), "{config:?}");
+    let log = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(code(&log), Some(0), "{log:?}");
+    assert_eq!(log.stdout.head, "first commit\n");
+    vm.stop().await;
+    assert!(!project.path().join(".git/hooks/x").exists());
+    let host_config = std::fs::read_to_string(project.path().join(".git/config")).expect("config");
+    assert!(!host_config.contains("fsmonitor"), "{host_config}");
+}
+
+#[tokio::test]
+async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let unmount = syscall_script("l.umount2(b'/mnt/project/.git', 2)");
+    let output = run(&vm, &unmount, "").await;
+    assert_eq!(
+        output.stdout.head, "Operation not permitted\n",
+        "{output:?}"
+    );
+    // In a new user namespace the copied mounts are locked to their parents.
+    let output = run(&vm, &format!("unshare -Urm {unmount}"), "").await;
+    assert_eq!(output.stdout.head, "Invalid argument\n", "{output:?}");
+    // A file handle opens a file without a path walk, so it would pass beneath the mount.
+    let handle = "l.open_by_handle_at(os.open('.', 0), struct.pack('Ii', 8, 1) + bytes(8), 0)";
+    let output = run(&vm, &syscall_script(handle), "").await;
+    assert_eq!(
+        output.stdout.head, "Operation not permitted\n",
+        "{output:?}"
+    );
+    // Root may set core_pattern or uevent_helper, so programs the kernel starts must get no more than it has.
+    let output = run(&vm, "cat /proc/sys/kernel/usermodehelper/bset", "").await;
+    let own = run(&vm, "grep CapBnd /proc/self/status", "").await;
+    assert_eq!(output.stdout.head, "2684618235\t0\n", "{output:?}");
+    assert_eq!(own.stdout.head, "CapBnd:\t00000000a00405fb\n", "{own:?}");
+    let raw = "python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)'";
+    let output = run(&vm, raw, "").await;
+    assert!(
+        output.stderr.head.contains("Operation not permitted"),
+        "{output:?}"
+    );
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn guest_root_keeps_its_file_powers() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let command = "mkdir /tmp/theirs && chown 1000:1000 /tmp/theirs && chmod 700 /tmp/theirs \
+                   && echo x > /tmp/theirs/f && setpriv --reuid=1000 --regid=1000 --clear-groups id -u";
+    let output = run(&vm, command, "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    assert_eq!(output.stdout.head, "1000\n");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_worktree_reads_its_history_but_cannot_rewrite_its_git_file() {
+    let main = repository();
+    let outer = tempfile::tempdir().expect("temp dir");
+    let worktree = outer.path().join("wt");
+    host_git(
+        main.path(),
+        &["worktree", "add", "-q", worktree.to_str().expect("utf-8")],
+    );
+    let pointer = std::fs::read_to_string(worktree.join(".git")).expect("pointer");
+    let Some(vm) = boot(&worktree, false).await else {
+        return;
+    };
+    let rewrite = run(&vm, "echo 'gitdir: /tmp/planted' > .git", "").await;
+    assert_ne!(code(&rewrite), Some(0), "{rewrite:?}");
+    let config = run(&vm, "git config core.fsmonitor x", "").await;
+    assert_ne!(code(&config), Some(0), "{config:?}");
+    let log = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(code(&log), Some(0), "{log:?}");
+    assert_eq!(log.stdout.head, "first commit\n");
+    vm.stop().await;
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".git")).expect("pointer"),
+        pointer
+    );
+    let host_config = std::fs::read_to_string(main.path().join(".git/config")).expect("config");
+    assert!(!host_config.contains("fsmonitor"), "{host_config}");
 }
