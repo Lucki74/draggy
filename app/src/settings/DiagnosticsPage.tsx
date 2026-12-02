@@ -25,7 +25,7 @@ const LEVEL_TONE: Record<Level, string> = {
 };
 
 const fieldClass =
-  "h-8 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "h-8 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 function LoggingGroup({ t }: { t: Translate }) {
   const [state, setState] = useState<LogLevelState | null>(null);
@@ -185,7 +185,7 @@ function LogViewer({ t }: { t: Translate }) {
           <Segmented value={level} options={levelOptions} onChange={setLevel} label={t("diagnostics")} />
           <input type="text" value={scope} onChange={(event) => setScope(event.target.value)} aria-label={t("diagFilterScope")} placeholder={t("diagFilterScope")} className={`${fieldClass} w-28`} />
           <input type="text" value={cid} onChange={(event) => setCid(event.target.value)} aria-label={t("diagFilterCid")} placeholder={t("diagFilterCid")} className={`${fieldClass} w-36 font-mono`} />
-          <label className="flex items-center gap-2 text-[13px] text-text-secondary">
+          <label className="flex items-center gap-2 text-[0.8125rem] text-text-secondary">
             <Toggle checked={thisSession} onChange={setThisSession} label={t("diagThisSession")} />
             {t("diagThisSession")}
           </label>
@@ -203,7 +203,7 @@ function LogViewer({ t }: { t: Translate }) {
       </Block>
       <div ref={listRef} onScroll={onScroll} className={`min-h-24 overflow-auto px-2 py-2 ${full ? "min-h-0 flex-1" : "max-h-[360px]"}`} role="log" aria-live="off" aria-busy={lines === null}>
         {failed && (
-          <div className="flex items-center justify-between gap-3 px-2 py-3 text-[13px] text-danger">
+          <div className="flex items-center justify-between gap-3 px-2 py-3 text-[0.8125rem] text-danger">
             <span>{t("diagLoadFailed")}</span>
             <Button onClick={load}>{t("retry")}</Button>
           </div>
@@ -215,10 +215,10 @@ function LogViewer({ t }: { t: Translate }) {
             ))}
           </div>
         )}
-        {!failed && lines !== null && lines.length === 0 && <p className="px-2 py-3 text-[13px] text-text-secondary">{t("diagEmptyLog")}</p>}
-        {!failed && lines !== null && lines.length > 0 && shown.length === 0 && <p className="px-2 py-3 text-[13px] text-text-secondary">{t("diagNoMatch")}</p>}
+        {!failed && lines !== null && lines.length === 0 && <p className="px-2 py-3 text-[0.8125rem] text-text-secondary">{t("diagEmptyLog")}</p>}
+        {!failed && lines !== null && lines.length > 0 && shown.length === 0 && <p className="px-2 py-3 text-[0.8125rem] text-text-secondary">{t("diagNoMatch")}</p>}
         {shown.map((line, index) => (
-          <div key={`${line.ts}-${index}`} className="group flex items-start gap-2 rounded-sm px-2 py-0.5 font-mono text-[12px] leading-5 hover:bg-surface-raised">
+          <div key={`${line.ts}-${index}`} className="group flex items-start gap-2 rounded-sm px-2 py-0.5 font-mono text-[0.75rem] leading-5 hover:bg-surface-raised">
             <span className="flex-shrink-0 tabular-nums text-text-tertiary">{clock(line.ts)}</span>
             <span className={`w-12 flex-shrink-0 ${LEVEL_TONE[line.level]}`}>{line.level}</span>
             <span className="w-20 flex-shrink-0 truncate text-text-secondary" title={line.scope}>
@@ -317,33 +317,33 @@ function ExportGroup({ t }: { t: Translate }) {
               setStatus("idle");
               setOpen(true);
             }}
-            className="flex w-full items-center justify-center gap-2 px-4 py-3.5 text-[14px] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+            className="flex w-full items-center justify-center gap-2 px-4 py-3.5 text-[0.875rem] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Icon name="download-simple" size={16} />
             {t("diagExport")}
           </button>
-          {status === "saved" && <p className="px-4 pb-3 text-[13px] leading-5 text-text-secondary">{saved}</p>}
-          {status === "error" && <p className="px-4 pb-3 text-[13px] leading-5 text-danger">{t("diagExportFailed")}</p>}
+          {status === "saved" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-text-secondary">{saved}</p>}
+          {status === "error" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-danger">{t("diagExportFailed")}</p>}
         </>
       )}
       {open && (
         <Block>
           <div className="space-y-4">
             <div className="space-y-2">
-              <label className="flex items-center justify-between gap-4 text-[13px] text-text-primary">
+              <label className="flex items-center justify-between gap-4 text-[0.8125rem] text-text-primary">
                 {t("diagIncludeDebug")}
                 <Toggle checked={includeDebug} onChange={setIncludeDebug} label={t("diagIncludeDebug")} />
               </label>
-              <label className="flex items-center justify-between gap-4 text-[13px] text-text-primary">
+              <label className="flex items-center justify-between gap-4 text-[0.8125rem] text-text-primary">
                 {t("diagIncludeDumps")}
                 <Toggle checked={includeDumps} onChange={setIncludeDumps} label={t("diagIncludeDumps")} />
               </label>
-              {includeDumps && <p className="text-[12px] leading-5 text-text-secondary">{t("diagDumpsHint")}</p>}
+              {includeDumps && <p className="text-[0.75rem] leading-5 text-text-secondary">{t("diagDumpsHint")}</p>}
             </div>
             <div>
-              <p className="mb-1 text-[13px] font-medium text-text-secondary">{t("diagPreviewTitle")}</p>
+              <p className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("diagPreviewTitle")}</p>
               {previewFailed ? (
-                <div className="flex items-center justify-between gap-3 text-[13px] text-danger">
+                <div className="flex items-center justify-between gap-3 text-[0.8125rem] text-danger">
                   <span>{t("diagPreviewFailed")}</span>
                   <Button onClick={() => setAttempt((value) => value + 1)}>{t("retry")}</Button>
                 </div>
@@ -356,12 +356,12 @@ function ExportGroup({ t }: { t: Translate }) {
               ) : (
                 <ul className="divide-y divide-rule rounded-md bg-surface-raised">
                   {preview.map((file) => (
-                    <li key={file.name} className="flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-[12px] text-text-primary">
+                    <li key={file.name} className="flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-[0.75rem] text-text-primary">
                       <span className="min-w-0 truncate">{file.name}</span>
                       <span className="flex-shrink-0 tabular-nums text-text-secondary">{sizeLabel(file.size)}</span>
                     </li>
                   ))}
-                  <li className="flex items-center justify-between px-3 py-1.5 text-[12px] text-text-secondary">
+                  <li className="flex items-center justify-between px-3 py-1.5 text-[0.75rem] text-text-secondary">
                     <Badge>{preview.length}</Badge>
                     <span className="tabular-nums">{sizeLabel(total)}</span>
                   </li>

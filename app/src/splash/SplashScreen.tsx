@@ -53,14 +53,14 @@ export default function SplashScreen({ language }: { language: string }) {
         <span aria-hidden className="h-24 w-24">
           <Logo className="h-full w-full text-text-primary" />
         </span>
-        <p role="status" aria-live="polite" className="mt-6 min-h-5 text-center text-[14px] leading-5 text-text-secondary">
+        <p role="status" aria-live="polite" className="mt-6 min-h-5 text-center text-[0.875rem] leading-5 text-text-secondary">
           {view.status}
         </p>
         <div data-tauri-drag-region className="mt-4 min-h-[26px] w-[220px]">
           {view.download ? (
             <>
               <ProgressLine progress={view.download.progress} label={view.status} />
-              <p className="mt-2 flex justify-between gap-3 text-[12px] leading-4 text-text-tertiary">
+              <p className="mt-2 flex justify-between gap-3 text-[0.75rem] leading-4 text-text-tertiary">
                 <span className="min-w-0 truncate">{view.download.version}</span>
                 <span className="flex-shrink-0 tabular-nums">{view.download.transferred}</span>
               </p>

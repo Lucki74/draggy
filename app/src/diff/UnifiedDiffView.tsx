@@ -25,17 +25,17 @@ export function UnifiedDiffView({ fileDiff }: UnifiedDiffViewProps) {
   const runs = useDiffHighlight(fileDiff);
 
   return (
-    <div dir="ltr" className="font-mono text-[12px] leading-5 select-text">
+    <div dir="ltr" className="font-mono text-[0.75rem] leading-5 select-text">
       {fileDiff.hunks.map((hunk, hunkIndex) => (
         <div key={hunkIndex}>
           {hunkIndex > 0 && (
-            <div className="h-6 flex items-center ps-12 text-[11px] text-text-tertiary bg-surface-raised/50 select-none truncate">
+            <div className="h-6 flex items-center ps-12 text-[0.6875rem] text-text-tertiary bg-surface-raised/50 select-none truncate">
               {hunk.header}
             </div>
           )}
           {hunk.lines.map((line, lineIndex) => (
             <div key={lineIndex} data-kind={line.kind} className={`flex items-start ${LINE_TINTS[line.kind]}`}>
-              <span className={`w-10 flex-shrink-0 select-none pe-3 text-end text-[11px] ${LINE_MARKS[line.kind]}`}>
+              <span className={`w-10 flex-shrink-0 select-none pe-3 text-end text-[0.6875rem] ${LINE_MARKS[line.kind]}`}>
                 {line.afterLine ?? line.beforeLine ?? ""}
               </span>
               <span className={`w-3 flex-shrink-0 select-none ${LINE_MARKS[line.kind]}`}>

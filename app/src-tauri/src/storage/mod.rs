@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use draggy_diagnostics::Diagnostics;
-use draggy_storage::Storage;
+use draggy_storage::{Storage, StorageError};
+use rusqlite::ErrorCode;
+use serde_json::{Value, json};
 
 /// A chat folder id: ASCII word characters and dashes.
 pub fn is_chat_id(id: &str) -> bool {
@@ -23,21 +25,32 @@ pub struct Db {
     storage: Option<Arc<Storage>>,
     data_dir: PathBuf,
     show_setup: AtomicBool,
+    notice: Option<Value>,
 }
 
 impl Db {
     /// Opens the database, recovers unrecorded metric turns and decides whether setup shows. A database
-    /// that will not open is logged and every call is then refused.
+    /// that will not open is logged, left as it is, and every call is then refused.
     pub fn open(data_dir: &Path, diag: &Diagnostics) -> Self {
-        let storage = match Storage::open(data_dir) {
-            Ok(storage) => Some(Arc::new(storage)),
+        let file = data_dir.join("draggy.db");
+        let (storage, notice) = match Storage::open(data_dir) {
+            Ok(storage) => {
+                let notice = storage.set_aside().map(|kept| {
+                    diag.warn("storage", "chat database was damaged and set aside", None);
+                    notice(
+                        "chatsSetAside",
+                        json!({ "file": kept.display().to_string() }),
+                    )
+                });
+                (Some(Arc::new(storage)), notice)
+            }
             Err(error) => {
                 diag.error(
                     "storage",
                     &format!("chat database failed to open: {error}"),
                     None,
                 );
-                None
+                (None, Some(refusal(&error, &file)))
             }
         };
         if let Some(storage) = &storage {
@@ -50,7 +63,13 @@ impl Db {
             storage,
             data_dir: data_dir.to_path_buf(),
             show_setup: AtomicBool::new(show),
+            notice,
         }
+    }
+
+    /// What the window must tell the user about this launch's database, as a translation key and its values.
+    pub fn notice(&self) -> Option<Value> {
+        self.notice.clone()
     }
 
     /// The open database, or None when it never opened or has been closed.
@@ -89,6 +108,51 @@ impl Db {
     }
 }
 
+fn notice(key: &str, values: Value) -> Value {
+    json!({ "key": key, "values": values })
+}
+
+/// Names the cause of a refused open. Each of these leaves the file in place, so the notice says so.
+fn refusal(error: &StorageError, file: &Path) -> Value {
+    use std::io::ErrorKind;
+    let sqlite = match error {
+        StorageError::Sql(rusqlite::Error::SqliteFailure(failure, _)) => Some(failure.code),
+        _ => None,
+    };
+    let io = match error {
+        StorageError::Io(io) => Some(io.kind()),
+        _ => None,
+    };
+    let file = json!({ "file": file.display().to_string() });
+    match error {
+        StorageError::NewerSchema { found, known } => notice(
+            "chatsNewerVersion",
+            json!({ "found": found.to_string(), "known": known.to_string() }),
+        ),
+        _ if matches!(
+            sqlite,
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        ) =>
+        {
+            notice("chatsLocked", file)
+        }
+        _ if sqlite == Some(ErrorCode::DiskFull) || io == Some(ErrorKind::StorageFull) => {
+            notice("chatsDiskFull", file)
+        }
+        _ if matches!(
+            sqlite,
+            Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen)
+        ) || matches!(
+            io,
+            Some(ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem)
+        ) =>
+        {
+            notice("chatsNoAccess", file)
+        }
+        _ => notice("chatsNotLoaded", json!({ "reason": error.to_string() })),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_diag(dir: &Path) -> Diagnostics {
     Diagnostics::open(
@@ -122,5 +186,70 @@ mod tests {
         assert_eq!(db.chat_dir("../c1"), None);
         db.close();
         assert!(db.handle().is_none());
+        assert_eq!(db.notice(), None, "a clean open has nothing to say");
+    }
+
+    #[test]
+    fn a_newer_database_is_refused_with_both_versions_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        drop(Storage::open(dir.path()).expect("open"));
+        rusqlite::Connection::open(dir.path().join("draggy.db"))
+            .expect("open file")
+            .execute("UPDATE kv SET value = '9' WHERE key = 'schema_version'", [])
+            .expect("mark a newer schema");
+
+        let db = Db::open(dir.path(), &diag);
+
+        assert!(db.handle().is_none());
+        assert_eq!(
+            db.notice(),
+            Some(json!({
+                "key": "chatsNewerVersion",
+                "values": { "found": "9", "known": draggy_storage::SCHEMA_VERSION.to_string() }
+            }))
+        );
+    }
+
+    #[test]
+    fn a_damaged_database_is_set_aside_and_its_new_place_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        std::fs::write(dir.path().join("draggy.db"), "not a database").expect("write");
+
+        let db = Db::open(dir.path(), &diag);
+
+        let kept = db
+            .handle()
+            .expect("a fresh database opens")
+            .set_aside()
+            .map(Path::to_path_buf);
+        let kept = kept.expect("the damaged file was set aside");
+        assert_eq!(
+            std::fs::read_to_string(&kept).expect("kept"),
+            "not a database"
+        );
+        assert_eq!(
+            db.notice(),
+            Some(
+                json!({ "key": "chatsSetAside", "values": { "file": kept.display().to_string() } })
+            )
+        );
+    }
+
+    #[test]
+    fn a_folder_at_the_database_path_is_refused_as_no_access() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        std::fs::create_dir(dir.path().join("draggy.db")).expect("folder");
+
+        let db = Db::open(dir.path(), &diag);
+
+        assert!(db.handle().is_none());
+        assert_eq!(db.notice().expect("a notice")["key"], "chatsNoAccess");
+        assert!(
+            dir.path().join("draggy.db").is_dir(),
+            "the folder is left alone"
+        );
     }
 }

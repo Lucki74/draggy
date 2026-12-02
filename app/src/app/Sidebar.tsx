@@ -53,13 +53,13 @@ function NavRow({ icon, label, shortcut, onClick }: { icon: IconName; label: str
     <button
       type="button"
       onClick={onClick}
-      className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[13px] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+      className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
     >
       <span className="flex items-center gap-2.5 min-w-0">
         <Icon name={icon} size={16} className="shrink-0 text-text-secondary" />
         <span className="truncate">{label}</span>
       </span>
-      {shortcut && <span className="text-[11px] text-text-tertiary shrink-0">{shortcut}</span>}
+      {shortcut && <span className="text-[0.6875rem] text-text-tertiary shrink-0">{shortcut}</span>}
     </button>
   );
 }
@@ -348,7 +348,7 @@ export function Sidebar({
           e.preventDefault();
           setMenuFor(session.id);
         }}
-        className={`group relative flex items-center h-8 rounded-sm text-[13px] select-none transition-colors duration-120 ${
+        className={`group relative flex items-center h-8 rounded-sm text-[0.8125rem] select-none transition-colors duration-120 ${
           isSelected ? "bg-surface-raised text-text-primary" : "text-text-primary hover: hover:bg-surface-raised/60"
         }`}
       >
@@ -400,6 +400,8 @@ export function Sidebar({
         <Menu
           label={t("sessionActions")}
           align="end"
+          // The sidebar keeps its width when the text grows, so long labels truncate instead of leaving the window.
+          className="max-w-[calc(var(--sidebar-width)-1rem-8px)]"
           items={items}
           open={menuFor === session.id}
           onOpenChange={(next) => setMenuFor(next ? session.id : null)}
@@ -441,7 +443,7 @@ export function Sidebar({
           open ? "border-e" : "pointer-events-none"
         } ${className}`}
       >
-        <div style={{ width: `${width}px` }} className="h-full flex flex-col min-w-0">
+        <div style={{ width: `${width}px`, "--sidebar-width": `${width}px` } as React.CSSProperties} className="h-full flex flex-col min-w-0">
           {/* Mode switch, then flat navigation rows */}
           <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
             <SegmentedControl
@@ -499,7 +501,7 @@ export function Sidebar({
                       </div>
                     )}
                     {section.sessions.length === 0 ? (
-                      <div className="px-2 py-1 text-[11px] text-text-tertiary">{t("noSessionsYet")}</div>
+                      <div className="px-2 py-1 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
                     ) : (
                       section.sessions.map(renderSessionRow)
                     )}
@@ -617,7 +619,7 @@ export function Sidebar({
                       {!isCollapsed && (
                         <div className="ps-3 space-y-0.5 border-s border-rule ms-2">
                           {projectSessions.length === 0 ? (
-                            <div className="py-1 px-2 text-[11px] text-text-tertiary">{t("noSessionsYet")}</div>
+                            <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
                           ) : (
                             projectSessions.map(renderSessionRow)
                           )}
@@ -637,13 +639,13 @@ export function Sidebar({
               onClick={() => onOpenSettings("general")}
               aria-label={t("settings")}
               title={`${t("settings")} (Ctrl+,)`}
-              className="w-full flex items-center justify-between p-2 rounded-sm text-[13px] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between p-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
                 <Icon name="gear-six" size={16} className="text-text-secondary" />
                 <span>{t("settings")}</span>
               </div>
-              <span className="text-[11px] text-text-tertiary">Ctrl+,</span>
+              <span className="text-[0.6875rem] text-text-tertiary">Ctrl+,</span>
             </button>
           </div>
         </div>
@@ -703,7 +705,7 @@ export function Sidebar({
           placeholder={t("groupName")}
           onChange={(e) => setNewGroupName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && createGroup()}
-          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[14px] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
         />
       </Dialog>
     </>

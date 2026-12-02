@@ -49,7 +49,7 @@ export default function CompactLimitField({ limit, onChange, t }: CompactLimitFi
           checked={limit === null}
           onChange={(automatic) => onChange(automatic ? null : STARTING_LIMIT)}
         />
-        <span className="text-[14px] text-text-primary">{t("compactAutomatic")}</span>
+        <span className="text-[0.875rem] text-text-primary">{t("compactAutomatic")}</span>
       </div>
 
       {limit !== null && (
@@ -68,12 +68,12 @@ export default function CompactLimitField({ limit, onChange, t }: CompactLimitFi
           aria-label={t("compactLimitSetting")}
           aria-invalid={invalid}
           placeholder="32k"
-          className="w-full rounded-sm bg-surface-base px-3 py-2 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="w-full rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
           spellCheck={false}
         />
       )}
 
-      {invalid && <p role="alert" className="text-[12px] text-danger">{t("compactLimitInvalid")}</p>}
+      {invalid && <p role="alert" className="text-[0.75rem] text-danger">{t("compactLimitInvalid")}</p>}
     </div>
   );
 }

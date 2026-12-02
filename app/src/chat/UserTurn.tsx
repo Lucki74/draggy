@@ -73,7 +73,7 @@ export function UserTurn({
               <span
                 key={fIdx}
                 title={file.name}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule bg-surface-base text-[13px] text-text-secondary"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule bg-surface-base text-[0.8125rem] text-text-secondary"
               >
                 <Icon name={file.type.startsWith("video/") ? "film-strip" : "file-text"} size={14} />
                 <span className="truncate max-w-[180px] text-text-primary">{file.name}</span>

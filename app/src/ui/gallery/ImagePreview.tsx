@@ -61,7 +61,7 @@ export function ImagePreview() {
       <div className="space-y-1 rounded-md bg-surface-canvas p-6">
         {CARDS.map(({ label, image, picture }) => (
           <div key={label} data-gallery={`image-${label.toLowerCase().replace(/\W+/g, "-")}`}>
-            <p className="mb-1 text-[12px] text-text-tertiary">{label}</p>
+            <p className="mb-1 text-[0.75rem] text-text-tertiary">{label}</p>
             <ImageCard step={{ id: label, type: "image", content: image.prompt, isComplete: !["loading-model", "queued", "generating"].includes(image.status), image }} t={t} previewSrc={picture ? PICTURE : undefined} />
           </div>
         ))}

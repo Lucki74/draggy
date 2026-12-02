@@ -20,7 +20,7 @@ export function Tooltip({ label, shortcut, side = "bottom", align = "center", ch
             {children}
             <span
                 aria-hidden="true"
-                className={`tip ${ALIGN[align]} ${side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"} inline-flex items-center gap-2 rounded-xs bg-action-bg px-2 py-1 text-[12px] leading-4 text-action-fg`}
+                className={`tip ${ALIGN[align]} ${side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"} inline-flex items-center gap-2 rounded-xs bg-action-bg px-2 py-1 text-[0.75rem] leading-4 text-action-fg`}
             >
                 {label}
                 {shortcut && <Kbd className="!bg-transparent !border-action-fg/30 !text-action-fg">{shortcut}</Kbd>}

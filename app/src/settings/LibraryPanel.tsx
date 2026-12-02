@@ -106,17 +106,17 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
   return (
     <div className="space-y-3">
       {sources.length === 0 ? (
-        <p className="text-[13px] text-text-secondary">{t("noFoldersIndexed")}</p>
+        <p className="text-[0.8125rem] text-text-secondary">{t("noFoldersIndexed")}</p>
       ) : (
         <div className="divide-y divide-rule rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]">
           {sources.map((source) => (
             <div key={source.id} className="flex items-center gap-3 px-3 py-2.5">
               <Icon name="folder-open" size={16} className="flex-shrink-0 text-text-tertiary" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] leading-5 text-text-primary" title={source.path}>
+                <p className="truncate text-[0.8125rem] leading-5 text-text-primary" title={source.path}>
                   {source.path}
                 </p>
-                <p className="text-[12px] leading-4 tabular-nums text-text-secondary">
+                <p className="text-[0.75rem] leading-4 tabular-nums text-text-secondary">
                   {source.files} {t("files")} · {source.chunks} {t("passages")}
                 </p>
               </div>
@@ -163,10 +163,10 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
         <PullProgress state={embedPull} t={t} />
       ) : progress ? (
         <div className="py-1">
-          <div className="flex items-center gap-3 text-[13px] leading-5">
+          <div className="flex items-center gap-3 text-[0.8125rem] leading-5">
             <span className="min-w-0 flex-1 truncate text-text-primary">{progress.file || t("indexing")}</span>
             {progress.total > 0 && (
-              <span className="flex-shrink-0 text-[12px] tabular-nums text-text-secondary">
+              <span className="flex-shrink-0 text-[0.75rem] tabular-nums text-text-secondary">
                 {progress.current}/{progress.total}
               </span>
             )}
@@ -181,7 +181,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
       )}
 
       {error && (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-[0.8125rem] text-danger">
           {error}
         </p>
       )}

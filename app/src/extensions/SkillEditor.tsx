@@ -14,7 +14,7 @@ interface SkillEditorProps {
 }
 
 const FIELD =
-  "w-full rounded-sm bg-surface-base px-3 py-1.5 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus";
+  "w-full rounded-sm bg-surface-base px-3 py-1.5 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus";
 
 /** One skill's name, description and instructions, as the SKILL.md it will become. Nothing is written until Save. */
 export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, cancelLabel }: SkillEditorProps) {
@@ -47,7 +47,7 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
   return (
     <div className="space-y-2" data-testid="skill-editor">
       <label className="block space-y-1">
-        <span className="text-[12px] font-medium text-text-secondary">{t("skillFieldName")}</span>
+        <span className="text-[0.75rem] font-medium text-text-secondary">{t("skillFieldName")}</span>
         <input
           value={name}
           readOnly={existing}
@@ -56,24 +56,24 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
           className={`${FIELD} font-mono ${existing ? "opacity-70" : ""}`}
         />
         {!existing && name && slug !== name && (
-          <span className="text-[12px] text-text-tertiary">{`${t("skillSavedAs")} ${slug}`}</span>
+          <span className="text-[0.75rem] text-text-tertiary">{`${t("skillSavedAs")} ${slug}`}</span>
         )}
       </label>
       <label className="block space-y-1">
-        <span className="text-[12px] font-medium text-text-secondary">{t("skillFieldDescription")}</span>
+        <span className="text-[0.75rem] font-medium text-text-secondary">{t("skillFieldDescription")}</span>
         <input value={description} onChange={(event) => setDescription(event.target.value)} className={FIELD} />
       </label>
       <label className="block space-y-1">
-        <span className="text-[12px] font-medium text-text-secondary">{t("skillFieldBody")}</span>
+        <span className="text-[0.75rem] font-medium text-text-secondary">{t("skillFieldBody")}</span>
         <textarea
           value={body}
           rows={10}
           onChange={(event) => setBody(event.target.value)}
-          className={`${FIELD} resize-y font-mono text-[12px] leading-[18px]`}
+          className={`${FIELD} resize-y font-mono text-[0.75rem] leading-[1.125rem]`}
         />
       </label>
       {error && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-[0.75rem] text-danger">
           {error}
         </p>
       )}

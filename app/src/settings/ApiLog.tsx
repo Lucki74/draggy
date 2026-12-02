@@ -82,9 +82,9 @@ export default function ApiLog({
         </button>
       </div>
       {entries.length === 0 ? (
-        <p className="text-[13px] text-text-tertiary">{enabled ? t("apiLogEmpty") : t("apiLogOff")}</p>
+        <p className="text-[0.8125rem] text-text-tertiary">{enabled ? t("apiLogEmpty") : t("apiLogOff")}</p>
       ) : (
-        <div role="table" className="text-[12px] text-text-primary">
+        <div role="table" className="text-[0.75rem] text-text-primary">
           <div role="row" className={`${CELLS} border-b border-rule pb-1 text-text-tertiary`}>
             <span role="columnheader">{t("apiLogTime")}</span>
             <span role="columnheader">{t("apiLogRequest")}</span>

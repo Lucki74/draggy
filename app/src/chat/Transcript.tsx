@@ -227,7 +227,7 @@ export function Transcript({
               {chat.compaction?.throughIndex === idx && (
                 <div className="max-w-[var(--chat-column)] mx-auto py-4 flex items-center gap-3">
                   <div className="h-px flex-1 bg-rule" />
-                  <span className="text-[12px] text-text-secondary whitespace-nowrap">
+                  <span className="text-[0.75rem] text-text-secondary whitespace-nowrap">
                     {t("earlierCondensed")}
                   </span>
                   <div className="h-px flex-1 bg-rule" />
@@ -255,7 +255,7 @@ export function Transcript({
           </InView>
         ))}
         {pendingNotes.map((note, index) => (
-          <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[14px] text-text-secondary">
+          <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[0.875rem] text-text-secondary">
             <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
             <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
               <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
@@ -297,7 +297,7 @@ export function Transcript({
             role="status"
             className="pointer-events-auto flex items-center gap-3 rounded-md border border-rule-strong bg-surface-base py-1.5 ps-3 pe-1.5 shadow-sm"
           >
-            <span className="text-[13px] text-warn">{t("approvalNeeded")}</span>
+            <span className="text-[0.8125rem] text-warn">{t("approvalNeeded")}</span>
             <Button variant="secondary" size="dense" onClick={showApproval}>
               {t("showApproval")}
             </Button>

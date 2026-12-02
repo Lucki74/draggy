@@ -9,19 +9,18 @@ use crate::js::{iso_timestamp, now_millis, utf16_prefix};
 use crate::{SCHEMA_VERSION, StorageError, migrate, schema};
 
 /// A quick integrity walk, then the three reads that fail on a damaged index or key-value table.
-/// Without these every save would fail for good, with nothing shown to the user.
-pub(crate) fn is_usable(conn: &Connection) -> bool {
+/// Without these every save would fail for good, with nothing shown to the user. False only for damage
+/// SQLite reports; a lock or an I/O failure is returned as an error, since it says nothing about the file.
+pub(crate) fn is_usable(conn: &Connection) -> Result<bool, StorageError> {
     // quick_check walks the page structure, which a bare SELECT does not, so it sees damage a probe would miss.
-    match conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)) {
+    let verdict = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
+    match verdict.map_err(StorageError::from) {
         Ok(verdict) if verdict.eq_ignore_ascii_case("ok") => {}
         Ok(verdict) => {
             tracing::warn!(target: "storage.recover", verdict = %utf16_prefix(&verdict, 200), "quick_check reported a problem");
-            return false;
+            return Ok(false);
         }
-        Err(error) => {
-            tracing::warn!(target: "storage.recover", error = %error, "database is not usable");
-            return false;
-        }
+        Err(error) => return damaged(error),
     }
 
     let probes = [
@@ -33,11 +32,18 @@ pub(crate) fn is_usable(conn: &Connection) -> bool {
         let outcome: rusqlite::Result<Option<()>> =
             conn.query_row(probe, [], |_| Ok(())).optional();
         if let Err(error) = outcome {
-            tracing::warn!(target: "storage.recover", error = %error, "database is not usable");
-            return false;
+            return damaged(error.into());
         }
     }
-    true
+    Ok(true)
+}
+
+fn damaged(error: StorageError) -> Result<bool, StorageError> {
+    if !error.is_damage() {
+        return Err(error);
+    }
+    tracing::warn!(target: "storage.recover", error = %error, "database is not usable");
+    Ok(false)
 }
 
 /// The tables a rescue copies, with the columns it copies. Chats skip the workspace column, which a
@@ -91,21 +97,13 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
 }
 
 /// Moves the damaged file and its journal aside, starts a fresh database, and copies in what it can rescue.
-/// The caller must drop its own connection first.
-pub(crate) fn rebuild(db_path: &Path) -> Result<Connection, StorageError> {
-    let stamp = iso_timestamp(now_millis()).replace([':', '.'], "-");
-    let quarantine = with_suffix(db_path, &format!(".corrupt-{stamp}"));
-
-    for suffix in ["", "-wal", "-shm"] {
-        let from = with_suffix(db_path, suffix);
-        if !from.exists() {
-            continue;
-        }
-        let to = with_suffix(&quarantine, suffix);
-        if let Err(move_error) = fs::rename(&from, &to) {
-            remove_unmovable(&from, &move_error);
-        }
-    }
+/// Returns the new connection and where the damaged file now is. The caller must drop its own connection first.
+pub(crate) fn rebuild(db_path: &Path) -> Result<(Connection, PathBuf), StorageError> {
+    let quarantine = free_quarantine(
+        db_path,
+        &iso_timestamp(now_millis()).replace([':', '.'], "-"),
+    );
+    move_aside(db_path, &quarantine)?;
     tracing::warn!(target: "storage.recover", file = %file_name(&quarantine), "quarantined the damaged database");
 
     let conn = Connection::open(db_path)?;
@@ -119,20 +117,47 @@ pub(crate) fn rebuild(db_path: &Path) -> Result<Connection, StorageError> {
         tracing::debug!(target: "storage.recover", error = %error, "fresh database already at the current schema");
     }
     tracing::info!(target: "storage.recover", rescued, "rebuilt the database");
-    Ok(conn)
+    Ok((conn, quarantine))
 }
 
-/// A damaged file that cannot be moved is removed instead; if that fails too, the error is logged and the rebuild goes on.
-fn remove_unmovable(from: &Path, move_error: &std::io::Error) {
-    if let Err(error) = fs::remove_file(from) {
-        tracing::error!(
-            target: "storage.recover",
-            file = %file_name(from),
-            error = %error,
-            cause = %move_error,
-            "could not move or remove a damaged database file"
-        );
+/// `draggy.db.corrupt-<stamp>`, numbered when that name or its journal is taken, so an earlier one is never replaced.
+pub(crate) fn free_quarantine(db_path: &Path, stamp: &str) -> PathBuf {
+    let mut name = with_suffix(db_path, &format!(".corrupt-{stamp}"));
+    let mut n = 0;
+    while ["", "-wal", "-shm"]
+        .iter()
+        .any(|suffix| with_suffix(&name, suffix).exists())
+    {
+        n += 1;
+        name = with_suffix(db_path, &format!(".corrupt-{stamp}-{n}"));
     }
+    name
+}
+
+/// Renames the database and its `-wal` and `-shm` together. If one cannot move, those already moved go
+/// back and the error is returned: a fresh file beside a stale journal would read the journal's pages.
+fn move_aside(db_path: &Path, quarantine: &Path) -> Result<(), StorageError> {
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for suffix in ["", "-wal", "-shm"] {
+        let (from, to) = (
+            with_suffix(db_path, suffix),
+            with_suffix(quarantine, suffix),
+        );
+        if !from.exists() {
+            continue;
+        }
+        if let Err(error) = fs::rename(&from, &to) {
+            for (from, to) in moved.iter().rev() {
+                if let Err(undo) = fs::rename(to, from) {
+                    tracing::error!(target: "storage.recover", file = %file_name(to), error = %undo, "could not move a set-aside file back");
+                }
+            }
+            tracing::error!(target: "storage.recover", file = %file_name(&from), error = %error, "could not set the damaged database aside; it is left as it is");
+            return Err(error.into());
+        }
+        moved.push((from, to));
+    }
+    Ok(())
 }
 
 /// `path` with `suffix` appended to the file name, keeping the bytes of a non-UTF-8 name intact.
@@ -146,4 +171,26 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quarantine_name_never_replaces_an_earlier_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = dir.path().join("draggy.db");
+        fs::write(dir.path().join("draggy.db.corrupt-t"), "first").expect("write");
+        fs::write(dir.path().join("draggy.db.corrupt-t-1-wal"), "journal").expect("write");
+
+        assert_eq!(
+            free_quarantine(&db, "t"),
+            dir.path().join("draggy.db.corrupt-t-2")
+        );
+        assert_eq!(
+            free_quarantine(&db, "u"),
+            dir.path().join("draggy.db.corrupt-u")
+        );
+    }
 }

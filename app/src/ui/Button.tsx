@@ -20,8 +20,8 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-    default: "h-8 px-3.5 text-[13px] gap-1.5",
-    dense: "h-7 px-2.5 text-[12px] gap-1",
+    default: "h-8 px-3.5 text-[0.8125rem] gap-1.5",
+    dense: "h-7 px-2.5 text-[0.75rem] gap-1",
 };
 
 /* Pill button with precise hairline borders and focus rings. */

@@ -53,7 +53,7 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
   };
 
   return (
-    <div className="border-t border-rule text-[11px]">
+    <div className="border-t border-rule text-[0.6875rem]">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -66,19 +66,19 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
         </span>
 
         {(status.ahead ?? 0) > 0 && (
-          <span className="flex items-center text-[10px] text-[var(--text-muted)]" title={t("gitAhead")}>
+          <span className="flex items-center text-[0.625rem] text-[var(--text-muted)]" title={t("gitAhead")}>
             <Icon name="arrow-up" size={12} />
             {status.ahead}
           </span>
         )}
         {(status.behind ?? 0) > 0 && (
-          <span className="flex items-center text-[10px] text-[var(--text-muted)]" title={t("gitBehind")}>
+          <span className="flex items-center text-[0.625rem] text-[var(--text-muted)]" title={t("gitBehind")}>
             <Icon name="arrow-down" size={12} />
             {status.behind}
           </span>
         )}
 
-        <span className="ms-auto flex-shrink-0 text-[10px] text-[var(--text-muted)]">
+        <span className="ms-auto flex-shrink-0 text-[0.625rem] text-[var(--text-muted)]">
           {files.length === 0
             ? t("gitClean")
             : t("gitChangedFiles").replace("{count}", String(files.length))}
@@ -100,7 +100,7 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
             <li key={`${change.kind}:${change.path}`}>
               <div className="group flex items-center gap-1.5 px-3 py-1 hover:bg-[var(--hover-bg)]">
                 <span
-                  className="w-3 flex-shrink-0 text-center text-[10px] font-semibold"
+                  className="w-3 flex-shrink-0 text-center text-[0.625rem] font-semibold"
                   style={{ color: CHANGE_COLOR[change.kind] }}
                   title={t(`gitKind_${change.kind}`)}
                 >
@@ -122,7 +122,7 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
                     type="button"
                     onClick={() => void toggleDiff(change)}
                     aria-expanded={diffFor === change.path}
-                    className="flex-shrink-0 rounded px-1 text-[10px] font-medium text-text-secondary opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--text-main)]"
+                    className="flex-shrink-0 rounded px-1 text-[0.625rem] font-medium text-text-secondary opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--text-main)]"
                   >
                     {t("gitShowDiff")}
                   </button>
@@ -136,7 +136,7 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
                   ) : diff.text ? (
                     <UnifiedDiff diff={diff.text} maxHeight={240} />
                   ) : (
-                    <p className="px-1 text-[10px] text-[var(--text-muted)]">{t("gitNoDiff")}</p>
+                    <p className="px-1 text-[0.625rem] text-[var(--text-muted)]">{t("gitNoDiff")}</p>
                   )}
                 </div>
               )}

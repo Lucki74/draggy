@@ -52,7 +52,7 @@ const SETTINGS = {
   researchKeep: "forever",
   theme: "light",
   accent: "vermilion",
-  fontSize: "base",
+  textSize: 13,
   language: "en",
   modelName: MODEL,
   customInstructions: [],

@@ -150,19 +150,19 @@ export default function BrowserBar({ t, embedded = false, onState }: BrowserBarP
           }}
           placeholder={t("browserAddress")}
           aria-label={t("browserAddress")}
-          className="h-7 w-full truncate rounded-md border border-rule-control bg-surface-base px-2.5 text-[13px] text-text-primary outline-none placeholder:text-text-tertiary focus:border-focus"
+          className="h-7 w-full truncate rounded-md border border-rule-control bg-surface-base px-2.5 text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary focus:border-focus"
         />
       </form>
 
       {agent.active && (
         <>
-          <span role="status" className="flex-shrink-0 truncate text-[12px] text-text-secondary">
+          <span role="status" className="flex-shrink-0 truncate text-[0.75rem] text-text-secondary">
             {t(AGENT_STEP_KEYS[agent.step ?? ""] ?? "browserAgentWorking")}
           </span>
           <button
             type="button"
             onClick={() => window.draggy?.browserAgent.stop()}
-            className="h-7 flex-shrink-0 rounded-md border border-rule-control px-2 text-[12px] text-text-primary hover:bg-surface-raised"
+            className="h-7 flex-shrink-0 rounded-md border border-rule-control px-2 text-[0.75rem] text-text-primary hover:bg-surface-raised"
           >
             {t("browserAgentTakeOver")}
           </button>

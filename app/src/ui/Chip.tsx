@@ -30,8 +30,8 @@ export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(function Chip
     ref,
 ) {
     const sizeClasses = size === "dense"
-        ? "h-6 px-2 text-[11px] gap-1"
-        : "h-7 px-2.5 text-[12px] gap-1.5";
+        ? "h-6 px-2 text-[0.6875rem] gap-1"
+        : "h-7 px-2.5 text-[0.75rem] gap-1.5";
 
     const stateClasses = selected
         ? "bg-surface-base text-text-primary border-text-primary shadow-xs"
@@ -49,7 +49,7 @@ export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(function Chip
             {icon && <span className="shrink-0 inline-flex items-center">{icon}</span>}
             <span className="truncate">{label}</span>
             {count !== undefined && (
-                <span className="px-1.5 py-0.2 rounded-pill bg-surface-raised text-[10px] tabular-nums font-mono">
+                <span className="px-1.5 py-0.2 rounded-pill bg-surface-raised text-[0.625rem] tabular-nums font-mono">
                     {count}
                 </span>
             )}

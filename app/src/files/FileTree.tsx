@@ -346,7 +346,7 @@ export default function FileTree({
 
                 {gitChange && (
                   <span
-                    className="ms-auto pe-1 text-[10px] font-semibold font-mono flex-shrink-0"
+                    className="ms-auto pe-1 text-[0.625rem] font-semibold font-mono flex-shrink-0"
                     style={{ color: CHANGE_COLOR[gitChange.kind] }}
                     title={t(`gitKind${gitChange.kind[0].toUpperCase()}${gitChange.kind.slice(1)}`)}
                   >
@@ -366,7 +366,7 @@ export default function FileTree({
             onClick={() => setShowFolded((prev) => new Set(prev).add(folder))}
             // Folders like .git and node_modules: counted, not listed, until asked for.
             title={folded.map((entry) => entry.name).join(", ")}
-            className="flex w-full items-center gap-1.5 h-7 pe-2 text-start text-[11px] text-text-tertiary hover:bg-surface-raised hover:text-text-primary cursor-pointer select-none"
+            className="flex w-full items-center gap-1.5 h-7 pe-2 text-start text-[0.6875rem] text-text-tertiary hover:bg-surface-raised hover:text-text-primary cursor-pointer select-none"
             style={{ paddingInlineStart: depth * 12 + 8 }}
           >
             <span className="w-3.5 flex-shrink-0" />

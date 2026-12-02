@@ -54,7 +54,7 @@ export default function LocalModel({
       <div className="space-y-8">
         <StepHeader title={t("onbModelTitle")} />
         <div aria-busy="true" className="space-y-3">
-          <p className="text-[13px] leading-5 text-text-tertiary">{t("onbLoadingHardware")}</p>
+          <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("onbLoadingHardware")}</p>
           {[0, 1, 2].map((row) => (
             <div key={row} className="h-[68px] rounded-md bg-surface-raised motion-safe:animate-pulse" />
           ))}
@@ -90,7 +90,7 @@ export default function LocalModel({
       <div className="space-y-2">
         <StepHeader title={t("onbModelTitle")} />
         {hardware && (
-          <p className="flex items-center gap-2 text-[13px] leading-5 text-text-tertiary">
+          <p className="flex items-center gap-2 text-[0.8125rem] leading-5 text-text-tertiary">
             <Icon name="cpu" size={14} className="flex-shrink-0" />
             {hardware}
           </p>
@@ -133,7 +133,7 @@ export default function LocalModel({
       </div>
 
       {noneFits && (
-        <p role="alert" className="text-[13px] leading-5 text-danger">
+        <p role="alert" className="text-[0.8125rem] leading-5 text-danger">
           {fill(t("onbNoOptionFits"), { size: gb(smallest) })}
         </p>
       )}
@@ -144,7 +144,7 @@ export default function LocalModel({
           onClick={() => setSearching((open) => !open)}
           aria-expanded={searching}
           disabled={offline}
-          className="-mx-1 inline-flex items-center gap-1 rounded-xs px-1 text-[13px] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:text-text-secondary"
+          className="-mx-1 inline-flex items-center gap-1 rounded-xs px-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:text-text-secondary"
         >
           {t("onbSearchOther")}
           <Icon name="caret-right" size={14} className={`transition-transform ${searching ? "rotate-90" : ""}`} />

@@ -8,7 +8,7 @@ export function StartupPreview() {
     <div className="flex flex-wrap items-start gap-6">
       <div className="flex h-[500px] w-[400px] flex-col items-center justify-center rounded-md border border-rule bg-surface-canvas px-8">
         <EmberMark />
-        <p className="mt-2 text-[14px] leading-5 text-text-secondary">Loading Qwen3 8B</p>
+        <p className="mt-2 text-[0.875rem] leading-5 text-text-secondary">Loading Qwen3 8B</p>
         <div className="mt-4 w-full max-w-[220px]">
           <Fuse label="Loading Qwen3 8B" />
         </div>

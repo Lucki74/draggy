@@ -50,16 +50,16 @@ export function ExtensionRow({
 
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-medium leading-5 text-text-primary">{name}</span>
+            <span className="truncate text-[0.875rem] font-medium leading-5 text-text-primary">{name}</span>
             {tag && (
-              <span className="flex-shrink-0 rounded-xs px-1.5 text-[11px] leading-4 text-text-secondary shadow-[inset_0_0_0_1px_var(--rule-control)]">
+              <span className="flex-shrink-0 rounded-xs px-1.5 text-[0.6875rem] leading-4 text-text-secondary shadow-[inset_0_0_0_1px_var(--rule-control)]">
                 {tag}
               </span>
             )}
           </p>
 
           {(status || meta) && (
-            <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-text-secondary">
+            <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.75rem] leading-4 text-text-secondary">
               {status && (
                 <>
                   <StatusDot status={status.kind} />
@@ -67,11 +67,11 @@ export function ExtensionRow({
                 </>
               )}
               {status && meta && <span aria-hidden="true">·</span>}
-              {meta && <span className="truncate font-mono text-[11px] text-text-tertiary">{meta}</span>}
+              {meta && <span className="truncate font-mono text-[0.6875rem] text-text-tertiary">{meta}</span>}
             </p>
           )}
 
-          {description && <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-text-secondary">{description}</p>}
+          {description && <p className="mt-1 line-clamp-2 text-[0.75rem] leading-4 text-text-secondary">{description}</p>}
           {note}
         </div>
 
