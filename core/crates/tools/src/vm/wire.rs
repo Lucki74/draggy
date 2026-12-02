@@ -121,7 +121,8 @@ impl Sink {
     }
 }
 
-/// Runs one request over a fresh connection. Cancel drops the connection, which tells the agent to kill the run.
+/// Runs one request over a fresh connection. Cancel drops the connection, which tells the agent to kill the run's
+/// process group.
 pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: &Request,
