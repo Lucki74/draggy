@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds libkrun and libkrunfw for one architecture from the pin, as a zstd tarball of both libraries and their licences.
+# Builds libkrun and libkrunfw for one architecture from the pin, as a zstd tarball of both libraries and their licences,
+# plus a zstd tarball of every source the build used, which the same release carries for the LGPL and GPL.
 # Usage: build.sh amd64|arm64 OUTDIR
 set -euo pipefail
 
@@ -43,6 +44,23 @@ tarball="tarballs/$(basename "$KERNEL_URL")"
 mkdir -p tarballs
 curl -fsSL --retry 5 -o "$tarball" "$KERNEL_URL"
 echo "$KERNEL_SHA256  $tarball" | sha256sum -c --quiet
+
+cd /src
+cp /build.sh build.sh
+cat > SOURCES.txt <<EOF
+Sources of draggy-krun-$KRUN_VERSION-$KRUNFW_VERSION, built by build.sh from the Draggy repository.
+libkrun/: https://github.com/containers/libkrun commit $KRUN_COMMIT
+libkrunfw/: https://github.com/containers/libkrunfw commit $KRUNFW_COMMIT, with its kernel configs and patches
+libkrunfw/$tarball: $KERNEL_URL sha256 $KERNEL_SHA256
+EOF
+src="draggy-krun-src-$KRUN_VERSION-$KRUNFW_VERSION"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner --exclude=.git \
+  --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime --transform="s,^,$src/," \
+  -cf /tmp/src.tar SOURCES.txt build.sh libkrun libkrunfw
+zstd -q -19 -T0 -f /tmp/src.tar -o "/out/$src.tar.zst"
+chown "$HOST_IDS" "/out/$src.tar.zst"
+
+cd /src/libkrunfw
 make -j"$(nproc)" >/dev/null
 
 # Only virtio-fs, vsock, block and net; GPU and sound would link virglrenderer and PipeWire into the app.
@@ -66,4 +84,4 @@ zstd -q -19 -T0 -f /tmp/krun.tar -o "/out/$name"
 chown "$HOST_IDS" "/out/$name"
 ls -l "$stage"
 echo "$name compressed $(stat -c %s "/out/$name")"
-sha256sum "/out/$name"
+sha256sum "/out/$name" "/out/$src.tar.zst"

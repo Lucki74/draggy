@@ -77,19 +77,24 @@ jobs:
         run: |
           builds="$RUNNER_TEMP/builds"
           mkdir -p "$RUNNER_TEMP/krun"
+          # Both architectures package the same sources, so they must agree on the source tarball too.
+          cmp <(grep -- -src- "$builds/build-amd64-1/amd64.sha256") <(grep -- -src- "$builds/build-arm64-1/arm64.sha256")
           for arch in amd64 arm64; do
             cmp "$builds/build-$arch-1/$arch.sha256" "$builds/build-$arch-2/$arch.sha256"
             (cd "$builds/build-$arch-1" && sha256sum -c "$arch.sha256")
-            read -r sha file < "$builds/build-$arch-1/$arch.sha256"
-            echo "$arch $file size $(stat -c %s "$builds/build-$arch-1/$file") sha256 $sha"
-            pinned="$(node -p "require('./app/scripts/sandbox-krun-pin.json').$arch.sha256")"
-            if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
-              echo "$arch sha256 $sha does not match pin $pinned" >&2
-              exit 1
-            fi
-            mv "$builds/build-$arch-1/$file" "$RUNNER_TEMP/krun/"
-            cat "$builds/build-$arch-1/$arch.sha256" >> "$RUNNER_TEMP/krun/SHA256SUMS.txt"
+            while read -r sha file; do
+              key="$arch"
+              case "$file" in *-src-*) key=source ;; esac
+              echo "$key $file size $(stat -c %s "$builds/build-$arch-1/$file") sha256 $sha"
+              pinned="$(node -p "require('./app/scripts/sandbox-krun-pin.json').$key.sha256")"
+              if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
+                echo "$key sha256 $sha does not match pin $pinned" >&2
+                exit 1
+              fi
+              mv -f "$builds/build-$arch-1/$file" "$RUNNER_TEMP/krun/"
+            done < "$builds/build-$arch-1/$arch.sha256"
           done
+          sort -u "$builds"/build-*-1/*.sha256 > "$RUNNER_TEMP/krun/SHA256SUMS.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -120,8 +125,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Compare lets an empty pin through for bumps, so only pinned libraries are ever published.
-          node -e "const p=require('./app/scripts/sandbox-krun-pin.json'); if (!p.amd64.sha256 || !p.arm64.sha256) process.exit(1)"
+          node -e "const p=require('./app/scripts/sandbox-krun-pin.json'); if (!p.amd64.sha256 || !p.arm64.sha256 || !p.source.sha256) process.exit(1)"
           tag="$(node -p "const p=require('./app/scripts/sandbox-krun-pin.json'); 'sandbox-krun-' + p.libkrun.version + '-' + p.libkrunfw.version")"
           gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
-            --notes "libkrun and libkrunfw for the command sandbox on Linux. See scripts/sandbox-krun/README.md." \
+            --notes "libkrun and libkrunfw for the command sandbox on Linux, with the complete source they were built from in the draggy-krun-src tarball. See scripts/sandbox-krun/README.md." \
             "$RUNNER_TEMP"/krun/*

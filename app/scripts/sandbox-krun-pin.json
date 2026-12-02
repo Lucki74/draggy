@@ -8,5 +8,6 @@
     "sha256": "050fcea96b607e49f135f270472bc95346c172c9d6df5f9256aeb6f7972675d5"
   },
   "amd64": { "file": "draggy-krun-1.19.8-5.6.4-amd64.tar.zst", "size": 9724966, "sha256": "40fa32206aa0ae0cd4c9d62e6315167b9802284705a5dc6344b5b71f694c5bbe" },
-  "arm64": { "file": "draggy-krun-1.19.8-5.6.4-arm64.tar.zst", "size": 13410921, "sha256": "e990d8fbc375f0723fbeb8ddf4c674cd7376be7350ff9d65045f7bb2b351233b" }
+  "arm64": { "file": "draggy-krun-1.19.8-5.6.4-arm64.tar.zst", "size": 13410921, "sha256": "e990d8fbc375f0723fbeb8ddf4c674cd7376be7350ff9d65045f7bb2b351233b" },
+  "source": { "file": "", "size": 0, "sha256": "" }
 }
