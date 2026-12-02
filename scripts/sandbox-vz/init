@@ -1,52 +1,44 @@
 #!/bin/busybox sh
 # PID 1 in the initramfs: load drivers, mount the sandbox image and the agent share, then hand over to pid1.py.
-# The image has no mount, ip or DHCP client, so busybox does all of it before the root switch.
+# The image has no mount binary, so busybox does it before the root switch. The guest has no network device.
 /bin/busybox --install -s /bin
-mount -t proc proc /proc
-mount -t sysfs sys /sys
-mount -t devtmpfs dev /dev
 
 fail() {
   echo "init: $*"
   poweroff -f
 }
 
+# What libkrun's init mounts on Linux, where commands find ptys, shared memory and cgroups; it stops on any failure.
+mount -t proc -o nosuid,nodev,noexec proc /proc || fail "cannot mount /proc"
+mount -t sysfs -o nosuid,nodev,noexec sys /sys || fail "cannot mount /sys"
+mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup || fail "cannot mount /sys/fs/cgroup"
+mount -t devtmpfs dev /dev || fail "cannot mount /dev"
+mkdir /dev/pts /dev/shm
+mount -t devpts -o nosuid,noexec devpts /dev/pts || fail "cannot mount /dev/pts"
+mount -t tmpfs -o nosuid,noexec tmpfs /dev/shm || fail "cannot mount /dev/shm"
+ln -s /proc/self/fd /dev/fd
+
 while read -r module; do
   insmod "/lib/modules/$module" || echo "init: cannot load $module"
 done < /lib/modules/order
 
 mode=ro
-port=
 read -r cmdline < /proc/cmdline
 for arg in $cmdline; do
   case "$arg" in
     ro | rw) mode="$arg" ;;
-    draggy.port=*) port="${arg#draggy.port=}" ;;
   esac
 done
-[ -n "$port" ] || fail "no draggy.port on the kernel command line"
 
 mount -t ext4 -o "$mode" /dev/vda /newroot || fail "cannot mount /dev/vda"
 mount -t tmpfs -o mode=755 tmpfs /newroot/mnt || fail "cannot mount /mnt"
 mkdir /newroot/mnt/agent
 mount -t virtiofs -o ro agent /newroot/mnt/agent || fail "cannot mount the agent share"
 
+# The agent's proxy relay listens on 127.0.0.1.
 ip link set lo up
-iface=
-for path in /sys/class/net/*; do
-  [ "${path##*/}" = lo ] || { iface="${path##*/}"; break; }
-done
-if [ -n "$iface" ]; then
-  # The same tmpfs overlay the agent uses on Linux holds resolv.conf, so the root disk stays as built.
-  mkdir /newroot/mnt/etc
-  mount -t tmpfs tmpfs /newroot/mnt/etc
-  mkdir /newroot/mnt/etc/upper /newroot/mnt/etc/work
-  mount -t overlay overlay -o lowerdir=/newroot/etc,upperdir=/newroot/mnt/etc/upper,workdir=/newroot/mnt/etc/work /newroot/etc
-  ip link set "$iface" up
-  udhcpc -i "$iface" -s /udhcpc.script -q -n -t 10 -T 1 > /dev/null || echo "init: no DHCP lease on $iface"
-fi
 
-mount --move /proc /newroot/proc
-mount --move /sys /newroot/sys
-mount --move /dev /newroot/dev
-exec switch_root /newroot /usr/bin/python3 -c "$(cat /pid1.py)" "$port"
+mount --move /proc /newroot/proc || fail "cannot move /proc to the root"
+mount --move /sys /newroot/sys || fail "cannot move /sys to the root"
+mount --move /dev /newroot/dev || fail "cannot move /dev to the root"
+exec switch_root /newroot /usr/bin/python3 -c "$(cat /pid1.py)"
