@@ -52,7 +52,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "usage", label: "statistics", icon: "chart-bar" },
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },
-      { id: "extensions", label: "extensions", icon: "puzzle-piece" },
+      { id: "extensions", label: "extensions", icon: "puzzle-piece", keywords: ["toolSearchThreshold"] },
       { id: "api", label: "apiServer", icon: "plug" },
     ],
   },

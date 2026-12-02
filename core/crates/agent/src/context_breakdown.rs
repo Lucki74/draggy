@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::compaction::{CHARS_PER_TOKEN, COMPACT_AT};
+use crate::compaction::{CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE};
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space};
 
 /// Every token sent is billed on every turn, so a paid provider's huge window is folded long before it fills.
@@ -138,9 +138,9 @@ pub struct ContextWindowView {
     pub percent: f64,
     /// Each part that has anything in it, then the free space.
     pub rows: Vec<ContextRow>,
-    /// Where the conversation gets folded into notes, in tokens.
-    pub compact_at_tokens: i64,
-    pub compact_source: CompactSource,
+    /// Where the conversation gets folded into notes, in tokens of everything sent. None when nothing sets one.
+    pub compact_at_tokens: Option<i64>,
+    pub compact_source: Option<CompactSource>,
     pub details: ContextDetails,
 }
 
@@ -153,6 +153,8 @@ pub struct ContextWindowInput {
     pub draft_tokens: f64,
     pub exact: bool,
     pub window_tokens: i64,
+    /// The provider does not say how big the window is: `window_tokens` is only drawn, never folded against.
+    pub window_unknown: bool,
     /// The user's own limit, when they set one.
     pub limit_tokens: Option<i64>,
     /// A model a provider bills for, which folds at `PAID_COMPACT_CAP` unless the user set a limit.
@@ -244,34 +246,49 @@ pub fn max_limit_for(window_tokens: i64) -> i64 {
     (window_tokens as f64 * 0.9).floor() as i64
 }
 
-/// Where automatic folding happens, in tokens. Measured against how far the window can grow, not the smaller
-/// window loaded now.
+/// Where automatic folding happens, in tokens of everything sent. Measured against how far the window can grow, not
+/// the smaller window loaded now. None for an unknown window with no limit or cap: only a refused turn folds it.
 pub fn compact_threshold(
-    window_tokens: i64,
+    window_tokens: Option<i64>,
     limit_tokens: Option<i64>,
     paid: bool,
-) -> CompactThreshold {
+) -> Option<CompactThreshold> {
     if let Some(limit) = limit_tokens
         && limit > 0
     {
-        return CompactThreshold {
-            tokens: limit.min(max_limit_for(window_tokens)),
+        let tokens = window_tokens.map_or(limit, |window| limit.min(max_limit_for(window)));
+        return Some(CompactThreshold {
+            tokens,
             source: CompactSource::Limit,
-        };
+        });
     }
 
-    let auto = (window_tokens as f64 * COMPACT_AT).floor() as i64;
-    if paid && auto > PAID_COMPACT_CAP {
-        CompactThreshold {
+    let auto = window_tokens.map(|window| {
+        window - COMPACT_RESERVE_MAX.min((window as f64 * COMPACT_RESERVE_SHARE).floor() as i64)
+    });
+    if paid && auto.is_none_or(|auto| auto > PAID_COMPACT_CAP) {
+        return Some(CompactThreshold {
             tokens: PAID_COMPACT_CAP,
             source: CompactSource::Paid,
-        }
-    } else {
-        CompactThreshold {
-            tokens: auto,
-            source: CompactSource::Auto,
-        }
+        });
     }
+    auto.map(|tokens| CompactThreshold {
+        tokens,
+        source: CompactSource::Auto,
+    })
+}
+
+/// Characters the conversation and its notes may take before an automatic fold: the fold point less the prompt
+/// parts every turn carries. Never zero while there is a fold point, so a heavy prompt folds rather than stops folding.
+pub fn compact_budget_chars(
+    window_tokens: Option<i64>,
+    limit_tokens: Option<i64>,
+    paid: bool,
+    fixed_tokens: i64,
+) -> i64 {
+    compact_threshold(window_tokens, limit_tokens, paid).map_or(0, |threshold| {
+        ((threshold.tokens - fixed_tokens) * CHARS_PER_TOKEN).max(1)
+    })
 }
 
 /// Builds the window view: each part that has anything in it, the draft on a row of its own, then the free space.
@@ -318,7 +335,11 @@ pub fn describe_context_window(input: &ContextWindowInput) -> ContextWindowView 
         percent: share(free),
     });
 
-    let threshold = compact_threshold(window, input.limit_tokens, input.paid);
+    let threshold = compact_threshold(
+        (!input.window_unknown).then_some(window),
+        input.limit_tokens,
+        input.paid,
+    );
 
     ContextWindowView {
         measured: input.breakdown.is_some(),
@@ -327,8 +348,8 @@ pub fn describe_context_window(input: &ContextWindowInput) -> ContextWindowView 
         window_tokens: window,
         percent: share(used_tokens),
         rows,
-        compact_at_tokens: threshold.tokens,
-        compact_source: threshold.source,
+        compact_at_tokens: threshold.map(|threshold| threshold.tokens),
+        compact_source: threshold.map(|threshold| threshold.source),
         details: input.details.clone().unwrap_or(ContextDetails {
             tool_count: None,
             skill_count: None,
@@ -469,8 +490,9 @@ mod tests {
     #[test]
     fn the_limit_is_capped_below_the_window() {
         assert_eq!(
-            compact_threshold(32_000, Some(1_000_000), false).tokens,
-            max_limit_for(32_000)
+            compact_threshold(Some(32_000), Some(1_000_000), false)
+                .map(|threshold| threshold.tokens),
+            Some(max_limit_for(32_000))
         );
     }
 }
