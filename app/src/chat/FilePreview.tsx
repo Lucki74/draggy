@@ -12,6 +12,7 @@ import { isHtmlContent, sanitizeHtml } from "./htmlPreview";
 import { rehypeCaret } from "./streamReveal";
 import { EmberCaret } from "../ui";
 
+// Fixed pixels: the windowing below counts lines by this height, so it does not follow the text size.
 const LINE_HEIGHT = 20;
 const OVERSCAN = 30;
 
@@ -400,6 +401,8 @@ export function FilePreview({
             overflowAnchor: "none",
           }}
           CodeTag={CodeWithCaret}
+          // The theme gives <code> its own line height, which would drift from the windowing's.
+          codeTagProps={{ style: { lineHeight: "inherit" } }}
         >
           {visibleText}
         </SyntaxHighlighter>

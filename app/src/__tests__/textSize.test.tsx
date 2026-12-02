@@ -42,7 +42,9 @@ const FIXED_TEXT = [
   /\b(?:text|leading)-\[\d+(?:\.\d+)?px\]/g,
   /\b(?:font-size|line-height):\s*\d+(?:\.\d+)?px/g,
   /\bfont:\s*\d+(?:\.\d+)?px/g,
-  /\b(?:fontSize|lineHeight)\s*[:=]\s*\{?\s*["']?\d+(?:\.\d+)?(?:px)?["']?\s*\}?[\s,;]/g,
+  /\bfontSize\s*[:=]\s*\{?\s*["']?\d+(?:\.\d+)?(?:px)?["']?\s*\}?[\s,;]/g,
+  // A bare lineHeight is a multiplier, which follows the text size.
+  /\blineHeight\s*[:=]\s*\{?\s*["']\d+(?:\.\d+)?px["']/g,
 ];
 // The transcript export writes a standalone HTML file, outside the app.
 const OUTSIDE_APP = new Set(["transcriptExport.ts"]);
