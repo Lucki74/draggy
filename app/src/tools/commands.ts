@@ -1,5 +1,5 @@
 import { registerTools, toolFailed, toolOk } from "./registry";
-import type { ToolOutcome } from "./registry";
+import type { ToolEnvironment, ToolOutcome } from "./registry";
 import { registerTaskTools } from "./tasks";
 import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
@@ -14,14 +14,15 @@ const MAX_TIMEOUT_SECONDS = 600;
 /** How much of a running command's output the step holds before it ends. */
 const LIVE_OUTPUT_CHARS = 20000;
 
-const OUTSIDE_NOTE =
-  " Use this only when the command failed inside the sandbox for lack of access, or needs the network, a folder outside the project or the rest of the computer. The user is asked first.";
+function canRunCommands(environment: ToolEnvironment): boolean {
+  return Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) && !environment.readOnlyTools;
+}
 
 const runCommand: ToolSpec = {
   name: "run_command",
   group: "shell",
   description:
-    "Run a command in a sandbox that can reach the project folder and nothing else on this computer, the way a developer types it in a terminal: git, gh, npm, pnpm, cargo, python, tests, builds and linters. Returns what it printed and its exit code. The folder and environment variables it ends with carry over to the next command. A command that outlasts its time limit keeps running as a background task instead of being stopped. Pass flags that avoid prompts. Node tools such as npm, npx, vitest and vite hang in the sandbox, so they always run outside it once the user approves. In a chat with no project the sandbox has no network, so pip and npm installs fail there: write code that needs only the standard library, or ask with request_outside_sandbox for the install.",
+    "Run a command in the project folder, the way a developer types it in a terminal: git, gh, npm, pnpm, cargo, python, tests, builds and linters. The system prompt says where commands run. Returns what it printed and its exit code. The folder and environment variables it ends with carry over to the next command. A command that outlasts its time limit keeps running as a background task instead of being stopped. Pass flags that avoid prompts.",
   parameters: {
     command: { type: "string", description: "The command line to run, as it would be typed." },
     shell: {
@@ -53,9 +54,7 @@ const runCommand: ToolSpec = {
     openWorld: true,
     openWorldHint: true,
   },
-  available: (environment) =>
-    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
-    !environment.readOnlyTools,
+  available: canRunCommands,
   run: (args, ctx) => runInBox(args, ctx, false),
 };
 
@@ -63,20 +62,20 @@ const requestOutsideSandbox: ToolSpec = {
   name: "request_outside_sandbox",
   group: "shell",
   description:
-    "Ask the user to let one command run outside the sandbox, with access to the whole computer and the network." + OUTSIDE_NOTE,
+    "Ask the user to let one command run directly on this computer, with access to the whole computer and the network. Use this only when run_command failed for lack of access, or the command needs the network, a folder outside the project or the rest of the computer. The user is asked first.",
   parameters: {
     command: { type: "string", description: "The command line to run, as it would be typed." },
-    reason: { type: "string", description: "One line telling the user why the sandbox is not enough." },
+    reason: { type: "string", description: "One line telling the user why run_command is not enough." },
     shell: runCommand.parameters.shell,
     timeout_seconds: runCommand.parameters.timeout_seconds,
     background: runCommand.parameters.background,
   },
   required: ["command", "reason"],
-  usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it outside the sandbox',
+  usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it on this computer',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
+  // In YOLO on Linux every command already runs on this computer, so there is nothing to ask for.
   available: (environment) =>
-    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
-    !environment.readOnlyTools,
+    canRunCommands(environment) && environment.commandSandbox !== "host",
   run: (args, ctx) => runInBox(args, ctx, true),
 };
 
@@ -111,6 +110,8 @@ async function runInBox(
     const background = args.background === true;
     const stepId = ctx.newId();
     const api = window.draggy?.commands;
+    const place = sandboxOptions(ctx.permissionMode, outside);
+    const sandboxed = "sandbox" in place;
 
     ctx.pushStep({
       id: stepId,
@@ -156,7 +157,7 @@ async function runInBox(
         timeoutMs: seconds * 1000,
         chatId: ctx.chatId,
         background,
-        ...sandboxOptions(ctx.permissionMode, outside),
+        ...place,
         ...(elevated ? { elevated: true } : {}),
         chatFolder: Boolean(ctx.environment?.chatFolder),
         vmNetwork: ctx.settings?.sandboxNetwork === true,
@@ -194,7 +195,7 @@ async function runInBox(
       const first = result.detached
         ? `The command is still running: it passed its ${seconds} second limit or the user sent it away. It keeps running as background task ${taskId}.`
         : `Started in the background as task ${taskId}.`;
-      const hint = outside
+      const hint = !sandboxed
         ? ""
         : " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants.";
       const seen = result.output ? `\n\nOutput so far:\n${result.output}` : "";
@@ -227,7 +228,7 @@ async function runInBox(
     if (result.cancelled) return "TOOL RESULT (run_command): The user stopped the command.";
 
     const status = result.timedOut
-      ? `The command was still running after ${seconds} seconds and was stopped.${outside ? "" : " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants."}`
+      ? `The command was still running after ${seconds} seconds and was stopped.${sandboxed ? " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants." : ""}`
       : `Exit code ${result.exitCode}.`;
     const outsideNote = result.outside
       ? `\nIt ended in ${result.outside}, outside the project, so the next command starts in the project folder.`

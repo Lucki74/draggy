@@ -14,7 +14,9 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode};
-use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
+use draggy_agent::prompts::{
+    CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
+};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
@@ -33,7 +35,7 @@ use crate::stream::{
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{RunOptions, USAGE_EXIT, sandbox};
 
-/// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
+/// Told to the model whenever it may run commands, since the shared tool description does not say where commands run and offers background tasks.
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
@@ -490,6 +492,11 @@ fn turn_request(
             code_execution: runs_commands,
             library_ready: false,
             has_skills: false,
+            command_sandbox: Some(if in_vm {
+                CommandSandbox::Vm
+            } else {
+                CommandSandbox::Host
+            }),
         },
         tools: offered.iter().map(|tool| tool.definition.clone()).collect(),
         prompt_tools: Vec::new(),

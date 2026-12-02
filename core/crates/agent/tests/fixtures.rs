@@ -22,10 +22,10 @@ use draggy_agent::permissions::{
     denied_by_user, grant_covers, grants_for, mode_change_note, refusal_for, target_from_args,
 };
 use draggy_agent::prompts::{
-    InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory, PromptEnvironment,
-    PromptMode, PromptProfile, PromptSettings, PromptSkill, PromptTool, SystemPromptInput, WebMode,
-    build_project_prompt, build_system_prompt, build_voice_prompt, current_time_note,
-    prompt_profile_for, voice_search_query,
+    CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory,
+    PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill, PromptTool,
+    SystemPromptInput, WebMode, build_project_prompt, build_system_prompt, build_voice_prompt,
+    current_time_note, prompt_profile_for, voice_search_query,
 };
 use draggy_agent::repetition::detect_repetition;
 use draggy_agent::task_manager::Message;
@@ -504,6 +504,12 @@ fn prompts(input: &Value) -> Value {
                 code_execution: flag(&input["environment"]["codeExecution"]),
                 library_ready: flag(&input["environment"]["libraryReady"]),
                 has_skills: flag(&input["environment"]["hasSkills"]),
+                command_sandbox: match optional(&input["environment"]["commandSandbox"]) {
+                    Some("vm") => Some(CommandSandbox::Vm),
+                    Some("none") => Some(CommandSandbox::None),
+                    Some("host") => Some(CommandSandbox::Host),
+                    _ => None,
+                },
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {
