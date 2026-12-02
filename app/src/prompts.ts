@@ -326,7 +326,8 @@ export function buildSystemPrompt(
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
     const place = COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "windows"];
-    const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork ? "on" : "off"];
+    // A chat without a project always gets a VM with no network, whatever the setting says.
+    const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork && !environment.chatFolder ? "on" : "off"];
     parts.push(environment.commandSandbox === "vm" ? `${place} ${network}` : place);
   }
 

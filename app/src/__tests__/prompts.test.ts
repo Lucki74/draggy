@@ -145,6 +145,13 @@ describe("where commands run on Linux", () => {
     }
   });
 
+  it("tells a chat without a project that its VM has no network, even with the setting on", () => {
+    const environment: ToolEnvironment = { ...CHAT, chatFolder: true, commandSandbox: "vm", sandboxNetwork: true };
+    const prompt = buildSystemPrompt(SETTINGS, MODE, environment);
+    expect(prompt).toContain(VM_NETWORK_PROMPTS.off);
+    expect(prompt).not.toContain(VM_NETWORK_PROMPTS.on);
+  });
+
   it("offers no outside request in YOLO, where every command already runs on this computer", () => {
     const names = (place: CommandSandbox) =>
       toolDefinitions({ ...PROJECT, canRunCommands: true, commandSandbox: place }).map((tool) => tool.function.name);
