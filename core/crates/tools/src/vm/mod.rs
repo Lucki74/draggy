@@ -1,11 +1,14 @@
 //! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on
-//! Linux so far. Not wired into the app yet; issue #278 has the design and the measurements.
+//! Linux, WSL containers on Windows. Not wired into the app yet; issue #278 has the design and the measurements.
 
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
 pub mod proxy;
 pub mod wire;
+// Plain process calls, so its unit tests also run on Linux.
+#[cfg(any(windows, test))]
+pub mod wslc;
 
 use std::future::Future;
 use std::io;
