@@ -21,10 +21,12 @@ function notify() {
 
 /** Registers an open layer by the area it covers. Returns the call that unregisters it. */
 export function registerOverlay(area: Area): () => void {
-    layers.add(area);
+    // Its own entry per call: two layers can pass the same function, and closing one must keep the other.
+    const entry: Area = () => area();
+    layers.add(entry);
     notify();
     return () => {
-        layers.delete(area);
+        layers.delete(entry);
         notify();
     };
 }
