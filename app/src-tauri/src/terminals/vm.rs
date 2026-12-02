@@ -270,16 +270,28 @@ pub async fn git_notice(root: &Path) -> Value {
     notice_json(GitGuard::global().notice_settled(root).await)
 }
 
+/// Paths a notice names; `more` counts the rest, since a guest can make thousands and every command result carries it.
+const NAMED: usize = 5;
+
 /// One `reason` per way git can be off, so the renderer words each its own way.
 fn notice_json(notice: Notice) -> Value {
-    let git_off = notice.git_off.map(|off| match off {
-        GitOff::Unpinned(path) => json!({ "reason": "unpinned", "path": path }),
+    let git_off = notice.git_off.and_then(|off| match off {
+        GitOff::Unpinned(path) => Some(json!({ "reason": "unpinned", "path": path })),
         GitOff::Unreadable { file, error } => {
-            json!({ "reason": "unreadable", "file": file, "error": error })
+            Some(json!({ "reason": "unreadable", "file": file, "error": error }))
         }
-        GitOff::NoRepo => json!({ "reason": "noRepo" }),
+        // Only git's own plan gives it; a notice never does.
+        GitOff::NoRepo => None,
     });
-    json!({ "planted": notice.planted, "changed": notice.changed, "gitOff": git_off })
+    let total = notice.planted.len() + notice.changed.len();
+    let planted: Vec<_> = notice.planted.into_iter().take(NAMED).collect();
+    let changed: Vec<_> = notice
+        .changed
+        .into_iter()
+        .take(NAMED - planted.len())
+        .collect();
+    let more = total - planted.len() - changed.len();
+    json!({ "planted": planted, "changed": changed, "more": more, "gitOff": git_off })
 }
 
 /// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
@@ -359,10 +371,27 @@ mod tests {
             notice_json(notice(unreadable))["gitOff"],
             json!({ "reason": "unreadable", "file": "/d/sandbox-git.json", "error": "bad" })
         );
-        assert_eq!(
-            notice_json(notice(GitOff::NoRepo))["gitOff"],
-            json!({ "reason": "noRepo" })
-        );
         assert_eq!(notice_json(Notice::default())["gitOff"], Value::Null);
+    }
+
+    #[test]
+    fn a_notice_names_five_paths_and_counts_the_rest() {
+        let paths = |name: &str, count: usize| {
+            (0..count)
+                .map(|n| PathBuf::from(format!("/p/{name}{n}/.git")))
+                .collect()
+        };
+        let many = notice_json(Notice {
+            planted: paths("planted", 3),
+            changed: paths("changed", 2997),
+            git_off: None,
+        });
+        assert_eq!(many["planted"].as_array().map(Vec::len), Some(3));
+        assert_eq!(
+            many["changed"],
+            json!(["/p/changed0/.git", "/p/changed1/.git"])
+        );
+        assert_eq!(many["more"], 2995);
+        assert_eq!(notice_json(Notice::default())["more"], 0);
     }
 }

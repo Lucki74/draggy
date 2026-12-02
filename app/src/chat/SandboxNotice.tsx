@@ -11,16 +11,18 @@ const UNAVAILABLE = {
   kvmDenied: "sandboxUnavailableKvmDenied",
   noLauncher: "sandboxUnavailableNoLauncher",
   noLibkrun: "sandboxUnavailableNoLibkrun",
+  noZstd: "sandboxUnavailableNoZstd",
 } as const;
+
+/** Puts `value` in for `{name}`. A function replacer, since a string one would expand `$&` from a guest's path. */
+const fill = (text: string, name: string, value: string) => text.replace(`{${name}}`, () => value);
 
 function gitOffText(t: (key: string) => string, off: SandboxGitOff): string {
   switch (off.reason) {
     case "unpinned":
-      return t("sandboxGitOffUnpinned").replace("{path}", off.path);
+      return fill(t("sandboxGitOffUnpinned"), "path", off.path);
     case "unreadable":
-      return t("sandboxGitOffUnreadable").replace("{file}", off.file).replace("{error}", off.error);
-    case "noRepo":
-      return t("sandboxGitOffNoRepo");
+      return fill(fill(t("sandboxGitOffUnreadable"), "file", off.file), "error", off.error);
   }
 }
 
@@ -33,14 +35,15 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
     <div role="status" className="mb-2 px-1 text-[13px] text-danger">
       {notice.planted.map((path) => (
         <span key={`planted:${path}`} className="block">
-          {t("sandboxGitPlanted").replace("{path}", path)}
+          {fill(t("sandboxGitPlanted"), "path", path)}
         </span>
       ))}
       {notice.changed.map((path) => (
         <span key={`changed:${path}`} className="block">
-          {t("sandboxGitChanged").replace("{path}", path)}
+          {fill(t("sandboxGitChanged"), "path", path)}
         </span>
       ))}
+      {notice.more > 0 && <span className="block">{fill(t("sandboxGitMore"), "count", String(notice.more))}</span>}
       {notice.gitOff && <span className="block">{gitOffText(t, notice.gitOff)}</span>}
     </div>
   );

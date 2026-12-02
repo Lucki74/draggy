@@ -769,6 +769,7 @@ export default function AppShell({
     chatId: currentChatId ?? undefined,
     chatFolder: Boolean(environment.chatFolder),
     network: effectiveSettings.sandboxNetwork === true,
+    yolo: active.permissionMode === "auto",
   });
 
   const onRegenerateChat = useCallback(

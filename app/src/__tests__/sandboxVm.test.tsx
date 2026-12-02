@@ -68,7 +68,7 @@ describe("the notice when no VM can run commands", () => {
 });
 
 describe("booting the VM when a chat opens", () => {
-  const chat = { ready: true, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
+  const chat = { ready: true, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false, yolo: false };
 
   it("boots it for a chat that can run commands, with the network as set", async () => {
     const api = await withStatus({ state: "ready" });
@@ -94,6 +94,14 @@ describe("booting the VM when a chat opens", () => {
     renderHook(() => useVmBoot({ ...chat, runsCommands: false }));
     expect(api.prepare).not.toHaveBeenCalled();
   });
+
+  it("boots none in YOLO, which runs commands on this computer", async () => {
+    const api = await withStatus({ state: "ready" });
+    const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: { ...chat, yolo: true } });
+    expect(api.prepare).not.toHaveBeenCalled();
+    rerender(chat);
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the network setting", () => {
@@ -115,24 +123,25 @@ describe("the network setting", () => {
 });
 
 describe("what a sandbox did to git", () => {
-  const chat = { ready: false, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
-  const withValues = (key: string) => `${key} {path}{file}{error}`;
-  const none: GitNotice = { planted: [], changed: [], gitOff: null };
+  const chat = { ready: false, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false, yolo: false };
+  const withValues = (key: string) => `${key} {path}{file}{error}{count}`;
+  const none: GitNotice = { planted: [], changed: [], more: 0, gitOff: null };
 
   it("names each repository made or changed when the chat opens, with no VM running", async () => {
     const api = await withStatus({ state: "unavailable", reason: "noKvm" });
     api.gitNotice.mockResolvedValueOnce({
       planted: ["/p/.git"],
       changed: ["/p/lib/.git"],
+      more: 0,
       gitOff: { reason: "unpinned", path: "/p/.git" },
     });
     render(<SandboxGitNotice t={withValues} />);
     renderHook(() => useVmBoot(chat));
     const lines = Array.from((await screen.findByRole("status")).children).map((line) => line.textContent);
     expect(lines).toEqual([
-      "sandboxGitPlanted /p/.git{file}{error}",
-      "sandboxGitChanged /p/lib/.git{file}{error}",
-      "sandboxGitOffUnpinned /p/.git{file}{error}",
+      "sandboxGitPlanted /p/.git{file}{error}{count}",
+      "sandboxGitChanged /p/lib/.git{file}{error}{count}",
+      "sandboxGitOffUnpinned /p/.git{file}{error}{count}",
     ]);
     expect(api.gitNotice).toHaveBeenCalledWith("project-7", { chatId: "chat-1", chatFolder: false });
   });
@@ -146,10 +155,27 @@ describe("what a sandbox did to git", () => {
       return container.textContent;
     };
     expect(shown({ reason: "unreadable", file: "/d/sandbox-git.json", error: "bad json" })).toBe(
-      "sandboxGitOffUnreadable {path}/d/sandbox-git.jsonbad json",
+      "sandboxGitOffUnreadable {path}/d/sandbox-git.jsonbad json{count}",
     );
-    expect(shown({ reason: "noRepo" })).toBe("sandboxGitOffNoRepo {path}{file}{error}");
     expect(shown(null)).toBe("");
+  });
+
+  it("puts a path in as it is, even one holding replacement patterns", async () => {
+    await withStatus({ state: "ready" });
+    renderHook(() => useVmBoot({ ...chat, workspaceId: "project-10" }));
+    const { container } = render(<SandboxGitNotice t={(key) => `${key} {path} end`} />);
+    act(() => publishGitNotice("project-10", { ...none, planted: ["/p/$&$'$`/.git"] }));
+    expect(container.textContent).toBe("sandboxGitPlanted /p/$&$'$`/.git end");
+  });
+
+  it("counts the repositories past the ones it names", async () => {
+    await withStatus({ state: "ready" });
+    renderHook(() => useVmBoot({ ...chat, workspaceId: "project-11" }));
+    const { container } = render(<SandboxGitNotice t={withValues} />);
+    act(() => publishGitNotice("project-11", { ...none, planted: ["/p/.git"], more: 2995 }));
+    const lines = Array.from(screen.getByRole("status").children).map((line) => line.textContent);
+    expect(lines).toEqual(["sandboxGitPlanted /p/.git{file}{error}{count}", "sandboxGitMore {path}{file}{error}2995"]);
+    expect(container.textContent).not.toContain("undefined");
   });
 
   it("shows what a command reported only for its own project", async () => {

@@ -1520,20 +1520,21 @@ export interface ExchangeRates {
 export type SandboxStatus =
   | { state: "ready" }
   | { state: "missing"; bytes: number }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" | "noZstd" }
   | { state: "none" };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
   | { reason: "unpinned"; path: string }
-  | { reason: "unreadable"; file: string; error: string }
-  | { reason: "noRepo" };
+  | { reason: "unreadable"; file: string; error: string };
 
 /** What a sandbox did to git in a project: repositories it made, ones whose config, hooks or attributes it changed,
  * and why Draggy's git is off. Nothing in it is ever deleted. */
 export interface SandboxGitNotice {
+  /** At most five paths across `planted` and `changed`; `more` counts the rest. */
   planted: string[];
   changed: string[];
+  more: number;
   gitOff: SandboxGitOff | null;
 }
 

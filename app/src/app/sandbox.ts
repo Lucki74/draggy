@@ -90,8 +90,8 @@ export function commandSandbox(status: SandboxStatus): "vm" | "none" | undefined
   return status.state === "ready" ? "vm" : "none";
 }
 
-/** A VM's first start takes seconds, so it boots as soon as a chat that can run commands is open. The chat's git
- * notice is read then too, also when no VM runs, since an earlier VM may have left a repository behind. */
+/** A VM's first start takes seconds, so it boots as soon as a chat that can run commands is open, unless YOLO runs
+ * them on this computer. The chat's git notice is read then too, since an earlier VM may have left a repository. */
 export function useVmBoot(chat: {
   ready: boolean;
   runsCommands: boolean;
@@ -99,8 +99,9 @@ export function useVmBoot(chat: {
   chatId?: string;
   chatFolder: boolean;
   network: boolean;
+  yolo: boolean;
 }): void {
-  const { ready, runsCommands, workspaceId, chatId, chatFolder, network } = chat;
+  const { ready, runsCommands, workspaceId, chatId, chatFolder, network, yolo } = chat;
   useEffect(() => {
     publish({ workspaceId });
     if (!runsCommands) return;
@@ -110,10 +111,10 @@ export function useVmBoot(chat: {
       .catch(swallowed("sandbox", "the next command reports the git notice"));
   }, [runsCommands, workspaceId, chatId, chatFolder]);
   useEffect(() => {
-    if (!ready || !runsCommands) return;
+    if (!ready || !runsCommands || yolo) return;
     void window.draggy?.sandbox
       ?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network })
       .then((answer) => publish({ bootFailure: answer.success ? null : (answer.error ?? null) }))
       .catch(swallowed("sandbox", "the first command boots the VM instead"));
-  }, [ready, runsCommands, workspaceId, chatId, chatFolder, network]);
+  }, [ready, runsCommands, workspaceId, chatId, chatFolder, network, yolo]);
 }
