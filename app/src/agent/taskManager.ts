@@ -12,7 +12,7 @@ import {
 import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
 import { measureTurn, runAgentTurn } from "./agentLoop";
-import { createHookRunner } from "./hookRunner";
+import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
@@ -659,12 +659,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             entries: project.trusted ? project.entries : [],
             untrusted: !project.trusted && project.entries.length > 0,
           })),
-        onNotice: (notice) =>
-          hookNote(
-            notice.kind === "untrusted"
-              ? host.t("hooksUntrustedNotice")
-              : `${host.t("hookFailedNotice")} ${notice.event}: ${notice.message}`,
-          ),
+        onNotice: (notice) => hookNote(hookNoticeText(notice, host.t)),
         workspaceId,
         chatId,
         cwd: request.environment.projectRoot ?? "",

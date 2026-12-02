@@ -135,10 +135,14 @@ export function buildHookPayload(event: HookEvent, context: Omit<HookPayload, "h
   return payload;
 }
 
+/** Why a hook never ran: no shell to run it, the shell found no such command, no project folder, or another cause. */
+export type HookStartFailure = "shell" | "command" | "folder" | "other";
+
 export type HookDecision =
   | { action: "continue"; context?: string }
   | { action: "deny"; message: string }
-  | { action: "error"; message: string };
+  | { action: "error"; message: string }
+  | { action: "cannotStart"; message: string; reason: HookStartFailure };
 
 /** Exit 2 blocks with stderr, or stdout if empty; other non-zero exits are errors. */
 export function decideFromExit(
