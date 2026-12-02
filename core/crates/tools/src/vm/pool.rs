@@ -133,7 +133,27 @@ where
     ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
         let vm = self.vm(&busy, project).await?;
-        vm.exec(request, cancel, limits).await
+        let result = vm.exec(request, cancel, limits).await;
+        if let Err(SandboxError::Agent(_)) = &result {
+            self.retire(project, &busy.slot);
+        }
+        result
+    }
+
+    /// Drops a slot whose VM died, so the next run boots a new one instead of failing the same way.
+    fn retire(&self, project: &Path, dead: &Arc<Slot<B>>) {
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if slots
+            .get(project)
+            .is_some_and(|slot| Arc::ptr_eq(slot, dead))
+            && let Some(old) = slots.remove(project)
+        {
+            tracing::warn!(target: "tools.vm", "vm unreachable, retired");
+            tokio::spawn(stop_when_free(old));
+        }
     }
 
     /// The projects with a VM running, for tests and diagnostics.
@@ -252,6 +272,11 @@ mod tests {
             cancel: &CancelToken,
             _: CaptureLimits,
         ) -> Result<ExecOutput, SandboxError> {
+            if request.command == "unreachable" {
+                return Err(SandboxError::Agent(
+                    std::io::ErrorKind::ConnectionRefused.into(),
+                ));
+            }
             let cancelled = request.command == "hang";
             if cancelled {
                 cancel.cancelled().await;
@@ -393,5 +418,38 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(*log.networks.lock().expect("log"), [false, true]);
         assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the old VM is stopped");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_vm_is_replaced_on_the_next_run() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        let error = pool
+            .exec(
+                project,
+                false,
+                &run("unreachable"),
+                &CancelToken::new(),
+                CaptureLimits::unbounded(),
+            )
+            .await
+            .expect_err("the failed run reports it");
+        assert!(matches!(error, SandboxError::Agent(_)), "{error}");
+        pool.exec(
+            project,
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2, "a new VM booted");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.stops.load(Ordering::SeqCst),
+            1,
+            "the dead one is stopped"
+        );
     }
 }

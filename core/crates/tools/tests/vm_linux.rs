@@ -1,6 +1,6 @@
-//! Installs the sandbox from local copies of the pinned release files, then runs commands through the pool as the
-//! command tool does. Runs only when DRAGGY_SANDBOX_FILES (a folder holding those files) and DRAGGY_KRUN_LAUNCHER
-//! are set; the network-on test also needs the system passt.
+//! Installs the sandbox from a local copy of the pinned root disk, then runs commands through the pool as the
+//! command tool does. Runs only when DRAGGY_SANDBOX_FILES (a folder holding that file), DRAGGY_KRUN_LAUNCHER and
+//! DRAGGY_KRUN_LIB_DIR are set; the network-on test also needs the system passt.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -16,17 +16,18 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A setup installed once into the test target's temp folder, or None when the variables are not set.
 async fn installed() -> Option<Arc<Setup>> {
-    let (Some(files), Some(launcher)) = (
+    let (Some(files), Some(launcher), Some(lib_dir)) = (
         std::env::var_os("DRAGGY_SANDBOX_FILES").map(PathBuf::from),
         std::env::var_os("DRAGGY_KRUN_LAUNCHER").map(PathBuf::from),
+        std::env::var_os("DRAGGY_KRUN_LIB_DIR").map(PathBuf::from),
     ) else {
-        eprintln!("skipped: set DRAGGY_SANDBOX_FILES and DRAGGY_KRUN_LAUNCHER to boot a VM");
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
+        );
         return None;
     };
-    let setup = Setup::new(
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join("vm-setup"),
-        Some(launcher),
-    );
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("vm-setup");
+    let setup = Setup::new(dir.clone(), Some(launcher), Some(lib_dir));
     let _one = INSTALL.lock().await;
     if setup.status() != Status::Ready {
         let started = Instant::now();
@@ -42,6 +43,17 @@ async fn installed() -> Option<Arc<Setup>> {
             .await
             .expect("installs from the pinned files");
         eprintln!("install: {} ms", started.elapsed().as_millis());
+        let disk = std::fs::read_dir(&dir)
+            .expect("installed")
+            .flatten()
+            .find(|entry| entry.file_name().to_string_lossy().ends_with(".ext4"))
+            .expect("a root disk")
+            .metadata()
+            .expect("stat");
+        assert!(
+            std::os::unix::fs::MetadataExt::blocks(&disk) * 512 < disk.len() / 2,
+            "the root disk stays sparse"
+        );
     }
     assert_eq!(setup.status(), Status::Ready);
     Some(Arc::new(setup))
@@ -216,5 +228,51 @@ async fn the_network_is_off_unless_asked_for() {
     }
     let on = run(&pool, project.path(), true, probe).await;
     assert!(on.output.contains("reached"), "{}", on.output);
+    pool.stop_all().await;
+}
+
+/// Kills the launcher of the VM serving `project`, found by the project path in its arguments.
+fn kill_launcher(project: &Path) {
+    let needle = project.to_string_lossy().into_owned();
+    let mut killed = 0;
+    for entry in std::fs::read_dir("/proc").expect("proc").flatten() {
+        let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        let cmdline = String::from_utf8_lossy(&cmdline);
+        if cmdline.contains("--krun") && cmdline.contains(&needle) {
+            let pid: i32 = entry.file_name().to_string_lossy().parse().expect("a pid");
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::SIGKILL)
+                .expect("kills");
+            killed += 1;
+        }
+    }
+    assert_eq!(killed, 1, "one launcher serves the project");
+}
+
+#[tokio::test]
+async fn a_dead_vm_is_replaced_on_the_next_command() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = setup.pool();
+    let project = tempfile::tempdir().expect("temp dir");
+    assert!(run(&pool, project.path(), false, "true").await.success);
+    kill_launcher(project.path());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let failed = run_in_vm(
+        &pool,
+        project.path(),
+        false,
+        command(project.path(), "true"),
+        None,
+    )
+    .await;
+    assert!(
+        failed.is_err(),
+        "the command that met the dead VM reports it"
+    );
+    assert!(
+        run(&pool, project.path(), false, "true").await.success,
+        "the next command boots a new VM"
+    );
     pool.stop_all().await;
 }
