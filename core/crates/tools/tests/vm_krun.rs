@@ -457,3 +457,131 @@ async fn the_vm_outlives_the_thread_that_started_it() {
     assert_eq!(output.stdout.head, "alive\n", "{output:?}");
     vm.stop().await;
 }
+
+/// Runs git on the host, as a person would in the project.
+fn host_git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn repository() -> tempfile::TempDir {
+    let project = tempfile::tempdir().expect("temp dir");
+    host_git(project.path(), &["init", "-q"]);
+    host_git(
+        project.path(),
+        &["commit", "-q", "--allow-empty", "-m", "first commit"],
+    );
+    project
+}
+
+/// Calls `call` through ctypes in the guest and prints `ok` or the errno.
+fn syscall_script(call: &str) -> String {
+    format!(
+        "python3 -c \"import ctypes,os,struct; l=ctypes.CDLL(None,use_errno=True); \
+         print('ok' if ({call}) >= 0 else os.strerror(ctypes.get_errno()))\""
+    )
+}
+
+#[tokio::test]
+async fn guest_root_cannot_write_the_projects_git_folder() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let hook = run(&vm, "touch .git/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let config = run(&vm, "git config core.fsmonitor x", "").await;
+    assert_ne!(code(&config), Some(0), "{config:?}");
+    let log = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(code(&log), Some(0), "{log:?}");
+    assert_eq!(log.stdout.head, "first commit\n");
+    vm.stop().await;
+    assert!(!project.path().join(".git/hooks/x").exists());
+    let host_config = std::fs::read_to_string(project.path().join(".git/config")).expect("config");
+    assert!(!host_config.contains("fsmonitor"), "{host_config}");
+}
+
+#[tokio::test]
+async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let unmount = syscall_script("l.umount2(b'/mnt/project/.git', 2)");
+    let output = run(&vm, &unmount, "").await;
+    assert_eq!(
+        output.stdout.head, "Operation not permitted\n",
+        "{output:?}"
+    );
+    // In a new user namespace the copied mounts are locked to their parents.
+    let output = run(&vm, &format!("unshare -Urm {unmount}"), "").await;
+    assert_eq!(output.stdout.head, "Invalid argument\n", "{output:?}");
+    // A file handle opens a file without a path walk, so it would pass beneath the mount.
+    let handle = "l.open_by_handle_at(os.open('.', 0), struct.pack('Ii', 8, 1) + bytes(8), 0)";
+    let output = run(&vm, &syscall_script(handle), "").await;
+    assert_eq!(
+        output.stdout.head, "Operation not permitted\n",
+        "{output:?}"
+    );
+    // Root may set core_pattern or uevent_helper, so programs the kernel starts must get no more than it has.
+    let output = run(&vm, "cat /proc/sys/kernel/usermodehelper/bset", "").await;
+    let own = run(&vm, "grep CapBnd /proc/self/status", "").await;
+    assert_eq!(output.stdout.head, "2684618235\t0\n", "{output:?}");
+    assert_eq!(own.stdout.head, "CapBnd:\t00000000a00405fb\n", "{own:?}");
+    let raw = "python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)'";
+    let output = run(&vm, raw, "").await;
+    assert!(
+        output.stderr.head.contains("Operation not permitted"),
+        "{output:?}"
+    );
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn guest_root_keeps_its_file_powers() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let command = "mkdir /tmp/theirs && chown 1000:1000 /tmp/theirs && chmod 700 /tmp/theirs \
+                   && echo x > /tmp/theirs/f && setpriv --reuid=1000 --regid=1000 --clear-groups id -u";
+    let output = run(&vm, command, "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    assert_eq!(output.stdout.head, "1000\n");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_worktree_reads_its_history_but_cannot_rewrite_its_git_file() {
+    let main = repository();
+    let outer = tempfile::tempdir().expect("temp dir");
+    let worktree = outer.path().join("wt");
+    host_git(
+        main.path(),
+        &["worktree", "add", "-q", worktree.to_str().expect("utf-8")],
+    );
+    let pointer = std::fs::read_to_string(worktree.join(".git")).expect("pointer");
+    let Some(vm) = boot(&worktree, false).await else {
+        return;
+    };
+    let rewrite = run(&vm, "echo 'gitdir: /tmp/planted' > .git", "").await;
+    assert_ne!(code(&rewrite), Some(0), "{rewrite:?}");
+    let config = run(&vm, "git config core.fsmonitor x", "").await;
+    assert_ne!(code(&config), Some(0), "{config:?}");
+    let log = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(code(&log), Some(0), "{log:?}");
+    assert_eq!(log.stdout.head, "first commit\n");
+    vm.stop().await;
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".git")).expect("pointer"),
+        pointer
+    );
+    let host_config = std::fs::read_to_string(main.path().join(".git/config")).expect("config");
+    assert!(!host_config.contains("fsmonitor"), "{host_config}");
+}
