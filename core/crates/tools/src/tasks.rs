@@ -349,7 +349,9 @@ impl TaskManager {
         }
         *task.stdin.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
-        let ended = {
+        {
+            // The report is queued under the same locks that mark the end, so whoever sees the end can take it.
+            let mut chats = self.chats();
             let mut run = task.lock();
             run.exit_code = status.and_then(|s| s.code());
             run.ended_at = Some(Instant::now());
@@ -360,24 +362,23 @@ impl TaskManager {
             } else {
                 Status::Failed
             };
-            let cleaned = clean_output(&run.buf);
-            Ended {
-                id: task.id.clone(),
-                command: task.command.clone(),
-                status: run.status,
-                exit_code: run.exit_code,
-                duration: run.ended_at.unwrap_or_else(Instant::now) - task.started,
-                tail: tail_lines(&cleaned, 20.0),
+            if !self.closing.load(Ordering::Relaxed) {
+                let cleaned = clean_output(&run.buf);
+                chats
+                    .entry(chat.to_string())
+                    .or_default()
+                    .inbox
+                    .push(Ended {
+                        id: task.id.clone(),
+                        command: task.command.clone(),
+                        status: run.status,
+                        exit_code: run.exit_code,
+                        duration: run.ended_at.unwrap_or_else(Instant::now) - task.started,
+                        tail: tail_lines(&cleaned, 20.0),
+                    });
             }
-        };
-        task.changed.notify_all();
-        if !self.closing.load(Ordering::Relaxed) {
-            self.chats()
-                .entry(chat.to_string())
-                .or_default()
-                .inbox
-                .push(ended);
         }
+        task.changed.notify_all();
     }
 
     pub fn list(&self, chat: &str) -> Vec<TaskInfo> {
@@ -742,9 +743,12 @@ mod tests {
         let info = start(&m, dir.path(), "echo hello; echo oops 1>&2");
         let done = settle(&m, &info.id);
         assert_eq!(done.info.status, Status::Exited);
-        assert!(done.text.contains("hello") && done.text.contains("oops"));
+        // The task may end before the wait starts, so the output is read the way the model reads it.
+        let output = m
+            .output("chat", &info.id, &OutputQuery::default())
+            .expect("output");
+        assert!(output.text.contains("hello") && output.text.contains("oops"));
 
-        std::thread::sleep(Duration::from_millis(100));
         let ended = m.take_ended("chat");
         assert_eq!(ended.len(), 1);
         assert!(describe_ended(&ended).contains("finished with exit code 0"));

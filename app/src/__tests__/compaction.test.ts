@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  COMPACT_AT,
+  COMPACT_RESERVE_MAX,
+  COMPACT_RESERVE_SHARE,
   KEEP_RECENT_MESSAGES,
   MIN_FOLD_MESSAGES,
   SUMMARY_CHAR_BUDGET,
@@ -283,9 +284,9 @@ describe("the constants agree with each other", () => {
     expect(MIN_FOLD_MESSAGES).toBeLessThanOrEqual(KEEP_RECENT_MESSAGES);
   });
 
-  it("folds well before the window is full", () => {
-    expect(COMPACT_AT).toBeGreaterThan(0);
-    expect(COMPACT_AT).toBeLessThan(0.8);
+  it("keeps some of the window free for the next question and reply", () => {
+    expect(COMPACT_RESERVE_SHARE).toBeGreaterThan(0);
+    expect(COMPACT_RESERVE_MAX).toBeGreaterThan(0);
   });
 });
 
@@ -296,8 +297,87 @@ describe("a fold a provider refuses", () => {
     const failure = JSON.stringify({ error: { kind: "provider-rate-limited", status: 429, message: "Rate limited" } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(failure, { status: 429 })));
     const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
-    const folded = await runCompaction({ model: "@openai/gpt-x", numCtx: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+    const folded = await runCompaction({ model: "@openai/gpt-x", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
     expect(folded).toBeNull();
+  });
+});
+
+describe("a fold bigger than the summary model's window", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is read in turns that each fit the window, and the notes add up", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+        sent.push(body.messages.reduce((total, message) => total + message.content.length, 0));
+        return new Response(JSON.stringify({ choices: [{ message: { content: `part ${sent.length}` } }] }), { status: 200 });
+      }),
+    );
+    // 40 messages of 4000 characters, about 40k tokens, into an 8k window.
+    const messages = conversation(40, 4000);
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 34 } });
+
+    expect(sent.length).toBeGreaterThan(1);
+    // At two characters a token, every request leaves the reply its room.
+    for (const chars of sent) expect(chars / 2).toBeLessThan(8192 - 1024);
+    expect(folded?.throughIndex).toBe(34);
+    expect(folded?.summary).toContain(`part ${sent.length}`);
+  });
+
+  it("keeps the turns that worked when a later one fails", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        return calls === 1
+          ? new Response(JSON.stringify({ choices: [{ message: { content: "first part" } }] }), { status: 200 })
+          : new Response("{}", { status: 500 });
+      }),
+    );
+    const messages = conversation(40, 4000);
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 34 } });
+
+    expect(folded?.summary).toBe("first part");
+    expect(folded?.throughIndex).toBeGreaterThan(0);
+    expect(folded?.throughIndex).toBeLessThan(34);
+  });
+
+  it("keeps the turns that worked when a later request throws", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls > 1) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({ choices: [{ message: { content: "first part" } }] }), { status: 200 });
+      }),
+    );
+    const messages = conversation(40, 4000);
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 34 } });
+
+    expect(folded?.summary).toBe("first part");
+    expect(folded?.throughIndex).toBeLessThan(34);
+  });
+
+  it("reads a piece the provider refused again at half the size when the window is unknown", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const chars = String(init?.body).length;
+        sent.push(chars);
+        if (chars > 12_000) return new Response(JSON.stringify({ error: { kind: "provider-context-too-long" } }), { status: 400 });
+        return new Response(JSON.stringify({ choices: [{ message: { content: `part ${sent.length}` } }] }), { status: 200 });
+      }),
+    );
+    const messages = conversation(10, 2000);
+    const folded = await runCompaction({ model: "@ollama/gpt-x", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 8 } });
+
+    expect(sent[0]).toBeGreaterThan(12_000);
+    expect(folded?.throughIndex).toBe(8);
   });
 });
 
@@ -317,7 +397,7 @@ describe("compaction on native thinking models", () => {
       }),
     );
     const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
-    await runCompaction({ model: "qwen-model", numCtx: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+    await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
 
     expect(capturedBody).toMatchObject({
       think: false,
@@ -338,7 +418,7 @@ describe("compaction on native thinking models", () => {
       ),
     );
     const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
-    const folded = await runCompaction({ model: "qwen-model", numCtx: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
 
     expect(folded?.summary).toBe("Extracted notes.");
   });
@@ -356,7 +436,7 @@ describe("compaction on native thinking models", () => {
       ),
     );
     const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
-    const folded = await runCompaction({ model: "qwen-model", numCtx: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
 
     expect(folded?.summary).toBe("Notes from reasoning.");
   });

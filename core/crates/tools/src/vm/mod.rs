@@ -1,6 +1,7 @@
 //! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on
 //! Linux so far. Not wired into the app yet; issue #278 has the design and the measurements.
 
+pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
 pub mod proxy;
@@ -26,6 +27,12 @@ pub struct VmConfig {
     pub network: bool,
     pub vcpus: u8,
     pub ram_mib: u32,
+}
+
+impl AsRef<VmConfig> for VmConfig {
+    fn as_ref(&self) -> &VmConfig {
+        self
+    }
 }
 
 /// What every command gets with the network on. The guest's relay listens on 127.0.0.1:3128.
