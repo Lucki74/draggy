@@ -54,7 +54,7 @@ describe("the composer's model list", () => {
     expect(group.querySelector('[data-icon="openai"]')).not.toBeNull();
     expect(screen.getByRole("group", { name: en("draggyEngine") }).textContent).toContain("a");
     fireEvent.click(group.querySelector("button")!);
-    expect(onPick).toHaveBeenCalledWith("@openai/gpt-x");
+    expect(onPick).toHaveBeenCalledWith("@openai/gpt-x", true);
   });
 
   it("offers a search past eight models, across every group", async () => {

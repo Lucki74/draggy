@@ -640,3 +640,34 @@ fn a_stop_signal_stops_the_vm() {
         );
     }
 }
+
+#[test]
+fn git_stays_off_where_the_apps_sandbox_state_says_so() {
+    let project = Project::new();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(project.path())
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+    // The app's data folder, with a sandbox session that pinned no repository for this project.
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let state = json!({"version": 1, "projects": {project.shown(): {"pin": null}}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("git_status", json!({})),
+            Reply::text("Done."),
+        ],
+        &["--tools", "git_status"],
+        &[("APPDATA", appdata)],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let output = first(&finished, "tool_result")["output"].clone();
+    let output = output.as_str().expect("text");
+    assert!(output.contains("not a git repository"), "{output}");
+}

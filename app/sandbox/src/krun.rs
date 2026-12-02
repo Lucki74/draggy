@@ -15,21 +15,30 @@ pub struct VmSpec {
     pub vcpus: u8,
     pub ram_mib: u32,
     pub project: String,
+    /// The project's git folder, shared read-only under the tag `git`, since the host runs hooks and config from it.
+    #[serde(default)]
+    pub git: Option<String>,
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
-    /// With the network on, stdin is this VM's end of a socket pair whose other end passt holds.
-    pub net: bool,
+    /// Core's pid; the VM exits once its parent is no longer this process.
+    pub parent: u32,
+    /// With the network on, the port the guest connects to for the host's proxy.
+    pub proxy: Option<GuestPort>,
     pub exec: String,
     pub args: Vec<String>,
     pub env: Vec<String>,
 }
 
+/// A vsock port the guest connects to, which libkrun carries to a unix socket the host listens on.
+#[derive(Debug, Deserialize)]
+pub struct GuestPort {
+    pub port: u32,
+    pub socket: String,
+}
+
 const RTLD_NOW: c_int = 2;
 const RTLD_GLOBAL: c_int = 0x100;
-/// COMPAT_NET_FEATURES in libkrun.h: checksum and segmentation offloads, which passt handles.
-const COMPAT_NET_FEATURES: u32 = 1 | 1 << 1 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14;
-const NET_FLAG_DHCP_CLIENT: u32 = 1 << 1;
 /// libkrun puts argv and env on the guest kernel command line: a newline panics it, and ~1600 bytes hang the VM.
 const MAX_CMDLINE: usize = 1024;
 
@@ -38,8 +47,8 @@ extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
-    fn dup(fd: c_int) -> c_int;
-    fn dup2(from: c_int, to: c_int) -> c_int;
+    fn getppid() -> c_int;
+    fn _exit(code: c_int) -> !;
 }
 
 fn last_dl_error() -> String {
@@ -92,10 +101,10 @@ type VmConfig = unsafe extern "C" fn(u32, u8, u32) -> i32;
 type AddDisk = unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> i32;
 type Remount = unsafe extern "C" fn(u32, *const c_char, *const c_char, *const c_char) -> i32;
 type AddFs = unsafe extern "C" fn(u32, *const c_char, *const c_char) -> i32;
+type AddFs3 = unsafe extern "C" fn(u32, *const c_char, *const c_char, u64, bool) -> i32;
 type CtxOnly = unsafe extern "C" fn(u32) -> i32;
 type AddVsock = unsafe extern "C" fn(u32, u32) -> i32;
 type VsockPort = unsafe extern "C" fn(u32, u32, *const c_char, bool) -> i32;
-type AddNet = unsafe extern "C" fn(u32, *const c_char, c_int, *const u8, u32, u32) -> i32;
 type Workdir = unsafe extern "C" fn(u32, *const c_char) -> i32;
 type Exec =
     unsafe extern "C" fn(u32, *const c_char, *const *const c_char, *const *const c_char) -> i32;
@@ -110,23 +119,28 @@ pub fn validate(spec: &VmSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves the network socket off fd 0 and puts /dev/null there, so libkrun's console cannot read it.
-fn take_stdin() -> Result<c_int, String> {
-    let null = std::fs::File::open("/dev/null").map_err(|error| format!("/dev/null: {error}"))?;
-    // SAFETY: plain descriptor calls; fd 0 is the socket core handed over and nothing else uses it.
-    let fd = unsafe { dup(0) };
-    if fd < 0 || unsafe { dup2(std::os::fd::AsRawFd::as_raw_fd(&null), 0) } < 0 {
-        return Err(format!(
-            "network socket: {}",
-            std::io::Error::last_os_error()
-        ));
+/// Exits once core does. The parent death signal would fire when core's spawning thread ends instead, which tokio
+/// retires while the VM runs.
+fn die_with(parent: u32) -> Result<(), String> {
+    // SAFETY: getppid cannot fail.
+    let alive = move || u32::try_from(unsafe { getppid() }).ok() == Some(parent);
+    if !alive() {
+        return Err("core exited before the VM started".into());
     }
-    Ok(fd)
+    std::thread::spawn(move || {
+        while alive() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        // SAFETY: ends the process at once, as the guest's own exit does.
+        unsafe { _exit(1) }
+    });
+    Ok(())
 }
 
 /// Configures the VM and enters it. Returns only on an error; the process exits with the guest otherwise.
 pub fn run(spec: &VmSpec) -> Result<(), String> {
     validate(spec)?;
+    die_with(spec.parent)?;
     let dir = Path::new(&spec.lib_dir);
     // libkrun dlopens libkrunfw by soname; loading it first by full path makes that find this copy.
     open(&dir.join("libkrunfw.so.5"))?;
@@ -137,7 +151,11 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
     let agent_dir = cstr(&spec.agent_dir)?;
     let socket = cstr(&spec.socket)?;
     let exec = cstr(&spec.exec)?;
-    let net_fd = if spec.net { Some(take_stdin()?) } else { None };
+    let proxy = spec
+        .proxy
+        .as_ref()
+        .map(|proxy| Ok::<_, String>((proxy.port, cstr(&proxy.socket)?)))
+        .transpose()?;
     let args: Vec<CString> = spec
         .args
         .iter()
@@ -191,17 +209,36 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
                 options,
             ),
         )?;
-        let add_fs = symbol::<AddFs>(lib, "krun_add_virtiofs")?;
         let (agent_tag, project_tag) = (cstr("agent")?, cstr("project")?);
+        // Read-only, so the guest cannot change the agent or fill the host's RAM-backed /tmp through it.
         check(
-            "krun_add_virtiofs agent",
-            add_fs(ctx, agent_tag.as_ptr(), agent_dir.as_ptr()),
+            "krun_add_virtiofs3 agent",
+            symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                ctx,
+                agent_tag.as_ptr(),
+                agent_dir.as_ptr(),
+                0,
+                true,
+            ),
         )?;
         check(
             "krun_add_virtiofs project",
-            add_fs(ctx, project_tag.as_ptr(), project.as_ptr()),
+            symbol::<AddFs>(lib, "krun_add_virtiofs")?(ctx, project_tag.as_ptr(), project.as_ptr()),
         )?;
-        // The implicit vsock carries TSI, which reaches the host's localhost, so it never runs; passt is the network.
+        if let Some(git) = &spec.git {
+            let (git_tag, git) = (cstr("git")?, cstr(git)?);
+            check(
+                "krun_add_virtiofs3 git",
+                symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                    ctx,
+                    git_tag.as_ptr(),
+                    git.as_ptr(),
+                    0,
+                    true,
+                ),
+            )?;
+        }
+        // The implicit vsock carries TSI, which gives the guest the host's network, so it never runs.
         check(
             "krun_disable_implicit_vsock",
             symbol::<CtxOnly>(lib, "krun_disable_implicit_vsock")?(ctx),
@@ -210,20 +247,6 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             "krun_add_vsock",
             symbol::<AddVsock>(lib, "krun_add_vsock")?(ctx, 0),
         )?;
-        if let Some(net_fd) = net_fd {
-            let mac: [u8; 6] = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
-            check(
-                "krun_add_net_unixstream",
-                symbol::<AddNet>(lib, "krun_add_net_unixstream")?(
-                    ctx,
-                    std::ptr::null(),
-                    net_fd,
-                    mac.as_ptr(),
-                    COMPAT_NET_FEATURES,
-                    NET_FLAG_DHCP_CLIENT,
-                ),
-            )?;
-        }
         check(
             "krun_add_vsock_port2",
             symbol::<VsockPort>(lib, "krun_add_vsock_port2")?(
@@ -233,6 +256,17 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
                 true,
             ),
         )?;
+        if let Some((port, socket)) = &proxy {
+            check(
+                "krun_add_vsock_port2 proxy",
+                symbol::<VsockPort>(lib, "krun_add_vsock_port2")?(
+                    ctx,
+                    *port,
+                    socket.as_ptr(),
+                    false,
+                ),
+            )?;
+        }
         let slash = cstr("/")?;
         check(
             "krun_set_workdir",
@@ -262,10 +296,12 @@ mod tests {
             vcpus: 1,
             ram_mib: 512,
             project: String::new(),
+            git: None,
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
-            net: false,
+            parent: 1,
+            proxy: None,
             exec: "/usr/bin/python3".into(),
             args,
             env: vec!["PATH=/usr/bin".into()],

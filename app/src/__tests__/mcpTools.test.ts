@@ -192,7 +192,7 @@ describe("keeping the registry in step with the running servers", () => {
 
   it("removes the tools of a server that has stopped", () => {
     syncMcpTools([server()], call);
-    expect(allTools()).toHaveLength(1);
+    expect(allTools().map((spec) => spec.name)).toEqual(["github__create_issue", "tool_search"]);
 
     // A tool left in the catalogue after its server is gone is one the model
     // was told it could use and cannot.
@@ -223,6 +223,7 @@ describe("keeping the registry in step with the running servers", () => {
     expect(allTools().map((spec) => spec.name).sort()).toEqual([
       "github__create_issue",
       "slack__post_message",
+      "tool_search",
     ]);
   });
 

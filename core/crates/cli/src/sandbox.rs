@@ -7,14 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
-use draggy_tools::vm::linux::{Download, LinuxVm, Setup, Status, Unavailable};
-use draggy_tools::vm::pool::Pool;
+use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status, Unavailable};
 use tokio::runtime::Handle;
 
 /// The VM a run's commands go to.
 #[derive(Clone)]
 pub struct Vm {
-    pool: Arc<Pool<LinuxVm>>,
+    pool: Arc<LinuxPool>,
     network: bool,
 }
 
@@ -105,9 +104,6 @@ pub fn open(runtime: &Handle, project: &Path, network: bool) -> Result<Vm, Strin
     if status != Status::Ready {
         return Err(reason(&status));
     }
-    if network && !Setup::network_available() {
-        return Err("--network needs passt; install it with your package manager".to_owned());
-    }
     setup.sweep_runs();
     let _inside = runtime.enter();
     let pool = Arc::new(setup).pool();
@@ -133,11 +129,6 @@ pub fn status() -> u8 {
                 );
             } else {
                 println!("Commands run on this computer: {}.", reason(&status));
-            }
-            if !Setup::network_available() {
-                println!(
-                    "--network is unavailable: it needs passt; install it with your package manager."
-                );
             }
             0
         }

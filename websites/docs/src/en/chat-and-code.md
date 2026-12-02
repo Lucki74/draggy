@@ -69,6 +69,6 @@ The session menu in the sidebar exports a conversation as Markdown (`.md`), HTML
 
 ## When a conversation gets long {#long-conversations}
 
-When a reply reaches the context limit and the model has room, Draggy moves the window up to the next size and keeps writing. If the conversation reaches 60% of what the model can hold, Draggy folds the older part of the conversation into a summary, and the conversation carries on. For paid cloud models, that point is capped at 64,000 tokens unless you set a limit.
+When a reply reaches the context limit and the model has room, Draggy moves the window up to the next size and keeps writing. When the free space falls to a quarter of what the model can hold, or to 50,000 tokens on a large window, Draggy folds the older part of the conversation into a summary, and the conversation carries on. Instructions, tools, memory and skills count toward that point. For paid cloud models, it is capped at 64,000 tokens unless you set a limit. When a provider does not say how much its model can hold, Draggy folds at that cap, at your limit, or after the provider turns a message down as too long. A server that cuts the conversation short without saying so never turns one down, so give it a limit.
 
 `/compact` does it now. `/compact-limit 20k` moves the point, and `auto` puts it back.
