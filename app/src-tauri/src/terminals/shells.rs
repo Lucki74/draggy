@@ -462,7 +462,7 @@ mod tests {
         let apps = fake_wsl_bash(dir.path(), &["Microsoft", "WindowsApps"]);
         std::fs::write(apps.join("powershell.exe"), b"").expect("powershell");
         let env = env_with(std::slice::from_ref(&apps), vec![]);
-        let run = invocation(&env, "", None, Some("bash"), false, &[]).expect("fallback");
+        let run = invocation(&env, "", None, Some("bash")).expect("fallback");
         assert_eq!(run.shell, "powershell");
         assert_eq!(run.file, apps.join("powershell.exe"));
         assert_eq!(
