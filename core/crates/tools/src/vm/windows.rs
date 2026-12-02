@@ -155,6 +155,8 @@ impl Setup {
             .await;
         match answer {
             Ok(output) if output.success => Status::Ready,
+            // The list would only wait for the same boot again.
+            Ok(output) if wslc::boot_failed(&output.text) => self.failed(output.text).await,
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
             Ok(output) => match self.has_image(&image).await {
                 Some(false) => Status::Missing {
@@ -587,6 +589,27 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         assert_eq!(machine.setup().status().await, Status::Ready);
         assert_eq!(machine.calls().lines().count(), 2, "{}", machine.calls());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vm_that_never_boots_fails_the_check_without_a_list() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "wsl/wslc.exe",
+            "echo 'Unspecified error' >&2; echo 'Error code: E_FAIL' >&2; exit 1",
+        );
+        let Status::Failed { error } = machine.setup().status().await else {
+            panic!("not failed");
+        };
+        assert!(error.contains("E_FAIL"), "{error}");
+        let calls = machine.calls();
+        let wslc: Vec<&str> = calls.lines().filter(|line| line.contains("wslc")).collect();
+        assert_eq!(wslc.len(), wslc::TRIES as usize, "{calls}");
+        assert!(
+            wslc.iter().all(|line| line.contains(" image inspect ")),
+            "{calls}"
+        );
     }
 
     /// wslc as on French Windows: `image inspect` fails in French, `image list` prints what `list` prints.
