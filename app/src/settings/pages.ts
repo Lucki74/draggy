@@ -9,7 +9,6 @@ export type SettingsTab =
   | "models"
   | "providers"
   | "web"
-  | "research"
   | "usage"
   | "data"
   | "diagnostics"
@@ -48,7 +47,6 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "models", label: "models", icon: "cpu", keywords: ["installed", "downloadModel", "embeddingModel", "contextGroup", "fixedContextSize", "library"] },
       { id: "providers", label: "providers", icon: "cloud", keywords: ["onThisComputer", "apiKeysGroup", "accountsGroup"] },
       { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "searxngUrl", "braveApiKey", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
-      { id: "research", label: "researchPage", icon: "book-open" },
       { id: "usage", label: "statistics", icon: "chart-bar" },
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },

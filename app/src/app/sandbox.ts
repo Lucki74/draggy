@@ -1,5 +1,6 @@
-/** The Linux sandbox VM as the renderer sees it: one status shared by the chat notice, the settings page and the
- * agent's tool environment. Other systems answer `none` and nothing here changes how they run commands. */
+/** The command sandbox as the renderer sees it, a VM on Linux and a WSL container on Windows: one status shared by
+ * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS answers `none` and
+ * nothing here changes how it runs commands. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
@@ -27,6 +28,7 @@ let state: SandboxState = {
   gitNotices: {},
 };
 const listeners = new Set<() => void>();
+let resumed = false;
 
 function publish(next: Partial<SandboxState>) {
   state = { ...state, ...next };
@@ -48,7 +50,14 @@ export async function refreshSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api) return;
   try {
-    publish({ status: await api.status() });
+    const status = await api.status();
+    publish({ status });
+    // The Draggy installer set up WSL before Windows restarted, so the download goes on by itself, once: a failure
+    // stays in the notice with its button.
+    if (status.state === "missing" && status.resume === true && !resumed) {
+      resumed = true;
+      void installSandbox();
+    }
   } catch (error) {
     logRendererError("sandbox", "status failed", error);
   }
@@ -85,8 +94,9 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run on Linux: the VM, on this computer after a yes because no VM can start, or on this
- * computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined off Linux. */
+/** Where the model's commands run on Linux and Windows: the sandbox, on this computer after a yes because no sandbox
+ * can start, or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined
+ * on macOS. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
   if (status.state === "none") return undefined;
   if (yolo) return "host";

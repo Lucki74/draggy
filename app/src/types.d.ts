@@ -1519,8 +1519,26 @@ export interface ExchangeRates {
 /** Where the model's commands can run on Linux. */
 export type SandboxStatus =
   | { state: "ready" }
-  | { state: "missing"; bytes: number }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" | "noZstd" }
+  /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
+  | { state: "missing"; bytes: number; resume?: boolean }
+  /** Windows: WSL is missing or too old. The Draggy installer sets it up; the app does not, since it needs administrator rights. */
+  | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
+  | {
+      state: "unavailable";
+      reason:
+        | "arch"
+        | "noKvm"
+        | "kvmDenied"
+        | "noLauncher"
+        | "noLibkrun"
+        | "noZstd"
+        | "noWsl"
+        | "wslOld"
+        | "noVirtualization"
+        | "restartPending";
+    }
+  /** Windows: WSL answered with an error none of the reasons explain. */
+  | { state: "failed"; error: string }
   | { state: "none" };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
@@ -1598,8 +1616,8 @@ export interface AppSettings {
   skillSuggestions?: boolean;
   /** Most child runs at once, 1 to 4. Unset means 2. Children that may edit always run alone. */
   subagentConcurrency?: number;
-  /** Most child runs one parent turn may start, 4 to 32. Unset means 8. */
-  subagentMaxPerTurn?: number;
+  /** Most child runs one parent turn may start, 4 to 32. Null or unset means no limit. */
+  subagentTurnLimit?: number | null;
   /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
   subagentModelWeak?: string;
   subagentModelMedium?: string;
@@ -2184,9 +2202,9 @@ declare global {
       };
 
       sandbox: {
-        /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
+        /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
         status: () => Promise<SandboxStatus>;
-        /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
+        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (

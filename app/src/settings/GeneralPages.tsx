@@ -208,7 +208,7 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
   return (
     <Page title={t("webSearchPage")}>
       <Group>
-        <Row label={t("searchProvider")} description={t("searchProviderHint")}>
+        <Row label={t("searchProvider")}>
           <Select
             label={t("searchProvider")}
             value={provider}
