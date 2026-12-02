@@ -45,6 +45,8 @@ pub struct GitRun {
     pub stdout: String,
     pub stderr: String,
     pub missing: bool,
+    /// Git did not reach its own exit: timed out, cancelled, cut off or never started. `code` is then 1.
+    pub unfinished: bool,
 }
 
 /// Runs git. The real one starts a hidden process through `spawn`; tests answer from a script.
@@ -101,13 +103,17 @@ impl GitRunner for SpawnRunner {
         match spawn::run("git", &argv, options).await {
             Ok(output) => {
                 // A run that was stopped, or never exited, counts as a failure with code 1, as Node reports it.
-                let stopped = output.timed_out || output.cancelled;
                 let code = match output.exit_code {
-                    Some(code) if !stopped && !output.stdout.is_cut() => code,
-                    _ => 1,
+                    Some(code)
+                        if !output.timed_out && !output.cancelled && !output.stdout.is_cut() =>
+                    {
+                        Some(code)
+                    }
+                    _ => None,
                 };
                 GitRun {
-                    code,
+                    code: code.unwrap_or(1),
+                    unfinished: code.is_none(),
                     stdout: output.stdout.head,
                     stderr: output.stderr.head,
                     missing: false,
@@ -123,6 +129,7 @@ impl GitRunner for SpawnRunner {
             // A run that never started has no stderr, as the reference's execFile callback gives none.
             Err(_) => GitRun {
                 code: 1,
+                unfinished: true,
                 ..GitRun::default()
             },
         }
