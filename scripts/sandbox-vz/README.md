@@ -11,7 +11,7 @@ The kernel is the `vmlinuz` from Debian's `linux-image-arm64` package, unchanged
 
 The host boots it with the command line `console=hvc0 loglevel=4 panic=-1 <ro|rw> draggy.port=<n>`. `panic=-1` restarts a guest whose kernel panics, where the default would leave it spinning.
 
-Two limits to know about. The DHCP lease is taken once and never renewed, so a VM with the network on should not outlive the lease, an hour on macOS. And a disk that was booted `rw` and then killed has an unfinished ext4 journal: it boots `rw` again, but not `ro` until it has.
+Two limits to know about. The DHCP lease is taken once and never renewed, so a VM with the network on should not outlive the lease, an hour on macOS. And a disk that has been booted `rw` does not boot `ro` again: no VM unmounts it cleanly, so its ext4 journal stays unfinished and a read-only device cannot replay it.
 
 Everything comes from [app/scripts/sandbox-vz-pin.json](../../app/scripts/sandbox-vz-pin.json): the snapshot.debian.org timestamp (the image's), the exact kernel and busybox package versions, the Debian image that runs the build, and the size and SHA-256 of each built file. The build fixes file modes, owners, times and order in the archive and compresses with `gzip -n`, so two builds from the same pin give the same bytes.
 
