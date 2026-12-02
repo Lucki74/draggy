@@ -1516,7 +1516,7 @@ export interface ExchangeRates {
 export type SandboxStatus =
   | { state: "ready"; network: boolean }
   | { state: "missing"; bytes: number; network: boolean }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher"; network: boolean }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun"; network: boolean }
   | { state: "none" };
 
 export interface AppSettings {

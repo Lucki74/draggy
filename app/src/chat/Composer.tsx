@@ -583,7 +583,7 @@ export function Composer({
                     </p>
                 )}
 
-                {surface === "code" && <SandboxNotice t={t} />}
+                {surface === "code" && <SandboxNotice t={t} yolo={permissionMode === "auto"} />}
 
                 {slowModel && surface === "code" && (
                     <p role="status" className="mb-2 px-1 text-[13px] text-text-secondary">

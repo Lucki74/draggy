@@ -9,9 +9,11 @@ export interface SandboxState {
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
+  /** Why the VM did not boot although setup is done. The next boot that works clears it. */
+  bootFailure: string | null;
 }
 
-let state: SandboxState = { status: { state: "none" }, installing: false, failure: null };
+let state: SandboxState = { status: { state: "none" }, installing: false, failure: null, bootFailure: null };
 const listeners = new Set<() => void>();
 
 function publish(next: Partial<SandboxState>) {
@@ -77,6 +79,7 @@ export function useVmBoot(chat: {
     if (!ready || !runsCommands) return;
     void window.draggy?.sandbox
       ?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network })
+      .then((answer) => publish({ bootFailure: answer.success ? null : (answer.error ?? null) }))
       .catch(swallowed("sandbox", "the first command boots the VM instead"));
   }, [ready, runsCommands, workspaceId, chatId, chatFolder, network]);
 }
