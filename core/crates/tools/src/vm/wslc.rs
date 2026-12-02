@@ -113,11 +113,11 @@ impl Sandbox for WslcSandbox {
         while stdout_open || stderr_open {
             tokio::select! {
                 read = read_some(&mut stdout_pipe, &mut stdout_buffer, &mut stdout_cut), if stdout_open => match read {
-                    Some(text) => sink.push(Stream::Stdout, &text),
+                    Some(text) => sink.push(Stream::Stdout, &text).await,
                     None => stdout_open = false,
                 },
                 read = read_some(&mut stderr_pipe, &mut stderr_buffer, &mut stderr_cut), if stderr_open => match read {
-                    Some(text) => sink.push(Stream::Stderr, &text),
+                    Some(text) => sink.push(Stream::Stderr, &text).await,
                     None => stderr_open = false,
                 },
                 () = cancel.cancelled() => {
@@ -185,14 +185,11 @@ fn detach(args: Vec<String>) {
 struct Sink<'a> {
     stdout: Capture,
     stderr: Capture,
-    output: Option<&'a mpsc::UnboundedSender<(Stream, String)>>,
+    output: Option<&'a mpsc::Sender<(Stream, String)>>,
 }
 
 impl<'a> Sink<'a> {
-    fn new(
-        limits: CaptureLimits,
-        output: Option<&'a mpsc::UnboundedSender<(Stream, String)>>,
-    ) -> Self {
+    fn new(limits: CaptureLimits, output: Option<&'a mpsc::Sender<(Stream, String)>>) -> Self {
         Self {
             stdout: Capture::new(limits),
             stderr: Capture::new(limits),
@@ -200,7 +197,8 @@ impl<'a> Sink<'a> {
         }
     }
 
-    fn push(&mut self, stream: Stream, text: &str) {
+    /// Waits while the caller is behind, as `wire` does.
+    async fn push(&mut self, stream: Stream, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -210,7 +208,7 @@ impl<'a> Sink<'a> {
         }
         if let Some(output) = self.output {
             // A caller that stopped listening still gets the captured output.
-            let _ = output.send((stream, text.to_string()));
+            let _ = output.send((stream, text.to_string())).await;
         }
     }
 
