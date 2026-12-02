@@ -273,7 +273,10 @@ jobs:
         with:
           workspaces: app/src-tauri
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       # vendor/ is git-ignored, so the pinned node, ffmpeg and ffprobe are fetched and checked against
       # node-pin-linux.json and ffmpeg-pin-linux.json. stage-sidecars-linux.sh copies them during the build.
