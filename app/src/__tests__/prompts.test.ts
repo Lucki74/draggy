@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { commandSandbox } from "../app/sandbox";
-import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, modelIdentityNote } from "../prompts";
+import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, modelIdentityNote, VM_NETWORK_PROMPTS } from "../prompts";
 import { registerBuiltinTools } from "../tools/builtin";
 import { registerCommandTools } from "../tools/commands";
 import { registerFileTools } from "../tools/files";
@@ -133,6 +133,15 @@ describe("where commands run on Linux", () => {
         expect(text).toContain(COMMAND_PLACE_PROMPTS[name as "host" | "none"]);
         expect(text).not.toMatch(/sandbox|\bVM\b|\/mnt\/project|Environment: Windows/i);
       }
+    }
+  });
+
+  it.each(PLACES)("%s: only the VM is told what the sandbox network allows", (_name, place) => {
+    for (const sandboxNetwork of [true, false]) {
+      const environment: ToolEnvironment = { ...PROJECT, projectRoot: "/home/ana/app", canRunCommands: true, commandSandbox: place, sandboxNetwork };
+      const prompt = buildSystemPrompt(SETTINGS, MODE, environment);
+      const said = (["on", "off"] as const).filter((state) => prompt.includes(VM_NETWORK_PROMPTS[state]));
+      expect(said).toEqual(place === "vm" ? [sandboxNetwork ? "on" : "off"] : []);
     }
   });
 

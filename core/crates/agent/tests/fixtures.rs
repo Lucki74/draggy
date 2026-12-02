@@ -510,6 +510,7 @@ fn prompts(input: &Value) -> Value {
                     Some("host") => Some(CommandSandbox::Host),
                     _ => None,
                 },
+                sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {

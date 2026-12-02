@@ -163,6 +163,12 @@ export const COMMAND_PLACE_PROMPTS = {
 Node tools such as npm, npx, vitest and vite hang in the sandbox, so they always run outside it once the user approves. In a chat with no project the sandbox has no network, so pip and npm installs fail there: write code that needs only the standard library, or ask with request_outside_sandbox for the install.`,
 } as const;
 
+/** Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage. */
+export const VM_NETWORK_PROMPTS = {
+  on: `Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused.`,
+  off: `The VM has no network, so do not try to download or install anything from the internet.`,
+} as const;
+
 export const PLAN_PROMPT = `For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist.`;
 
 export const VOICE_SEARCH_MARKER = /^\s*SEARCH\s*:\s*(.*)/i;
@@ -319,7 +325,9 @@ export function buildSystemPrompt(
 
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
-    parts.push(COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "windows"]);
+    const place = COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "windows"];
+    const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork ? "on" : "off"];
+    parts.push(environment.commandSandbox === "vm" ? `${place} ${network}` : place);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);
