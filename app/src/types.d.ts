@@ -1598,8 +1598,8 @@ export interface AppSettings {
   skillSuggestions?: boolean;
   /** Most child runs at once, 1 to 4. Unset means 2. Children that may edit always run alone. */
   subagentConcurrency?: number;
-  /** Most child runs one parent turn may start, 4 to 32. Unset means 8. */
-  subagentMaxPerTurn?: number;
+  /** Most child runs one parent turn may start, 4 to 32. Null or unset means no limit. */
+  subagentTurnLimit?: number | null;
   /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
   subagentModelWeak?: string;
   subagentModelMedium?: string;
