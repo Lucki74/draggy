@@ -40,7 +40,7 @@ Options:
       --cwd <dir>        The project folder the tools work in (default: the current folder)
       --tools <list>     all, none, or names joined by commas (default: all)
       --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
-      --network          Let commands in the sandbox VM reach the internet (needs passt)
+      --network          Let commands in the sandbox VM reach the public internet through a proxy
       --max-turns <n>    Most model requests in one run
       --output <format>  text, json or stream-json (default: text)
       --json             Same as --output json

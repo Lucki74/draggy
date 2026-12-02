@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use draggy_tools::app_data;
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
+use draggy_tools::vm::git_guard::GitGuard;
 use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status, Unavailable};
 use tokio::runtime::Handle;
 
@@ -23,18 +25,10 @@ impl Vm {
         project: &Path,
         request: CommandRequest,
     ) -> Result<CommandOutput, ShellError> {
-        run_in_vm(&self.pool, project, self.network, request, None).await
+        let result = run_in_vm(&self.pool, project, self.network, request, None).await;
+        crate::run::show_git_notice(&GitGuard::global().notice_settled(project).await);
+        result
     }
-}
-
-/// `$APPDATA/Draggy` when set, as the app reads it, else `$XDG_DATA_HOME/Draggy` or `~/.local/share/Draggy`.
-fn sandbox_dir() -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let base = var("APPDATA")
-        .or_else(|| var("XDG_DATA_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
-    Some(base.join("Draggy").join("sandbox").join("vm"))
 }
 
 /// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
@@ -61,9 +55,12 @@ fn lib_dir() -> Option<PathBuf> {
 }
 
 fn setup() -> Result<Setup, String> {
-    let dir =
-        sandbox_dir().ok_or("HOME is not set, so there is no data folder for the sandbox.")?;
-    Ok(Setup::new(dir, launcher(), lib_dir()))
+    let dir = app_data::data_dir(std::env::var_os("APPDATA"))?;
+    Ok(Setup::new(
+        dir.join("sandbox").join("vm"),
+        launcher(),
+        lib_dir(),
+    ))
 }
 
 fn megabytes(bytes: u64) -> u64 {
