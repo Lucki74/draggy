@@ -1293,6 +1293,7 @@ describe("a compare column", () => {
     const entries = startCompare({
       from: undefined,
       workspaceId: "default",
+      environment: host.getEnvironment(),
       models,
       prompt: "same prompt",
       isCloud: (model) => model.startsWith("cloud"),

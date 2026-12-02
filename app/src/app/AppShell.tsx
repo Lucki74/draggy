@@ -790,25 +790,24 @@ export default function AppShell({
   const [rewind, setRewind] = useState<(RewindRequest & { chatId: string }) | null>(null);
   // Undefined while closed, null while models are being picked.
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
-  const onStartCompare = useCallback(
-    async (models: string[], prompt: string) => {
-      const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
-      const entries = startCompare({
-        from: chatId ? store.getSession(chatId) : undefined,
-        workspaceId: active.id,
-        models,
-        prompt,
-        isCloud: (model) => isCloudModel(model, instances),
-        rules: rulesFor(settings.permissionRules, active),
-        label: modelLabel,
-        newId: generateId,
-        addSession: store.addSession,
-        runs,
-      });
-      setCompare(entries);
-    },
-    [chatId, store, active, settings.permissionRules, runs],
-  );
+  // Not a useCallback: `environment` is rebuilt on every render.
+  const onStartCompare = async (models: string[], prompt: string) => {
+    const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
+    const entries = startCompare({
+      from: chatId ? store.getSession(chatId) : undefined,
+      workspaceId: active.id,
+      environment,
+      models,
+      prompt,
+      isCloud: (model) => isCloudModel(model, instances),
+      rules: rulesFor(settings.permissionRules, active),
+      label: modelLabel,
+      newId: generateId,
+      addSession: store.addSession,
+      runs,
+    });
+    setCompare(entries);
+  };
   const onContinueCompare = useCallback(
     (entry: CompareEntry) => {
       // The chat saved its model, which opening it puts back on screen.

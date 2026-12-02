@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { CompareView } from "../compare/CompareView";
 import { isCloudModel, startCompare } from "../compare/startCompare";
 import type { ChatContext } from "../agent/taskManager";
+import type { ToolEnvironment } from "../tools/registry";
 import { translations } from "../translations";
 import type { ChatSession, TurnMetrics } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
@@ -39,6 +40,7 @@ function started(models: string[], from: ChatSession | undefined = chat()) {
   const entries = startCompare({
     from,
     workspaceId: "home",
+    environment: { projectRoot: "/trip" } as ToolEnvironment,
     models,
     prompt: "And in winter?",
     isCloud: (model) => model.startsWith("@cloud"),
@@ -86,6 +88,11 @@ describe("starting a compare", () => {
       [0, "home"],
       [0, "home"],
     ]);
+  });
+
+  it("runs each column in the source chat's project, whichever is on screen later", () => {
+    const { entries, contexts } = started(["@cloud/a", "qwen.gguf"], chat({ workspaceId: "trip" }));
+    for (const entry of entries) expect(contexts.get(entry.chatId)).toMatchObject({ workspaceId: "trip", environment: { projectRoot: "/trip" } });
   });
 
   it("counts only a provider that is not local as the cloud", () => {

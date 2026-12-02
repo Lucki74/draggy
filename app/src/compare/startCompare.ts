@@ -1,6 +1,7 @@
 import { providerOf } from "../ai/providers";
 import { forkAt } from "../chat/fork";
 import type { TaskManager } from "../agent/taskManager";
+import type { ToolEnvironment } from "../tools/registry";
 import type { ChatSession, PermissionRule, ProviderInstance } from "../types";
 
 export interface CompareEntry {
@@ -22,6 +23,8 @@ export function isCloudModel(model: string, instances: Pick<ProviderInstance, "i
 export function startCompare(input: {
   from: ChatSession | undefined;
   workspaceId: string;
+  /** The tools of the source chat's project, so switching projects mid-compare changes nothing. */
+  environment: ToolEnvironment;
   models: string[];
   prompt: string;
   isCloud: (model: string) => boolean;
@@ -39,8 +42,11 @@ export function startCompare(input: {
     const fork = from && from.messages.length > 0 ? forkAt(from, from.messages.length - 1, chatId, title, input.newId) : null;
     const session: ChatSession = fork?.session ?? { id: chatId, title, messages: [], updatedAt: Date.now(), isGenerating: false };
     // Saved on the chat, so opening it later puts its own model back, not the one it was copied from.
-    input.addSession({ ...session, workspaceId: session.workspaceId ?? input.workspaceId, generation: { ...session.generation, model } });
+    const workspaceId = session.workspaceId ?? input.workspaceId;
+    input.addSession({ ...session, workspaceId, generation: { ...session.generation, model } });
     input.runs.setChatContext(chatId, {
+      workspaceId,
+      environment: input.environment,
       model,
       cloud: input.isCloud(model),
       // Up to four columns run at once with nobody watching, so they only read and never wait on the user.
