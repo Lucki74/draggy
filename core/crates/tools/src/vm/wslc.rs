@@ -3,8 +3,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -19,7 +19,8 @@ use super::{
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
-const WSLC: &str = "wslc";
+/// Called by full path: a process started before WSL was installed still has the PATH from before.
+static WSLC: LazyLock<PathBuf> = LazyLock::new(|| wsl_dir().join("wslc.exe"));
 /// Where a worktree's repository appears in the container.
 const GUEST_GIT: &str = "/mnt/git";
 /// Where the relay listens in the guest; commands use `http://127.0.0.1:3128` as their proxy.
@@ -37,6 +38,17 @@ const RUN: &str = r#"c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
 /// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
 /// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
+
+/// %ProgramFiles%\WSL, where WSL 3 installs `wsl.exe` and `wslc.exe`.
+pub fn wsl_dir() -> PathBuf {
+    wsl_dir_in(std::env::var_os("ProgramFiles"))
+}
+
+fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
+    program_files
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join("WSL")
+}
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 /// WSL 3.0.5 fails some of several `wslc run` calls with bind mounts that start at once (E_UNEXPECTED).
@@ -94,12 +106,12 @@ impl Sandbox for WslcSandbox {
         };
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
-        let output = spawn::exec_hidden(WSLC, &args, |_| {})
+        let output = spawn::exec_hidden(WSLC.as_path(), &args, |_| {})
             .await
             .map_err(boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
-            let _ = spawn::exec_hidden(WSLC, &remove_args(&name), |_| {}).await;
+            let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
         let mut sandbox = Self {
@@ -129,8 +141,8 @@ impl Sandbox for WslcSandbox {
         let guest = guest_request(request)?;
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
-        let mut child =
-            spawn::spawn_hidden_with_input(WSLC, &args, |_| {}).map_err(SandboxError::Agent)?;
+        let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &args, |_| {})
+            .map_err(SandboxError::Agent)?;
         // Killing wslc leaves the run going in the container, so a dropped exec kills it there.
         let mut guard = RunGuard {
             args: Some(kill_args(&self.name, &run)),
@@ -168,7 +180,7 @@ impl Sandbox for WslcSandbox {
                     // A client nobody reads blocks the session, so the kill below would wait behind it forever.
                     let _ = child.kill().await;
                     if let Some(args) = guard.args.take() {
-                        let _ = spawn::exec_hidden(WSLC, &args, |_| {}).await;
+                        let _ = spawn::exec_hidden(WSLC.as_path(), &args, |_| {}).await;
                     }
                     return Ok(sink.finish(None));
                 }
@@ -185,7 +197,7 @@ impl Sandbox for WslcSandbox {
             relay.abort();
             let _ = relay.await;
         }
-        let _ = spawn::exec_hidden(WSLC, &remove_args(&self.name), |_| {}).await;
+        let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&self.name), |_| {}).await;
     }
 }
 
@@ -250,7 +262,7 @@ impl Drop for RunGuard {
 
 /// Starts the relay's `wslc exec` and waits for its READY frame. It carries no run mark, so cancel leaves it alone.
 async fn start_relay(name: &str) -> io::Result<Child> {
-    let mut child = spawn::spawn_hidden_with_input(WSLC, &relay_args(name), |_| {})?;
+    let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &relay_args(name), |_| {})?;
     let ready = match child.stdout.as_mut() {
         Some(from) => tokio::time::timeout(RELAY_READY, mux::ready(from))
             .await
@@ -295,7 +307,7 @@ async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
 fn detach(args: Vec<String>) {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let _guard = runtime.enter();
-        if let Ok(mut child) = spawn::spawn_hidden(WSLC, &args, |_| {}) {
+        if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
             runtime.spawn(async move {
                 let _ = child.wait().await;
             });
@@ -515,6 +527,14 @@ mod tests {
             .filter(|pair| pair[0] == flag)
             .map(|pair| pair[1].as_str())
             .collect()
+    }
+
+    #[test]
+    fn wslc_is_called_by_its_full_path_in_program_files() {
+        let dir = wsl_dir_in(Some(r"D:\Apps".into()));
+        assert_eq!(dir, Path::new(r"D:\Apps").join("WSL"));
+        assert_eq!(WSLC.parent(), Some(wsl_dir().as_path()));
+        assert_eq!(WSLC.file_name(), Some("wslc.exe".as_ref()));
     }
 
     #[test]

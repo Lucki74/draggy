@@ -2,84 +2,19 @@
 //! guest's root disk is downloaded only when the user agrees, checked against the SHA-256 pinned in app/scripts.
 
 use std::future::Future;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-
 use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
+pub use super::setup::{Download, Status, Unavailable};
+use super::setup::{ImageKind, fetch_checked, pinned};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
-const IMAGE_PIN: &str = include_str!("../../../../../app/scripts/sandbox-image-pin.json");
-const RELEASES: &str = "https://github.com/Lucki74/draggy/releases/download";
-
 static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
-
-#[derive(Deserialize)]
-struct Pinned {
-    file: String,
-    size: u64,
-    sha256: String,
-}
-
-/// One architecture's build. Only its ext4 disk is downloaded; the tarball is for WSL.
-#[derive(Deserialize)]
-struct ImageBuild {
-    disk: Pinned,
-}
-
-#[derive(Deserialize)]
-struct ImagePin {
-    snapshot: String,
-    amd64: ImageBuild,
-    arm64: ImageBuild,
-}
-
-/// One release file to fetch and the hash it must have.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Download {
-    pub url: String,
-    pub file: String,
-    pub size: u64,
-    pub sha256: String,
-}
-
-/// Why no VM can start here. Callers turn each into their own text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Unavailable {
-    /// Neither x86_64 nor arm64.
-    Arch,
-    /// No /dev/kvm: virtualization is off or the machine is itself a VM without nesting.
-    NoKvm,
-    /// /dev/kvm exists but this user may not open it.
-    KvmDenied,
-    /// The draggy-sandbox launcher is not installed next to the program.
-    NoLauncher,
-    /// libkrun is not installed with the program.
-    NoLibkrun,
-    /// The root disk still has to be downloaded, and `zstd`, which unpacks it, is not on PATH.
-    NoZstd,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
-pub enum Status {
-    Ready,
-    /// The root disk needs a download the user has to agree to first.
-    Missing {
-        bytes: u64,
-    },
-    Unavailable {
-        reason: Unavailable,
-    },
-}
 
 /// The sandbox's folder under the app data: the root disk and each running VM's copy of it. `lib_dir` is the
 /// folder of the libkrun that ships with the program.
@@ -123,33 +58,9 @@ impl Setup {
             .find(|candidate| candidate.is_file())
     }
 
-    fn arch() -> Option<&'static str> {
-        match std::env::consts::ARCH {
-            "x86_64" => Some("amd64"),
-            "aarch64" => Some("arm64"),
-            _ => None,
-        }
-    }
-
     /// The root disk for this machine's architecture, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        let arch = Self::arch()?;
-        let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
-        let build = if arch == "amd64" {
-            pin.amd64
-        } else {
-            pin.arm64
-        };
-        let disk = build.disk;
-        if disk.file.is_empty() {
-            return None;
-        }
-        Some(Download {
-            url: format!("{RELEASES}/sandbox-image-{}/{}", pin.snapshot, disk.file),
-            file: disk.file,
-            size: disk.size,
-            sha256: disk.sha256,
-        })
+        pinned(ImageKind::Disk)
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -223,7 +134,7 @@ impl Setup {
         }
         let zstd = self.zstd().ok_or("zstd is not installed.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        let part = self.fetch_checked(&fetch, &image).await?;
+        let part = fetch_checked(&self.dir, &fetch, &image).await?;
         let unpacking = self.dir.join("root.unpacking");
         let _ = std::fs::remove_file(&unpacking);
         // zstd 1.5.7 writes every zero unless told otherwise; with --sparse the 8 GiB disk takes under 1 GB.
@@ -247,30 +158,6 @@ impl Setup {
         std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
         tracing::info!(target: "tools.vm", "sandbox installed");
         Ok(())
-    }
-
-    async fn fetch_checked<F, Fut>(&self, fetch: &F, download: &Download) -> Result<PathBuf, String>
-    where
-        F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
-    {
-        let part = self.dir.join(format!("{}.part", download.file));
-        let _ = std::fs::remove_file(&part);
-        fetch(download.clone(), part.clone()).await?;
-        let path = part.clone();
-        let hash = tokio::task::spawn_blocking(move || sha256_file(&path))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
-        if hash != download.sha256 {
-            let _ = std::fs::remove_file(&part);
-            tracing::warn!(target: "tools.vm", file = %download.file, "download does not match its pin");
-            return Err(format!(
-                "{} does not match its pinned SHA-256, so it was deleted.",
-                download.file
-            ));
-        }
-        Ok(part)
     }
 
     /// Deletes root copies left by VMs of a process that is gone, such as one that crashed.
@@ -307,19 +194,6 @@ impl Setup {
     /// A pool whose VMs boot from this setup and stop after five idle minutes, each with the `.git` checks around it.
     pub fn pool(self: Arc<Self>) -> Arc<LinuxPool> {
         Pool::new(IDLE_STOP, move |vm| self.config(vm))
-    }
-}
-
-fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 1 << 20];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            return Ok(hex::encode(hasher.finalize()));
-        }
-        hasher.update(&buffer[..count]);
     }
 }
 
@@ -479,21 +353,6 @@ mod tests {
                 reason: Unavailable::NoZstd
             }
         );
-    }
-
-    #[test]
-    fn downloads_come_from_the_pinned_releases() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let image = setup(dir.path(), true).download().expect("pinned");
-        assert!(
-            image
-                .url
-                .starts_with("https://github.com/Lucki74/draggy/releases/download/sandbox-image-"),
-            "{}",
-            image.url
-        );
-        assert!(image.url.ends_with(".ext4.zst"), "{}", image.url);
-        assert_eq!(image.sha256.len(), 64);
     }
 
     #[tokio::test]

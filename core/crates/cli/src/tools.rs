@@ -107,19 +107,7 @@ pub fn catalog() -> Vec<Tool> {
 /// The tool names `--tools` asks for: `all`, `none`, or names joined by commas.
 pub fn choose(list: &str) -> Result<Vec<String>, String> {
     let tools = catalog();
-    let known: Vec<String> = tools.iter().map(|tool| tool.name().to_owned()).collect();
-    // The core shell lookup finds no shell on a stock Windows yet, so commands are left out there.
-    let unavailable = |name: &str| {
-        cfg!(windows)
-            && tools
-                .iter()
-                .any(|tool| tool.name() == name && tool.annotations.executes)
-    };
-    let offered: Vec<String> = known
-        .iter()
-        .filter(|name| !unavailable(name))
-        .cloned()
-        .collect();
+    let offered: Vec<String> = tools.iter().map(|tool| tool.name().to_owned()).collect();
     match list.trim() {
         "all" => return Ok(offered),
         "none" => return Ok(Vec::new()),
@@ -131,15 +119,10 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
     {
-        if !known.iter().any(|known| known == name) {
+        if !offered.iter().any(|known| known == name) {
             return Err(format!(
                 "Unknown tool `{name}`. The tools are {}.",
                 offered.join(", ")
-            ));
-        }
-        if unavailable(name) {
-            return Err(format!(
-                "`{name}` runs commands, and commands are not available on Windows yet."
             ));
         }
         if !chosen.iter().any(|kept| kept == name) {
@@ -696,11 +679,7 @@ mod tests {
 
     #[test]
     fn tools_are_chosen_by_name() {
-        assert_eq!(
-            choose("all").unwrap().contains(&"run_command".to_owned()),
-            !cfg!(windows)
-        );
-        assert_eq!(choose("run_command").is_err(), cfg!(windows));
+        assert!(choose("all").unwrap().contains(&"run_command".to_owned()));
         assert!(choose("none").unwrap().is_empty());
         assert_eq!(
             choose("read_file, git_diff,read_file").unwrap(),

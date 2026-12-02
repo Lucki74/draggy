@@ -1,7 +1,8 @@
-//! The command sandbox for the CLI: on Linux the same VM the app uses, in the same data folder, set up with
-//! `draggy sandbox install`. Elsewhere commands run on this computer, as before.
+//! The command sandbox for the CLI: the same one the app uses, in the same data folder, set up with
+//! `draggy sandbox install`. A libkrun VM on Linux, a WSL container on Windows.
 
-use std::io::Read;
+use std::future::Future;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,11 @@ use std::time::Duration;
 use draggy_tools::app_data;
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
 use draggy_tools::vm::git_guard::GitGuard;
-use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status, Unavailable};
+#[cfg(target_os = "linux")]
+use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+use draggy_tools::vm::setup::{Download, Status, Unavailable};
+#[cfg(windows)]
+use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
 use tokio::runtime::Handle;
 
 use crate::run::Notices;
@@ -24,18 +29,22 @@ pub struct Vm {
 
 /// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
 struct Vms {
-    pool: Arc<LinuxPool>,
+    pool: Arc<HostPool>,
     runtime: Handle,
 }
 
 impl Drop for Vms {
     fn drop(&mut self) {
-        let stop = self.pool.stop_all();
-        if Handle::try_current().is_ok() {
-            tokio::task::block_in_place(|| self.runtime.block_on(stop));
-        } else {
-            self.runtime.block_on(stop);
-        }
+        block_on(&self.runtime, self.pool.stop_all());
+    }
+}
+
+/// Waits for `future` on `runtime`, also from inside one of its tasks.
+fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
+    if Handle::try_current().is_ok() {
+        tokio::task::block_in_place(|| runtime.block_on(future))
+    } else {
+        runtime.block_on(future)
     }
 }
 
@@ -53,6 +62,7 @@ impl Vm {
 }
 
 /// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
+#[cfg(target_os = "linux")]
 fn launcher() -> Option<PathBuf> {
     if let Some(path) =
         std::env::var_os("DRAGGY_SANDBOX_LAUNCHER").filter(|value| !value.is_empty())
@@ -68,6 +78,7 @@ fn launcher() -> Option<PathBuf> {
 }
 
 /// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
+#[cfg(target_os = "linux")]
 fn lib_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
@@ -76,12 +87,22 @@ fn lib_dir() -> Option<PathBuf> {
 }
 
 fn setup() -> Result<Setup, String> {
-    let dir = app_data::data_dir(std::env::var_os("APPDATA"))?;
-    Ok(Setup::new(
-        dir.join("sandbox").join("vm"),
-        launcher(),
-        lib_dir(),
-    ))
+    let dir = app_data::data_dir(std::env::var_os("APPDATA"))?.join("sandbox");
+    #[cfg(target_os = "linux")]
+    return Ok(Setup::new(dir.join("vm"), launcher(), lib_dir()));
+    #[cfg(windows)]
+    return Ok(Setup::new(dir.join("wsl")));
+}
+
+/// Linux looks at files; Windows asks WSL, which takes the runtime.
+fn current(setup: &Setup, runtime: &Handle) -> Status {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = runtime;
+        setup.status()
+    }
+    #[cfg(windows)]
+    block_on(runtime, setup.status())
 }
 
 fn megabytes(bytes: u64) -> u64 {
@@ -96,26 +117,46 @@ fn reason(status: &Status) -> String {
             "the sandbox is not set up yet; `draggy sandbox install` downloads it ({} MB)",
             megabytes(*bytes)
         ),
-        Status::Unavailable { reason } => match reason {
-            Unavailable::Arch => "the sandbox does not run on this processor".to_owned(),
-            Unavailable::NoKvm => {
-                "/dev/kvm is missing; turn on virtualization in the firmware settings".to_owned()
-            }
-            Unavailable::KvmDenied => {
-                "this user cannot open /dev/kvm; add yourself to the kvm group".to_owned()
-            }
-            Unavailable::NoLauncher => {
-                "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
-            }
-            Unavailable::NoLibkrun => {
-                "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
-                    .to_owned()
-            }
-            Unavailable::NoZstd => {
-                "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
-                    .to_owned()
-            }
-        },
+        Status::NeedsWsl { reason, bytes } => format!(
+            "{}; `draggy sandbox install` sets it up, which needs administrator rights and a restart, then downloads the sandbox ({} MB)",
+            unavailable(*reason),
+            megabytes(*bytes)
+        ),
+        Status::Unavailable { reason } => unavailable(*reason),
+        Status::Failed { error } => format!("WSL failed: {error}"),
+    }
+}
+
+fn unavailable(reason: Unavailable) -> String {
+    match reason {
+        Unavailable::Arch => "the sandbox does not run on this processor".to_owned(),
+        Unavailable::NoKvm => {
+            "/dev/kvm is missing; turn on virtualization in the firmware settings".to_owned()
+        }
+        Unavailable::KvmDenied => {
+            "this user cannot open /dev/kvm; add yourself to the kvm group".to_owned()
+        }
+        Unavailable::NoLauncher => {
+            "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
+        }
+        Unavailable::NoLibkrun => {
+            "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
+                .to_owned()
+        }
+        Unavailable::NoZstd => {
+            "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
+                .to_owned()
+        }
+        Unavailable::NoWsl => "WSL is not installed".to_owned(),
+        Unavailable::WslOld => "WSL is too old for containers".to_owned(),
+        Unavailable::NoVirtualization => {
+            "WSL cannot start its VM; turn on virtualization in the firmware settings and Virtual Machine Platform in Windows features"
+                .to_owned()
+        }
+        Unavailable::RestartPending => {
+            "WSL works once Windows restarts; restart, then run `draggy sandbox install` again"
+                .to_owned()
+        }
     }
 }
 
@@ -127,19 +168,25 @@ pub fn open(
     notices: Notices,
 ) -> Result<Vm, String> {
     let setup = setup()?;
-    let status = setup.status();
+    let status = current(&setup, runtime);
     if status != Status::Ready {
         return Err(reason(&status));
     }
+    #[cfg(target_os = "linux")]
     setup.sweep_runs();
     let _inside = runtime.enter();
-    let pool = Arc::new(setup).pool();
+    let setup = Arc::new(setup);
+    let pool = Arc::clone(&setup).pool();
     pool.watch_idle();
     // Booting while the model thinks keeps the first command from waiting for it.
     let booting = Arc::clone(&pool);
     let folder = project.to_path_buf();
     // A boot that fails here fails again at the first command, which reports it.
     runtime.spawn(async move {
+        #[cfg(windows)]
+        setup.sweep_runs().await;
+        #[cfg(target_os = "linux")]
+        drop(setup);
         let _ = booting.prepare(&folder, network).await;
     });
     Ok(Vm {
@@ -152,18 +199,37 @@ pub fn open(
     })
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| format!("Could not start the runtime: {error}"))
+}
+
+/// Where commands run once the sandbox is set up.
+const READY: &str = if cfg!(windows) {
+    "The sandbox is set up. Commands run in a WSL container that sees only the project folder, except in yolo."
+} else {
+    "The sandbox is set up. Commands run in a VM that sees only the project folder, except in yolo."
+};
+
+/// Where commands run until then. The CLI finds no shell on a stock Windows, so there it runs none.
+const NOT_READY: &str = if cfg!(windows) {
+    "The CLI runs no commands until the sandbox is set up"
+} else {
+    "Commands run on this computer"
+};
+
 /// `draggy sandbox`: what is set up and what is not.
 pub fn status() -> u8 {
-    match setup() {
-        Ok(setup) => {
-            let status = setup.status();
-            if status == Status::Ready {
-                println!(
-                    "The sandbox is set up. Commands run in a VM that sees only the project folder, except in yolo."
-                );
-            } else {
-                println!("Commands run on this computer: {}.", reason(&status));
-            }
+    match setup().and_then(|setup| Ok(current(&setup, runtime()?.handle()))) {
+        Ok(Status::Ready) => {
+            println!("{READY}");
+            0
+        }
+        Ok(status) => {
+            println!("{NOT_READY}: {}.", reason(&status));
             0
         }
         Err(error) => {
@@ -173,39 +239,50 @@ pub fn status() -> u8 {
     }
 }
 
-/// `draggy sandbox install`: fetches what is missing, from the releases or from `from`, a folder of the same files.
+/// `draggy sandbox install`: on Windows first WSL, when the user says yes, then the image; elsewhere the image.
+/// Files come from the releases or from `from`, a folder of the same files.
 pub fn install(from: Option<&Path>) -> u8 {
-    let setup = match setup() {
-        Ok(setup) => setup,
+    match install_steps(from, &mut std::io::stdin().lock()) {
+        Ok(message) => {
+            println!("{message}");
+            0
+        }
         Err(error) => {
             eprintln!("draggy: {error}");
-            return 1;
+            1
         }
-    };
-    match setup.status() {
-        Status::Ready => {
-            println!("The sandbox is already set up.");
-            return 0;
-        }
-        Status::Unavailable { .. } => {
-            eprintln!("draggy: {}.", reason(&setup.status()));
-            return 1;
-        }
-        Status::Missing { .. } => {}
     }
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("draggy: Could not start the runtime: {error}");
-            return 1;
+}
+
+fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<String, String> {
+    let setup = setup()?;
+    let runtime = runtime()?;
+    let mut status = current(&setup, runtime.handle());
+    if let Status::NeedsWsl { reason, bytes } = status {
+        #[cfg(windows)]
+        let install_wsl = || runtime.block_on(setup.install_wsl());
+        #[cfg(not(windows))]
+        let install_wsl = || Err("WSL is only for Windows.".to_owned());
+        ask_then(reason, answers, install_wsl)?;
+        status = current(&setup, runtime.handle());
+        if status
+            == (Status::Unavailable {
+                reason: Unavailable::RestartPending,
+            })
+        {
+            return Ok(format!(
+                "WSL is installed. Restart Windows, then run `draggy sandbox install` again to download the sandbox ({} MB).",
+                megabytes(bytes)
+            ));
         }
-    };
+    }
+    match status {
+        Status::Ready => return Ok("The sandbox is already set up.".to_owned()),
+        Status::Missing { .. } => {}
+        other => return Err(format!("{}.", reason(&other))),
+    }
     let from = from.map(Path::to_path_buf);
-    let result = runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
+    runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
         let from = from.clone();
         async move {
             eprintln!(
@@ -217,17 +294,32 @@ pub fn install(from: Option<&Path>) -> u8 {
                 .await
                 .map_err(|error| error.to_string())?
         }
-    }));
-    match result {
-        Ok(()) => {
-            println!("The sandbox is set up.");
-            0
-        }
-        Err(error) => {
-            eprintln!("draggy: {error}");
-            1
-        }
+    }))?;
+    Ok("The sandbox is set up.".to_owned())
+}
+
+/// Runs `install_wsl`, the step behind Windows' administrator prompt, only once the user answered yes.
+fn ask_then(
+    reason: Unavailable,
+    answers: &mut dyn BufRead,
+    install_wsl: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let doing = if reason == Unavailable::WslOld {
+        "Updating"
+    } else {
+        "Installing"
+    };
+    eprint!(
+        "{doing} WSL needs administrator rights: Windows asks for them, and Windows needs a restart afterwards. Go ahead? [y/N] "
+    );
+    let mut answer = String::new();
+    answers
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
+    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        return Err("Nothing was installed.".to_owned());
     }
+    install_wsl()
 }
 
 /// A download that sends nothing for this long is given up.
@@ -302,6 +394,28 @@ mod tests {
         let url = serve(100, vec![1; 100], 10, Duration::from_millis(100));
         fetch_url(&url, 100, &dest, Duration::from_millis(300)).expect("trickles in");
         assert_eq!(std::fs::read(&dest).expect("read").len(), 100);
+    }
+
+    #[test]
+    fn wsl_is_installed_only_after_a_yes() {
+        for answer in ["", "n\n", "no\n", "later\n"] {
+            let mut ran = false;
+            let result = ask_then(Unavailable::NoWsl, &mut answer.as_bytes(), || {
+                ran = true;
+                Ok(())
+            });
+            assert!(!ran, "{answer:?}");
+            assert_eq!(result, Err("Nothing was installed.".to_owned()));
+        }
+        for answer in ["y\n", "YES\n"] {
+            let mut ran = false;
+            ask_then(Unavailable::WslOld, &mut answer.as_bytes(), || {
+                ran = true;
+                Ok(())
+            })
+            .expect("installs");
+            assert!(ran, "{answer:?}");
+        }
     }
 
     #[test]

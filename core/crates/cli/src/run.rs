@@ -39,6 +39,9 @@ const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sand
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
 const VM_PROXY_NOTE: &str = " The VM reaches the public internet only through the proxy in HTTP_PROXY and HTTPS_PROXY: tools that ignore those variables get no network, and nothing on the local network or this computer is reachable.";
+/// The CLI finds no shell on a stock Windows, so there commands run only in the sandbox.
+const NO_HOST_COMMANDS: &str =
+    "commands are left out: on Windows the CLI runs them only in the sandbox";
 const YOLO_NETWORK: &str = "--network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
@@ -273,6 +276,10 @@ impl Session {
             match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
+                Err(reason) if cfg!(windows) => {
+                    notices.line(&format!("{NO_HOST_COMMANDS}: {reason}."));
+                    None
+                }
                 Err(reason) => {
                     if !reason.is_empty() {
                         notices.line(&format!(
@@ -283,7 +290,18 @@ impl Session {
                 }
             }
         } else {
+            if cfg!(windows) && offered.iter().any(|tool| tool.annotations.executes) {
+                notices.line(&format!("{NO_HOST_COMMANDS}, and yolo runs none there."));
+            }
             None
+        };
+        let offered = if cfg!(windows) && vm.is_none() {
+            offered
+                .into_iter()
+                .filter(|tool| !tool.annotations.executes)
+                .collect()
+        } else {
+            offered
         };
         Ok(Self {
             options: options.clone(),

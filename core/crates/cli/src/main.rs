@@ -5,7 +5,7 @@ mod acp;
 mod host;
 mod model;
 mod run;
-#[cfg_attr(not(target_os = "linux"), path = "sandbox_none.rs")]
+#[cfg_attr(not(any(target_os = "linux", windows)), path = "sandbox_none.rs")]
 mod sandbox;
 mod stream;
 mod tools;
@@ -30,8 +30,9 @@ Runs the agent on one prompt in a project folder and prints the answer. Use `-` 
 the agent. The editor sends the prompts and the project folder, and answers the permission questions. --output,
 --cwd and a prompt do not apply to it; --timeout limits each prompt.
 
-`draggy sandbox` says where commands run. On Linux, `draggy sandbox install` downloads the guest's disk and sets up
-the VM that commands then run in; --from takes the same file from a folder instead.
+`draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's image and sets up the VM
+that commands then run in: a libkrun VM on Linux, a WSL container on Windows, where it first installs WSL if it is
+missing, after asking, and Windows then needs a restart. --from takes the same file from a folder instead.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
@@ -118,7 +119,7 @@ impl RunOptions {
 fn usage() -> String {
     let names = tools::choose("all").unwrap_or_default();
     let commands = if cfg!(windows) {
-        "Commands are not available on Windows yet."
+        "Commands run in a WSL container that sees only the project folder once `draggy sandbox install` has set it up, except in yolo, where the CLI runs none."
     } else if cfg!(target_os = "linux") {
         "Commands run in a VM that sees only the project folder once `draggy sandbox install` has set it up, except in yolo; until then they run on this computer as you."
     } else {

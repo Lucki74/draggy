@@ -1,0 +1,649 @@
+//! What the Windows sandbox needs and how it gets there. WSL is installed once, as administrator, only when the user
+//! asks; the pinned image is then downloaded and imported as the user, into the WSL session the user's processes see.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::VmConfig;
+use super::git_guard::Guarded;
+use super::pool::{IDLE_STOP, Pool};
+pub use super::setup::{Download, Status, Unavailable};
+use super::setup::{ImageKind, fetch_checked, pinned};
+use super::wslc::{self, WslcConfig, WslcSandbox};
+use crate::spawn;
+
+pub type WindowsPool = Pool<Guarded<WslcSandbox>>;
+
+/// How long a status check waits for WSL. Its first call after a boot starts WSL's VM, about 9 s.
+const PROBE: Duration = Duration::from_secs(90);
+/// The import of the 153 MB tarball took 100 s on a test machine.
+const IMPORT: Duration = Duration::from_secs(30 * 60);
+/// Windows keeps this key while an enabled feature, such as Virtual Machine Platform, waits for a restart.
+const REBOOT_PENDING: &str =
+    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
+/// Written when the user asked for the whole setup, so the import continues on its own after the restart.
+const REQUESTED: &str = "setup-requested";
+/// What WSL says when it cannot start its VM. The second came, measured, with Virtual Machine Platform off.
+const NO_VIRTUALIZATION: [&str; 3] = [
+    "HCS_E_HYPERV_NOT_INSTALLED",
+    "HCS_E_SERVICE_NOT_AVAILABLE",
+    "0x80370102",
+];
+
+#[derive(Debug)]
+pub struct Setup {
+    /// The download folder and the setup's marker, under the app data.
+    dir: PathBuf,
+    /// %ProgramFiles%\WSL, where WSL 3 puts `wsl.exe` and `wslc.exe`.
+    wsl: PathBuf,
+    /// %SystemRoot%\System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
+    system: PathBuf,
+    /// The pinned tarball, or for tests another file.
+    pin: Option<Download>,
+    status: Mutex<Option<Status>>,
+}
+
+impl Setup {
+    pub fn new(dir: PathBuf) -> Self {
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        Self::with_dirs(dir, wslc::wsl_dir(), root.join("System32"))
+    }
+
+    /// For tests: WSL and System32 stand in from other folders.
+    pub fn with_dirs(dir: PathBuf, wsl: PathBuf, system: PathBuf) -> Self {
+        Self {
+            dir,
+            wsl,
+            system,
+            pin: pinned(ImageKind::Tarball),
+            status: Mutex::new(None),
+        }
+    }
+
+    fn wslc(&self) -> PathBuf {
+        self.wsl.join("wslc.exe")
+    }
+
+    fn requested(&self) -> PathBuf {
+        self.dir.join(REQUESTED)
+    }
+
+    /// The image tarball for this machine's architecture, unless none is pinned for it.
+    pub fn download(&self) -> Option<Download> {
+        self.pin.clone()
+    }
+
+    /// For tests: a file of their own stands in for the pinned tarball.
+    pub fn with_download(mut self, download: Download) -> Self {
+        self.pin = Some(download);
+        self
+    }
+
+    /// The image's name in WSL, from the pinned file, so a new pin is a new import.
+    pub fn image(&self) -> Option<String> {
+        let file = self.download()?.file;
+        let stem = file.strip_suffix(".tar.zst")?;
+        Some(format!(
+            "draggy-sandbox:{}",
+            stem.strip_prefix("draggy-sandbox-").unwrap_or(stem)
+        ))
+    }
+
+    /// What is set up, checked once per process; `forget` makes the next call check again.
+    pub async fn status(&self) -> Status {
+        if let Some(status) = self.cached() {
+            return status;
+        }
+        let status = self.check().await;
+        if let Ok(mut cached) = self.status.lock() {
+            *cached = Some(status.clone());
+        }
+        status
+    }
+
+    fn cached(&self) -> Option<Status> {
+        self.status.lock().ok().and_then(|cached| cached.clone())
+    }
+
+    pub fn forget(&self) {
+        if let Ok(mut cached) = self.status.lock() {
+            *cached = None;
+        }
+    }
+
+    /// Whether the user asked for the setup and only the import is left, as after the restart WSL needs.
+    pub fn resume_pending(&self) -> bool {
+        self.requested().is_file()
+    }
+
+    async fn check(&self) -> Status {
+        let (Some(download), Some(image)) = (self.download(), self.image()) else {
+            return Status::Unavailable {
+                reason: Unavailable::Arch,
+            };
+        };
+        if !self.wslc().is_file() {
+            let reason = if self.wsl.join("wsl.exe").is_file() {
+                Unavailable::WslOld
+            } else {
+                Unavailable::NoWsl
+            };
+            return Status::NeedsWsl {
+                reason,
+                bytes: download.size,
+            };
+        }
+        let answer = run(&self.wslc(), &["image", "inspect", &image], PROBE).await;
+        match answer {
+            Ok(output) if output.status.success() => Status::Ready,
+            Ok(output) if text(&output).contains("not found") => Status::Missing {
+                bytes: download.size,
+            },
+            Ok(output) => self.failed(text(&output)).await,
+            Err(error) => self.failed(error).await,
+        }
+    }
+
+    /// Why WSL answered with an error: a restart it still waits for, no virtualization, or its own words.
+    async fn failed(&self, error: String) -> Status {
+        let reason = if self.restart_pending().await {
+            Some(Unavailable::RestartPending)
+        } else if NO_VIRTUALIZATION.iter().any(|mark| error.contains(mark)) {
+            Some(Unavailable::NoVirtualization)
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => Status::Unavailable { reason },
+            None => Status::Failed { error },
+        }
+    }
+
+    async fn restart_pending(&self) -> bool {
+        let reg = self.system.join("reg.exe");
+        run(&reg, &["query", REBOOT_PENDING], PROBE)
+            .await
+            .is_ok_and(|output| output.status.success())
+    }
+
+    /// Whether this process runs as administrator, whose WSL session is not the one Draggy uses.
+    async fn elevated(&self) -> bool {
+        // fltmc lists filter drivers only for an administrator; its exit code does not depend on the language.
+        let fltmc = self.system.join("fltmc.exe");
+        run(&fltmc, &[], PROBE)
+            .await
+            .is_ok_and(|output| output.status.success())
+    }
+
+    /// Installs WSL, or updates one too old for containers, as administrator: Windows shows its UAC prompt. Run it
+    /// only after the user agreed; Windows then needs a restart, after which `install` imports the image.
+    pub async fn install_wsl(&self) -> Result<(), String> {
+        self.forget();
+        let Status::NeedsWsl { reason, .. } = self.status().await else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        std::fs::write(self.requested(), "").map_err(|error| error.to_string())?;
+        let powershell = self
+            .system
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        let script = elevate_script(&self.system.join("wsl.exe"), reason);
+        let output = spawn::exec_hidden(
+            &powershell,
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+            |_| {},
+        )
+        .await
+        .map_err(|error| format!("{}: {error}", powershell.display()))?;
+        self.forget();
+        if !output.status.success() {
+            let _ = std::fs::remove_file(self.requested());
+            let said = text(&output);
+            if said.contains("canceled by the user") {
+                return Err(
+                    "Windows did not get administrator rights, so WSL was not installed.".into(),
+                );
+            }
+            return Err(format!("WSL's installer failed: {said}"));
+        }
+        if !self.wslc().is_file() {
+            return Err("WSL's installer finished, but WSL containers are still missing.".into());
+        }
+        tracing::info!(target: "tools.vm", "wsl installed");
+        Ok(())
+    }
+
+    /// Downloads the image with `fetch`, checks its SHA-256 against the pin and imports it into the user's WSL
+    /// session. Never runs the administrator step: WSL must be set up already.
+    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.forget();
+        match self.status().await {
+            Status::Ready => return self.done(),
+            Status::Missing { .. } => {}
+            Status::NeedsWsl { .. } => return Err("WSL is not installed yet.".into()),
+            Status::Unavailable { reason } => {
+                return Err(format!("The sandbox cannot start here ({reason:?})."));
+            }
+            Status::Failed { error } => return Err(error),
+        }
+        if self.elevated().await {
+            return Err("Run this as yourself, not as administrator: an image imported as administrator is not the one Draggy uses.".into());
+        }
+        let (Some(download), Some(image)) = (self.download(), self.image()) else {
+            return Err("The sandbox does not run on this processor.".into());
+        };
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let part = fetch_checked(&self.dir, &fetch, &download).await?;
+        let tarball = self.dir.join(&download.file);
+        let result = match std::fs::rename(&part, &tarball) {
+            Ok(()) => {
+                let path = tarball.to_string_lossy();
+                run(&self.wslc(), &["import", &path, &image], IMPORT).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&tarball);
+        self.forget();
+        match result {
+            Ok(output) if output.status.success() => self.done(),
+            Ok(output) => Err(format!(
+                "The image could not be imported: {}",
+                text(&output)
+            )),
+            Err(error) => Err(format!("The image could not be imported: {error}")),
+        }
+    }
+
+    fn done(&self) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.requested());
+        tracing::info!(target: "tools.vm", "sandbox installed");
+        Ok(())
+    }
+
+    /// Removes containers left by a Draggy process that is gone, such as one that crashed.
+    pub async fn sweep_runs(&self) {
+        let Ok(listed) = run(&self.wslc(), &["list", "--all"], PROBE).await else {
+            return;
+        };
+        let names = container_names(&String::from_utf8_lossy(&listed.stdout));
+        if names.is_empty() {
+            return;
+        }
+        let tasklist = self.system.join("tasklist.exe");
+        let Ok(running) = run(&tasklist, &["/FO", "CSV", "/NH"], PROBE).await else {
+            return;
+        };
+        let alive = process_ids(&String::from_utf8_lossy(&running.stdout));
+        for (name, pid) in names {
+            if !alive.contains(&pid) {
+                tracing::info!(target: "tools.vm", %name, "leftover container removed");
+                let _ = run(&self.wslc(), &["remove", "--force", &name], PROBE).await;
+            }
+        }
+    }
+
+    /// What a container for `vm.project` starts with.
+    pub fn config(&self, vm: VmConfig) -> WslcConfig {
+        WslcConfig {
+            vm,
+            image: self.image().unwrap_or_default(),
+        }
+    }
+
+    /// A pool whose containers start from this setup and stop after five idle minutes, each with the `.git` checks
+    /// around it.
+    pub fn pool(self: Arc<Self>) -> Arc<WindowsPool> {
+        Pool::new(IDLE_STOP, move |vm| self.config(vm))
+    }
+}
+
+/// Runs `program` to the end, or gives up after `limit`.
+async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Output, String> {
+    match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
+        Err(_) => Err(format!(
+            "{} did not answer in {} s",
+            program.display(),
+            limit.as_secs()
+        )),
+    }
+}
+
+/// Both streams, since wslc prints some errors to stdout.
+fn text(output: &Output) -> String {
+    let both = format!(
+        "{} {}",
+        String::from_utf8_lossy(&output.stderr).trim(),
+        String::from_utf8_lossy(&output.stdout).trim()
+    );
+    both.trim().to_string()
+}
+
+/// PowerShell that starts WSL's install elevated, so Windows shows its UAC prompt, and passes its exit code on.
+fn elevate_script(wsl: &Path, reason: Unavailable) -> String {
+    let args = if reason == Unavailable::WslOld {
+        "'--update'"
+    } else {
+        "'--install','--no-distribution'"
+    };
+    format!(
+        "$p = Start-Process -FilePath '{}' -ArgumentList {args} -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+        wsl.display().to_string().replace('\'', "''")
+    )
+}
+
+/// Containers named `draggy-<pid>-<n>` in `wslc list` output, with the pid of the process that started each.
+fn container_names(listed: &str) -> Vec<(String, u32)> {
+    listed
+        .split_whitespace()
+        .filter_map(|word| {
+            let mut parts = word.strip_prefix("draggy-")?.split('-');
+            let pid = parts.next()?.parse().ok()?;
+            let _: u32 = parts.next()?.parse().ok()?;
+            parts.next().is_none().then(|| (word.to_string(), pid))
+        })
+        .collect()
+}
+
+/// The process ids in `tasklist /FO CSV /NH` output: the second quoted field of each line.
+fn process_ids(listed: &str) -> Vec<u32> {
+    listed
+        .lines()
+        .filter_map(|line| line.split("\",\"").nth(1)?.parse().ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::Digest;
+
+    #[test]
+    fn the_image_is_named_after_the_pinned_tarball() {
+        let setup = Setup::with_dirs(PathBuf::new(), PathBuf::new(), PathBuf::new());
+        let image = setup.image().expect("pinned");
+        let file = setup.download().expect("pinned").file;
+        assert!(image.starts_with("draggy-sandbox:trixie-"), "{image}");
+        assert!(file.ends_with(&format!("{}.tar.zst", &image["draggy-sandbox:".len()..])));
+    }
+
+    #[test]
+    fn only_containers_named_by_a_pid_are_found() {
+        let listed = "CONTAINER ID   IMAGE   NAMES\n83fa  draggy-sandbox:trixie  draggy-3084-0\n\
+                      1978  draggy-sandbox:trixie  draggy-6988-12\n3e49  debian  draggy-net\n\
+                      4444  debian  draggy-1-2-3 mine draggy-x-1";
+        assert_eq!(
+            container_names(listed),
+            [
+                ("draggy-3084-0".to_string(), 3084),
+                ("draggy-6988-12".to_string(), 6988)
+            ]
+        );
+        let tasks = "\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"\r\n\"draggy.exe\",\"3084\",\"Console\",\"1\",\"9,000 K\"\r\n";
+        assert_eq!(process_ids(tasks), [0, 3084]);
+    }
+
+    #[test]
+    fn the_install_is_elevated_by_full_path_and_an_old_wsl_is_updated() {
+        let wsl = Path::new(r"C:\Windows\System32\wsl.exe");
+        let install = elevate_script(wsl, Unavailable::NoWsl);
+        assert!(
+            install.contains(r"-FilePath 'C:\Windows\System32\wsl.exe'"),
+            "{install}"
+        );
+        assert!(
+            install.contains("'--install','--no-distribution' -Verb RunAs -Wait"),
+            "{install}"
+        );
+        assert!(
+            elevate_script(wsl, Unavailable::WslOld)
+                .contains("-ArgumentList '--update' -Verb RunAs")
+        );
+    }
+
+    /// Stand-ins for WSL's and Windows' programs: shell scripts under the `.exe` names, each logging its call.
+    #[cfg(unix)]
+    mod fake {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        pub struct Machine {
+            pub root: tempfile::TempDir,
+        }
+
+        impl Machine {
+            pub fn new() -> Self {
+                let machine = Self {
+                    root: tempfile::tempdir().expect("temp dir"),
+                };
+                for dir in ["wsl", "system/WindowsPowerShell/v1.0", "data"] {
+                    std::fs::create_dir_all(machine.root.path().join(dir)).expect("mkdir");
+                }
+                // A process that is not elevated, and no restart waiting.
+                machine.program("system/fltmc.exe", "exit 1");
+                machine.program("system/reg.exe", "exit 1");
+                machine.program("system/tasklist.exe", "exit 0");
+                machine
+            }
+
+            pub fn path(&self, name: &str) -> PathBuf {
+                self.root.path().join(name)
+            }
+
+            /// Writes `name` as a script that logs `name args` to `calls`, then runs `body`.
+            pub fn program(&self, name: &str, body: &str) {
+                let path = self.path(name);
+                let log = self.path("calls");
+                std::fs::write(
+                    &path,
+                    format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n{body}\n", log.display()),
+                )
+                .expect("writes");
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod");
+            }
+
+            pub fn calls(&self) -> String {
+                std::fs::read_to_string(self.path("calls")).unwrap_or_default()
+            }
+
+            pub fn setup(&self) -> Setup {
+                Setup::with_dirs(self.path("data"), self.path("wsl"), self.path("system"))
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_reason_wsl_cannot_run_a_container_is_reported() {
+        let machine = fake::Machine::new();
+        let bytes = machine.setup().download().expect("pinned").size;
+        let status = || async { machine.setup().status().await };
+        let needs = |reason| Status::NeedsWsl { reason, bytes };
+        assert_eq!(status().await, needs(Unavailable::NoWsl));
+        machine.program("wsl/wsl.exe", "exit 0");
+        assert_eq!(status().await, needs(Unavailable::WslOld));
+        machine.program("wsl/wslc.exe", "echo \"Image 'x' not found.\"; exit 1");
+        assert_eq!(status().await, Status::Missing { bytes });
+        machine.program("wsl/wslc.exe", "exit 0");
+        assert_eq!(status().await, Status::Ready);
+        machine.program(
+            "wsl/wslc.exe",
+            "echo 'Error code: HCS_E_SERVICE_NOT_AVAILABLE' >&2; exit 1",
+        );
+        let unavailable = |reason| Status::Unavailable { reason };
+        assert_eq!(status().await, unavailable(Unavailable::NoVirtualization));
+        machine.program("system/reg.exe", "exit 0");
+        assert_eq!(status().await, unavailable(Unavailable::RestartPending));
+        machine.program("system/reg.exe", "exit 1");
+        machine.program("wsl/wslc.exe", "echo 'Catastrophic failure' >&2; exit 1");
+        assert_eq!(
+            status().await,
+            Status::Failed {
+                error: "Catastrophic failure".into()
+            }
+        );
+        // Every check called wslc by its full path.
+        let wslc = machine.path("wsl/wslc.exe");
+        for line in machine.calls().lines().filter(|line| line.contains("wslc")) {
+            assert!(
+                line.starts_with(&format!("{} image inspect draggy-sandbox:", wslc.display())),
+                "{line}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_image_install_never_runs_the_administrator_step() {
+        let machine = fake::Machine::new();
+        machine.program("system/WindowsPowerShell/v1.0/powershell.exe", "exit 0");
+        let fetched = std::sync::atomic::AtomicBool::new(false);
+        let error = machine
+            .setup()
+            .install(|_, _| {
+                fetched.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(()) }
+            })
+            .await
+            .expect_err("WSL is missing");
+        assert_eq!(error, "WSL is not installed yet.");
+        assert!(!fetched.into_inner());
+        assert!(
+            !machine.calls().contains("powershell"),
+            "{}",
+            machine.calls()
+        );
+    }
+
+    /// A download of `body` that matches its own pin.
+    fn download_of(body: &str) -> Download {
+        Download {
+            url: "https://example.invalid/draggy-sandbox-test-amd64.tar.zst".into(),
+            file: "draggy-sandbox-test-amd64.tar.zst".into(),
+            size: body.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(body.as_bytes())),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_image_is_imported_as_the_user_and_never_as_administrator() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "wsl/wslc.exe",
+            r#"case "$1" in image) echo "Image 'x' not found."; exit 1;; import) exit 0;; esac"#,
+        );
+        let fetch = |_: Download, dest: PathBuf| async move {
+            std::fs::write(dest, "image").map_err(|error| error.to_string())
+        };
+        machine.program("system/fltmc.exe", "exit 0");
+        let elevated = machine.setup().with_download(download_of("image"));
+        let error = elevated.install(fetch).await.expect_err("elevated");
+        assert!(error.contains("not as administrator"), "{error}");
+        assert!(!machine.calls().contains(" import "), "{}", machine.calls());
+
+        machine.program("system/fltmc.exe", "exit 1");
+        std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
+        let setup = machine.setup().with_download(download_of("image"));
+        assert!(setup.resume_pending());
+        setup.install(fetch).await.expect("imports");
+        let tarball = machine
+            .path("data")
+            .join("draggy-sandbox-test-amd64.tar.zst");
+        let import = format!(
+            "{} import {} draggy-sandbox:test-amd64",
+            machine.path("wsl/wslc.exe").display(),
+            tarball.display()
+        );
+        assert!(
+            machine.calls().lines().any(|line| line == import),
+            "{}",
+            machine.calls()
+        );
+        assert!(!tarball.exists(), "the tarball is deleted after the import");
+        assert!(!setup.resume_pending());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wsl_is_installed_elevated_once_and_the_setup_resumes_after() {
+        let machine = fake::Machine::new();
+        let wslc = machine.path("wsl/wslc.exe");
+        machine.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            &format!(
+                "printf '#!/bin/sh\\nexit 1\\n' > '{0}'; chmod +x '{0}'",
+                wslc.display()
+            ),
+        );
+        let setup = machine.setup();
+        setup.install_wsl().await.expect("installs");
+        let calls = machine.calls();
+        let elevated: Vec<&str> = calls
+            .lines()
+            .filter(|line| line.contains("powershell"))
+            .collect();
+        assert_eq!(elevated.len(), 1, "{calls}");
+        assert!(elevated[0].contains("-Verb RunAs"), "{calls}");
+        assert!(
+            elevated[0].contains(&format!("'{}'", machine.path("system/wsl.exe").display())),
+            "{calls}"
+        );
+        assert!(setup.resume_pending());
+
+        let declined = fake::Machine::new();
+        declined.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            "echo 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' >&2; exit 1",
+        );
+        let setup = declined.setup();
+        let error = setup.install_wsl().await.expect_err("declined");
+        assert!(
+            error.contains("did not get administrator rights"),
+            "{error}"
+        );
+        assert!(!setup.resume_pending());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn containers_of_gone_processes_are_swept() {
+        let machine = fake::Machine::new();
+        let ours = spawn::current_pid();
+        machine.program(
+            "wsl/wslc.exe",
+            &format!("[ \"$1\" = list ] && echo 'ID IMAGE NAMES\na draggy-sandbox:t draggy-{ours}-0\nb draggy-sandbox:t draggy-4294967295-3'; exit 0"),
+        );
+        machine.program(
+            "system/tasklist.exe",
+            &format!("echo '\"draggy.exe\",\"{ours}\",\"Console\",\"1\",\"9 K\"'"),
+        );
+        machine.setup().sweep_runs().await;
+        let removed: Vec<String> = machine
+            .calls()
+            .lines()
+            .filter(|line| line.contains(" remove "))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            removed,
+            [format!(
+                "{} remove --force draggy-4294967295-3",
+                machine.path("wsl/wslc.exe").display()
+            )]
+        );
+    }
+}
