@@ -161,6 +161,88 @@ async fn nothing_outside_the_project_is_visible() {
 }
 
 /// Tries every address that could lead to the host's loopback: 127.0.0.1, the gateway and WSL's host relay, and raw sockets.
+/// A repository with one commit in `outer/main` and its worktree in `outer/wt`, made by git in a container, since
+/// the host may have no git. The worktree's pointer is then aimed at the host path, as host git writes it.
+async fn make_repository(outer: &Path) -> bool {
+    let Some(vm) = boot(outer, false).await else {
+        return false;
+    };
+    let output = run(
+        &vm,
+        "git init -q main && cd main && echo hi > a.txt && git add a.txt \
+         && git -c user.email=t@t -c user.name=t commit -qm first && git worktree add -q ../wt",
+        "",
+    )
+    .await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    vm.stop().await;
+    let gitdir = outer.join("main").join(".git").join("worktrees").join("wt");
+    std::fs::write(
+        outer.join("wt").join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .expect("pointer");
+    true
+}
+
+/// Unmounts the `.git` cover if root could, then writes a hook.
+const UNMOUNT_AND_WRITE: &str = "python3 -c 'import ctypes; ctypes.CDLL(None).umount2(b\"/mnt/project/.git\", 2)'; touch .git/hooks/x";
+
+#[tokio::test]
+async fn the_git_folder_is_read_only_and_git_still_reads_it() {
+    let outer = tempfile::tempdir().expect("temp dir");
+    if !make_repository(outer.path()).await {
+        return;
+    }
+    let vm = boot(&outer.path().join("main"), false)
+        .await
+        .expect("booted");
+    for command in [
+        "touch .git/hooks/x",
+        "git config core.fsmonitor x",
+        UNMOUNT_AND_WRITE,
+    ] {
+        let output = run(&vm, command, "").await;
+        assert_ne!(code(&output), Some(0), "{command}: {output:?}");
+    }
+    let output = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    assert_eq!(output.stdout.head, "first\n", "{output:?}");
+    // Docker's default capabilities without MKNOD and NET_RAW; none of them can mount or reach under a mount.
+    let output = run(&vm, "grep CapBnd /proc/self/status", "").await;
+    assert_eq!(output.stdout.head, "CapBnd:\t00000000a00405fb\n");
+    vm.stop().await;
+    assert!(!outer.path().join("main/.git/hooks/x").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_reads_its_history_and_cannot_rewrite_its_pointer() {
+    let outer = tempfile::tempdir().expect("temp dir");
+    if !make_repository(outer.path()).await {
+        return;
+    }
+    let pointer = std::fs::read_to_string(outer.path().join("wt/.git")).expect("pointer");
+    let vm = boot(&outer.path().join("wt"), false).await.expect("booted");
+    let copy = std::env::temp_dir().join(vm.name());
+    assert!(copy.exists());
+    let output = run(&vm, "git status --short && git log --format=%s", "").await;
+    assert_eq!(output.stdout.head, "first\n", "{output:?}");
+    for command in [
+        "echo 'gitdir: /tmp' > .git",
+        "git config core.fsmonitor x",
+        "touch /mnt/git/hooks/x",
+    ] {
+        let output = run(&vm, command, "").await;
+        assert_ne!(code(&output), Some(0), "{command}: {output:?}");
+    }
+    vm.stop().await;
+    assert_eq!(
+        std::fs::read_to_string(outer.path().join("wt/.git")).expect("pointer"),
+        pointer
+    );
+    assert!(!copy.exists());
+}
+
 async fn assert_host_loopback_unreachable(vm: &WslcSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();

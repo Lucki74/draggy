@@ -15,6 +15,9 @@ pub struct VmSpec {
     pub vcpus: u8,
     pub ram_mib: u32,
     pub project: String,
+    /// The project's git folder, shared read-only under the tag `git`, since the host runs hooks and config from it.
+    #[serde(default)]
+    pub git: Option<String>,
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
@@ -231,6 +234,19 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             "krun_add_virtiofs project",
             symbol::<AddFs>(lib, "krun_add_virtiofs")?(ctx, project_tag.as_ptr(), project.as_ptr()),
         )?;
+        if let Some(git) = &spec.git {
+            let (git_tag, git) = (cstr("git")?, cstr(git)?);
+            check(
+                "krun_add_virtiofs3 git",
+                symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                    ctx,
+                    git_tag.as_ptr(),
+                    git.as_ptr(),
+                    0,
+                    true,
+                ),
+            )?;
+        }
         // The implicit vsock carries TSI, which reaches the host's localhost, so it never runs; passt is the network.
         check(
             "krun_disable_implicit_vsock",
@@ -292,6 +308,7 @@ mod tests {
             vcpus: 1,
             ram_mib: 512,
             project: String::new(),
+            git: None,
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
