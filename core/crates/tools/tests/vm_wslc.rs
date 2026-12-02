@@ -133,7 +133,7 @@ async fn nothing_outside_the_project_is_visible() {
     vm.stop().await;
 }
 
-/// Tries every address that could lead to the host's loopback: 127.0.0.1, the gateway and WSL's host relay.
+/// Tries every address that could lead to the host's loopback: 127.0.0.1, the gateway and WSL's host relay, and raw sockets.
 async fn assert_host_loopback_unreachable(vm: &WslcSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();
@@ -160,6 +160,17 @@ async fn assert_host_loopback_unreachable(vm: &WslcSandbox) {
     assert!(
         listener.accept().is_err(),
         "the host saw a connection from the guest"
+    );
+    // A raw frame to the gateway's MAC reaches the host relay past the subnet, so raw sockets must stay closed.
+    let raw = run(
+        vm,
+        "python3 -c \"import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)\"",
+        "",
+    )
+    .await;
+    assert!(
+        raw.stderr.head.contains("PermissionError"),
+        "the guest opened a raw socket: {raw:?}"
     );
 }
 
