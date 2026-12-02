@@ -20,6 +20,8 @@ pub const GUEST_PROJECT: &str = "/mnt/project";
 #[derive(Clone, Debug)]
 pub struct VmConfig {
     pub project: PathBuf,
+    /// On, the guest reaches whatever the host can except its loopback addresses: the internet, the LAN, and services
+    /// on the host's other addresses such as Docker, libvirt or VPN interfaces. Off, it has no network.
     pub network: bool,
     pub vcpus: u8,
     pub ram_mib: u32,
@@ -62,6 +64,8 @@ pub trait Sandbox: Sized {
 
     fn start(config: Self::Config) -> impl Future<Output = Result<Self, SandboxError>> + Send;
 
+    /// Cancel kills the run's process group in the guest. A process that left the group with setsid lives on
+    /// until the VM stops.
     fn exec(
         &self,
         request: &ExecRequest,

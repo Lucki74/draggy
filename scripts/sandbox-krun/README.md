@@ -26,6 +26,10 @@ sha256sum out/*.tar.zst
 
 These work as for the guest image (see [../sandbox-image/README.md](../sandbox-image/README.md)), with the Sandbox libkrun workflow (`.github/workflows/sandbox-krun.yml`), its `sandbox-krun` artifact and a release named `sandbox-krun-<libkrun version>-<libkrunfw version>`, never marked Latest. To move to newer libraries, change the commits, versions and kernel tarball with its SHA-256, empty the `file`, `size` and `sha256` fields of both architectures and the source, and run the workflow on the branch.
 
+## Network on
+
+With the network on, the guest reaches the network through passt, which closes only the host's loopback addresses, 127.0.0.0/8 and ::1. Everything else the host can reach is open to the guest: the internet, other machines on the LAN, and services listening on the host's other addresses, such as Docker and libvirt bridges or a VPN interface. passt has no deny list, so it cannot close more.
+
 ## Licences and shipping
 
 | File | Licence |
