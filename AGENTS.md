@@ -98,6 +98,8 @@ Agent commands on Windows run through the sandbox launcher in `app/sandbox/`, an
 
 On Linux, sandboxed agent commands run in a libkrun VM instead (`core/crates/tools/src/vm/`, wired in `app/src-tauri/src/terminals/vm.rs`): one per project, booted when a chat that can run commands opens, stopped after five idle minutes, with a throwaway root disk and only the project folder shared. The `draggy-sandbox` launcher and libkrun ship in the Linux packages; the guest's disk is downloaded after the user agrees. Where no VM can start, the renderer marks `commandSandbox: "none"` and every command becomes a request the user approves.
 
+On macOS the same launcher also boots the VM for core's VM sandbox (`draggy-sandbox --vz`, `core/crates/tools/src/vm/vz.rs`), which nothing uses yet. It follows the Linux backend: no network device in the guest, the proxy for the network, the project's git shared read-only. Apple's Virtualization framework needs the `com.apple.security.virtualization` entitlement, so only the launcher carries it, from `app/sandbox/vz.entitlements`, never the app.
+
 ## Architectural invariants enforced by tests
 
 Every child process must be started through the hidden-spawn helpers in `core/crates/tools/src/spawn.rs` (`spawn_hidden`, `hidden_command`). A GUI build has no console, so a bare process spawn can flash a console window. `core/crates/tools/tests/spawn_guard.rs` fails when any other file names the process APIs. Never launch npm packages through `npx` at runtime.
