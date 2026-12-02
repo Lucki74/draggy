@@ -52,32 +52,14 @@ export async function refreshSandbox(): Promise<void> {
   try {
     const status = await api.status();
     publish({ status });
-    // The user agreed to the whole setup before Windows restarted for WSL, so the download goes on by itself, once:
-    // a failure stays in the notice with its button.
+    // The Draggy installer set up WSL before Windows restarted, so the download goes on by itself, once: a failure
+    // stays in the notice with its button.
     if (status.state === "missing" && status.resume === true && !resumed) {
       resumed = true;
       void installSandbox();
     }
   } catch (error) {
     logRendererError("sandbox", "status failed", error);
-  }
-}
-
-/** Windows: installs WSL, which shows Windows' administrator prompt. Call it only after the user agreed to the whole
- * setup. When WSL works without a restart, the download follows at once. */
-export async function installWsl(): Promise<void> {
-  const api = window.draggy?.sandbox;
-  if (!api || state.installing) return;
-  publish({ installing: true, failure: null });
-  try {
-    const answer = await api.installWsl();
-    publish({ failure: answer.success ? null : (answer.error ?? "") });
-  } catch (error) {
-    logRendererError("sandbox", "WSL install failed", error);
-    publish({ failure: String(error) });
-  } finally {
-    publish({ installing: false });
-    await refreshSandbox();
   }
 }
 

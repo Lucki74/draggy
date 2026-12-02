@@ -1521,7 +1521,7 @@ export type SandboxStatus =
   | { state: "ready" }
   /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
   | { state: "missing"; bytes: number; resume?: boolean }
-  /** Windows: WSL has to be installed or updated first, as administrator, and Windows restarted. */
+  /** Windows: WSL is missing or too old. The Draggy installer sets it up; the app does not, since it needs administrator rights. */
   | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
   | {
       state: "unavailable";
@@ -2206,8 +2206,6 @@ declare global {
         status: () => Promise<SandboxStatus>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
-        /** Windows: installs WSL behind the administrator prompt. Call it only after the user agreed. */
-        installWsl: () => Promise<{ success: boolean; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
+import { commandSandbox, installSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -53,8 +53,8 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   );
 }
 
-/** When no sandbox can run the model's commands: says why, and offers the setup when that is what is missing, the
- * download, or on Windows WSL first, behind its administrator prompt and a restart. Until then every command asks
+/** When no sandbox can run the model's commands: says why, and offers the download when that is all that is missing.
+ * On Windows the Draggy installer sets up WSL, so without it the reason says how. Until then every command asks
  * first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
   const { status, installing, failure, bootFailure } = useSandbox();
@@ -71,11 +71,10 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
       : status.state === "failed"
         ? `${t("sandboxWslFailed")} ${status.error}`
         : t(UNAVAILABLE[status.reason]);
-  const offered = status.state === "missing" || status.state === "needsWsl";
   return (
     <div role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
       {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
-      {offered && (
+      {status.state === "missing" && (
         <>
           {" "}
           <button
@@ -84,25 +83,11 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
             onClick={() => setAsking(true)}
             className="text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current disabled:opacity-60"
           >
-            {installing ? t("sandboxInstalling") : t(status.state === "needsWsl" ? "sandboxWslSetUp" : "sandboxSetUp")}
+            {installing ? t("sandboxInstalling") : t("sandboxSetUp")}
           </button>
         </>
       )}
       {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>}
-      {asking && status.state === "needsWsl" && (
-        <ConfirmDialog
-          title={t("sandboxWslConfirmTitle")}
-          body={t("sandboxWslConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
-          confirmLabel={t(status.reason === "wslOld" ? "sandboxWslConfirmUpdate" : "sandboxWslConfirmInstall")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onConfirm={() => {
-            setAsking(false);
-            void installWsl();
-          }}
-          onCancel={() => setAsking(false)}
-        />
-      )}
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}
