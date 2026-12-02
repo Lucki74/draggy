@@ -268,7 +268,8 @@ impl Session {
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
         let notices = Notices::default();
-        if options.network && options.mode == PermissionMode::Auto {
+        // On Windows the line below about commands says it instead.
+        if options.network && options.mode == PermissionMode::Auto && !cfg!(windows) {
             notices.line(YOLO_NETWORK);
         }
         notices.git(&GitGuard::global().notice(&cwd));
