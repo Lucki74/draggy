@@ -30,7 +30,7 @@ Les types de fichiers exécutables et de scripts sont refusés lors de la créat
 
 ## Exécuter du code
 
-Sous Windows, les commandes s'exécutent dans un bac à sable qui n'atteint que le dossier du projet, ou presque. **Demander d'abord** et **Accepter les modifications** mettent le dossier en lecture seule et coupent le réseau ; **Turbo** autorise l'écriture et le réseau. Les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe sont retirées avant le lancement d'une commande dans le bac à sable. Là où il n'y a pas de bac à sable, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
+Sous Windows et Linux, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet. Le dossier est accessible en écriture dans tous les modes, et le bac à sable n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé, et alors seulement par le proxy de Draggy. Les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe sont retirées avant le lancement d'une commande dans le bac à sable. Là où il n'y a pas de bac à sable, comme sous macOS, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
 
 ## Serveurs distants et ce qu'ils atteignent
 

@@ -56,7 +56,7 @@ El modo de conversación hablada de Draggy, en la barra lateral de Chat. Escucha
 
 ### Entorno aislado {#sandbox}
 
-Espacio restringido en el que se ejecutan los comandos. En Windows ve la carpeta del proyecto y poco más, y no tiene red en **Preguntar antes** y **Aceptar cambios**. **YOLO** no lo tiene. Ver [Permisos](doc:permissions#sandbox).
+Espacio restringido en el que se ejecutan los comandos. En Windows y Linux solo ve la carpeta del proyecto y no tiene red salvo que **Red en el entorno aislado** esté activada. **YOLO** no lo tiene. Ver [Permisos](doc:permissions#sandbox).
 
 ### Turbo (modo de permisos) {#turbo}
 

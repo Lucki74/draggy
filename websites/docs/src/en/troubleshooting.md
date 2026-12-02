@@ -30,7 +30,7 @@ If Draggy says it can't use the microphone, allow it in your system's privacy se
 
 ## A command failed for lack of access or network
 
-On Windows, commands run in a [sandbox](doc:permissions#sandbox). In **Ask first** and **Accept edits** the project folder is read only there and there is no network, so something like `npm install` fails. The model can ask to run that one command outside the sandbox, and you answer on a card. **Turbo** allows writes and the network inside the sandbox.
+On Windows and Linux, commands run in a [sandbox](doc:permissions#sandbox) with no network, so something like `npm install` fails there unless you turn on **Network in the sandbox** in Code's settings. The model can also ask to run that one command outside the sandbox, and you answer on a card.
 
 ## It refused a file path or a local address
 
