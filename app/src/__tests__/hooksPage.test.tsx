@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import HooksPage from "../settings/HooksPage";
 import { defaultSettings } from "../app/settings";
+import { translations } from "../translations";
 
 afterEach(() => {
   cleanup();
@@ -71,6 +72,21 @@ describe("hooks settings page", () => {
     expect(line.className).not.toContain("truncate");
     expect(line.className).toContain("break-all");
     expect(line.textContent).toContain(tail);
+  });
+
+  it.each([
+    ["en", "on this computer with your rights in every mode"],
+    ["fr", "sur cet ordinateur avec vos droits, dans tous les modes"],
+    ["es", "en este equipo con tus permisos en todos los modos"],
+    ["ru", "на этом компьютере с вашими правами в любом режиме"],
+  ] as const)("says next to Trust that project hooks run on this computer in every mode (%s)", async (lang, phrase) => {
+    const text = JSON.stringify({ hooks: { Stop: [{ command: "npm test" }] } });
+    (window as unknown as { draggy: unknown }).draggy = { files: { read: vi.fn(async () => ({ success: true, text })) } };
+    const project = { id: "/p", name: "p" } as unknown as Parameters<typeof HooksPage>[0]["projects"][number];
+    const strings = translations[lang] as Record<string, string>;
+    render(<HooksPage settings={defaultSettings} onUpdate={vi.fn()} projects={[project]} activeProjectId="/p" t={(key: string) => strings[key] ?? key} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: strings.hooksTrust })).toBeTruthy());
+    expect(screen.getByText(strings.hooksRunOnHost).textContent).toContain(phrase);
   });
 
   it("hides Trust when the project hooks file has no entries", async () => {

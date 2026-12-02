@@ -27,11 +27,6 @@ export interface HookRunner {
   runLifecycleHook: (event: "SessionStart" | "Stop", stopHookActive: boolean) => Promise<HookDecision>;
 }
 
-/** Same rule as the run_command tool: auto runs outside the sandbox, turbo alone gets the network. */
-export function hookRunOptions(mode: string) {
-  return { sandbox: mode !== "auto", outsideSandbox: mode === "auto", writable: mode === "turbo", network: mode === "turbo" };
-}
-
 let hookRunSeq = 0;
 
 export function createHookRunner(context: HookRunContext): HookRunner {
@@ -61,7 +56,6 @@ export function createHookRunner(context: HookRunContext): HookRunner {
         chatFolder: !context.workspaceId,
         payload: JSON.stringify(payload),
         timeoutMs: entry.timeout * 1000,
-        ...hookRunOptions(context.permissionMode),
       });
       if (result.error) return { action: "error", message: result.error };
       return decideFromExit(event, result.exitCode ?? null, result.stdout ?? "", result.stderr ?? "", result.timedOut === true);
@@ -102,8 +96,9 @@ export function createHookRunner(context: HookRunContext): HookRunner {
       const decision = await runOne(entry, event, input);
       if (decision.action === "deny") return decision;
       if (decision.action === "error") {
-        firstError ??= decision;
-        context.onNotice?.({ kind: "error", event, message: decision.message });
+        const named = { action: "error" as const, message: `${entry.command}: ${decision.message}` };
+        firstError ??= named;
+        context.onNotice?.({ kind: "error", event, message: named.message });
       }
       if (decision.action === "continue" && decision.context) contexts.push(decision.context);
     }
