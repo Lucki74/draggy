@@ -31,7 +31,19 @@ Node tools such as npm, npx and vitest do not work inside the sandbox. When the 
 
 On Linux, commands run in a Debian virtual machine that sees only the project folder, in every mode but **YOLO**. Each project gets one VM, which starts when you open a chat that can run commands, stops after five idle minutes and starts from a clean disk each time, so only changes in the project folder last. The project folder is writable in every mode. The VM has no network unless you turn on **Network in the sandbox** in Code's settings. Then commands reach the public internet only through a proxy that Draggy runs on your computer: only tools that use the `HTTP_PROXY` and `HTTPS_PROXY` variables get out, and nothing on your local network or on this computer can be reached. If a command in the VM creates a git repository, or changes the config, hooks or attributes of one, a line above the message box names its path. Draggy leaves it in place: an editor or a terminal that runs git there could run what is in it. When the VM created the repository, Draggy's own git stays off for that project until you remove it. The first time, Draggy asks before downloading the Debian disk, about 155 MB, and checks it against the hash built into Draggy. Until then, or where the VM cannot start (without /dev/kvm, for example), a line above the message box says why and every command asks you first. Background tasks do not run in the VM yet.
 
-Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later. If a PreToolUse hook cannot start, because its shell is not installed, the shell cannot find or run its command, or the project folder is missing, the tool call it checks does not run. The same happens when the hook script starts but a command it runs is not installed, because the shell reports both cases the same way. The chat shows the cause and where to fix or turn off the hook, once per chat. Stop, PostToolUse and SessionStart hooks that cannot start only show this notice. If a hook starts but times out or fails in another way, the tool call goes ahead and the chat names the hook and the error.
+Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later.
+
+A PreToolUse hook that gives no answer stops the tool call it checks, in every mode. The model is told why each time, and the chat shows the cause and where to fix or turn off the hook once per chat. These block:
+
+- The hook cannot start: its shell is not installed, the shell cannot find or run its command, or the project folder is missing. A hook script whose own command is not installed counts too, because the shell reports both cases the same way.
+- The hook runs past its timeout, 60 seconds unless you set another, at most 600.
+- The hook is stopped before it finishes, for example by the system when memory runs out. Stopping the chat yourself does not count. On Windows a stopped hook ends with an exit code, so there it counts as a failed hook.
+- In a project whose hooks you trusted, `.draggy/hooks.json` is no longer a JSON object, or its `hooks` value is not an object. Every tool call in that project stops until you fix the file in an editor or remove it.
+
+These do not block:
+
+- A hook that exits with a code other than 0 and 2. The tool call goes ahead and the chat names the hook and the error.
+- Stop, PostToolUse and SessionStart hooks. They only show the notice.
 
 ## Reading never asks
 
