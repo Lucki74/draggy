@@ -56,9 +56,14 @@ pub struct ExecRequest {
     pub command: String,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
-    /// Gets every chunk as it arrives, whole; the returned output is still captured within the limits.
-    pub output: Option<mpsc::UnboundedSender<(Stream, String)>>,
+    /// Gets every chunk as it arrives, whole; the returned output is still captured within the limits. Make it with
+    /// `OUTPUT_CHUNKS`. A caller that stops reading stalls the command, and with libkrun every run in its VM.
+    pub output: Option<mpsc::Sender<(Stream, String)>>,
 }
+
+/// Capacity for `ExecRequest::output`. A chunk is one guest read of at most 64 KiB (`wire::MAX_GUEST_FRAME`), so a
+/// caller that stops reading holds at most 2 MiB of a run's output.
+pub const OUTPUT_CHUNKS: usize = 32;
 
 /// How a run ended. `exit` is None when it was cancelled.
 #[derive(Debug)]
@@ -228,6 +233,56 @@ mod tests {
         })
     }
 
+    /// Writes 200 numbered chunks, alternating stdout and stderr, then exits.
+    fn numbered_chunks_then_exit(
+        _: wire::Request,
+        mut guest: DuplexStream,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            for (stream, text) in numbered_chunks() {
+                let kind = if stream == Stream::Stdout {
+                    wire::STDOUT
+                } else {
+                    wire::STDERR
+                };
+                wire::write_frame(&mut guest, kind, text.as_bytes())
+                    .await
+                    .expect("writes");
+            }
+            let exit = serde_json::to_vec(&wire::Exit {
+                code: Some(0),
+                signal: None,
+            })
+            .expect("serializes");
+            wire::write_frame(&mut guest, wire::EXIT, &exit)
+                .await
+                .expect("writes");
+        })
+    }
+
+    fn numbered_chunks() -> Vec<(Stream, String)> {
+        (0..200)
+            .map(|i| {
+                let stream = if i % 2 == 0 {
+                    Stream::Stdout
+                } else {
+                    Stream::Stderr
+                };
+                (stream, format!("{i:0>1000}\n"))
+            })
+            .collect()
+    }
+
+    /// Prints until the host hangs up, as `yes` does.
+    fn print_forever(_: wire::Request, mut guest: DuplexStream) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            while wire::write_frame(&mut guest, wire::STDOUT, &[b'y'; 4096])
+                .await
+                .is_ok()
+            {}
+        })
+    }
+
     fn request(command: &str, cwd: &str) -> ExecRequest {
         ExecRequest {
             command: command.into(),
@@ -287,7 +342,7 @@ mod tests {
         let vm = FakeSandbox::start(first_line_then_hang)
             .await
             .expect("starts");
-        let (sender, mut chunks) = mpsc::unbounded_channel();
+        let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
         let request = ExecRequest {
             output: Some(sender),
             ..request("tail -f log", "")
@@ -308,6 +363,86 @@ mod tests {
         let output = output.expect("ends");
         assert!(output.cancelled);
         assert_eq!(output.stdout.head, "line 1\n");
+    }
+
+    #[tokio::test]
+    async fn a_slow_caller_gets_every_chunk_in_order() {
+        let vm = FakeSandbox::start(numbered_chunks_then_exit)
+            .await
+            .expect("starts");
+        let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+        let request = ExecRequest {
+            output: Some(sender),
+            ..request("make", "")
+        };
+        let reader = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            while let Some(chunk) = chunks.recv().await {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                seen.push(chunk);
+            }
+            seen
+        });
+        let output = vm
+            .exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+            .await
+            .expect("runs");
+        drop(request);
+        assert_eq!(reader.await.expect("joins"), numbered_chunks());
+        assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_stopped_listening_still_gets_the_whole_output() {
+        let vm = FakeSandbox::start(numbered_chunks_then_exit)
+            .await
+            .expect("starts");
+        let (sender, chunks) = mpsc::channel(OUTPUT_CHUNKS);
+        drop(chunks);
+        let request = ExecRequest {
+            output: Some(sender),
+            ..request("make", "")
+        };
+        let output = tokio::time::timeout(
+            Duration::from_secs(5),
+            vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded()),
+        )
+        .await
+        .expect("the run does not wait for the caller")
+        .expect("runs");
+        let stdout: String = numbered_chunks()
+            .into_iter()
+            .filter(|(stream, _)| *stream == Stream::Stdout)
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(output.stdout.head, stdout);
+        assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_a_run_waiting_on_a_caller_that_stopped_reading() {
+        let vm = FakeSandbox::start(print_forever).await.expect("starts");
+        let (sender, _unread) = mpsc::channel(OUTPUT_CHUNKS);
+        let request = ExecRequest {
+            output: Some(sender),
+            ..request("yes", "")
+        };
+        let cancel = CancelToken::new();
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            later.cancel();
+        });
+        let output = tokio::time::timeout(
+            Duration::from_secs(5),
+            vm.exec(&request, &cancel, CaptureLimits::unbounded()),
+        )
+        .await
+        .expect("cancel ends the run")
+        .expect("ends");
+        assert!(output.cancelled);
+        // The run filled the channel and then stopped reading the guest.
+        assert_eq!(output.stdout.head.len(), (OUTPUT_CHUNKS + 1) * 4096);
     }
 
     #[test]

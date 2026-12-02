@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Captured, SpawnError, SpawnOptions};
 use crate::vm::pool::Pool;
-use crate::vm::{ExecRequest, Sandbox};
+use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
 
 const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
@@ -399,7 +399,7 @@ where
     let limit = timeout_for(request.timeout_ms);
     tracing::info!(target: "tools.shell", shell, network, timeout_ms = %limit.as_millis(), "vm command starting");
     let started = std::time::Instant::now();
-    let (sender, mut chunks) = mpsc::unbounded_channel();
+    let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
     let inner = CancelToken::new();
     let run = async {
         let exec = ExecRequest {
@@ -822,8 +822,8 @@ mod vm_tests {
         ) -> Result<ExecOutput, SandboxError> {
             self.seen.lock().expect("log").push(guest_request(request)?);
             let output = request.output.as_ref().expect("the caller streams");
-            let _ = output.send((Stream::Stdout, "out ".into()));
-            let _ = output.send((Stream::Stderr, "err".into()));
+            let _ = output.send((Stream::Stdout, "out ".into())).await;
+            let _ = output.send((Stream::Stderr, "err".into())).await;
             let waits = request.command.contains("wait");
             if waits {
                 cancel.cancelled().await;
