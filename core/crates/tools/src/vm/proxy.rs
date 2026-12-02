@@ -1,18 +1,28 @@
 //! The host end of network on. The guest has no network device: each connection to its proxy port arrives here as
 //! one stream, and this module carries it to a public address or refuses it. Issue #278 has the design.
+//! Not refused: a LAN numbered with public IPv4 addresses, and the router's own WAN address.
 
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::sync::Semaphore;
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// The request line and headers, read whole before anything is forwarded.
 const MAX_HEAD: usize = 16 << 10;
+
+/// Open connections across every VM. A macOS GUI app can start with only 256 file descriptors.
+static CONNECTIONS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(128));
+
+/// Open connections for one VM, so one VM cannot use up `CONNECTIONS` for the others.
+const VM_CONNECTIONS: usize = 32;
 
 /// Dropped from a forwarded request: they describe the guest's hop, and the proxy sets its own Host and Connection.
 const HOP_HEADERS: [&str; 5] = [
@@ -40,6 +50,7 @@ impl Resolve for SystemResolver {
 }
 
 /// What the proxy lets through and how long it waits. The default is what the app runs with.
+/// A backend makes one per sandbox and reuses it for every `serve` call; one per connection would defeat the VM budget.
 #[derive(Clone, Debug)]
 pub struct Policy {
     /// Exact addresses exempt from the address rules but not from the own-address check. Empty in the app.
@@ -47,6 +58,10 @@ pub struct Policy {
     pub head_timeout: Duration,
     /// Covers resolving the name and connecting.
     pub connect_timeout: Duration,
+    /// A tunnel with no bytes moving either way for this long is closed.
+    pub idle_timeout: Duration,
+    /// This VM's permits, one per open connection; a connection over the limit waits for one.
+    pub connections: Arc<Semaphore>,
 }
 
 impl Default for Policy {
@@ -55,6 +70,8 @@ impl Default for Policy {
             allow: Vec::new(),
             head_timeout: Duration::from_secs(10),
             connect_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(5 * 60),
+            connections: Arc::new(Semaphore::new(VM_CONNECTIONS)),
         }
     }
 }
@@ -71,11 +88,14 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     resolver: &impl Resolve,
     policy: &Policy,
 ) {
+    // The VM's own permit first, so a VM at its limit holds none of the shared ones.
+    let _vm_permit = policy.connections.acquire().await;
+    let _permit = CONNECTIONS.acquire().await;
     match open(&mut guest, resolver, policy).await {
         Ok((mut upstream, first)) => {
             let spliced = async {
                 upstream.write_all(&first).await?;
-                tokio::io::copy_bidirectional(&mut guest, &mut upstream).await
+                splice(&mut guest, upstream, policy.idle_timeout).await
             };
             if let Err(error) = spliced.await {
                 tracing::debug!(%error, "proxied connection ended with an error");
@@ -91,6 +111,67 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 tracing::debug!(%error, "the guest left before the proxy's answer");
             }
         }
+    }
+}
+
+/// Copies both ways until both sides finish sending, or until nothing has moved either way for `idle`.
+async fn splice<S: AsyncRead + AsyncWrite + Unpin>(
+    guest: &mut S,
+    upstream: TcpStream,
+    idle: Duration,
+) -> io::Result<()> {
+    let moved = Moved(Instant::now(), AtomicU64::new(0));
+    let (guest_read, guest_write) = tokio::io::split(guest);
+    let (upstream_read, upstream_write) = upstream.into_split();
+    let both = async {
+        tokio::try_join!(
+            pump(guest_read, upstream_write, &moved),
+            pump(upstream_read, guest_write, &moved),
+        )
+    };
+    let idle_out = async {
+        loop {
+            let deadline = moved.last() + idle;
+            if Instant::now() >= deadline {
+                return;
+            }
+            sleep_until(deadline).await;
+        }
+    };
+    tokio::select! {
+        result = both => result.map(drop),
+        () = idle_out => Err(io::Error::new(io::ErrorKind::TimedOut, "no bytes moved for the idle timeout")),
+    }
+}
+
+/// When a tunnel last carried bytes: its start and the milliseconds after it.
+struct Moved(Instant, AtomicU64);
+
+impl Moved {
+    fn now(&self) {
+        let since = u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.1.store(since, Ordering::Relaxed);
+    }
+
+    fn last(&self) -> Instant {
+        self.0 + Duration::from_millis(self.1.load(Ordering::Relaxed))
+    }
+}
+
+/// Copies one way, then passes on the end of the stream so the other way can keep going.
+async fn pump(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    moved: &Moved,
+) -> io::Result<()> {
+    let mut buffer = vec![0u8; 16 << 10];
+    loop {
+        let read = from.read(&mut buffer).await?;
+        if read == 0 {
+            return to.shutdown().await;
+        }
+        moved.now();
+        to.write_all(&buffer[..read]).await?;
     }
 }
 
@@ -143,6 +224,12 @@ async fn reach(
             format!("{host} is {ip}, a private or local address"),
         ));
     }
+    if let Some(ip) = ips.iter().find(|ip| is_own_network(**ip, port)) {
+        return Err(Reject::new(
+            FORBIDDEN,
+            format!("{host} is {ip}, this computer's own address or network"),
+        ));
+    }
     let mut failure = format!("{host} has no address");
     for ip in &ips {
         match TcpStream::connect((ip.to_canonical(), port)).await {
@@ -153,7 +240,29 @@ async fn reach(
     Err(Reject::new(BAD_GATEWAY, failure))
 }
 
-/// A connection to one of the host's own public addresses has that address at both ends; measured on Linux.
+/// Whether the host would send to `ip` from `ip` itself or, for IPv6, from the same /64. Routing a UDP socket sends nothing.
+fn is_own_network(ip: IpAddr, port: u16) -> bool {
+    let ip = ip.to_canonical();
+    let unspecified = match ip {
+        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    let socket = UdpSocket::bind((unspecified, 0));
+    let local = socket.and_then(|socket| {
+        socket.connect((ip, port))?;
+        socket.local_addr()
+    });
+    local.is_ok_and(|local| shares_network(local.ip(), ip))
+}
+
+fn shares_network(local: IpAddr, target: IpAddr) -> bool {
+    match (local, target) {
+        (IpAddr::V6(local), IpAddr::V6(target)) => local.segments()[..4] == target.segments()[..4],
+        _ => local == target,
+    }
+}
+
+/// Backstop for `is_own_network`: a connection to the host's own address has it at both ends; measured on Linux.
 fn refuse_own_address(stream: TcpStream, host: &Host) -> Result<TcpStream, Reject> {
     let ends = (stream.local_addr(), stream.peer_addr());
     let (Ok(local), Ok(peer)) = ends else {
@@ -180,7 +289,10 @@ fn is_refused_v4(ip: Ipv4Addr) -> bool {
     match ip.octets() {
         [0 | 10 | 127, ..] => true,
         [100, b, ..] => b & 0xc0 == 64,
-        [169, 254, ..] | [192, 168, ..] => true,
+        [169, 254, ..] | [192, 168, ..] | [192, 0, 0 | 2, _] | [192, 88, 99, _] => true,
+        [198, 18 | 19, ..] | [198, 51, 100, _] | [203, 0, 113, _] => true,
+        // Azure's host endpoint, reachable from any VM there.
+        [168, 63, 129, 16] => true,
         [172, b, ..] => b & 0xf0 == 16,
         // Multicast, reserved and broadcast: everything from 224.0.0.0 up.
         [a, ..] => a >= 224,
@@ -192,12 +304,15 @@ fn is_refused_v6(ip: Ipv6Addr) -> bool {
     match ip.segments() {
         // ::/96 holds the unspecified and loopback addresses and the deprecated IPv4-compatible form.
         [0, 0, 0, 0, 0, 0, _, _] => true,
-        [0, 0, 0, 0, 0, 0xffff, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => {
-            is_refused_v4(v4(hi, lo))
-        }
+        // IPv4-mapped, SIIT's IPv4-translated ::ffff:0:0/96, and NAT64.
+        [0, 0, 0, 0, 0, 0xffff, hi, lo]
+        | [0, 0, 0, 0, 0xffff, 0, hi, lo]
+        | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => is_refused_v4(v4(hi, lo)),
         // Local-use NAT64 only exists inside private networks.
         [0x64, 0xff9b, 1, ..] => true,
         [0x2002, hi, lo, ..] => is_refused_v4(v4(hi, lo)),
+        // Documentation 2001:db8::/32 and discard-only 100::/64.
+        [0x2001, 0xdb8, ..] | [0x100, 0, 0, 0, ..] => true,
         // Teredo: the server's address, then the client's with every bit flipped.
         [0x2001, 0, server_hi, server_lo, _, _, client_hi, client_lo] => {
             is_refused_v4(v4(server_hi, server_lo)) || is_refused_v4(v4(!client_hi, !client_lo))
@@ -263,7 +378,8 @@ impl fmt::Display for Host {
 
 fn parse_head(head: &[u8]) -> Result<Request, Reject> {
     let malformed = |what: &str| Reject::new(BAD_REQUEST, format!("malformed {what}"));
-    let head = std::str::from_utf8(head).map_err(|_| malformed("request head"))?;
+    // Latin-1 maps each byte to one char, so header values pass through byte for byte; the rest must be ASCII anyway.
+    let head: String = head.iter().map(|&b| char::from(b)).collect();
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
     let parts: Vec<&str> = request_line.split(' ').collect();
@@ -314,7 +430,7 @@ fn parse_head(head: &[u8]) -> Result<Request, Reject> {
     Ok(Request {
         host,
         port,
-        forward: Some(forward.into_bytes()),
+        forward: Some(forward.chars().map(|c| c as u8).collect()),
     })
 }
 
@@ -410,9 +526,11 @@ impl Reject {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
 
     /// Resolves every name to the same addresses.
+    #[derive(Clone)]
     struct Fixed(Vec<IpAddr>);
 
     impl Resolve for Fixed {
@@ -453,12 +571,13 @@ mod tests {
         assert!(accepted.is_err(), "the proxy connected: {accepted:?}");
     }
 
-    fn embedded(v4: Ipv4Addr) -> [Ipv6Addr; 5] {
+    fn embedded(v4: Ipv4Addr) -> [Ipv6Addr; 6] {
         let bits = u32::from(v4);
         let (hi, lo) = ((bits >> 16) as u16, bits as u16);
         let public = 0x0808;
         [
             v4.to_ipv6_mapped(),
+            Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, hi, lo),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, hi, lo),
             Ipv6Addr::new(0x2002, hi, lo, 0, 0, 0, 0, 1),
             Ipv6Addr::new(0x2001, 0, hi, lo, 0, 0, !public, !public),
@@ -483,6 +602,19 @@ mod tests {
             "172.31.255.255",
             "192.168.0.0",
             "192.168.255.255",
+            "192.0.0.0",
+            "192.0.0.255",
+            "192.0.2.0",
+            "192.0.2.255",
+            "192.88.99.0",
+            "192.88.99.255",
+            "198.18.0.0",
+            "198.19.255.255",
+            "198.51.100.0",
+            "198.51.100.255",
+            "203.0.113.0",
+            "203.0.113.255",
+            "168.63.129.16",
             "224.0.0.0",
             "239.255.255.255",
             "240.0.0.0",
@@ -503,6 +635,20 @@ mod tests {
             "172.32.0.0",
             "192.167.255.255",
             "192.169.0.0",
+            "191.255.255.255",
+            "192.0.1.0",
+            "192.0.1.255",
+            "192.0.3.0",
+            "192.88.98.255",
+            "192.88.100.0",
+            "198.17.255.255",
+            "198.20.0.0",
+            "198.51.99.255",
+            "198.51.101.0",
+            "203.0.112.255",
+            "203.0.114.0",
+            "168.63.129.15",
+            "168.63.129.17",
             "223.255.255.255",
         ];
         for text in refused_v4 {
@@ -539,6 +685,10 @@ mod tests {
             "64:ff9b::a00:1",
             "2002:c0a8:101::1",
             "2001:0:4136:e378:8000:63bf:80ff:fffe",
+            "2001:db8::",
+            "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+            "100::",
+            "100::ffff:ffff:ffff:ffff",
         ];
         let public_v6 = [
             "::1:0:0",
@@ -551,7 +701,11 @@ mod tests {
             "2001:1::",
             "2003::",
             "1::",
-            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
+            "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:db9::",
+            "ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "100:0:0:1::",
         ];
         for text in refused_v6 {
             assert!(is_refused(ip(text)), "{text} passed");
@@ -635,7 +789,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connection_to_this_computers_own_address_is_refused_after_connecting() {
+    async fn a_connection_to_this_computers_own_address_is_refused_before_connecting() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
         let port = listener.local_addr().expect("has an address").port();
         let resolver = Fixed(vec![ip("127.0.0.1")]);
@@ -647,8 +801,213 @@ mod tests {
         .await;
         assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
         assert!(
-            answer.ends_with("self.test is 127.0.0.1, this computer's own address\n"),
+            answer.ends_with("self.test is 127.0.0.1, this computer's own address or network\n"),
             "{answer}"
+        );
+        assert_no_connection(&listener).await;
+    }
+
+    /// The address this computer sends from toward the internet: its LAN address behind a router.
+    fn lan_address() -> IpAddr {
+        let socket = UdpSocket::bind("0.0.0.0:0").expect("binds");
+        socket.connect("8.8.8.8:53").expect("has a route");
+        socket.local_addr().expect("has an address").ip()
+    }
+
+    #[tokio::test]
+    async fn this_computers_lan_address_gets_the_same_403_open_or_closed_and_no_connection() {
+        let lan = lan_address();
+        let resolver = Fixed(vec![lan]);
+        let policy = Policy {
+            allow: vec![lan],
+            ..Policy::default()
+        };
+        let listener = TcpListener::bind((lan, 0)).await.expect("binds");
+        let open_port = listener.local_addr().expect("has an address").port();
+        let closed_port = TcpListener::bind((lan, 0))
+            .await
+            .expect("binds")
+            .local_addr()
+            .expect("has an address")
+            .port();
+        for port in [open_port, closed_port] {
+            let request = format!("CONNECT lan.test:{port} HTTP/1.1\r\n\r\n");
+            let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+            assert_eq!(
+                answer.split_once("\r\n\r\n").map(|(_, body)| body),
+                Some(
+                    format!("lan.test is {lan}, this computer's own address or network\n").as_str()
+                ),
+                "port {port}: {answer}"
+            );
+        }
+        assert_no_connection(&listener).await;
+    }
+
+    #[test]
+    fn ipv6_neighbours_share_the_first_64_bits_and_ipv4_must_match_exactly() {
+        let shared = [
+            ("2001:db8:1:2::5", "2001:db8:1:2:ffff:ffff:ffff:ffff"),
+            ("2001:db8:1:2::5", "2001:db8:1:2::5"),
+            ("10.0.0.1", "10.0.0.1"),
+        ];
+        let separate = [
+            ("2001:db8:1:2::5", "2001:db8:1:3::5"),
+            ("2001:db8:1:2::5", "2001:db8:0:2::5"),
+            ("10.0.0.1", "10.0.0.2"),
+            ("::ffff:10.0.0.1", "10.0.0.1"),
+        ];
+        for (local, target) in shared {
+            assert!(shares_network(ip(local), ip(target)), "{local} {target}");
+        }
+        for (local, target) in separate {
+            assert!(!shares_network(ip(local), ip(target)), "{local} {target}");
+        }
+    }
+
+    /// Counts lookups and answers each with the same addresses.
+    struct Counting(AtomicUsize, Vec<IpAddr>);
+
+    impl Resolve for Counting {
+        async fn resolve(&self, _host: &str) -> io::Result<Vec<IpAddr>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(self.1.clone())
+        }
+    }
+
+    // A second lookup could return a private address after the first was vetted, so there is exactly one.
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn each_request_resolves_its_name_exactly_once() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let accepting = tokio::spawn(async move {
+            for _ in 0..2 {
+                drop(listener.accept().await.expect("accepts"));
+            }
+        });
+        let policy = allowing(&["127.0.0.2"]);
+        for request in [
+            format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n"),
+            format!("GET http://public.test:{port}/ HTTP/1.1\r\n\r\n"),
+        ] {
+            let resolver = Counting(AtomicUsize::new(0), vec![ip("127.0.0.2")]);
+            exchange(request.as_bytes(), &resolver, &policy).await;
+            assert_eq!(resolver.0.load(Ordering::SeqCst), 1, "{request:?}");
+        }
+        accepting.await.expect("joins");
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn a_vm_at_its_budget_waits_while_another_vm_still_connects() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let full = Policy {
+            connections: Arc::new(Semaphore::new(1)),
+            ..allowing(&["127.0.0.2"])
+        };
+        let other = allowing(&["127.0.0.2"]);
+        let start = |guest, policy: &Policy| {
+            let (resolver, policy) = (resolver.clone(), policy.clone());
+            tokio::spawn(async move { serve(guest, &resolver, &policy).await })
+        };
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        let (mut first, first_host) = tokio::io::duplex(1024);
+        let first_served = start(first_host, &full);
+        first.write_all(request.as_bytes()).await.expect("writes");
+        let (upstream, _) = listener.accept().await.expect("accepts the first");
+        let (mut second, second_host) = tokio::io::duplex(1024);
+        let second_served = start(second_host, &full);
+        second.write_all(request.as_bytes()).await.expect("writes");
+        assert_no_connection(&listener).await;
+        let (mut third, third_host) = tokio::io::duplex(1024);
+        let third_served = start(third_host, &other);
+        third.write_all(request.as_bytes()).await.expect("writes");
+        let accepted = timeout(Duration::from_secs(5), listener.accept()).await;
+        assert!(accepted.is_ok(), "the other VM never connected");
+        drop((third, accepted));
+        third_served.await.expect("the third ends");
+        drop((first, upstream));
+        first_served.await.expect("the first ends");
+        let accepted = timeout(Duration::from_secs(5), listener.accept()).await;
+        assert!(accepted.is_ok(), "the second never connected");
+        drop((second, accepted));
+        second_served.await.expect("the second ends");
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn an_idle_tunnel_is_closed_and_gives_back_its_permit() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            idle_timeout: Duration::from_millis(200),
+            ..allowing(&["127.0.0.2"])
+        };
+        let (mut guest, host) = tokio::io::duplex(1024);
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        guest.write_all(request.as_bytes()).await.expect("writes");
+        let accepting = async { listener.accept().await.expect("accepts") };
+        let served = timeout(Duration::from_secs(5), async {
+            tokio::join!(serve(host, &resolver, &policy), accepting).1
+        })
+        .await;
+        assert!(served.is_ok(), "the idle tunnel stayed open");
+        assert_eq!(policy.connections.available_permits(), VM_CONNECTIONS);
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn a_tunnel_that_keeps_trickling_outlives_the_idle_timeout() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let trickle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                socket.write_all(b".").await.expect("writes");
+            }
+        });
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            idle_timeout: Duration::from_millis(300),
+            ..allowing(&["127.0.0.2"])
+        };
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        // The guest sends nothing after its head, so only the upstream's bytes keep the tunnel open.
+        let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+        assert_eq!(
+            answer,
+            "HTTP/1.1 200 Connection established\r\n\r\n.........."
+        );
+        trickle.await.expect("joins");
+    }
+
+    #[test]
+    fn header_values_pass_through_byte_for_byte() {
+        let head = b"GET http://a.test/ HTTP/1.1\r\nX-Name: caf\xe9";
+        let forward = parse_head(head).ok().and_then(|request| request.forward);
+        assert_eq!(
+            forward.as_deref(),
+            Some(
+                &b"GET / HTTP/1.1\r\nHost: a.test\r\nX-Name: caf\xe9\r\nConnection: close\r\n\r\n"
+                    [..]
+            )
         );
     }
 
@@ -784,6 +1143,7 @@ mod tests {
             "CONNECT a.test:443 HTTP/1.1\r\n folded: x",
             "CONNECT a.test:443 HTTP/1.1\r\nX: a\nb",
             "CONNECT a.test:443 HTTP/1.1\nX: y",
+            "GET http://caf\u{e9}.test/ HTTP/1.1",
         ];
         for head in heads {
             let status = parse_head(head.as_bytes())
