@@ -55,10 +55,10 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
 pub const ANSWER: Duration = Duration::from_secs(90);
 /// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with one of these error codes.
 const BOOT_FAILED: [&str; 2] = ["E_FAIL", "ERROR_TIMEOUT"];
-/// Calls in all for one whose boot failed, and the pause before each new try. On a test machine with every core busy,
-/// up to six boots in a row failed, each after 20 to 60 s.
+/// Calls in all for one whose boot failed. On a test machine with every core busy, up to six boots in a row failed.
 pub(super) const TRIES: u32 = 5;
-const RETRY_PAUSE: Duration = Duration::from_secs(1);
+/// Measured: a boot within 5 s of the last VM's stop worked 10 of 59 times, one 5 to 30 s later 30 of 52.
+const RETRY_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 /// WSL 3.0.5 fails some of several `wslc run` calls with bind mounts that start at once (E_UNEXPECTED).
