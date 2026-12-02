@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use draggy_tools::spawn::{self, CancelToken, CaptureLimits, Stream};
-use draggy_tools::vm::wslc::{WslcConfig, WslcSandbox};
+use draggy_tools::vm::wslc::{PROXY_PORT, WslcConfig, WslcSandbox};
 use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, VmConfig};
 
 async fn boot(project: &Path, network: bool) -> Option<WslcSandbox> {
@@ -45,6 +45,24 @@ async fn run(vm: &WslcSandbox, command: &str, cwd: &str) -> ExecOutput {
         .expect("the run completes")
 }
 
+/// Runs a Python script with the proxy variables set, as the app will set them.
+async fn python(vm: &WslcSandbox, script: &str) -> ExecOutput {
+    let proxy = format!("http://127.0.0.1:{PROXY_PORT}");
+    let env = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+        .map(|key| (key.to_string(), proxy.clone()))
+        .to_vec();
+    let request = ExecRequest {
+        command: format!("python3 - <<'EOF'\n{script}\nEOF"),
+        env,
+        ..ExecRequest::default()
+    };
+    vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+        .await
+        .expect("the run completes")
+}
+
+const FETCH: &str = "import urllib.request\nprint(urllib.request.urlopen('https://example.com', timeout=20).status)";
+
 fn code(output: &ExecOutput) -> Option<i32> {
     output.exit.and_then(|exit| exit.code)
 }
@@ -66,6 +84,15 @@ async fn count(vm: &WslcSandbox, comm: &str) -> String {
     )
     .await;
     output.stdout.head.trim().to_string()
+}
+
+/// Whether a host process with this id still runs.
+async fn running(pid: u32) -> bool {
+    let query = format!("Get-Process -Id {pid} -ErrorAction SilentlyContinue | Out-Null; $?");
+    let output = spawn::exec_hidden("powershell", &["-NoProfile", "-Command", &query], |_| {})
+        .await
+        .expect("powershell runs");
+    String::from_utf8_lossy(&output.stdout).trim() == "True"
 }
 
 #[tokio::test]
@@ -275,7 +302,7 @@ async fn assert_host_loopback_unreachable(vm: &WslcSandbox) {
         listener.accept().is_err(),
         "the host saw a connection from the guest"
     );
-    // A raw frame to the gateway's MAC reaches the host relay past the subnet, so raw sockets must stay closed.
+    // On a bridge a raw frame reached WSL's host relay past routing, so raw sockets stay closed in case one comes back.
     let raw = run(
         vm,
         "python3 -c \"import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)\"",
@@ -295,25 +322,210 @@ async fn network_off_reaches_neither_host_loopback_nor_dns() {
         return;
     };
     assert_host_loopback_unreachable(&vm).await;
-    let dns = run(&vm, "getent hosts example.com", "").await;
-    assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
+    assert_no_route(&vm).await;
+    let fetch = python(&vm, FETCH).await;
+    assert!(
+        fetch.stderr.head.contains("Connection refused"),
+        "something answers on the proxy port: {fetch:?}"
+    );
     vm.stop().await;
 }
 
+/// No interface but loopback, no route, no DNS, and no direct connection out.
+async fn assert_no_route(vm: &WslcSandbox) {
+    let routes = run(vm, "tail -n +2 /proc/net/route; ls /sys/class/net", "").await;
+    assert_eq!(routes.stdout.head, "lo\n", "{routes:?}");
+    let dns = run(vm, "getent hosts example.com", "").await;
+    assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
+    let direct = run(
+        vm,
+        "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 5)\"",
+        "",
+    )
+    .await;
+    assert!(
+        direct.stderr.head.contains("Network is unreachable"),
+        "{direct:?}"
+    );
+}
+
 #[tokio::test]
-async fn network_on_reaches_the_internet_but_not_host_loopback() {
+async fn network_on_reaches_the_internet_only_through_the_proxy() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), true).await else {
         return;
     };
-    let https = run(
-        &vm,
-        "python3 -c \"import socket; socket.create_connection(('example.com', 443), 5)\"",
-        "",
-    )
-    .await;
-    assert_eq!(code(&https), Some(0), "HTTPS connect failed: {https:?}");
+    let fetch = python(&vm, FETCH).await;
+    assert_eq!(fetch.stdout.head, "200\n", "{fetch:?}");
+    assert_no_route(&vm).await;
     assert_host_loopback_unreachable(&vm).await;
+    vm.stop().await;
+}
+
+/// The host's loopback and LAN address, WSL's host relay, a LAN neighbour and the cloud metadata address, each asked
+/// for with CONNECT and with a plain GET: every one gets 403, and the host's listener sees nothing.
+#[tokio::test]
+async fn the_proxy_refuses_the_host_the_lan_and_link_local_addresses() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").expect("a host port on every address");
+    let port = listener.local_addr().expect("bound").port();
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").expect("a UDP socket");
+    probe.connect("1.1.1.1:53").expect("a route out");
+    let std::net::IpAddr::V4(lan) = probe.local_addr().expect("bound").ip() else {
+        panic!("the host has no IPv4 LAN address");
+    };
+    let [a, b, c, d] = lan.octets();
+    let neighbour = std::net::Ipv4Addr::new(a, b, c, if d == 1 { 2 } else { 1 });
+    let targets = [
+        format!("127.0.0.1:{port}"),
+        format!("{lan}:{port}"),
+        format!("169.254.73.254:{port}"),
+        format!("{neighbour}:53"),
+        "169.254.169.254:80".to_string(),
+    ];
+    let script = format!(
+        "import socket\nfor target in {targets:?}:\n  for head in ['CONNECT %s HTTP/1.1\\r\\nHost: %s\\r\\n\\r\\n', 'GET http://%s/ HTTP/1.1\\r\\nHost: %s\\r\\n\\r\\n']:\n    s = socket.create_connection(('127.0.0.1', {PROXY_PORT}), 10)\n    s.sendall((head % (target, target)).encode())\n    print(target, head[:4], s.recv(100).split(b'\\r\\n')[0].decode())"
+    );
+    let output = python(&vm, &script).await;
+    let lines: Vec<&str> = output.stdout.head.lines().collect();
+    assert_eq!(lines.len(), 2 * targets.len(), "{output:?}");
+    for line in lines {
+        assert!(line.ends_with(" HTTP/1.1 403 Forbidden"), "{line}");
+    }
+    listener.set_nonblocking(true).expect("non-blocking");
+    assert!(
+        listener.accept().is_err(),
+        "the host saw a connection through the proxy"
+    );
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn fifty_requests_at_once_complete() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let script = "import concurrent.futures, urllib.request\n\
+        get = lambda _: urllib.request.urlopen('https://example.com', timeout=60).status\n\
+        with concurrent.futures.ThreadPoolExecutor(50) as pool:\n  print(sorted(set(pool.map(get, range(50)))), 'x50')";
+    let started = Instant::now();
+    let output = python(&vm, script).await;
+    eprintln!("50 requests: {} ms", started.elapsed().as_millis());
+    assert_eq!(output.stdout.head, "[200] x50\n", "{output:?}");
+    vm.stop().await;
+}
+
+/// One budget of 32 connections for the whole sandbox, not one per connection: the 33rd idle tunnel gets no
+/// upstream connection until one of the others closes.
+#[tokio::test]
+async fn idle_tunnels_share_one_budget_per_sandbox() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let script = format!(
+        "import socket
+def tunnel():
+  s = socket.create_connection(('127.0.0.1', {PROXY_PORT}), 10)
+  s.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n')
+  return s
+def answer(s, wait):
+  s.settimeout(wait)
+  try:
+    return s.recv(100).split(b'\\r\\n')[0].decode()
+  except socket.timeout:
+    return 'none'
+tunnels = [tunnel() for _ in range(32)]
+print(sum(answer(s, 20) == 'HTTP/1.1 200 Connection established' for s in tunnels))
+extra = tunnel()
+print(answer(extra, 5))
+tunnels[0].close()
+print(answer(extra, 20))"
+    );
+    let output = python(&vm, &script).await;
+    assert_eq!(
+        output.stdout.head, "32\nnone\nHTTP/1.1 200 Connection established\n",
+        "{output:?}"
+    );
+    vm.stop().await;
+}
+
+/// Debian's Release file gives the size and SHA-256 of a 38 MB index; the download through the proxy must match.
+#[tokio::test]
+async fn a_large_download_arrives_intact() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let script = "import hashlib, time, urllib.request\n\
+        base = 'https://deb.debian.org/debian/dists/trixie/'\n\
+        release = urllib.request.urlopen(base + 'Release', timeout=60).read().decode()\n\
+        sha = release.split('SHA256:')[1]\n\
+        want = [l.split()[:2] for l in sha.splitlines() if l.endswith(' main/Contents-all.gz')][0]\n\
+        started = time.time()\n\
+        body = urllib.request.urlopen(base + 'main/Contents-all.gz', timeout=60).read()\n\
+        took = time.time() - started\n\
+        print('MB/s', round(len(body) / took / 1e6, 1), 'bytes', len(body))\n\
+        print([hashlib.sha256(body).hexdigest(), str(len(body))] == want)";
+    let output = python(&vm, script).await;
+    eprintln!("{}", output.stdout.head);
+    assert!(output.stdout.head.ends_with("True\n"), "{output:?}");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn cancel_leaves_the_relay_alone_and_stop_ends_it() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let cancel = CancelToken::new();
+    let later = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        later.cancel();
+    });
+    let request = ExecRequest {
+        command: "sleep 30".into(),
+        ..ExecRequest::default()
+    };
+    let output = vm
+        .exec(&request, &cancel, CaptureLimits::unbounded())
+        .await
+        .expect("ends");
+    assert!(output.cancelled);
+    let fetch = python(&vm, FETCH).await;
+    assert_eq!(fetch.stdout.head, "200\n", "{fetch:?}");
+    let relay = vm.relay_pid().expect("a relay runs");
+    assert!(running(relay).await);
+    vm.stop().await;
+    assert!(!running(relay).await, "the relay outlived stop");
+}
+
+/// A command that kills the relay takes the network away only until it is started again.
+#[tokio::test]
+async fn a_killed_relay_comes_back() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let kill = format!(
+        "import glob, os, signal\nfor path in glob.glob('/proc/[0-9]*/cmdline'):\n  args = open(path, 'rb').read().split(b'\\0')\n  if b'{PROXY_PORT}' in args and b'-c' in args:\n    os.kill(int(path.split('/')[2]), signal.SIGKILL)\n    print('killed')"
+    );
+    let killed = python(&vm, &kill).await;
+    assert_eq!(killed.stdout.head, "killed\n", "{killed:?}");
+    let started = Instant::now();
+    let mut fetch = python(&vm, FETCH).await;
+    while fetch.stdout.head != "200\n" && started.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        fetch = python(&vm, FETCH).await;
+    }
+    eprintln!("relay back after {} ms", started.elapsed().as_millis());
+    assert_eq!(fetch.stdout.head, "200\n", "{fetch:?}");
     vm.stop().await;
 }
 
