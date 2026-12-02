@@ -33,7 +33,19 @@ En Linux, los comandos se ejecutan en una máquina virtual Debian que solo ve la
 
 En macOS, los comandos todavía no se ejecutan en un entorno aislado. Cada uno te pide permiso y luego se ejecuta directamente en tu ordenador, salvo en **YOLO**, que no pregunta nada.
 
-Los ganchos no pasan por el entorno aislado. Los que añades en **Ajustes > Código > Ganchos**, y los del archivo `.draggy/hooks.json` de un proyecto una vez que confías en él, se ejecutan en este equipo con tus permisos en todos los modos, en Windows, macOS y Linux. La confianza se basa en el texto exacto del archivo, pero un gancho puede ejecutar un script del proyecto, y ese script puede cambiar más tarde. Si un gancho PreToolUse no puede arrancar, porque su shell no está instalado, el shell no encuentra su comando o no puede ejecutarlo, o falta la carpeta del proyecto, la llamada a la herramienta que revisa no se ejecuta. Lo mismo pasa cuando el script del gancho arranca pero un comando que ejecuta no está instalado, porque el shell informa de los dos casos igual. El chat te muestra la causa y dónde arreglar o desactivar el gancho, una vez por chat. Los ganchos Stop, PostToolUse y SessionStart que no pueden arrancar solo muestran este aviso. Si un gancho arranca pero se pasa de tiempo o falla de otra forma, la llamada a la herramienta sigue adelante y el chat indica el gancho y el error.
+Los ganchos no pasan por el entorno aislado. Los que añades en **Ajustes > Código > Ganchos**, y los del archivo `.draggy/hooks.json` de un proyecto una vez que confías en él, se ejecutan en este equipo con tus permisos en todos los modos, en Windows, macOS y Linux. La confianza se basa en el texto exacto del archivo, pero un gancho puede ejecutar un script del proyecto, y ese script puede cambiar más tarde.
+
+Un gancho PreToolUse que no da respuesta detiene la llamada a la herramienta que revisa, en todos los modos. El modelo recibe el motivo cada vez, y el chat te muestra la causa y dónde arreglar o desactivar el gancho, una vez por chat. Estos casos bloquean:
+
+- El gancho no puede arrancar: su shell no está instalado, el shell no encuentra su comando o no puede ejecutarlo, o falta la carpeta del proyecto. También cuenta un script de gancho que usa un comando que no está instalado, porque el shell informa de los dos casos igual.
+- El gancho pasa de su límite de tiempo, 60 segundos salvo que pongas otro, 600 como máximo.
+- El propio proceso del gancho se detiene antes de terminar. Si lo que se detiene es un programa que el gancho inició, el gancho termina con un código de salida y cuenta como un gancho que falla. Detener tú el chat no cuenta. En Windows un gancho detenido termina con un código de salida, así que allí cuenta como un gancho que falla.
+- En un proyecto cuyos ganchos aprobaste, `.draggy/hooks.json` ya no es un objeto JSON, o su valor `hooks` no es un objeto. Todas las llamadas a herramientas de ese proyecto se detienen hasta que arregles el archivo en un editor o lo borres.
+
+Estos casos no bloquean:
+
+- Un gancho que termina con un código distinto de 0 y 2. La llamada a la herramienta sigue adelante y el chat indica el gancho y el error.
+- Los ganchos Stop, PostToolUse y SessionStart. Solo muestran el aviso.
 
 ## Leer nunca pregunta
 

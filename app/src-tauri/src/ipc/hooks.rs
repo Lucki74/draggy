@@ -398,6 +398,17 @@ mod tests {
         );
     }
 
+    // The renderer blocks on no exit code without a timeout. Windows ends a killed process with a code, so Unix only.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hook_killed_by_a_signal_has_no_exit_code() {
+        let launch = direct("sh", &["-c", "kill -KILL $$"], false);
+        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        assert_eq!(result["exitCode"], json!(null), "{result}");
+        assert_eq!(result["timedOut"], json!(false), "{result}");
+        assert!(result.get("error").is_none(), "{result}");
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn grandchild_holding_the_pipes_is_ended_with_the_hook() {
