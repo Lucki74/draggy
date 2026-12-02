@@ -29,17 +29,19 @@ fn git_starts_only_in_the_guarded_runner() {
     let mut spawns = Vec::new();
     for root in roots {
         for file in rust_files(&root) {
-            let text = fs::read_to_string(&file).unwrap_or_default();
+            let text = fs::read_to_string(&file)
+                .unwrap_or_default()
+                .replace("\r\n", "\n");
             let code = without_tests(&text);
             let name = file.strip_prefix(&core).unwrap_or(&file).to_path_buf();
             for found in pattern.find_iter(code) {
                 let line = code[..found.start()].matches('\n').count() + 1;
-                spawns.push(format!("{}:{line}", name.display()));
+                spawns.push((name.clone(), line));
             }
         }
     }
     assert_eq!(spawns.len(), 1, "git starts outside {ALLOWED}: {spawns:?}");
-    assert!(spawns[0].starts_with(ALLOWED), "{spawns:?}");
+    assert_eq!(spawns[0].0, Path::new(ALLOWED), "{spawns:?}");
 }
 
 /// The file up to its test module, which may start git to set up a repository.
