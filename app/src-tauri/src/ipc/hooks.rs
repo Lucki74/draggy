@@ -588,24 +588,19 @@ mod tests {
     #[tokio::test]
     async fn powershell_tells_an_unknown_command_from_a_failing_one() {
         let dir = tempfile::tempdir().expect("tempdir");
-        for shell in ["powershell"] {
-            let missing = run_at(
-                &Env::system(),
-                "draggy-no-such-hook-command",
-                Some(shell),
-                dir.path(),
-            )
-            .await;
-            assert_eq!(
-                missing["startFailure"],
-                json!("command"),
-                "{shell}: {missing}"
-            );
-            let failing = run_at(&Env::system(), "exit 3", Some(shell), dir.path()).await;
-            assert_eq!(failing["exitCode"], json!(3), "{shell}: {failing}");
-        }
+        let shell = Some("powershell");
+        let missing = run_at(
+            &Env::system(),
+            "draggy-no-such-hook-command",
+            shell,
+            dir.path(),
+        )
+        .await;
+        assert_eq!(missing["startFailure"], json!("command"), "{missing}");
+        let failing = run_at(&Env::system(), "exit 3", shell, dir.path()).await;
+        assert_eq!(failing["exitCode"], json!(3), "{failing}");
         let item = "Get-Item C:\\draggy-no-such-file";
-        let failing = run_at(&Env::system(), item, Some("powershell"), dir.path()).await;
+        let failing = run_at(&Env::system(), item, shell, dir.path()).await;
         assert_eq!(failing["exitCode"], json!(1), "{failing}");
     }
 }
