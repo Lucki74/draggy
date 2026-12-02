@@ -58,7 +58,7 @@ impl Sandbox for KrunSandbox {
         ));
         let agent_dir = dir.join("agent");
         std::fs::create_dir_all(&agent_dir).map_err(boot)?;
-        std::fs::write(agent_dir.join("agent.py"), AGENT).map_err(boot)?;
+        write_share(&agent_dir, config.vm.network).map_err(boot)?;
         let socket = dir.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
         let (passt, net_socket) = if config.vm.network {
@@ -181,24 +181,43 @@ impl Drop for KrunSandbox {
 /// Where distributions install passt together with its AppArmor profile.
 const SYSTEM_PASST: &str = "/usr/bin/passt";
 
+/// Where the guest sends DNS queries; passt forwards them to the host's first nameserver, even a loopback one.
+const DNS_FORWARD: &str = "169.254.1.53";
+
+/// What the agent reads at boot. resolv.conf goes in only with the network on, so network off has no DNS.
+fn write_share(agent_dir: &Path, network: bool) -> io::Result<()> {
+    std::fs::write(agent_dir.join("agent.py"), AGENT)?;
+    if network {
+        std::fs::write(
+            agent_dir.join("resolv.conf"),
+            format!("nameserver {DNS_FORWARD}\n"),
+        )?;
+    }
+    Ok(())
+}
+
+fn passt_args(socket: &Path) -> [&OsStr; 10] {
+    [
+        "--foreground".as_ref(),
+        "--one-off".as_ref(),
+        "--socket".as_ref(),
+        socket.as_os_str(),
+        "--map-host-loopback".as_ref(),
+        "none".as_ref(),
+        "--map-guest-addr".as_ref(),
+        "none".as_ref(),
+        "--dns-forward".as_ref(),
+        DNS_FORWARD.as_ref(),
+    ]
+}
+
 /// Starts passt for one VM and waits for its socket. Mapping no host address keeps the host's loopback out of reach.
 async fn start_passt(
     passt: &Path,
     socket: &Path,
     log: &Arc<Mutex<String>>,
 ) -> Result<Child, SandboxError> {
-    let socket_arg = socket.as_os_str();
-    let args: [&OsStr; 8] = [
-        "--foreground".as_ref(),
-        "--one-off".as_ref(),
-        "--socket".as_ref(),
-        socket_arg,
-        "--map-host-loopback".as_ref(),
-        "none".as_ref(),
-        "--map-guest-addr".as_ref(),
-        "none".as_ref(),
-    ];
-    let mut child = spawn::spawn_hidden(passt, &args, |_| {})
+    let mut child = spawn::spawn_hidden(passt, &passt_args(socket), |_| {})
         .map_err(|error| SandboxError::Boot(format!("passt did not start: {error}")))?;
     drain(&mut child, log);
     let started = Instant::now();
@@ -243,5 +262,32 @@ async fn keep_tail<R: AsyncRead + Unpin>(mut pipe: R, log: Arc<Mutex<String>>) {
                 text.drain(..cut);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passt_forwards_dns_to_the_address_the_guest_is_given() {
+        let args = passt_args(Path::new("/run/passt.sock"));
+        let forward = args
+            .windows(2)
+            .find(|pair| pair[0] == "--dns-forward")
+            .map(|pair| pair[1]);
+        assert_eq!(forward, Some(OsStr::new(DNS_FORWARD)));
+        let dir = tempfile::tempdir().expect("temp dir");
+        write_share(dir.path(), true).expect("writes");
+        let resolv = std::fs::read_to_string(dir.path().join("resolv.conf")).expect("shared");
+        assert_eq!(resolv, format!("nameserver {DNS_FORWARD}\n"));
+    }
+
+    #[test]
+    fn network_off_shares_no_resolver() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        write_share(dir.path(), false).expect("writes");
+        assert!(dir.path().join("agent.py").is_file());
+        assert!(!dir.path().join("resolv.conf").exists());
     }
 }

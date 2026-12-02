@@ -17,10 +17,11 @@ DEFAULT_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
 libc = ctypes.CDLL(None, use_errno=True)
 
 
-def mount(source, target, fstype):
+def mount(source, target, fstype, options=None):
     # The image has no mount binary, so the agent calls mount(2) itself.
     os.makedirs(target, exist_ok=True)
-    if libc.mount(source.encode(), target.encode(), fstype.encode(), 0, None) != 0:
+    data = options.encode() if options else None
+    if libc.mount(source.encode(), target.encode(), fstype.encode(), 0, data) != 0:
         raise OSError(ctypes.get_errno(), f"mount {source} on {target}")
 
 
@@ -86,9 +87,22 @@ def pump(conn, child):
     send(conn, b"X", json.dumps(exit).encode())
 
 
+def use_resolver():
+    # Only network on shares a resolv.conf. The root may be read-only, so /etc gets a tmpfs overlay to hold it.
+    if not os.path.exists("/mnt/agent/resolv.conf"):
+        return
+    mount("tmpfs", "/mnt/etc", "tmpfs")
+    os.makedirs("/mnt/etc/upper")
+    os.makedirs("/mnt/etc/work")
+    mount("overlay", "/etc", "overlay", "lowerdir=/etc,upperdir=/mnt/etc/upper,workdir=/mnt/etc/work")
+    with open("/mnt/agent/resolv.conf") as source, open("/etc/resolv.conf", "w") as target:
+        target.write(source.read())
+
+
 def main():
     mount("tmpfs", "/tmp", "tmpfs")
     mount("project", PROJECT, "virtiofs")
+    use_resolver()
     listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     listener.bind((socket.VMADDR_CID_ANY, int(sys.argv[1])))
     listener.listen(16)
