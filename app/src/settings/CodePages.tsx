@@ -155,7 +155,6 @@ interface ProjectsPageProps {
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
   onRevokeGrant: (id: string, grant: WorkspaceGrant) => void;
   onRemove: (id: string) => void;
-  onEditMemory: (id: string) => void;
   t: Translate;
 }
 
@@ -185,7 +184,6 @@ export function ProjectsPage({
   onSetPermissionMode,
   onRevokeGrant,
   onRemove,
-  onEditMemory,
   t,
 }: ProjectsPageProps) {
   const [chosenId, setChosenId] = useState<string | null>(initialProjectId);
@@ -245,12 +243,6 @@ export function ProjectsPage({
           />
         </Row>
         <Row label={t("projectFolder")} description={project.rootPath ?? ""} />
-        <Row label={t("projectMemory")} description={t("projectMemoryHint")}>
-          <Button onClick={() => onEditMemory(project.id)}>
-            <Icon name="file-text" size={16} />
-            {t("edit")}
-          </Button>
-        </Row>
       </Group>
 
       {onSetLint && <LintChecksSection project={project} onSave={(config) => onSetLint(project.id, config)} t={t} />}
