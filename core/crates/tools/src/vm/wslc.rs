@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use super::git_guard::{self, GitShare};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, Sandbox, SandboxError, VmConfig,
+    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox, SandboxError, VmConfig,
     decode_split, guest_request, mux, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
@@ -138,7 +138,7 @@ impl Sandbox for WslcSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
-        let guest = guest_request(request)?;
+        let guest = with_proxy(guest_request(request)?, self.relay.is_some());
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
         let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &args, |_| {})
@@ -453,6 +453,16 @@ fn start_args(
     Ok(args)
 }
 
+/// With the network on, every run gets the relay as its proxy, as libkrun's runs do.
+fn with_proxy(mut request: wire::Request, network: bool) -> wire::Request {
+    if network {
+        // First, so a variable the run sets itself wins.
+        let proxy = PROXY_ENV.map(|(name, value)| (name.to_string(), value.to_string()));
+        request.env.splice(0..0, proxy);
+    }
+    request
+}
+
 fn exec_args(name: &str, request: &wire::Request, run: &str) -> Vec<String> {
     let mut args: Vec<String> = ["exec", "--interactive", "--workdir", &request.cwd]
         .map(String::from)
@@ -579,6 +589,23 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some(RUN));
         assert_eq!(kill_args("box", "7")[5..], ["kill", "7"]);
         assert!(KILL.contains(&format!("{RUN_MARK}=$1")));
+    }
+
+    #[test]
+    fn with_the_network_on_every_run_gets_the_relay_as_its_proxy() {
+        let request = || wire::Request {
+            argv: vec![],
+            cwd: GUEST_PROJECT.into(),
+            env: vec![("HTTP_PROXY".into(), "mine".into())],
+        };
+        assert_eq!(with_proxy(request(), false).env, request().env);
+        let env = with_proxy(request(), true).env;
+        assert_eq!(env.len(), PROXY_ENV.len() + 1);
+        assert!(env.contains(&(
+            "HTTPS_PROXY".into(),
+            format!("http://127.0.0.1:{PROXY_PORT}")
+        )));
+        assert_eq!(env.last(), Some(&("HTTP_PROXY".into(), "mine".into())));
     }
 
     #[test]
