@@ -516,6 +516,11 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
     fn the_installer_runs_the_same_wsl_step() {
         let hooks = include_str!("../../../../../app/src-tauri/nsis/hooks.nsi");
         for line in [
+            // The gate that keeps updates and silent installs from ever asking for elevation.
+            r#"${If} $UpdateMode <> 1"#.to_owned(),
+            r#"${AndIf} $PassiveMode <> 1"#.to_owned(),
+            r#"${AndIfNot} ${Silent}"#.to_owned(),
+            r#"!insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy""#.to_owned(),
             r#"${IfNot} ${FileExists} "${WSL_DIR}\wslc.exe""#.to_owned(),
             format!(r#"StrCpy $0 "{INSTALL_ARGS}""#),
             format!(
