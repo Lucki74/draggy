@@ -20,6 +20,9 @@
     },
     "windows": null,
     "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
       "deb": {
         "depends": [
           "zstd"
@@ -27,7 +30,9 @@
       },
       "rpm": {
         "depends": [
-          "zstd"
+          "zstd",
+          "gstreamer1(element-appsink)()(64bit)",
+          "gstreamer1(element-autoaudiosink)()(64bit)"
         ]
       }
     }
