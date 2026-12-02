@@ -80,10 +80,10 @@ describe("booting the VM when a chat opens", () => {
 
   it("shows why a VM that is set up did not boot, until a boot works", async () => {
     const api = await withStatus({ state: "ready" });
-    api.prepare.mockResolvedValueOnce({ success: false, error: "the VM did not start: out of memory" });
+    api.prepare.mockResolvedValueOnce({ success: false, error: "out of memory" });
     render(<SandboxNotice t={t} />);
     renderHook(() => useVmBoot(chat));
-    expect((await screen.findByRole("status")).textContent).toBe("sandboxBootFailed the VM did not start: out of memory");
+    expect((await screen.findByRole("status")).textContent).toBe("sandboxBootFailed out of memory");
     renderHook(() => useVmBoot({ ...chat, chatId: "chat-2" }));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
