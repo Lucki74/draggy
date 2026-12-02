@@ -30,12 +30,13 @@ export async function createTerminalView(container: HTMLElement, options: Termin
     import("@xterm/xterm/css/xterm.css"),
   ]);
   const fitAddon = new FitAddon();
+  // xterm takes pixels, so 13 is scaled by the root size the text size setting sets.
+  const fontSize = () => options.fontSize ?? Math.round((13 * parseFloat(getComputedStyle(document.documentElement).fontSize)) / 16);
   const terminal: Terminal = new XTerm({
     cursorBlink: true,
     scrollback: 5000,
     fontFamily: '"JetBrains Mono Variable", Consolas, monospace',
-    // xterm takes pixels, so 13 is scaled by the root size the text size setting sets.
-    fontSize: options.fontSize ?? Math.round((13 * parseFloat(getComputedStyle(document.documentElement).fontSize)) / 16),
+    fontSize: fontSize(),
     allowProposedApi: false,
     linkHandler: {
       activate: (_event, uri) => {
@@ -55,6 +56,8 @@ export async function createTerminalView(container: HTMLElement, options: Termin
     focus: () => terminal.focus(),
     fit: () => {
       try {
+        // A text size change resizes the pane, so the fit that follows takes the new size.
+        terminal.options.fontSize = fontSize();
         fitAddon.fit();
         return terminal.cols > 0 && terminal.rows > 0 ? { cols: terminal.cols, rows: terminal.rows } : null;
       } catch (error) {
