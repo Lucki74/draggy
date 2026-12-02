@@ -61,7 +61,7 @@ impl Sandbox for KrunSandbox {
         write_share(&agent_dir, config.vm.network).map_err(boot)?;
         let socket = dir.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
-        let (passt, net_socket) = if config.vm.network {
+        let (passt, net) = if config.vm.network {
             // Only the packaged passt has the AppArmor profile Ubuntu 23.10+ requires, so a bundled copy would not start.
             let passt = config
                 .passt
@@ -72,12 +72,9 @@ impl Sandbox for KrunSandbox {
                     "Network on needs the passt package ({SYSTEM_PASST} is missing); install it with your package manager"
                 )));
             }
-            let passt = &passt;
-            let net_socket = dir.join("passt.sock");
-            (
-                Some(start_passt(passt, &net_socket, &log).await?),
-                Some(net_socket),
-            )
+            // A connected pair, not a listening socket: the passt AppArmor profile on Ubuntu 26.04 denies accept().
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(boot)?;
+            (Some(start_passt(&passt, theirs, &log)?), Some(ours))
         } else {
             (None, None)
         };
@@ -91,14 +88,14 @@ impl Sandbox for KrunSandbox {
             "agent_dir": agent_dir,
             "socket": socket,
             "port": AGENT_PORT,
-            "net_socket": net_socket,
+            "net": net.is_some(),
             "exec": "/usr/bin/python3",
             "args": ["-c", BOOTSTRAP, AGENT_PORT.to_string()],
             "env": ["PATH=/usr/bin:/bin"],
         })
         .to_string();
-        let mut child = spawn::spawn_hidden(&config.launcher, &["--krun", spec.as_str()], |_| {})
-            .map_err(boot)?;
+        let mut child =
+            spawn_with_stdin(&config.launcher, &["--krun", spec.as_str()], net).map_err(boot)?;
         drain(&mut child, &log);
         let mut vm = Self {
             child,
@@ -196,44 +193,46 @@ fn write_share(agent_dir: &Path, network: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn passt_args(socket: &Path) -> [&OsStr; 10] {
+fn passt_args() -> [&'static str; 10] {
     [
-        "--foreground".as_ref(),
-        "--one-off".as_ref(),
-        "--socket".as_ref(),
-        socket.as_os_str(),
-        "--map-host-loopback".as_ref(),
-        "none".as_ref(),
-        "--map-guest-addr".as_ref(),
-        "none".as_ref(),
-        "--dns-forward".as_ref(),
-        DNS_FORWARD.as_ref(),
+        "--foreground",
+        "--one-off",
+        "--fd",
+        "0",
+        "--map-host-loopback",
+        "none",
+        "--map-guest-addr",
+        "none",
+        "--dns-forward",
+        DNS_FORWARD,
     ]
 }
 
-/// Starts passt for one VM and waits for its socket. Mapping no host address keeps the host's loopback out of reach.
-async fn start_passt(
+/// Starts passt on its end of the VM's network pair. Mapping no host address keeps the host's loopback out of reach.
+fn start_passt(
     passt: &Path,
-    socket: &Path,
+    end: std::os::unix::net::UnixStream,
     log: &Arc<Mutex<String>>,
 ) -> Result<Child, SandboxError> {
-    let mut child = spawn::spawn_hidden(passt, &passt_args(socket), |_| {})
+    let mut child = spawn_with_stdin(passt, &passt_args(), Some(end))
         .map_err(|error| SandboxError::Boot(format!("passt did not start: {error}")))?;
     drain(&mut child, log);
-    let started = Instant::now();
-    while started.elapsed() < BOOT_TIMEOUT {
-        if socket.exists() {
-            return Ok(child);
-        }
-        if let Ok(Some(status)) = child.try_wait() {
-            let tail = log.lock().map(|text| text.clone()).unwrap_or_default();
-            return Err(SandboxError::Boot(format!(
-                "passt exited with {status}: {tail}"
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    Ok(child)
+}
+
+/// Hands `stdin` to the child as fd 0, the one descriptor a child inherits without unsafe code.
+fn spawn_with_stdin<S: AsRef<OsStr>>(
+    program: &Path,
+    args: &[S],
+    stdin: Option<std::os::unix::net::UnixStream>,
+) -> io::Result<Child> {
+    let mut command = spawn::hidden_command(program, args, |_| {});
+    if let Some(stdin) = stdin {
+        command.stdin(std::os::fd::OwnedFd::from(stdin));
     }
-    Err(SandboxError::Boot("passt did not open its socket".into()))
+    let child = command.spawn()?;
+    spawn::adopt(child.id());
+    Ok(child)
 }
 
 /// Output must be drained, or a full pipe stalls the process.
@@ -271,12 +270,12 @@ mod tests {
 
     #[test]
     fn passt_forwards_dns_to_the_address_the_guest_is_given() {
-        let args = passt_args(Path::new("/run/passt.sock"));
+        let args = passt_args();
         let forward = args
             .windows(2)
             .find(|pair| pair[0] == "--dns-forward")
             .map(|pair| pair[1]);
-        assert_eq!(forward, Some(OsStr::new(DNS_FORWARD)));
+        assert_eq!(forward, Some(DNS_FORWARD));
         let dir = tempfile::tempdir().expect("temp dir");
         write_share(dir.path(), true).expect("writes");
         let resolv = std::fs::read_to_string(dir.path().join("resolv.conf")).expect("shared");

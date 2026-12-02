@@ -18,8 +18,8 @@ pub struct VmSpec {
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
-    /// passt's socket when the network is on.
-    pub net_socket: Option<String>,
+    /// With the network on, stdin is this VM's end of a socket pair whose other end passt holds.
+    pub net: bool,
     pub exec: String,
     pub args: Vec<String>,
     pub env: Vec<String>,
@@ -38,6 +38,8 @@ extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
+    fn dup(fd: c_int) -> c_int;
+    fn dup2(from: c_int, to: c_int) -> c_int;
 }
 
 fn last_dl_error() -> String {
@@ -108,6 +110,20 @@ pub fn validate(spec: &VmSpec) -> Result<(), String> {
     Ok(())
 }
 
+/// Moves the network socket off fd 0 and puts /dev/null there, so libkrun's console cannot read it.
+fn take_stdin() -> Result<c_int, String> {
+    let null = std::fs::File::open("/dev/null").map_err(|error| format!("/dev/null: {error}"))?;
+    // SAFETY: plain descriptor calls; fd 0 is the socket core handed over and nothing else uses it.
+    let fd = unsafe { dup(0) };
+    if fd < 0 || unsafe { dup2(std::os::fd::AsRawFd::as_raw_fd(&null), 0) } < 0 {
+        return Err(format!(
+            "network socket: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(fd)
+}
+
 /// Configures the VM and enters it. Returns only on an error; the process exits with the guest otherwise.
 pub fn run(spec: &VmSpec) -> Result<(), String> {
     validate(spec)?;
@@ -121,7 +137,7 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
     let agent_dir = cstr(&spec.agent_dir)?;
     let socket = cstr(&spec.socket)?;
     let exec = cstr(&spec.exec)?;
-    let net_socket = spec.net_socket.as_deref().map(cstr).transpose()?;
+    let net_fd = if spec.net { Some(take_stdin()?) } else { None };
     let args: Vec<CString> = spec
         .args
         .iter()
@@ -194,14 +210,14 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             "krun_add_vsock",
             symbol::<AddVsock>(lib, "krun_add_vsock")?(ctx, 0),
         )?;
-        if let Some(net_socket) = &net_socket {
+        if let Some(net_fd) = net_fd {
             let mac: [u8; 6] = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
             check(
                 "krun_add_net_unixstream",
                 symbol::<AddNet>(lib, "krun_add_net_unixstream")?(
                     ctx,
-                    net_socket.as_ptr(),
-                    -1,
+                    std::ptr::null(),
+                    net_fd,
                     mac.as_ptr(),
                     COMPAT_NET_FEATURES,
                     NET_FLAG_DHCP_CLIENT,
@@ -249,7 +265,7 @@ mod tests {
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
-            net_socket: None,
+            net: false,
             exec: "/usr/bin/python3".into(),
             args,
             env: vec!["PATH=/usr/bin".into()],
