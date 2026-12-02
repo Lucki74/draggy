@@ -1228,3 +1228,145 @@ describe("notes handed to a running turn", () => {
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
   });
 });
+
+describe("the line for the local engine", () => {
+  beforeEach(() => {
+    pending.length = 0;
+  });
+
+  // Compare puts each model in a chat of its own; only local models wait for each other.
+  function lined(models: Record<string, "cloud" | "local">) {
+    const { host } = createHost();
+    const manager = createTaskManager({ ...host, oneTurnAtATime: true });
+    for (const [chatId, where] of Object.entries(models)) {
+      manager.setChatContext(chatId, { model: `${where}-${chatId}`, cloud: where === "cloud" });
+      manager.send(chatId, "same prompt");
+    }
+    return manager;
+  }
+  const turnOf = (chatId: string) => pending.find((turn) => turn.request.chatId === chatId)!;
+
+  it("starts two cloud models at once", () => {
+    const manager = lined({ a: "cloud", b: "cloud" });
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(pending.map((turn) => turn.request.model)).toEqual(["cloud-a", "cloud-b"]);
+  });
+
+  it("runs two local models one after the other", async () => {
+    const manager = lined({ a: "local", b: "local" });
+    expect(manager.running()).toEqual(["a"]);
+
+    turnOf("a").resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual(["b"]));
+  });
+
+  it("starts a local and a cloud model together", () => {
+    const manager = lined({ a: "local", b: "cloud" });
+    expect(manager.running()).toEqual(["a", "b"]);
+  });
+
+  it("keeps the other columns running when one is stopped", () => {
+    const manager = lined({ a: "cloud", b: "cloud", c: "local" });
+    manager.stop("b");
+    expect(manager.running()).toEqual(["a", "c"]);
+  });
+
+  it("lets the next local model go when the running one is stopped", async () => {
+    const manager = lined({ a: "local", b: "cloud", c: "local" });
+    expect(manager.running()).toEqual(["a", "b"]);
+
+    manager.stop("a");
+    await vi.waitFor(() => expect(manager.running()).toEqual(["b", "c"]));
+  });
+});
+
+describe("a compare column", () => {
+  beforeEach(() => {
+    pending.length = 0;
+  });
+
+  // Columns run as ordinary chats with a context from startCompare, so the manager here is the real one.
+  async function columns(screen: Partial<TaskHost>, models = ["local-a", "local-b"]) {
+    const { startCompare } = await import("../compare/startCompare");
+    const { sessions, host } = createHost();
+    const manager = createTaskManager({ ...host, ...screen, oneTurnAtATime: true });
+    const entries = startCompare({
+      from: undefined,
+      workspaceId: "default",
+      environment: host.getEnvironment(),
+      models,
+      prompt: "same prompt",
+      isCloud: (model) => model.startsWith("cloud"),
+      rules: [],
+      label: (model) => model,
+      newId: generateIdForTest(),
+      addSession: host.addSession,
+      runs: manager,
+    });
+    return { manager, sessions, entries };
+  }
+  let ids = 0;
+  const generateIdForTest = () => () => `column-${ids++}`;
+  const turnOf = (chatId: string) => pending.filter((turn) => turn.request.chatId === chatId).at(-1)!;
+
+  it("only reads and never waits on the user, whatever the screen's mode", async () => {
+    const { decide } = await import("../agent/permissions");
+    const { entries } = await columns({ getPermission: () => ({ mode: "ask" as const, grants: [] }) }, ["cloud-a"]);
+    const turn = turnOf(entries[0].chatId);
+
+    const mode = turn.request.permission!.mode;
+    expect(decide({ mode, tool: "write_file", target: "notes.md" }).decision).toBe("deny");
+    expect(decide({ mode, tool: "read_file", annotations: { readOnlyHint: true } }).decision).toBe("allow");
+    await expect(turn.host.requestApproval!({ id: "w", tool: "write_file", target: "notes.md", reason: "" })).resolves.toBe("no");
+    await expect(turn.host.requestAnswer!({ id: "q" } as never)).resolves.toBeNull();
+  });
+
+  it("keeps its own model when the screen is in plan mode", async () => {
+    await columns(
+      { getPermission: () => ({ mode: "plan" as const, grants: [] }), getRoleModel: () => "plan-model" },
+      ["cloud-a", "cloud-b"],
+    );
+    expect(pending.map((turn) => turn.request.model)).toEqual(["cloud-a", "cloud-b"]);
+  });
+
+  it("runs after waiting its turn with no model on screen", async () => {
+    const { manager, entries } = await columns({ getModel: () => null });
+    const [first, second] = entries.map((entry) => entry.chatId);
+    turnOf(first).resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([second]));
+    expect(turnOf(second).request.model).toBe("local-b");
+  });
+
+  it("lets go of its model once its turn ends", async () => {
+    const { manager, entries } = await columns({}, ["cloud-a"]);
+    const chatId = entries[0].chatId;
+    turnOf(chatId).resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([]));
+
+    manager.send(chatId, "and now");
+    expect(turnOf(chatId).request.model).toBe("qwen3:8b");
+  });
+
+  it("lets go of its model when stopped while waiting for the engine", async () => {
+    const { manager, entries } = await columns({});
+    const [first, second] = entries.map((entry) => entry.chatId);
+    expect(manager.running()).toEqual([first]);
+
+    manager.stop(second);
+    turnOf(first).resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([]));
+    manager.send(second, "and now");
+    expect(turnOf(second).request.model).toBe("qwen3:8b");
+  });
+
+  it("lets go of its model when stopped while running", async () => {
+    const { manager, entries } = await columns({}, ["cloud-a"]);
+    const chatId = entries[0].chatId;
+    manager.stop(chatId);
+    turnOf(chatId).resolve(finished());
+
+    manager.send(chatId, "and now");
+    await vi.waitFor(() => expect(pending.filter((turn) => turn.request.chatId === chatId)).toHaveLength(2));
+    expect(turnOf(chatId).request.model).toBe("qwen3:8b");
+  });
+});

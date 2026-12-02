@@ -26,6 +26,8 @@ const ALLOWED_ATTRIBUTES = new Set([
 ]);
 
 const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,)/i;
+/** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
+const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 
 /** A style that fetches or scripts rather than styles. */
 const UNSAFE_STYLE = /url\s*\(|expression\s*\(|(?:javascript|data|vbscript):|@import/i;
@@ -115,7 +117,8 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
           child.removeAttribute(attribute.name);
           continue;
         }
-        if ((name === "href" || name === "src") && !SAFE_URL.test(attribute.value.trim())) {
+        const value = attribute.value.trim();
+        if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
           child.removeAttribute(attribute.name);
           continue;
         }

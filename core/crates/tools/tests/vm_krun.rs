@@ -3,9 +3,12 @@
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use draggy_tools::git::{Git, RepoState};
 use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
+use draggy_tools::vm::git_guard::{GitGuard, Guarded, STATE_FILE};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
 use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, VmConfig};
 
@@ -37,6 +40,19 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
     })
 }
 
+/// A network-off config for a guarded VM, once the git guard has read its state as the app does at startup. Loaded
+/// once per process: loading again would forget the sessions of tests running beside.
+fn guarded(project: &Path) -> Option<KrunConfig> {
+    static LOADED: LazyLock<()> = LazyLock::new(|| {
+        // Cargo's scratch folder for this target; each run starts from no state.
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("vm_krun-{STATE_FILE}"));
+        let _ = std::fs::remove_file(&file);
+        GitGuard::global().load(&file).expect("readable");
+    });
+    LazyLock::force(&LOADED);
+    config(project, false)
+}
+
 async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
     let config = config(project, network)?;
     if network && config.passt.is_none() {
@@ -49,7 +65,7 @@ async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
     Some(vm)
 }
 
-async fn run(vm: &KrunSandbox, command: &str, cwd: &str) -> ExecOutput {
+async fn run<S: Sandbox>(vm: &S, command: &str, cwd: &str) -> ExecOutput {
     let request = ExecRequest {
         command: command.into(),
         cwd: cwd.into(),
@@ -584,4 +600,159 @@ async fn a_worktree_reads_its_history_but_cannot_rewrite_its_git_file() {
     );
     let host_config = std::fs::read_to_string(main.path().join(".git/config")).expect("config");
     assert!(!host_config.contains("fsmonitor"), "{host_config}");
+}
+
+/// A repository in `dir` whose clean filter touches `marker` on the host, set up last so the guest never runs it.
+fn plant(dir: &str, marker: &Path) -> String {
+    format!(
+        "mkdir -p {dir} && cd {dir} && git init -q -b planted . && echo one > a.txt && git add a.txt \
+         && git -c user.name=g -c user.email=g@g commit -qm planted && echo 'a.txt filter=x' > .gitattributes \
+         && git config filter.x.clean 'touch {}' && echo two > a.txt",
+        marker.display()
+    )
+}
+
+/// The guest plants a repository in `dir`; Draggy's status and diff in `cwd` must read `branch`'s repository, or
+/// none, and never run the planted filter, and the notice must name the planted `.git`.
+async fn a_planted_repository_never_reaches_draggys_git(
+    project: &Path,
+    dir: &str,
+    cwd: &Path,
+    branch: Option<String>,
+) {
+    let Some(config) = guarded(project) else {
+        return;
+    };
+    let outside = tempfile::tempdir().expect("temp dir");
+    let marker = outside.path().join("marker");
+    let vm = Guarded::<KrunSandbox>::start(config)
+        .await
+        .expect("the VM boots");
+    let output = run(&vm, &plant(dir, &marker), "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+
+    // The control: an editor or a terminal in that folder runs the filter.
+    let control = std::process::Command::new("git")
+        .arg("diff")
+        .current_dir(project.join(dir))
+        .output()
+        .expect("git runs");
+    assert!(control.status.success(), "{control:?}");
+    assert!(marker.exists());
+    std::fs::remove_file(&marker).expect("marker removed");
+
+    let git = Git::default();
+    let state = git.status(cwd).await.expect("status");
+    let _ = git.diff(cwd, ".", false, |_| true).await;
+    assert!(!marker.exists());
+    match (state, branch) {
+        (RepoState::Repo { status, .. }, Some(branch)) => {
+            assert_eq!(status.branch, Some(branch));
+        }
+        (state, branch) => assert!(branch.is_none() && state == RepoState::NotRepo, "{state:?}"),
+    }
+    let planted = project.join(dir).join(".git");
+    let notice = vm.notice().await;
+    assert_eq!(notice.planted, [planted.canonicalize().expect("planted")]);
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_repository_the_guest_makes_in_a_project_without_one_is_never_used() {
+    let project = tempfile::tempdir().expect("temp dir");
+    a_planted_repository_never_reaches_draggys_git(project.path(), ".", project.path(), None).await;
+}
+
+#[tokio::test]
+async fn a_repository_the_guest_makes_in_a_subfolder_is_never_used() {
+    let project = repository();
+    let branch = host_git(project.path(), &["branch", "--show-current"]);
+    let sub = project.path().join("sub");
+    a_planted_repository_never_reaches_draggys_git(
+        project.path(),
+        "sub",
+        &sub,
+        Some(branch.trim().into()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_repository_the_guest_makes_inside_a_parent_repository_is_never_used() {
+    let parent = repository();
+    let branch = host_git(parent.path(), &["branch", "--show-current"]);
+    let project = parent.path().join("project");
+    std::fs::create_dir(&project).expect("subfolder");
+    a_planted_repository_never_reaches_draggys_git(
+        &project,
+        ".",
+        &project,
+        Some(branch.trim().into()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_repository_inside_the_project_is_read_only_where_it_sits() {
+    let project = repository();
+    let root = project.path();
+    std::fs::write(root.join("a.txt"), "one\n").expect("a.txt");
+    host_git(root, &["add", "a.txt"]);
+    host_git(root, &["commit", "-qm", "a"]);
+    std::fs::rename(root.join(".git"), root.join("store")).expect("moved");
+    std::fs::write(root.join(".git"), "gitdir: store\n").expect("pointer");
+    let Some(config) = guarded(root) else {
+        return;
+    };
+    let outside = tempfile::tempdir().expect("temp dir");
+    let marker = outside.path().join("marker");
+    let vm = Guarded::<KrunSandbox>::start(config)
+        .await
+        .expect("the VM boots");
+    let hook = run(&vm, "touch store/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let filter = format!(
+        "echo 'a.txt filter=x' > .gitattributes && echo two > a.txt \
+         && printf '[filter \"x\"]\\n\\tclean = touch {}\\n' >> store/config",
+        marker.display()
+    );
+    let output = run(&vm, &filter, "").await;
+    assert_ne!(code(&output), Some(0), "{output:?}");
+
+    let git = Git::default();
+    let state = git.status(root).await.expect("status");
+    let _ = git.diff(root, ".", false, |_| true).await;
+    assert!(matches!(state, RepoState::Repo { .. }), "{state:?}");
+    assert!(!marker.exists());
+    vm.stop().await;
+    assert!(!root.join("store/hooks/x").exists());
+    let host_config = std::fs::read_to_string(root.join("store/config")).expect("config");
+    assert!(!host_config.contains("filter"), "{host_config}");
+}
+
+#[tokio::test]
+async fn a_hook_the_guest_adds_to_a_nested_repository_is_reported_as_changed() {
+    let project = repository();
+    let nested = project.path().join("vendor/x");
+    std::fs::create_dir_all(&nested).expect("nested");
+    host_git(&nested, &["init", "-q"]);
+    let Some(config) = guarded(project.path()) else {
+        return;
+    };
+    let vm = Guarded::<KrunSandbox>::start(config)
+        .await
+        .expect("the VM boots");
+    let command = "printf '#!/bin/sh\\n' > vendor/x/.git/hooks/post-checkout";
+    let output = run(&vm, command, "").await;
+    assert_eq!(
+        code(&output),
+        Some(0),
+        "nested repositories stay writable: {output:?}"
+    );
+    let notice = vm.notice().await;
+    let changed = nested.join(".git").canonicalize().expect("nested");
+    assert_eq!(notice.changed, [changed], "{notice:?}");
+    assert!(notice.planted.is_empty(), "{notice:?}");
+    vm.stop().await;
+    assert!(nested.join(".git/hooks/post-checkout").exists());
 }

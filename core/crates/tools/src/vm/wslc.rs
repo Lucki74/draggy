@@ -8,13 +8,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+use super::git_guard::{self, GitShare};
 use super::{
-    ExecOutput, ExecRequest, GUEST_GIT, GUEST_PROJECT, GitShare, Sandbox, SandboxError, VmConfig,
+    ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, decode_split,
     guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Stream};
 
 const WSLC: &str = "wslc";
+/// Where a worktree's repository appears in the container.
+const GUEST_GIT: &str = "/mnt/git";
 /// The network for runs with the network on. Its subnet holds 169.254.73.254, WSL's relay to the host's loopback,
 /// so routed packets cannot reach it; dropping NET_RAW stops a raw frame to the gateway reaching it anyway.
 const NETWORK: &str = "draggy-net";
@@ -42,6 +45,12 @@ pub struct WslcConfig {
     pub image: String,
 }
 
+impl AsRef<VmConfig> for WslcConfig {
+    fn as_ref(&self) -> &VmConfig {
+        &self.vm
+    }
+}
+
 pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
@@ -63,13 +72,20 @@ impl Sandbox for WslcSandbox {
             spawn::current_pid(),
             NEXT_VM.fetch_add(1, Ordering::Relaxed)
         );
-        let git = GitShare::find(&config.vm.project).map_err(SandboxError::Boot)?;
-        let pointer = match git.as_ref().and_then(|git| git.pointer.as_deref()) {
-            Some(text) => Some(HostDir::with_pointer(&name, text).map_err(boot)?),
+        let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
+        let pointer = match git.as_ref().and_then(|git| git.worktree.as_deref()) {
+            Some(inner) => {
+                let text = format!("gitdir: {}\n", guest_path(GUEST_GIT, inner));
+                Some(HostDir::with_pointer(&name, &text).map_err(boot)?)
+            }
             None => None,
         };
         let volumes = match &git {
-            Some(git) => git_volumes(git, pointer.as_ref().map(HostDir::pointer).as_deref())?,
+            Some(git) => {
+                let project = config.vm.project.canonicalize().map_err(boot)?;
+                let pointer = pointer.as_ref().map(HostDir::pointer);
+                git_volumes(git, &project, pointer.as_deref())?
+            }
             None => Vec::new(),
         };
         let args = start_args(&name, &config, &volumes)?;
@@ -269,22 +285,8 @@ async fn read_some<R: AsyncRead + Unpin>(
     match pipe.read(buffer).await {
         Ok(0) | Err(_) if cut.is_empty() => None,
         Ok(0) | Err(_) => Some(String::from_utf8_lossy(&std::mem::take(cut)).into_owned()),
-        Ok(count) => Some(decode(cut, &buffer[..count])),
+        Ok(count) => Some(decode_split(cut, &buffer[..count])),
     }
-}
-
-/// Decodes `cut` followed by `bytes`, leaving in `cut` a character the end of `bytes` splits.
-fn decode(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
-    cut.extend_from_slice(bytes);
-    let whole = (cut.len().saturating_sub(3)..cut.len())
-        .find(|&start| {
-            std::str::from_utf8(&cut[start..])
-                .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
-        })
-        .unwrap_or(cut.len());
-    let text = String::from_utf8_lossy(&cut[..whole]).into_owned();
-    cut.drain(..whole);
-    text
 }
 
 /// Creates the network-on network once per WSL session, and refuses one of that name that would reach the host.
@@ -340,14 +342,26 @@ fn network_is_ours(inspect: &str) -> bool {
 
 /// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
 /// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container.
-fn git_volumes(git: &GitShare, pointer: Option<&Path>) -> Result<Vec<String>, SandboxError> {
+fn git_volumes(
+    git: &GitShare,
+    project: &Path,
+    pointer: Option<&Path>,
+) -> Result<Vec<String>, SandboxError> {
     let folder = host_path(&git.folder)?;
-    Ok(match pointer {
-        None => vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")],
-        Some(pointer) => vec![
-            format!("{folder}:{GUEST_GIT}:ro"),
-            format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
-        ],
+    let Some(pointer) = pointer else {
+        return Ok(vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")]);
+    };
+    let _ = project;
+    Ok(vec![
+        format!("{folder}:{GUEST_GIT}:ro"),
+        format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
+    ])
+}
+
+/// A host path below `base` in the container, joined with `/` even when the host is Windows.
+fn guest_path(base: &str, relative: &Path) -> String {
+    relative.iter().fold(base.to_string(), |path, part| {
+        format!("{path}/{}", part.to_string_lossy())
     })
 }
 
@@ -555,9 +569,10 @@ mod tests {
     fn the_git_folder_is_covered_read_only_after_the_project() {
         let git = GitShare {
             folder: PathBuf::from(r"\\?\C:\Users\me\my project\.git"),
-            pointer: None,
+            worktree: None,
         };
-        let volumes = git_volumes(&git, None).expect("volumes");
+        let volumes =
+            git_volumes(&git, Path::new(r"C:\Users\me\my project"), None).expect("volumes");
         assert_eq!(
             volumes,
             [r"C:\Users\me\my project\.git:/mnt/project/.git:ro"]
@@ -573,31 +588,20 @@ mod tests {
     fn a_worktree_gets_its_repository_and_a_pointer_copy_read_only() {
         let git = GitShare {
             folder: PathBuf::from(r"C:\repo\.git"),
-            pointer: Some("gitdir: /mnt/git/worktrees/wt\n".into()),
+            worktree: Some(PathBuf::from("worktrees/wt")),
         };
         let pointer = Path::new(r"C:\Temp\draggy-1-0\git");
         assert_eq!(
-            git_volumes(&git, Some(pointer)).expect("volumes"),
+            git_volumes(&git, Path::new(r"C:\wt"), Some(pointer)).expect("volumes"),
             [
                 r"C:\repo\.git:/mnt/git:ro",
                 r"C:\Temp\draggy-1-0\git:/mnt/project/.git:ro"
             ]
         );
-    }
-
-    #[test]
-    fn a_character_split_across_reads_stays_whole() {
-        let bytes = "a€b".as_bytes();
-        for at in 0..=bytes.len() {
-            let mut cut = Vec::new();
-            let mut text = decode(&mut cut, &bytes[..at]);
-            text += &decode(&mut cut, &bytes[at..]);
-            assert_eq!(text, "a€b", "split at {at}");
-            assert!(cut.is_empty());
-        }
-        let mut cut = Vec::new();
-        assert_eq!(decode(&mut cut, b"a\xffb\xe2"), "a\u{FFFD}b");
-        assert_eq!(cut, b"\xe2");
+        assert_eq!(
+            guest_path(GUEST_GIT, Path::new("worktrees/wt")),
+            "/mnt/git/worktrees/wt"
+        );
     }
 
     #[test]

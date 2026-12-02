@@ -11,13 +11,14 @@ const turns = vi.hoisted(
       request: AgentRequest;
       host: AgentHost;
       resolve: (result: AgentResult) => void;
+      reject: (error: Error) => void;
     }[],
 );
 
 const folding = vi.hoisted(
   () =>
     [] as {
-      request: { plan: { foldThrough: number }; signal?: AbortSignal };
+      request: { plan: { foldThrough: number }; windowTokens: number | null; signal?: AbortSignal };
       resolve: (state: CompactionState | null) => void;
     }[],
 );
@@ -32,8 +33,8 @@ vi.mock("../slowMode", async (importOriginal) => {
 vi.mock("../agent/agentLoop", () => ({
   KEEP_ALIVE: "30m",
   runAgentTurn: (request: AgentRequest, host: AgentHost) =>
-    new Promise<AgentResult>((resolve) => {
-      turns.push({ request, host, resolve });
+    new Promise<AgentResult>((resolve, reject) => {
+      turns.push({ request, host, resolve, reject });
     }),
 }));
 
@@ -42,7 +43,7 @@ vi.mock("../agent/compaction", async (importOriginal) => {
 
   return {
     ...actual,
-    runCompaction: (request: { plan: { foldThrough: number }; signal?: AbortSignal }) =>
+    runCompaction: (request: { plan: { foldThrough: number }; windowTokens: number | null; signal?: AbortSignal }) =>
       new Promise<CompactionState | null>((resolve, reject) => {
         request.signal?.addEventListener("abort", () => {
           const error = new Error("aborted");
@@ -60,14 +61,15 @@ vi.mock("../llama", async (importOriginal) => {
     ...actual,
     getModelInfo: async (model: string) =>
       model.startsWith("@")
-        ? { contextLength: 1_000_000, capabilities: ["tools"], cloud: model.startsWith("@openai/") }
+        ? { contextLength: model.endsWith("/nowindow") ? null : 1_000_000, capabilities: ["tools"], cloud: model.startsWith("@openai/") }
         : { contextLength: 128_000, capabilities: ["tools"] },
   };
 });
 
 const { createTaskManager } = await import("../agent/taskManager");
-const { CHARS_PER_TOKEN, COMPACT_AT, conversationChars } = await import("../agent/compaction");
+const { CHARS_PER_TOKEN, COMPACT_RESERVE_SHARE, conversationChars } = await import("../agent/compaction");
 const { contextSizeFor, forgetContextSize } = await import("../llama");
+const { engineFailure } = await import("../ai/engineErrors");
 import type { TaskHost } from "../agent/taskManager";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -87,17 +89,18 @@ const say = (role: Message["role"], chars: number, index: number): Message => ({
   content: "x".repeat(chars),
 });
 
-/** A long conversation: well past any automatic limit on a small window. */
-const longChat = (pairs = 6, chars = 30_000): Message[] =>
+/** A long conversation: well past any automatic limit on a 128k window. */
+const longChat = (pairs = 8, chars = 30_000): Message[] =>
   Array.from({ length: pairs * 2 }, (_, index) =>
     say(index % 2 === 0 ? "user" : "assistant", chars, index),
   );
 
-function createHost(settings: Partial<AppSettings> = {}, model = "qwen3:8b") {
+function createHost(settings: Partial<AppSettings> = {}, model = "qwen3:8b", summaryModel: string | null = null) {
   const sessions = new Map<string, ChatSession>();
 
   const host: TaskHost = {
     getModel: () => model,
+    getRoleModel: () => summaryModel,
     getSettings: () => ({ customInstructions: [], compactLimit: null, ...settings }) as AppSettings,
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
     getWorkspaceId: () => "default",
@@ -161,6 +164,7 @@ describe("a fold the user asks for", () => {
 
     const manager = createTaskManager(host);
     const outcome = manager.compact("chat");
+    await settle();
 
     expect(lastReply(sessions)?.fold?.status).toBe("running");
 
@@ -171,12 +175,28 @@ describe("a fold the user asks for", () => {
     expect(sessions.get("chat")?.compaction?.summary).toBe("notes");
   });
 
+  it("counts only what a fold that stopped partway reached", async () => {
+    const { sessions, host } = createHost();
+    seed(sessions, longChat(3, 400));
+
+    const manager = createTaskManager(host);
+    const outcome = manager.compact("chat");
+    await settle();
+    expect(lastReply(sessions)?.fold?.tokens).toBe(400);
+
+    folding[0].resolve({ throughIndex: 2, summary: "notes", updatedAt: 1 });
+
+    await expect(outcome).resolves.toBe("done");
+    expect(lastReply(sessions)?.fold).toMatchObject({ status: "done", tokens: 200 });
+  });
+
   it("takes the marker away again when the fold fails", async () => {
     const { sessions, host } = createHost();
     seed(sessions, longChat(3, 400));
 
     const manager = createTaskManager(host);
     const outcome = manager.compact("chat");
+    await settle();
 
     folding[0].resolve(null);
 
@@ -283,6 +303,86 @@ describe("the fold that follows a turn", () => {
   });
 });
 
+describe("where the fold point sits", () => {
+  /** Runs one turn over a long conversation and says whether a fold started after it. */
+  const foldsAfterTurn = async (
+    model: string,
+    settings: Partial<AppSettings> = {},
+    messages: Message[] = longChat(6, 30_000),
+    summaryModel: string | null = null,
+  ) => {
+    folding.length = 0;
+    turns.length = 0;
+    const { sessions, host } = createHost(settings, model, summaryModel);
+    seed(sessions, messages);
+    const manager = createTaskManager(host);
+    manager.send("chat", "and then?");
+    await settle();
+    turns[0].resolve(finished());
+    await settle();
+    await settle();
+    return folding.length > 0;
+  };
+
+  it("folds a paid model whose window is unknown at the paid cap", async () => {
+    // 90k tokens of chat: past the 64k cap.
+    expect(await foldsAfterTurn("@openai/nowindow")).toBe(true);
+  });
+
+  it.each(["en", "fr"])("folds an unpaid model whose window is unknown once the provider refuses a turn as too long (%s)", async (lang) => {
+    expect(await foldsAfterTurn("@ollama/nowindow")).toBe(false);
+
+    folding.length = 0;
+    turns.length = 0;
+    const { sessions, host } = createHost({}, "@ollama/nowindow");
+    seed(sessions, longChat(6, 30_000));
+    const manager = createTaskManager(host);
+    manager.send("chat", "and then?");
+    await settle();
+    vi.stubGlobal("document", { documentElement: { lang } });
+    const refusal = engineFailure({ kind: "provider-context-too-long", params: { provider: "Ollama" } }, { markdown: true });
+    vi.unstubAllGlobals();
+    turns[0].reject(new Error(refusal));
+    await settle();
+    await settle();
+
+    expect(folding).toHaveLength(1);
+  });
+
+  it("counts the instructions and tools every turn carries", async () => {
+    // 70k tokens of chat under a 96k fold point, but 40k of prompt parts on top of it.
+    const messages = longChat(7, 20_000);
+    const last = messages.length - 1;
+    messages[last] = {
+      ...messages[last],
+      metrics: {
+        breakdown: { messages: 70_000, system: 10_000, tools: 30_000, memory: 0, skills: 0, loadedSkills: 0, summary: 0 },
+      } as Message["metrics"],
+    };
+
+    expect(await foldsAfterTurn("qwen3:8b", {}, messages)).toBe(true);
+  });
+
+  it("keeps a local window lock and the summary model's window away from a provider's model", async () => {
+    const locked = { fixedContextSize: 8192 };
+    // A paid model still folds at its cap, and a million-token window is not folded as if it were 8k.
+    expect(await foldsAfterTurn("@openai/gpt-x", locked)).toBe(true);
+    expect(await foldsAfterTurn("@ollama/big", locked)).toBe(false);
+    // 120k tokens: past a 128k summary model's fold point, far under the chat model's million.
+    expect(await foldsAfterTurn("@ollama/big", {}, longChat(8, 30_000), "qwen3:8b")).toBe(false);
+  });
+
+  it("sizes the summary request from the summary model's own window", async () => {
+    const { sessions, host } = createHost({}, "qwen3:8b", "@ollama/big");
+    seed(sessions, longChat(3, 400));
+    void createTaskManager(host).compact("chat");
+    await settle();
+    await settle();
+
+    expect(folding[0].request.windowTokens).toBe(1_000_000);
+  });
+});
+
 describe("a conversation that keeps growing", () => {
   // Instructions and tools ride along on every turn, about 2.2k tokens; the mocked model reports 128k.
   const FIXED_CHARS = 8800;
@@ -318,7 +418,7 @@ describe("a conversation that keeps growing", () => {
 
     expect(foldedAtTokens).not.toBeNull();
     expect(loaded).toBeGreaterThan(16_384);
-    expect(foldedAtTokens!).toBeGreaterThan(MAX_CONTEXT * COMPACT_AT * 0.95);
+    expect(foldedAtTokens!).toBeGreaterThan(MAX_CONTEXT * (1 - COMPACT_RESERVE_SHARE) * 0.95);
     expect(foldedAtTokens!).toBeLessThan(MAX_CONTEXT);
   }, 30_000);
 });
@@ -330,6 +430,7 @@ describe("sending while a fold is running", () => {
 
     const manager = createTaskManager(host);
     void manager.compact("chat");
+    await settle();
 
     manager.send("chat", "next question");
     await settle();
@@ -359,10 +460,62 @@ describe("sending while a fold is running", () => {
 
     const manager = createTaskManager(host);
     const outcome = manager.compact("chat");
+    await settle();
 
-    manager.regenerate("chat");
+    manager.regenerate("chat", 1);
 
     await expect(outcome).resolves.toBe("failed");
     expect(sessions.get("chat")!.messages.some((message) => message.fold)).toBe(false);
+  });
+  it("lets Retry after a too-long reply wait for the fold that makes room", async () => {
+    const { sessions, host } = createHost({ fixedContextSize: 8192 });
+    seed(sessions, longChat(3, 400));
+
+    const manager = createTaskManager(host);
+    manager.send("chat", "and then?");
+    await settle();
+    turns[0].reject(new Error("the request exceeds the available context size"));
+    await settle();
+    await settle();
+    expect(folding).toHaveLength(1);
+
+    manager.regenerate("chat");
+    await settle();
+    expect(folding[0].request.signal?.aborted).toBe(false);
+    expect(turns).toHaveLength(1);
+
+    folding[0].resolve({ throughIndex: 4, summary: "notes", updatedAt: 1 });
+    await settle();
+    await settle();
+
+    expect(turns).toHaveLength(2);
+    expect(turns[1].request.compaction?.summary).toBe("notes");
+  });
+
+  it("keeps waiting for the fold when Retry is clicked twice", async () => {
+    const { sessions, host } = createHost({ fixedContextSize: 8192 });
+    seed(sessions, longChat(3, 400));
+
+    const manager = createTaskManager(host);
+    manager.send("chat", "and then?");
+    await settle();
+    turns[0].reject(new Error("the request exceeds the available context size"));
+    await settle();
+    await settle();
+
+    manager.regenerate("chat");
+    await settle();
+    manager.regenerate("chat");
+    await settle();
+    expect(folding).toHaveLength(1);
+    expect(folding[0].request.signal?.aborted).toBe(false);
+    expect(turns).toHaveLength(1);
+
+    folding[0].resolve({ throughIndex: 4, summary: "notes", updatedAt: 1 });
+    await settle();
+    await settle();
+
+    expect(turns).toHaveLength(2);
+    expect(turns[1].request.compaction?.summary).toBe("notes");
   });
 });
