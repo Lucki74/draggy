@@ -15,6 +15,14 @@ import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import { useSandbox } from "../app/sandbox";
 
+const NO_LIMIT = "none";
+
+/** The select's choice for a saved per-turn cap: a number, or no limit. */
+function turnCapChoice(saved: number | null | undefined): string {
+  const cap = subagentTurnCap(saved);
+  return cap === Infinity ? NO_LIMIT : String(cap);
+}
+
 type Translate = (key: string) => string;
 
 /** The Code pages. Code keeps its own model, instructions and defaults, and each project its own
@@ -90,9 +98,9 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         <Row label={t("subagentMaxPerTurn")} description={t("subagentMaxPerTurnHint")}>
           <Select
             label={t("subagentMaxPerTurn")}
-            value={String(subagentTurnCap(settings.subagentMaxPerTurn))}
-            options={["4", "8", "16", "32"].map((value) => ({ id: value, label: value }))}
-            onChange={(value) => onUpdate({ subagentMaxPerTurn: subagentTurnCap(Number(value)) })}
+            value={turnCapChoice(settings.subagentTurnLimit)}
+            options={[...["4", "8", "16", "32"].map((value) => ({ id: value, label: value })), { id: NO_LIMIT, label: t("noLimit") }]}
+            onChange={(value) => onUpdate({ subagentTurnLimit: value === NO_LIMIT ? null : subagentTurnCap(Number(value)) })}
           />
         </Row>
       </Group>

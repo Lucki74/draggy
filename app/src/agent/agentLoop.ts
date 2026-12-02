@@ -1063,7 +1063,7 @@ async function runTurn(
   /** Child runs started by this parent turn, checked against the per-turn cap. */
   let subagentsStarted = 0;
   const spawnChild = async (child: SubagentRequest): Promise<SubagentOutcome> => {
-    const turnCap = subagentTurnCap(settings.subagentMaxPerTurn);
+    const turnCap = subagentTurnCap(settings.subagentTurnLimit);
     if (subagentsStarted >= turnCap) {
       return { summary: `TOOL ERROR (run_subagent): this turn already started ${turnCap} subagents, so this one was not started.`, toolCount: 0, status: "failed" };
     }
