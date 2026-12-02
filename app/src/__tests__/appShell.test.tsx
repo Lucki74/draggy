@@ -180,9 +180,11 @@ describe("the app shell", () => {
   it("opens on Providers with no local model at all", async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "", language: "en" }));
     render(<App />);
-    expect(screen.queryByText("Appearance")).toBeNull();
+    const overlay = await settingsOverlay();
+    expect(overlay?.getAttribute("aria-hidden")).toBe("true");
 
     await act(async () => api.bootOpen.emit("providers"));
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
     expect(await screen.findByText("On this computer")).toBeTruthy();
   });
 
