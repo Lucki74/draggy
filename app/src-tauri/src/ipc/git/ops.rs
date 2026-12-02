@@ -866,8 +866,18 @@ mod tests {
             "user.name=t".into(),
         ];
         argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-        let result = SpawnRunner.run(&argv, root).await;
-        assert_eq!(result.code, 0, "setup git {args:?}: {}", result.stderr);
+        // Plain git without SpawnRunner's 10 s timeout, which turns a slow first start into code 1 with no stderr.
+        let output = draggy_tools::spawn::exec_hidden("git", &argv, |command| {
+            command.current_dir(root);
+        })
+        .await
+        .expect("git starts");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "setup git {args:?}: {} {stderr}",
+            output.status
+        );
     }
 
     fn write(root: &Path, name: &str, text: &str) {
