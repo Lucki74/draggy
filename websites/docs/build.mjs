@@ -56,6 +56,9 @@ function stripTags(text) {
   return out;
 }
 
+/** Heading text for the contents, labels and search, without the entities marked writes. */
+const headingText = (html) => stripTags(html).replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+
 const slugify = (s) => stripTags(s.toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "section";
 /** Markdown as plain text for the search index. Odd pieces between fences are code and go. */
 const plain = (md) =>
@@ -97,8 +100,9 @@ function renderer(ctx) {
       let n = id, i = 2;
       while (used.has(n)) n = `${id}-${i++}`;
       used.add(n);
-      if (depth === 2 || depth === 3) toc.push({ depth, id: n, text: stripTags(inner) });
-      return `<h${depth} id="${n}">${inner}<a class="anchor" href="#${n}" aria-label="${esc(ctx.t["onThisPage"])}: ${esc(stripTags(inner))}">#</a></h${depth}>\n`;
+      const label = headingText(inner);
+      if (depth === 2 || depth === 3) toc.push({ depth, id: n, text: label });
+      return `<h${depth} id="${n}">${inner}<a class="anchor" href="#${n}" aria-label="${esc(ctx.t["onThisPage"])}: ${esc(label)}">#</a></h${depth}>\n`;
     },
     link({ href, tokens, title }) {
       const inner = this.parser.parseInline(tokens);

@@ -93,6 +93,7 @@ const DOCS_PAGES = [
   { name: "installation", en: "/installation", ru: "/ru/installation" },
   { name: "shortcuts", en: "/shortcuts", ru: "/ru/shortcuts" },
   { name: "development", en: "/development", ru: "/ru/development" },
+  { name: "error reference", en: "/error", ru: "/ru/error" },
   { name: "404", en: "/404.html", ru: "/ru/404.html" },
 ];
 
