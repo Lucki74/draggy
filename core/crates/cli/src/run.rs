@@ -27,10 +27,13 @@ use crate::host::{
 use crate::model::{self, HttpModel, Sampling, Target};
 use crate::stream::{Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
-use crate::{RunOptions, USAGE_EXIT};
+use crate::{RunOptions, USAGE_EXIT, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
+/// Told instead when commands go to the VM, where host paths do not exist.
+const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
+const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -143,6 +146,8 @@ pub struct Session {
     pub cwd: PathBuf,
     offered: Vec<Tool>,
     runtime: Handle,
+    /// Where commands run, when the sandbox VM is set up.
+    vm: Option<sandbox::Vm>,
 }
 
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
@@ -170,10 +175,26 @@ impl Session {
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
         let client =
             model::client(Duration::from_secs(options.timeout_secs)).map_err(Refused::Failed)?;
-        let offered = tools::catalog()
+        let offered: Vec<Tool> = tools::catalog()
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
+        let vm = if offered.iter().any(|tool| tool.annotations.executes) {
+            match sandbox::open(&runtime, &cwd, options.network) {
+                Ok(vm) => Some(vm),
+                Err(reason) if options.network => return Err(Refused::Usage(reason)),
+                Err(reason) => {
+                    if !reason.is_empty() {
+                        eprintln!(
+                            "draggy: commands run on this computer, not in the sandbox: {reason}."
+                        );
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Self {
             options: options.clone(),
             target,
@@ -181,6 +202,7 @@ impl Session {
             cwd,
             offered,
             runtime,
+            vm,
         })
     }
 
@@ -216,6 +238,7 @@ impl Session {
             history,
             prompt,
             grants,
+            self.vm.is_some(),
         );
         let mut client = HttpModel {
             target: self.target.clone(),
@@ -232,8 +255,9 @@ impl Session {
             "DRAGGY_API_KEY".to_owned(),
             model::key_variable(&self.options.provider),
         ];
-        let workspace =
-            Workspace::new(self.cwd.clone(), keys, self.runtime.clone()).with_editor(editor);
+        let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone())
+            .with_editor(editor)
+            .with_vm(self.vm.clone());
         let commands = self
             .offered
             .iter()
@@ -306,10 +330,14 @@ fn turn_request(
     history: &[Message],
     prompt: &str,
     grants: Vec<Grant>,
+    in_vm: bool,
 ) -> TurnRequest {
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
-    if runs_commands {
+    if runs_commands && in_vm {
+        let offline = if options.network { "" } else { VM_OFFLINE_NOTE };
+        instructions.push(format!("{VM_NOTE}{offline}"));
+    } else if runs_commands {
         instructions.push(UNBOXED_NOTE.to_owned());
     }
     let (date, now) = utc_now();

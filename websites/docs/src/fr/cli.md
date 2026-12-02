@@ -23,6 +23,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--cwd <dir>` | Le dossier de projet où travaillent les outils | le dossier courant |
 | `--tools <list>` | `all`, `none`, ou des noms d'outils séparés par des virgules | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` ou `yolo` | `ask` |
+| `--network` | Laisse les commandes de la VM du bac à sable accéder à Internet. Linux uniquement ; il faut le paquet `passt` | désactivé |
 | `--max-turns <n>` | Nombre maximal de requêtes au modèle par exécution | |
 | `--output <format>` | `text`, `json` ou `stream-json` | `text` |
 | `--json` | Identique à `--output json` | |
@@ -45,7 +46,13 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 Draggy pose la question dans le terminal. `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, et toute autre réponse le refuse. Pour une commande, il demande à chaque fois, et `a` n'existe pas. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Les commandes ne sont pas encore dans un bac à sable. Sous Linux et macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits. Il n'est pas encore disponible sous Windows. En `ask` et `accept-edits`, Draggy vous demande avant chacune, et `yolo` les lance sans demander. Le modèle sait que ses commandes ne passent pas par un bac à sable. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes. Les autres variables passent telles quelles.
+> Sous Linux, les commandes s'exécutent dans une VM Debian qui ne voit que le dossier du projet, une fois que `draggy sandbox install` l'a installée (voir plus bas). D'ici là, et sous macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits, et `draggy run` indique pourquoi. Il n'est pas encore disponible sous Windows. Dans les deux cas, en `ask` et `accept-edits`, Draggy vous demande avant chaque commande, et `yolo` les lance sans demander. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes lancées sur votre ordinateur, et aucune de vos variables n'entre dans la VM.
+
+## Bac à sable
+
+`draggy sandbox` indique où s'exécutent les commandes. `draggy sandbox install` télécharge libkrun et l'image invitée (environ 165 Mo) depuis les versions publiées de Draggy, compare l'empreinte SHA-256 de chaque fichier à celle fixée dans Draggy, puis transforme l'image en disque pour la VM. Il faut un accès à `/dev/kvm` et `mke2fs` d'e2fsprogs 1.47.1 ou plus récent. Avec `--from <dir>`, les mêmes fichiers sont pris dans un dossier au lieu d'être téléchargés. La VM garde ses fichiers dans le dossier de données de Draggy.
+
+Chaque projet a sa propre VM. Elle démarre avec l'exécution, s'arrête après cinq minutes d'inactivité et repart chaque fois d'un disque propre : seules les modifications dans le dossier du projet restent. La VM n'a pas de réseau, sauf si vous passez `--network`. La CLI cherche le lanceur `draggy-sandbox` à côté de `draggy`, ou à l'emplacement indiqué par `DRAGGY_SANDBOX_LAUNCHER`.
 
 ## Codes de sortie
 
@@ -94,12 +101,12 @@ Voici la version 1 du schéma. La version figure sur la ligne `start` et augment
 
 `draggy acp` met le même agent à la disposition d'un éditeur comme Zed, par l'[Agent Client Protocol](https://agentclientprotocol.com) (ACP). L'éditeur lance Draggy, lui envoie des messages JSON-RPC sur l'entrée standard et lit ses réponses sur la sortie standard. Draggy parle la version 1 d'ACP. Un éditeur qui ne parle qu'une version plus récente ne se connectera pas.
 
-Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` et `--timeout`, qui limite ici chaque demande. La clé vient des mêmes variables. L'éditeur envoie les demandes et le dossier de projet de chaque session : il n'y a donc ni demande, ni `--cwd`, ni `--output`.
+Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--network`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` et `--timeout`, qui limite ici chaque demande. La clé vient des mêmes variables. L'éditeur envoie les demandes et le dossier de projet de chaque session : il n'y a donc ni demande, ni `--cwd`, ni `--output`.
 
 - Le mode par défaut est `ask` : chaque modification et chaque commande devient une question d'autorisation dans l'éditeur. Vous pouvez autoriser l'appel une fois ou le refuser. Pour les outils de fichiers, vous pouvez aussi autoriser ce chemin pour le reste de la session. Pour une commande, il demande à chaque fois.
 - Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
 - Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
-- Les commandes s'exécutent comme avec `draggy run` : directement sur votre ordinateur, hors bac à sable, et pas encore sous Windows.
+- Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux une fois installée, sinon directement sur votre ordinateur, et pas encore sous Windows.
 
 Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
 
