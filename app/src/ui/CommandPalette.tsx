@@ -133,14 +133,14 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("commandPalettePlaceholder")}
             aria-label={t("commandPalettePlaceholder")}
-            className="w-full bg-transparent text-[14px] leading-5 text-text-primary placeholder:text-text-tertiary outline-none"
+            className="w-full bg-transparent text-[0.875rem] leading-5 text-text-primary placeholder:text-text-tertiary outline-none"
           />
           <Kbd>Esc</Kbd>
         </div>
 
         <div ref={listRef} className="max-h-[380px] overflow-y-auto p-1.5 divide-y divide-rule/40">
           {filtered.length === 0 ? (
-            <p className="px-3 py-6 text-center text-[13px] text-text-secondary">{t("noCommandsFound")}</p>
+            <p className="px-3 py-6 text-center text-[0.8125rem] text-text-secondary">{t("noCommandsFound")}</p>
           ) : (
             filtered.map((item, index) => {
               const isSelected = index === selectedIndex;
@@ -150,7 +150,7 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
               return (
                 <div key={item.id}>
                   {showCategory && (
-                    <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-text-tertiary">
+                    <div className="px-2.5 pt-2 pb-1 text-[0.6875rem] font-medium text-text-tertiary">
                       {item.category}
                     </div>
                   )}
@@ -163,14 +163,14 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
                       onClose();
                     }}
                     onMouseEnter={() => setSelectedIndex(index)}
-                    className={`flex items-center justify-between gap-3 px-2.5 py-2 rounded-sm cursor-pointer text-[13px] leading-5 transition-colors ${
+                    className={`flex items-center justify-between gap-3 px-2.5 py-2 rounded-sm cursor-pointer text-[0.8125rem] leading-5 transition-colors ${
                       isSelected ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:text-text-primary"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {item.icon && <Icon name={item.icon} size={16} className="text-text-tertiary flex-shrink-0" />}
                       <span className="truncate font-medium">{item.label}</span>
-                      {item.hint && <span className="truncate text-[12px] text-text-tertiary">{item.hint}</span>}
+                      {item.hint && <span className="truncate text-[0.75rem] text-text-tertiary">{item.hint}</span>}
                     </div>
                     {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
                   </div>

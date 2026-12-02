@@ -76,7 +76,7 @@ function RowHead({
       {icon}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium truncate">{name}</p>
-        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-text-secondary">{subtitle}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[0.6875rem] font-medium text-text-secondary">{subtitle}</p>
       </div>
       {children}
     </div>
@@ -439,7 +439,7 @@ export function AccountRow({
             )}
             <Button onClick={() => void signOut()}>{t("signOut")}</Button>
           </div>
-          {note && <p className="text-[11px] font-medium text-text-secondary">{note}</p>}
+          {note && <p className="text-[0.6875rem] font-medium text-text-secondary">{note}</p>}
           <ModelList instance={instance} models={models} providers={providers} t={t} />
         </div>
       )}
@@ -490,7 +490,7 @@ function KeyField({
           href={entry.keyUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary hover:text-text-primary transition-colors"
+          className="inline-flex items-center gap-1 text-[0.6875rem] font-medium text-text-secondary hover:text-text-primary transition-colors"
         >
           <Icon name="arrow-square-out" size={12} />
           {t("getApiKey")}
@@ -571,7 +571,7 @@ function ModelList({
                       type="button"
                       aria-pressed={on}
                       onClick={() => override(model, flag)}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors ${
+                      className={`px-2 py-0.5 rounded-md text-[0.625rem] font-medium border transition-colors ${
                         on
                           ? "bg-action-bg text-action-fg border-transparent"
                           : "text-text-secondary border-rule-strong hover:text-text-primary"
@@ -644,10 +644,10 @@ function Advanced({
                 onChange={(event) => setAddress(event.target.value)}
                 onBlur={() => address !== instance.baseUrl && void providers.update(instance.id, { baseUrl: address }).then(onSaved)}
                 dir="ltr"
-                className="h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 spellCheck={false}
               />
-              {isUnencrypted(address) && <span className="text-[11px] font-medium text-danger">{t("unencryptedAddress")}</span>}
+              {isUnencrypted(address) && <span className="text-[0.6875rem] font-medium text-danger">{t("unencryptedAddress")}</span>}
             </label>
           )}
 
@@ -660,7 +660,7 @@ function Advanced({
               rows={2}
               dir="ltr"
               placeholder={t("providerHeadersHint")}
-              className="w-full resize-y rounded-sm bg-surface-base px-3 py-2 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="w-full resize-y rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
               spellCheck={false}
             />
           </label>
@@ -677,7 +677,7 @@ function Advanced({
               ]}
               onChange={(promptProfile) => void providers.update(instance.id, { promptProfile }).then(onSaved)}
             />
-            <span className="text-[11px] font-medium text-text-secondary">{t("promptProfileHint")}</span>
+            <span className="text-[0.6875rem] font-medium text-text-secondary">{t("promptProfileHint")}</span>
           </div>
 
           <div>
@@ -854,7 +854,7 @@ export function AddProvider({
             className="w-full flex flex-col items-start px-2 py-2 rounded-lg text-start hover:bg-surface-raised transition-colors"
           >
             <span className="text-sm font-medium">{t("planRoute")}</span>
-            <span className="text-[11px] font-medium text-text-secondary">{t("planRouteBody")}</span>
+            <span className="text-[0.6875rem] font-medium text-text-secondary">{t("planRouteBody")}</span>
           </button>
           <button
             type="button"
@@ -866,7 +866,7 @@ export function AddProvider({
             className="w-full flex flex-col items-start px-2 py-2 rounded-lg text-start hover:bg-surface-raised transition-colors"
           >
             <span className="text-sm font-medium">{t("keyRoute")}</span>
-            <span className="text-[11px] font-medium text-text-secondary">
+            <span className="text-[0.6875rem] font-medium text-text-secondary">
               {fill(t("keyRouteBody"), { name: VENDOR_NAMES[choosing.key.vendor ?? "openai"] })}
             </span>
           </button>
@@ -874,7 +874,7 @@ export function AddProvider({
       )}
       {confirming && (
         <div role="alertdialog" aria-label={confirming.name} className="flex flex-col gap-2 px-2 py-2">
-          <p className="text-[11px] font-medium text-text-secondary">{fill(t("remoteProviderNotice"), { name: confirming.name })}</p>
+          <p className="text-[0.6875rem] font-medium text-text-secondary">{fill(t("remoteProviderNotice"), { name: confirming.name })}</p>
           <p className="text-xs font-medium font-mono break-all">{confirming.baseUrl}</p>
           <div className="flex gap-2">
             <Button onClick={() => void add(confirming)}>{t("confirm")}</Button>
@@ -901,7 +901,7 @@ export function AddProvider({
                 }
               }}
               dir="ltr"
-              className="h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
               spellCheck={false}
               autoComplete="off"
             />

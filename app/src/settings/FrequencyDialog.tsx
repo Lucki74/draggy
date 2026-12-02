@@ -29,7 +29,7 @@ type Translate = (key: string) => string;
 function Line({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span className="w-28 flex-shrink-0 text-[13px] leading-5 text-text-secondary">{label}</span>
+      <span className="w-28 flex-shrink-0 text-[0.8125rem] leading-5 text-text-secondary">{label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
     </div>
   );
@@ -160,7 +160,7 @@ export function FrequencyDialog({
         }}
       >
         {!known && (
-          <div className="rounded-md bg-surface-raised px-3 py-2.5 text-[13px] leading-5">
+          <div className="rounded-md bg-surface-raised px-3 py-2.5 text-[0.8125rem] leading-5">
             <p className="text-text-secondary">{t("routineCurrentSchedule")}</p>
             <p className="break-words text-text-primary">{current}</p>
             <p className="mt-1 text-text-tertiary">{t("routineReplaceNote")}</p>
@@ -198,7 +198,7 @@ export function FrequencyDialog({
         )}
         {(choice.mode === "days" || choice.mode === "weeks" || choice.mode === "months") && time}
 
-        <div aria-live="polite" className="rounded-md bg-surface-raised px-3 py-2.5 text-[13px] leading-5">
+        <div aria-live="polite" className="rounded-md bg-surface-raised px-3 py-2.5 text-[0.8125rem] leading-5">
           <p className="font-medium text-text-primary">
             {frequency ? describeFrequency(frequency, t, locale) : problem}
           </p>
@@ -206,7 +206,7 @@ export function FrequencyDialog({
           {choice.mode === "months" && day !== null && day > 28 && (
             <p className="text-text-secondary">{t("routineShortMonths").replace("{day}", String(day))}</p>
           )}
-          <p className="mt-1 text-[12px] leading-4 text-text-tertiary">{t("routineClockNote").replace("{zone}", zone)}</p>
+          <p className="mt-1 text-[0.75rem] leading-4 text-text-tertiary">{t("routineClockNote").replace("{zone}", zone)}</p>
         </div>
       </div>
     </Dialog>

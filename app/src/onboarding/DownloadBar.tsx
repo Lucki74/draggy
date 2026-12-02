@@ -66,14 +66,14 @@ export default function DownloadBar({
       {error ? (
         <div className="flex items-center gap-3">
           <Icon name="warning-circle" size={16} className="flex-shrink-0 text-danger" />
-          <p className="min-w-0 flex-1 text-[13px] leading-5 text-danger">{error}</p>
+          <p className="min-w-0 flex-1 text-[0.8125rem] leading-5 text-danger">{error}</p>
           <Button variant="secondary" size="dense" onClick={download.retry}>
             {t("retry")}
           </Button>
         </div>
       ) : (
         <>
-          <div className="flex items-baseline gap-3 text-[13px] leading-5">
+          <div className="flex items-baseline gap-3 text-[0.8125rem] leading-5">
             <span className="min-w-0 flex-1 truncate text-text-primary">{label}</span>
             <span dir="ltr" className="flex-shrink-0 tabular-nums text-text-tertiary">
               {detail}

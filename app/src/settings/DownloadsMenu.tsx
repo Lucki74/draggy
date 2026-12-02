@@ -48,7 +48,7 @@ export default function DownloadsMenu({
           <span
             data-testid="downloads-badge"
             aria-hidden="true"
-            className={`absolute -end-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-pill px-1 text-[10px] font-medium leading-none tabular-nums ring-2 ring-surface-base ${
+            className={`absolute -end-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-pill px-1 text-[0.625rem] font-medium leading-none tabular-nums ring-2 ring-surface-base ${
               failed ? "bg-danger text-white" : "bg-action-bg text-action-fg"
             }`}
           >
@@ -63,9 +63,9 @@ export default function DownloadsMenu({
           aria-label={t("downloads")}
           className={`${FLOAT_CLASSES} end-0 top-full mt-1.5 max-h-[360px] w-[min(380px,calc(100vw-3rem))] overflow-y-auto px-3 py-2`}
         >
-          <p className="pb-1 text-[12px] font-medium text-text-secondary">{t("downloads")}</p>
+          <p className="pb-1 text-[0.75rem] font-medium text-text-secondary">{t("downloads")}</p>
           {pulls.length === 0 ? (
-            <p className="py-2 text-[13px] text-text-tertiary">{t("noDownloads")}</p>
+            <p className="py-2 text-[0.8125rem] text-text-tertiary">{t("noDownloads")}</p>
           ) : (
             <div className="divide-y divide-rule">
               {pulls.map((pull) => (

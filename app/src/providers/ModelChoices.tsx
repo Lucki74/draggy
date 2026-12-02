@@ -99,18 +99,18 @@ export default function ModelChoices({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("searchModelsPlaceholder")}
             aria-label={t("searchModelsPlaceholder")}
-            className="flex-1 min-w-0 bg-transparent text-[11px] font-medium outline-none"
+            className="flex-1 min-w-0 bg-transparent text-[0.6875rem] font-medium outline-none"
           />
         </label>
       )}
       <div className="max-h-56 overflow-y-auto space-y-1 pe-1">
         {shown.length === 0 ? (
-          <p className="text-[11px] font-medium text-text-secondary px-1 py-1">{t("noModelsFound")}</p>
+          <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t("noModelsFound")}</p>
         ) : (
           shown.map((section) => (
             <div key={section.title ?? ""} role={section.title ? "group" : undefined} aria-label={section.title ?? undefined} className="space-y-1">
               {section.title && (
-                <p className="flex items-center gap-1.5 px-2 pt-1 text-[12px] font-medium text-text-secondary">
+                <p className="flex items-center gap-1.5 px-2 pt-1 text-[0.75rem] font-medium text-text-secondary">
                   {section.local && <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />}
                   {section.type && <ProviderIcon type={section.type} name={section.title} size="w-3 h-3" />}
                   <span className="truncate">{section.title}</span>
@@ -127,8 +127,8 @@ export default function ModelChoices({
                   }`}
                 >
                   <span className="flex-1 min-w-0 flex items-baseline gap-1.5">
-                    <span className="truncate text-[13px] font-medium text-text-primary">{choice.label}</span>
-                    {choice.detail && <span className="flex-shrink-0 font-mono text-[11px] text-text-secondary">{choice.detail}</span>}
+                    <span className="truncate text-[0.8125rem] font-medium text-text-primary">{choice.label}</span>
+                    {choice.detail && <span className="flex-shrink-0 font-mono text-[0.6875rem] text-text-secondary">{choice.detail}</span>}
                   </span>
                   {choice.capabilities && <CapabilityIcons capabilities={choice.capabilities} t={t} size={13} />}
                   {picked(choice.name) && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}

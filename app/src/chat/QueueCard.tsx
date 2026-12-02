@@ -40,13 +40,13 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
             aria-label={t("queuedMessages")}
             className="mb-2 overflow-hidden rounded-lg border border-rule bg-surface-base"
         >
-            <header className="flex items-center gap-2 ps-3 pe-1 py-1 text-[12px] text-text-secondary">
+            <header className="flex items-center gap-2 ps-3 pe-1 py-1 text-[0.75rem] text-text-secondary">
                 <Icon name="clock" size={14} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t("queuedMessages")} · {queue.length}</span>
                 <button
                     type="button"
                     onClick={onClear}
-                    className="rounded-pill px-2 py-0.5 text-[12px] text-text-secondary transition-colors duration-120 hover:bg-surface-raised hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary"
+                    className="rounded-pill px-2 py-0.5 text-[0.75rem] text-text-secondary transition-colors duration-120 hover:bg-surface-raised hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary"
                 >
                     {t("queueClear")}
                 </button>
@@ -75,11 +75,11 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                             e.preventDefault();
                             onMove(item.id, offset);
                         }}
-                        className={`group flex shrink-0 items-center gap-2 ps-3 pe-1 text-[13px] text-text-primary transition-colors duration-120 hover:bg-surface-tint focus-visible:bg-surface-tint focus-visible:outline-none ${
+                        className={`group flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-primary transition-colors duration-120 hover:bg-surface-tint focus-visible:bg-surface-tint focus-visible:outline-none ${
                             dragId === item.id ? "opacity-50" : ""
                         } ${index > 0 ? "border-t border-rule" : ""}`}
                     >
-                        <span className="w-4 shrink-0 text-end text-[11px] text-text-tertiary">{index + 1}</span>
+                        <span className="w-4 shrink-0 text-end text-[0.6875rem] text-text-tertiary">{index + 1}</span>
                         {editing?.id === item.id ? (
                             <textarea
                                 autoFocus

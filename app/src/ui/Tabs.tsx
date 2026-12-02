@@ -42,7 +42,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, panelId, 
                         tabIndex={selected ? 0 : -1}
                         onClick={() => onChange(tab.id)}
                         onKeyDown={(event) => onKeyDown(event, index)}
-                        className={`-mb-px border-b-2 pb-2 pt-1 text-[13px] font-medium outline-none transition-colors focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-focus ${
+                        className={`-mb-px border-b-2 pb-2 pt-1 text-[0.8125rem] font-medium outline-none transition-colors focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-focus ${
                             selected
                                 ? "border-text-primary text-text-primary"
                                 : "border-transparent text-text-secondary hover:text-text-primary"

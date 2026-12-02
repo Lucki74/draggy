@@ -125,7 +125,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                         if (entry.type === "separator") return <div key={entry.id} role="separator" className="my-1 border-t border-rule" />;
                         if (entry.type === "heading")
                             return (
-                                <div key={entry.id} role="presentation" className="px-3 pt-2 pb-1 text-[12px] font-medium text-text-secondary">
+                                <div key={entry.id} role="presentation" className="px-3 pt-2 pb-1 text-[0.75rem] font-medium text-text-secondary">
                                     {entry.label}
                                 </div>
                             );
@@ -152,7 +152,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate">{item.label}</span>
                                     {item.description && (
-                                        <span className="block text-[12px] leading-4 text-text-secondary">{item.description}</span>
+                                        <span className="block text-[0.75rem] leading-4 text-text-secondary">{item.description}</span>
                                     )}
                                 </span>
                                 {item.shortcut && <Kbd className="mt-0.5">{item.shortcut}</Kbd>}

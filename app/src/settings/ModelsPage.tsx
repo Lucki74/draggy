@@ -177,7 +177,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
 
-          {manager.error && <p role="alert" className="mt-3 text-[13px] text-danger">{manager.error}</p>}
+          {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{manager.error}</p>}
         </Block>
       </Group>
 
@@ -209,7 +209,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
       <Group title={t("capabilityImageGeneration")}>
         <Row label={t("imageModel")}>
           {imageModels.length === 0 && cloudImage.length === 0 ? (
-            <p className="text-[13px] text-text-tertiary">{t("cloudImageEmpty")}</p>
+            <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (
             <Select
               label={t("imageModel")}
@@ -248,7 +248,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
           />
         </Row>
         <Block>
-          <p className="mb-3 text-[14px] text-text-primary">{t("compactLimitSetting")}</p>
+          <p className="mb-3 text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
           <CompactLimitField
             key={String(settings.compactLimit)}
             limit={settings.compactLimit ?? null}
@@ -309,7 +309,7 @@ function InstalledRow({
           aria-label={fill(t("showModelDetails"), { model: name })}
           className="-mx-1 min-w-0 flex-1 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          <span className="flex items-center gap-2 text-[14px] leading-5 text-text-primary">
+          <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
             <span className="truncate">{name}</span>
             <CapabilityIcons capabilities={entry.capabilities} t={t} />
             <Icon
@@ -318,7 +318,7 @@ function InstalledRow({
               className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`}
             />
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-4 text-text-secondary">
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
             <span className="tabular-nums">{[formatBytes(entry.size), quantizationOf(entry.name)].filter(Boolean).join(" · ")}</span>
             {usedBy.map((label) => (
               <Badge key={label} strong>
@@ -370,7 +370,7 @@ function InstalledRow({
       {open && (
         <dl
           id={detailsId}
-          className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[12px] leading-4"
+          className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[0.75rem] leading-4"
         >
           <dt className="text-text-secondary">{t("modelFile")}</dt>
           <dd className="min-w-0 break-all font-mono text-text-primary">{entry.name}</dd>

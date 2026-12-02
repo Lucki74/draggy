@@ -17,7 +17,7 @@ export default function UnifiedDiff({ diff, maxHeight = 360 }: { diff: string; m
 
   return (
     <div
-      className="overflow-y-auto overflow-x-hidden rounded-xl border border-rule bg-surface-base font-mono text-[11px] leading-[1.45]"
+      className="overflow-y-auto overflow-x-hidden rounded-xl border border-rule bg-surface-base font-mono text-[0.6875rem] leading-[1.45]"
       style={{ maxHeight }}
     >
       <pre className="code-wrap m-0 py-1">

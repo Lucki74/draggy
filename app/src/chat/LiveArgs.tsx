@@ -58,7 +58,7 @@ export function TailBox({ text, open, full = false }: { text: string; open: bool
         const el = event.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
       }}
-      className={`live-args-tail mt-1.5 ${full ? "max-h-[320px]" : "h-[164px]"} overflow-y-auto overflow-x-hidden rounded-[8px] border border-rule bg-surface-base px-3 py-2.5 font-mono text-[12.5px] leading-[1.6] text-text-secondary whitespace-pre-wrap break-words ${open ? "live-args-fade" : ""}`}
+      className={`live-args-tail mt-1.5 ${full ? "max-h-[320px]" : "h-[164px]"} overflow-y-auto overflow-x-hidden rounded-[8px] border border-rule bg-surface-base px-3 py-2.5 font-mono text-[0.78125rem] leading-[1.6] text-text-secondary whitespace-pre-wrap break-words ${open ? "live-args-fade" : ""}`}
     >
       {text}
     </div>
@@ -94,9 +94,9 @@ export default function LiveArgs({ step }: { step: SearchStep }) {
   const long = address ? [] : (args?.entries ?? []).filter(isLong);
   return (
     <div className="step-rise" data-testid="live-args">
-      <div className="flex min-h-6 min-w-0 items-center gap-[7px] text-[14px] text-text-secondary">
+      <div className="flex min-h-6 min-w-0 items-center gap-[7px] text-[0.875rem] text-text-secondary">
         <span className="live-sweep flex-none">{toolLabel(step.tool)}</span>{" "}
-        <span className="min-w-0 truncate font-mono text-[12px] text-text-tertiary">
+        <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
           {site ?? (args?.invalid ? "…" : short.map((entry, index) => (
             <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
               {index > 0 && "  "}

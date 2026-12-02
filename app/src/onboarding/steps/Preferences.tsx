@@ -121,7 +121,7 @@ export default function Preferences({
           type="button"
           onClick={() => setMore((open) => !open)}
           aria-expanded={more}
-          className="-mx-1 inline-flex items-center gap-1 rounded-xs px-1 text-[13px] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+          className="-mx-1 inline-flex items-center gap-1 rounded-xs px-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
         >
           {t("onbMore")}
           <Icon name="caret-right" size={14} className={`transition-transform ${more ? "rotate-90" : ""}`} />

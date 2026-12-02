@@ -138,7 +138,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
+        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
           <Icon name="magnifying-glass" size={14} className="flex-shrink-0 text-text-tertiary" />
           <input
             type="text"
@@ -163,7 +163,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
                 type="button"
                 aria-pressed={on}
                 onClick={() => toggle(capability)}
-                className={`h-7 rounded-pill px-3 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+                className={`h-7 rounded-pill px-3 text-[0.75rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
                   on
                     ? "bg-action-bg text-action-fg"
                     : "text-text-secondary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-raised hover:text-text-primary"
@@ -177,7 +177,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
       )}
 
       {shown.length === 0 ? (
-        !searching && <p className="px-1 text-[13px] text-text-secondary">{t("noSearchResults")}</p>
+        !searching && <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noSearchResults")}</p>
       ) : (
         <div className="max-h-[420px] divide-y divide-rule overflow-y-auto rounded-md shadow-[0_0_0_1px_var(--rule-strong)]">
           {shown.map((model) => {
@@ -194,7 +194,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
                     className="w-full px-3 py-2.5 text-start outline-none transition-colors hover:bg-surface-raised focus-visible:bg-surface-raised"
                   >
                     <span className="flex items-center gap-2">
-                      <span className="truncate text-[14px] leading-5 text-text-primary">{model.name}</span>
+                      <span className="truncate text-[0.875rem] leading-5 text-text-primary">{model.name}</span>
                       {model.capabilities
                         .filter((capability) => capability !== "completion")
                         .map((capability) => {
@@ -208,7 +208,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
                       />
                     </span>
                     {model.description && (
-                      <span className="mt-0.5 line-clamp-2 block text-[12px] leading-4 text-text-secondary">
+                      <span className="mt-0.5 line-clamp-2 block text-[0.75rem] leading-4 text-text-secondary">
                         {model.description}
                       </span>
                     )}
@@ -275,8 +275,8 @@ function Variant({
   return (
     <div className="flex items-center gap-3 rounded-sm px-2 py-1.5">
       <StatusDot status={load && load.tone !== "unknown" ? FIT_STATUS[load.tone] : "idle"} />
-      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary">{label}</span>
-      {load && <span className="flex-shrink-0 text-[12px] tabular-nums text-text-secondary">{load.sizeGB.toFixed(1)} GB</span>}
+      <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-text-primary">{label}</span>
+      {load && <span className="flex-shrink-0 text-[0.75rem] tabular-nums text-text-secondary">{load.sizeGB.toFixed(1)} GB</span>}
       {phase ? (
         <span
           role="status"
