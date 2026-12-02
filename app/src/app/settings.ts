@@ -381,5 +381,5 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     document.documentElement.style.fontSize = rootFontSize(settings.textSize);
   }, [settings.textSize, settings.language]);
 
-  return [settings, setSettings] as const;
+  return [settings, setSettings, hydrated] as const;
 }
