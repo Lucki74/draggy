@@ -247,18 +247,21 @@ fn drain(child: &mut Child, log: &Arc<Mutex<String>>) {
 
 async fn keep_tail<R: AsyncRead + Unpin>(mut pipe: R, log: Arc<Mutex<String>>) {
     let mut buffer = vec![0u8; 8192];
-    while let Ok(count) = pipe.read(&mut buffer).await {
-        if count == 0 {
-            break;
-        }
+    let mut cut = Vec::new();
+    loop {
+        let chunk = match pipe.read(&mut buffer).await {
+            Ok(0) | Err(_) if cut.is_empty() => break,
+            Ok(0) | Err(_) => String::from_utf8_lossy(&std::mem::take(&mut cut)).into_owned(),
+            Ok(count) => super::decode_split(&mut cut, &buffer[..count]),
+        };
         if let Ok(mut text) = log.lock() {
-            text.push_str(&String::from_utf8_lossy(&buffer[..count]));
+            text.push_str(&chunk);
             if text.len() > LOG_TAIL {
-                let mut cut = text.len() - LOG_TAIL;
-                while !text.is_char_boundary(cut) {
-                    cut += 1;
+                let mut start = text.len() - LOG_TAIL;
+                while !text.is_char_boundary(start) {
+                    start += 1;
                 }
-                text.drain(..cut);
+                text.drain(..start);
             }
         }
     }

@@ -96,6 +96,21 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
     })
 }
 
+/// Decodes `cut` followed by `bytes`, keeping in `cut` a character the end of `bytes` splits, so only invalid bytes
+/// become U+FFFD. One `cut` per stream; the wslc backend can share this.
+pub fn decode_split(cut: &mut Vec<u8>, bytes: &[u8]) -> String {
+    cut.extend_from_slice(bytes);
+    let whole = (cut.len().saturating_sub(3)..cut.len())
+        .find(|&start| {
+            std::str::from_utf8(&cut[start..])
+                .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
+        })
+        .unwrap_or(cut.len());
+    let text = String::from_utf8_lossy(&cut[..whole]).into_owned();
+    cut.drain(..whole);
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +304,22 @@ mod tests {
             guest_request(&request("true", "")).expect("root").cwd,
             GUEST_PROJECT
         );
+    }
+
+    #[test]
+    fn a_character_split_across_chunks_stays_whole() {
+        for whole in ["aéb", "a€b", "a😀b"] {
+            let bytes = whole.as_bytes();
+            for at in 0..=bytes.len() {
+                let mut cut = Vec::new();
+                let mut text = decode_split(&mut cut, &bytes[..at]);
+                text += &decode_split(&mut cut, &bytes[at..]);
+                assert_eq!(text, whole, "split at {at}");
+                assert!(cut.is_empty());
+            }
+        }
+        let mut cut = Vec::new();
+        assert_eq!(decode_split(&mut cut, b"a\xffb\xe2"), "a\u{FFFD}b");
+        assert_eq!(cut, b"\xe2");
     }
 }

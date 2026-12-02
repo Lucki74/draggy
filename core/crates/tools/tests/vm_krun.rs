@@ -290,3 +290,27 @@ async fn output_streams_in_order_before_the_run_ends() {
     );
     vm.stop().await;
 }
+
+#[tokio::test]
+async fn multi_byte_text_longer_than_one_chunk_arrives_whole() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    // 270 kB with characters of 2, 3 and 4 bytes, so chunk ends fall inside characters.
+    let script = "import sys; sys.stdout.write('a' + 'é€😀' * 30000); sys.stderr.write('b' + '€😀é' * 30000)";
+    let output = run(&vm, &format!("python3 -c \"{script}\""), "").await;
+    assert_eq!(code(&output), Some(0));
+    for (got, want) in [
+        (&output.stdout.head, format!("a{}", "é€😀".repeat(30000))),
+        (&output.stderr.head, format!("b{}", "€😀é".repeat(30000))),
+    ] {
+        assert!(
+            *got == want,
+            "{} U+FFFD in {} bytes",
+            got.matches('\u{FFFD}').count(),
+            got.len()
+        );
+    }
+    vm.stop().await;
+}
