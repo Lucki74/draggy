@@ -185,15 +185,12 @@ pub struct Invocation {
 }
 
 /// What runs `command`: the shell asked for, else the Default shell setting, else bash, pwsh, Windows
-/// PowerShell. Inside the sandbox a shell runs only if `sandbox_shells` lists it (a check showed it starts there),
-/// else the command is swapped for cmd with a notice.
+/// PowerShell.
 pub fn invocation(
     env: &Env,
     command: &str,
     requested: Option<&str>,
     default_shell: Option<&str>,
-    sandboxed: bool,
-    sandbox_shells: &[String],
 ) -> Result<Invocation, String> {
     let mut shell = requested
         .filter(|name| SHELL_IDS.contains(name))
@@ -237,23 +234,6 @@ pub fn invocation(
                 };
             }
         }
-    }
-    // Git's ls, grep and the rest are on PATH too and fail the same way, so the model is steered to cmd's own commands.
-    // Only Windows has the sandbox launcher; elsewhere sandbox::wrap refuses the command whatever the shell.
-    if cfg!(windows)
-        && sandboxed
-        && shell != "cmd"
-        && !sandbox_shells.iter().any(|name| name == shell)
-    {
-        let posix = if shell == "bash" || shell == "sh" {
-            " Git's Unix tools such as ls and grep do not start there either, so use cmd commands such as dir and findstr."
-        } else {
-            ""
-        };
-        notice = Some(format!(
-            "{shell} does not start inside the sandbox, so the command ran in cmd.{posix}"
-        ));
-        shell = "cmd";
     }
     let base = Invocation {
         shell: shell.to_string(),
@@ -410,10 +390,10 @@ mod tests {
     fn the_default_setting_wins_then_bash_with_a_notice_when_it_is_missing() {
         let dir = tempfile::tempdir().expect("tempdir");
         let env = env_with(&[], vec![fake_git(dir.path())]);
-        let picked = invocation(&env, "ls", None, Some("cmd"), false, &[]).expect("cmd");
+        let picked = invocation(&env, "ls", None, Some("cmd")).expect("cmd");
         assert_eq!(picked.shell, "cmd");
         assert!(picked.notice.is_none());
-        let fallback = invocation(&env, "ls", None, Some("pwsh"), false, &[]).expect("bash");
+        let fallback = invocation(&env, "ls", None, Some("pwsh")).expect("bash");
         assert_eq!(fallback.shell, "bash");
         assert_eq!(fallback.args, vec!["--noprofile", "--norc", "-c", "ls"]);
         assert_eq!(
@@ -430,32 +410,14 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn cmd_gets_the_command_verbatim_and_the_sandbox_forces_it() {
+    fn cmd_gets_the_command_verbatim() {
         let env = env_with(&[], vec![]);
-        let cmd = invocation(&env, "dir /b", Some("cmd"), None, false, &[]).expect("cmd");
+        let cmd = invocation(&env, "dir /b", Some("cmd"), None).expect("cmd");
         assert_eq!(
             cmd.args,
             vec!["/d", "/s", "/c", "\"chcp 65001>nul & dir /b\""]
         );
         assert!(cmd.verbatim);
-        let boxed = invocation(&env, "ls", Some("bash"), None, true, &[]).expect("boxed");
-        assert_eq!(boxed.shell, "cmd");
-        assert_eq!(
-            boxed.notice.as_deref(),
-            Some(
-                "bash does not start inside the sandbox, so the command ran in cmd. Git's Unix tools such as ls and grep do not start there either, so use cmd commands such as dir and findstr."
-            )
-        );
-    }
-
-    #[test]
-    fn a_proven_shell_runs_inside_the_sandbox() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let env = env_with(&[], vec![fake_git(dir.path())]);
-        let proven = vec!["bash".to_string()];
-        let kept = invocation(&env, "ls", Some("bash"), None, true, &proven).expect("proven");
-        assert_eq!(kept.shell, "bash");
-        assert!(kept.notice.is_none());
     }
 
     #[test]
@@ -463,7 +425,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("pwsh.exe"), b"").expect("pwsh");
         let env = env_with(&[dir.path().to_path_buf()], vec![]);
-        let run = invocation(&env, "npm test", Some("pwsh"), None, false, &[]).expect("pwsh");
+        let run = invocation(&env, "npm test", Some("pwsh"), None).expect("pwsh");
         assert_eq!(
             &run.args[..4],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
@@ -483,7 +445,7 @@ mod tests {
     fn a_requested_shell_that_is_missing_is_an_error() {
         let dir = tempfile::tempdir().expect("tempdir");
         let env = env_with(&[dir.path().to_path_buf()], vec![]);
-        let error = invocation(&env, "", Some("bash"), None, false, &[]).expect_err("missing bash");
+        let error = invocation(&env, "", Some("bash"), None).expect_err("missing bash");
         assert_eq!(error, "bash is not installed on this computer.");
     }
 
@@ -506,7 +468,7 @@ mod tests {
             ..env_with(&[dir.path().to_path_buf()], vec![])
         };
         assert_eq!(find_on_path(&env, "zsh"), Some(dir.path().join("zsh")));
-        let run = invocation(&env, "ls", Some("zsh"), None, false, &[]).expect("zsh");
+        let run = invocation(&env, "ls", Some("zsh"), None).expect("zsh");
         assert_eq!(run.args, vec!["-f", "-c", "ls"]);
     }
 
@@ -522,9 +484,9 @@ mod tests {
             ..env_with(&[dir.path().to_path_buf()], vec![])
         };
         assert_eq!(available(&env), vec!["zsh", "bash"]);
-        let picked = invocation(&env, "ls", None, None, true, &[]).expect("bash");
+        let picked = invocation(&env, "ls", None, None).expect("bash");
         assert_eq!(picked.shell, "bash");
-        assert!(invocation(&env, "dir", Some("cmd"), None, false, &[]).is_err());
+        assert!(invocation(&env, "dir", Some("cmd"), None).is_err());
     }
 
     #[test]

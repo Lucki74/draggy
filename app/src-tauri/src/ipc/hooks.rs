@@ -5,15 +5,14 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-use super::commands::{chat_dir, flag, opt_text, resource_dir};
+use super::commands::{chat_dir, flag, opt_text};
 use super::storage::workspace_root;
 use super::terminals::{refused, text};
 use super::{IpcError, Registry};
-use crate::AppState;
-use crate::terminals::sandbox::{self, Extras, Launch, Spawn};
+use crate::terminals::launch::{self, Launch, Spawn};
 use crate::terminals::shells::{self, Env, build_env};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
 
@@ -73,7 +72,10 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         }
     };
 
-    let sandboxed = flag(options, "sandbox") && !flag(options, "outsideSandbox");
+    // A hook runs on this computer only outside the sandbox, as in YOLO; there is no sandbox for hooks yet.
+    if flag(options, "sandbox") && !flag(options, "outsideSandbox") {
+        return Ok(refused(launch::NO_SANDBOX));
+    }
     let payload = opt_text(options, "payload").unwrap_or_default();
     let timeout_ms = timeout_ms(options);
 
@@ -82,8 +84,6 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         &command,
         opt_text(options, "shell").as_deref(),
         opt_text(options, "defaultShell").as_deref(),
-        sandboxed,
-        &[],
     ) {
         Ok(invocation) => invocation,
         Err(error) => return Ok(refused(&error)),
@@ -96,37 +96,10 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         cwd: &root,
         env: &child_env,
     };
-    let launch = if sandboxed {
-        let sandbox_options = sandbox::Options {
-            project: root.clone(),
-            data_dir: app.state::<AppState>().storage.data_dir().to_path_buf(),
-            chat_key: chat_id.clone(),
-            launcher: sandbox::launcher(resource_dir(&app).as_deref()),
-            network: flag(options, "network"),
-            writable: flag(options, "writable"),
-            extras: Extras::default(),
-        };
-        match sandbox::wrap(&spawn, &sandbox_options) {
-            Ok(launch) => launch,
-            Err(error) => return Ok(refused(&error)),
-        }
-    } else {
-        Launch::direct(&spawn)
-    };
-
-    // The first hook of a folder may wait for the sandbox grant; the note tells the user why.
-    let mut notice = None;
-    if sandbox::needs_grant(&launch) {
-        notice = Some(sandbox::SETUP_NOTE.to_owned());
-        if let Err(error) = sandbox::ready(&launch).await {
-            return Ok(refused(&format!(
-                "The sandbox could not get access to the folder: {error}"
-            )));
-        }
-    }
+    let launch = Launch::direct(&spawn);
 
     let run_id = text(args.get(1));
-    let mut result = run_hook_for(
+    let result = run_hook_for(
         &run_id,
         &launch,
         &payload,
@@ -135,9 +108,6 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     .await;
     if let Ok(mut running) = RUNNING.lock() {
         running.remove(&run_id);
-    }
-    if let Some(notice) = notice {
-        result["notice"] = json!(notice);
     }
     Ok(result)
 }
@@ -323,7 +293,6 @@ mod tests {
             verbatim,
             cwd: std::env::temp_dir(),
             env: build_env(&[]),
-            grant: None,
         }
     }
 

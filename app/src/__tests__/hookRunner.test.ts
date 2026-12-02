@@ -24,9 +24,9 @@ afterEach(() => {
 
 describe("hook runner", () => {
   it("maps run options to the permission mode", () => {
-    expect(hookRunOptions("auto")).toEqual({ sandbox: false, outsideSandbox: true, writable: false, network: false });
-    expect(hookRunOptions("ask")).toEqual({ sandbox: true, outsideSandbox: false, writable: false, network: false });
-    expect(hookRunOptions("turbo")).toMatchObject({ network: true, writable: true });
+    expect(hookRunOptions("auto")).toEqual({ sandbox: false, outsideSandbox: true });
+    expect(hookRunOptions("ask")).toEqual({ sandbox: true, outsideSandbox: false });
+    expect(hookRunOptions("turbo")).toEqual({ sandbox: true, outsideSandbox: false });
   });
 
   it("denies a tool call when a hook exits 2 and skips later hooks", async () => {

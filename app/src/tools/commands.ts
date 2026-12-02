@@ -240,12 +240,10 @@ ${result.notice}` : "";
   }
 }
 
-/** Ask first and Accept edits mount the project read only with no network; Turbo writes and has
- * the network; YOLO and an approved request run outside the sandbox. */
+/** YOLO and an approved request run outside the sandbox; every other mode runs in it. */
 function sandboxOptions(mode: string | undefined, outside: boolean) {
   if (outside || mode === "auto") return { outsideSandbox: true as const };
-  const open = mode === "turbo";
-  return { sandbox: true as const, writable: open, network: open };
+  return { sandbox: true as const };
 }
 
 export function registerCommandTools(): void {

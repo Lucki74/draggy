@@ -54,7 +54,7 @@ mod host {
         VMS.get_or_init(|| {
             #[cfg(target_os = "linux")]
             let setup = {
-                let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
+                let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
                 let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir);
                 setup.sweep_runs();

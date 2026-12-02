@@ -351,7 +351,6 @@ pub fn run() {
             std::fs::create_dir_all(data_dir.join("logs"))?;
             let diag = Arc::new(open_log(&data_dir));
             terminals::install_diagnostics(Arc::clone(&diag));
-            terminals::sandbox::sweep_specs(&data_dir);
             if let Err(off) = load_git_state(&data_dir) {
                 diag.warn("sandbox", &off.to_string(), None);
             }

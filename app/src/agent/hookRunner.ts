@@ -27,9 +27,9 @@ export interface HookRunner {
   runLifecycleHook: (event: "SessionStart" | "Stop", stopHookActive: boolean) => Promise<HookDecision>;
 }
 
-/** Same rule as the run_command tool: auto runs outside the sandbox, turbo alone gets the network. */
+/** Same rule as the run_command tool: auto runs outside the sandbox. */
 export function hookRunOptions(mode: string) {
-  return { sandbox: mode !== "auto", outsideSandbox: mode === "auto", writable: mode === "turbo", network: mode === "turbo" };
+  return { sandbox: mode !== "auto", outsideSandbox: mode === "auto" };
 }
 
 let hookRunSeq = 0;
