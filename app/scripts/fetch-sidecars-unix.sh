@@ -61,3 +61,14 @@ for arch in $arches; do
     echo "fetched $tool $(field "$ffmpeg_pin" version) ($arch)"
   done
 done
+
+# libkrun for the Linux VM sandbox, from the release sandbox-krun.yml publishes. stage-sidecars-linux.sh unpacks it.
+if [ "$os" = linux ]; then
+  krun_pin="$here/sandbox-krun-pin.json"
+  file="$(field "$krun_pin" amd64.file)"
+  tag="sandbox-krun-$(field "$krun_pin" libkrun.version)-$(field "$krun_pin" libkrunfw.version)"
+  mkdir -p "$vendor/krun"
+  curl -sSfL -o "$vendor/krun/$file" "https://github.com/Lucki74/draggy/releases/download/$tag/$file"
+  check "$vendor/krun/$file" "$(field "$krun_pin" amd64.sha256)"
+  echo "fetched $file"
+fi
