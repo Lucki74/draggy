@@ -115,8 +115,8 @@ async fn nothing_outside_the_project_is_visible() {
     vm.stop().await;
 }
 
-/// Tries every address that could lead to the host's loopback: 127.0.0.1 and the guest's gateway.
-async fn assert_host_loopback_unreachable(vm: &KrunSandbox) {
+/// Connects to a port on the host's 127.0.0.1, by that address and by the guest's gateway.
+async fn assert_host_127_0_0_1_unreachable(vm: &KrunSandbox) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
     let port = listener.local_addr().expect("bound").port();
     let connect = format!(
@@ -136,19 +136,19 @@ async fn assert_host_loopback_unreachable(vm: &KrunSandbox) {
 }
 
 #[tokio::test]
-async fn network_off_reaches_neither_host_loopback_nor_dns() {
+async fn network_off_reaches_neither_the_hosts_127_0_0_1_nor_dns() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
     };
-    assert_host_loopback_unreachable(&vm).await;
+    assert_host_127_0_0_1_unreachable(&vm).await;
     let dns = run(&vm, "getent hosts example.com", "").await;
     assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
     vm.stop().await;
 }
 
 #[tokio::test]
-async fn network_on_reaches_the_internet_but_not_host_loopback() {
+async fn network_on_reaches_example_com_but_not_the_hosts_127_0_0_1() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), true).await else {
         return;
@@ -162,7 +162,7 @@ async fn network_on_reaches_the_internet_but_not_host_loopback() {
     )
     .await;
     assert_eq!(code(&https), Some(0), "HTTPS connect failed: {https:?}");
-    assert_host_loopback_unreachable(&vm).await;
+    assert_host_127_0_0_1_unreachable(&vm).await;
     let passt = vm.passt_pid().expect("passt runs");
     vm.stop().await;
     assert!(
@@ -171,8 +171,8 @@ async fn network_on_reaches_the_internet_but_not_host_loopback() {
     );
 }
 
-#[tokio::test]
-async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
+/// Cancels `command` after 300 ms and checks the guest has no process named `name` left.
+async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
@@ -184,7 +184,7 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
         later.cancel();
     });
     let request = ExecRequest {
-        command: "sleep 30".into(),
+        command: command.into(),
         ..ExecRequest::default()
     };
     let started = Instant::now();
@@ -202,7 +202,7 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let left = run(
         &vm,
-        "cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^sleep$'",
+        &format!("cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^{name}$'"),
         "",
     )
     .await;
@@ -213,6 +213,21 @@ async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
         !Path::new(&format!("/proc/{pid}")).exists(),
         "the VM outlived stop"
     );
+}
+
+#[tokio::test]
+async fn cancel_ends_a_run_at_once_and_leaves_nothing() {
+    assert_cancel_leaves_nothing("sleep 30", "sleep").await;
+}
+
+#[tokio::test]
+async fn cancel_kills_a_run_that_is_printing() {
+    assert_cancel_leaves_nothing("yes", "yes").await;
+}
+
+#[tokio::test]
+async fn cancel_kills_a_run_whose_output_is_redirected() {
+    assert_cancel_leaves_nothing("exec sleep 300 >/dev/null 2>&1", "sleep").await;
 }
 
 #[tokio::test]
@@ -313,4 +328,111 @@ async fn multi_byte_text_longer_than_one_chunk_arrives_whole() {
         );
     }
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn the_agent_share_is_read_only() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let output = run(&vm, "echo x > /mnt/agent/planted", "").await;
+    assert_ne!(code(&output), Some(0), "{output:?}");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn sixty_runs_at_once_all_complete() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let vm = std::sync::Arc::new(vm);
+    let mut runs = tokio::task::JoinSet::new();
+    for index in 0..60 {
+        let vm = vm.clone();
+        runs.spawn(async move {
+            let request = ExecRequest {
+                command: format!("echo {index}"),
+                ..ExecRequest::default()
+            };
+            vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+                .await
+        });
+    }
+    let mut done = 0;
+    while let Some(result) = runs.join_next().await {
+        let output = result.expect("joins").expect("the run completes");
+        assert_eq!(code(&output), Some(0), "{output:?}");
+        done += 1;
+    }
+    assert_eq!(done, 60);
+    std::sync::Arc::into_inner(vm)
+        .expect("one owner")
+        .stop()
+        .await;
+}
+
+/// Not a check on its own: the host crash test runs it in a child process that boots a VM and waits to be killed.
+#[tokio::test]
+async fn helper_boots_a_networked_vm_and_waits() {
+    if std::env::var_os("DRAGGY_KRUN_HELPER").is_none() {
+        return;
+    }
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let pids = (vm.pid().expect("launcher"), vm.passt_pid().expect("passt"));
+    println!("pids {} {}", pids.0, pids.1);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+#[tokio::test]
+async fn a_host_crash_takes_the_vm_and_passt_with_it() {
+    use std::io::BufRead;
+    let project = tempfile::tempdir().expect("temp dir");
+    if config(project.path(), true).is_none_or(|config| config.passt.is_none()) {
+        return;
+    }
+    let mut helper = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "helper_boots_a_networked_vm_and_waits",
+            "--nocapture",
+        ])
+        .env("DRAGGY_KRUN_HELPER", "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the helper starts");
+    let stdout = std::io::BufReader::new(helper.stdout.take().expect("piped"));
+    let pids: Vec<u32> = stdout
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            line.strip_prefix("pids ").map(|rest| {
+                rest.split(' ')
+                    .map(|pid| pid.parse().expect("a pid"))
+                    .collect()
+            })
+        })
+        .expect("the helper booted a VM");
+    // A crash leaves the VM's folder behind; find it in the launcher's spec to clean up after the check.
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", pids[0])).expect("the launcher runs");
+    let spec = cmdline.split(|byte| *byte == 0).nth(2).expect("the spec");
+    let spec: serde_json::Value = serde_json::from_slice(spec).expect("JSON");
+    let socket = PathBuf::from(spec["socket"].as_str().expect("a socket path"));
+    helper.kill().expect("SIGKILL");
+    helper.wait().expect("reaped");
+    let gone = |pid: &u32| {
+        // A killed child stays a zombie until its new parent reaps it, which counts as gone.
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        state.is_empty() || state.contains(") Z ")
+    };
+    let started = Instant::now();
+    while !pids.iter().all(gone) && started.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(pids.iter().all(gone), "{pids:?} outlived the host");
+    std::fs::remove_dir_all(socket.parent().expect("the VM folder")).expect("removed");
 }
