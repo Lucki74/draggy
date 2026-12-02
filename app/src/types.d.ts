@@ -2167,7 +2167,7 @@ declare global {
         /** Ends a running hook by its run id. */
         cancel: (runId: string) => Promise<{ cancelled: boolean }>;
         /** Runs one hook command on the host, in every mode, with its JSON payload on stdin. Never throws; a hook that
-         * could not start comes back as `error`, with `startFailure` naming the cause. */
+         * could not start comes back as `error`, naming the cause. */
         run: (
           workspaceId: string,
           runId: string,
@@ -2187,7 +2187,6 @@ declare global {
           stderr?: string;
           timedOut?: boolean;
           error?: string;
-          startFailure?: import("./agent/hooks").HookStartFailure;
         }>;
       };
 

@@ -724,14 +724,14 @@ describe("PreToolUse hooks", () => {
   });
 
   it("blocks the call in every mode, YOLO too, when the hook cannot start, and runs it when the hook starts", async () => {
-    const notices = vi.fn();
+    const notices = vi.fn((..._args: unknown[]) => true);
     // Read-only, so plan mode would run it too.
     resetRegistry();
     registerTool({ ...fakeSearch, annotations: { readOnly: true, readOnlyHint: true } });
     for (const mode of ["plan", "ask", "acceptEdits", "turbo", "auto"] as const) {
       for (const started of [false, true]) {
         toolCalls = [];
-        const result = started ? { success: true, exitCode: 0 } : { success: false, error: "bash is not installed on this computer.", startFailure: "shell" };
+        const result = started ? { success: true, exitCode: 0 } : { success: false, error: "bash is not installed on this computer." };
         const { requests } = installFetch(searchCall, ["tools"]);
         (window as unknown as { draggy: { hooks: unknown } }).draggy.hooks = { run: async () => result };
         const host = makeHost();

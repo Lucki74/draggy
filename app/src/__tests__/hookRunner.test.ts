@@ -4,7 +4,7 @@ import { createHookRunner, hookNoticeText } from "../agent/hookRunner";
 import type { HookEntry } from "../agent/hooks";
 import { translations } from "../translations";
 
-type RunResult = { success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string; startFailure?: string };
+type RunResult = { success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string };
 
 const entry = (event: HookEntry["event"], command: string, matcher = ""): HookEntry => ({ event, matcher, command, timeout: 30, enabled: true });
 
@@ -14,7 +14,7 @@ function mockRun(results: RunResult[]) {
   return run;
 }
 
-const notify = vi.fn();
+const notify = vi.fn((..._args: unknown[]) => true);
 
 const base = { workspaceId: "/p", chatId: "c1", cwd: "/p", permissionMode: "ask" };
 
@@ -52,25 +52,39 @@ describe("hook runner", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("blocks a tool call whose hook cannot start, for each cause, and tells the chat once per hook per chat", async () => {
-    for (const reason of ["shell", "command", "folder", "other"] as const) {
-      mockRun([{ success: false, error: "no way", startFailure: reason }, { success: false, error: "no way", startFailure: reason }]);
-      const runner = createHookRunner({ ...base, chatId: `once-${reason}`, entries: [entry("PreToolUse", "check.sh")], onNotice: notify });
-      const blocked = { action: "deny", message: 'This call was blocked because the hook "check.sh" could not start: no way. Tell the user; it stays blocked until they fix or turn off the hook.' };
-      expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
-      expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
-      expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith({ kind: "cannotStart", event: "PreToolUse", command: "check.sh", reason, message: "no way", project: false });
-      notify.mockClear();
-    }
-    mockRun([{ success: false, error: "no way", startFailure: "shell" }]);
+  it("blocks a tool call whose hook cannot start and tells the chat once per hook per chat", async () => {
+    mockRun([{ success: false, error: "no way" }, { success: false, error: "no way" }]);
+    const runner = createHookRunner({ ...base, chatId: "once", entries: [entry("PreToolUse", "check.sh")], onNotice: notify });
+    const blocked = { action: "deny", message: 'This call was blocked because the hook "check.sh" could not start: no way. Tell the user; it stays blocked until they fix or turn off the hook.' };
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual(blocked);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({ kind: "cannotStart", event: "PreToolUse", command: "check.sh", message: "no way", project: false });
+    notify.mockClear();
+    mockRun([{ success: false, error: "no way" }]);
     const elsewhere = createHookRunner({ ...base, chatId: "once-shell-2", entries: [entry("PreToolUse", "check.sh")], onNotice: notify });
     await elsewhere.runHooks("PreToolUse", "write_file", {});
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the notice again when the chat dropped it", async () => {
+    mockRun([{ success: false, error: "no way" }, { success: false, error: "no way" }, { success: false, error: "no way" }]);
+    const dropOnce = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const runner = createHookRunner({ ...base, chatId: "dropped", entries: [entry("PreToolUse", "check.sh")], onNotice: dropOnce });
+    for (let i = 0; i < 3; i++) await runner.runHooks("PreToolUse", "write_file", {});
+    expect(dropOnce).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs the tool when a hook timed out or was killed, since it did start", async () => {
+    mockRun([{ success: false, exitCode: null, stdout: "", stderr: "", timedOut: true }, { success: false, exitCode: null, stdout: "", stderr: "", timedOut: false }]);
+    const runner = createHookRunner({ ...base, chatId: "started", entries: [entry("PreToolUse", "slow.sh")], onNotice: notify });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toMatchObject({ action: "error" });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toMatchObject({ action: "error" });
+    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "cannotStart" }));
+  });
+
   it("lets the call through once the broken hook is turned off in settings", async () => {
-    const run = mockRun([{ success: false, error: "no way", startFailure: "shell" }]);
+    const run = mockRun([{ success: false, error: "no way" }]);
     const runner = createHookRunner({ ...base, entries: [{ ...entry("PreToolUse", "check.sh"), enabled: false }] });
     expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "continue" });
     expect(run).not.toHaveBeenCalled();
@@ -86,25 +100,19 @@ describe("hook runner", () => {
   });
 
   it("names a project hook's file in its notice", async () => {
-    mockRun([{ success: false, error: "gone", startFailure: "folder" }]);
+    mockRun([{ success: false, error: "gone" }]);
     const runner = createHookRunner({ ...base, chatId: "project", entries: [], loadProject: async () => ({ entries: [entry("PreToolUse", "lint.sh")], untrusted: false }), onNotice: notify });
     await runner.runHooks("PreToolUse", "write_file", {});
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "cannotStart", project: true }));
   });
 
-  it("never blocks on an after-the-fact hook that cannot start, and still tells the chat", async () => {
-    mockRun([{ success: false, error: "no sh", startFailure: "shell" }, { success: false, error: "no sh", startFailure: "shell" }]);
-    const runner = createHookRunner({ ...base, chatId: "after", entries: [entry("PostToolUse", "log.sh"), entry("SessionStart", "ctx.sh")], onNotice: notify });
+  it("never blocks on a Stop, PostToolUse or SessionStart hook that cannot start, and still tells the chat", async () => {
+    mockRun([{ success: false, error: "no sh" }, { success: false, error: "no sh" }, { success: false, error: "no sh" }]);
+    const runner = createHookRunner({ ...base, chatId: "after", entries: [entry("PostToolUse", "log.sh"), entry("SessionStart", "ctx.sh"), entry("Stop", "tests.sh")], onNotice: notify });
     expect(await runner.runHooks("PostToolUse", "write_file", {}, "ok")).toEqual({ action: "error", message: "log.sh: no sh" });
     expect(await runner.runLifecycleHook("SessionStart", false)).toEqual({ action: "error", message: "ctx.sh: no sh" });
-    expect(notify).toHaveBeenCalledTimes(2);
-  });
-
-  it("holds back the first finish when a Stop hook cannot start, and not the repeat", async () => {
-    mockRun([{ success: false, error: "no sh", startFailure: "shell" }, { success: false, error: "no sh", startFailure: "shell" }]);
-    const runner = createHookRunner({ ...base, chatId: "stop", entries: [entry("Stop", "tests.sh")] });
-    expect(await runner.runLifecycleHook("Stop", false)).toMatchObject({ action: "deny" });
-    expect(await runner.runLifecycleHook("Stop", true)).toEqual({ action: "error", message: "tests.sh: no sh" });
+    expect(await runner.runLifecycleHook("Stop", false)).toEqual({ action: "error", message: "tests.sh: no sh" });
+    expect(notify).toHaveBeenCalledTimes(3);
   });
 
   it("lets the call go on when a hook started and exited with an error", async () => {
@@ -114,14 +122,12 @@ describe("hook runner", () => {
     expect(notify).toHaveBeenCalledWith({ kind: "error", event: "PreToolUse", message: "a: hook exited with 1" });
   });
 
-  it("writes a cannot-start notice with the cause, the place to fix it and, for a tool hook, the block", () => {
+  it("writes a cannot-start notice with the cause and the place to fix it", () => {
     const t = (key: string) => (translations.en as Record<string, string>)[key] ?? key;
-    const notice = { kind: "cannotStart", event: "PreToolUse", command: "guard.sh", reason: "command", message: "x", project: false } as const;
-    expect(hookNoticeText(notice, t)).toBe(
-      'The hook "guard.sh" cannot start because the shell cannot find or run its command. Fix it or turn it off in Settings > Code > Hooks. Until then, the tool calls it checks are blocked.',
-    );
-    expect(hookNoticeText({ ...notice, event: "PostToolUse", reason: "other", message: "boom", project: true }, t)).toBe(
-      'The hook "guard.sh" cannot start: boom Fix it or turn it off in .draggy/hooks.json in the project.',
+    const notice = { kind: "cannotStart", event: "PreToolUse", command: "./g.sh", message: "./g.sh: 3: jq: not found", project: false } as const;
+    expect(hookNoticeText(notice, t)).toBe('The hook "./g.sh" cannot start: ./g.sh: 3: jq: not found. Fix it or turn it off in Settings > Code > Hooks.');
+    expect(hookNoticeText({ ...notice, message: "sh is not installed on this computer.", project: true }, t)).toBe(
+      'The hook "./g.sh" cannot start: sh is not installed on this computer. Fix it or turn it off in the project\'s .draggy/hooks.json.',
     );
   });
 

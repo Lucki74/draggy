@@ -645,11 +645,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
       // A hook notice is a quiet line in the chat, like the background-task notes.
       const hookNote = (content: string) => {
-        if (!live()) return;
+        if (!live()) return false;
         host.updateSession(chatId, (s) => ({
           ...s,
           messages: [...s.messages, { id: generateId(), role: "user", content, notice: "hook_note" }],
         }));
+        return true;
       };
       const workspaceId = request.workspaceId ?? "";
       const hooks = createHookRunner({
