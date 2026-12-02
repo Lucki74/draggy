@@ -6,7 +6,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CHARS_PER_TOKEN,
-  COMPACT_AT,
+  COMPACT_RESERVE_MAX,
+  COMPACT_RESERVE_SHARE,
   KEEP_RECENT_MESSAGES,
   MIN_FOLD_MESSAGES,
   SUMMARY_CHAR_BUDGET,
@@ -27,6 +28,7 @@ import type { CompactionPlan } from "../../agent/compaction";
 import {
   MIN_COMPACT_LIMIT,
   PAID_COMPACT_CAP,
+  compactBudgetChars,
   compactThreshold,
   contextDetails,
   describeContextWindow,
@@ -180,7 +182,8 @@ function compactionCase(input: Json): unknown {
     case "constants":
       return {
         CHARS_PER_TOKEN,
-        COMPACT_AT,
+        COMPACT_RESERVE_SHARE,
+        COMPACT_RESERVE_MAX,
         KEEP_RECENT_MESSAGES,
         MIN_FOLD_MESSAGES,
         SUMMARY_CHAR_BUDGET,
@@ -240,7 +243,7 @@ async function foldResult(input: Json): Promise<unknown> {
     "fetch",
     vi.fn(async () => new Response(body, { status })),
   );
-  const folded = await runCompaction({ model: "qwen-model", numCtx: 8192, messages, plan, existing });
+  const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan, existing });
   if (!folded) return null;
   return { throughIndex: folded.throughIndex, summary: folded.summary };
 }
@@ -257,7 +260,7 @@ async function requestBody(input: Json): Promise<unknown> {
   );
   await runCompaction({
     model: input.model as string,
-    numCtx: 8192,
+    windowTokens: null,
     messages: input.messages as Message[],
     plan: input.plan as CompactionPlan,
   });
@@ -278,9 +281,16 @@ function contextCase(input: Json): unknown {
       return describeContextWindow(input.input as Parameters<typeof describeContextWindow>[0]);
     case "compactThreshold":
       return compactThreshold(
-        input.window as number,
+        (input.window ?? null) as number | null,
         (input.limit ?? null) as number | null,
         Boolean(input.paid),
+      );
+    case "compactBudgetChars":
+      return compactBudgetChars(
+        (input.window ?? null) as number | null,
+        (input.limit ?? null) as number | null,
+        Boolean(input.paid),
+        (input.fixed ?? 0) as number,
       );
     case "maxLimitFor":
       return maxLimitFor(input.window as number);
