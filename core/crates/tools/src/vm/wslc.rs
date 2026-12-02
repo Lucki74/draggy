@@ -341,7 +341,8 @@ fn network_is_ours(inspect: &str) -> bool {
 }
 
 /// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
-/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container.
+/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container, and a
+/// repository inside the project also where it sits, or the project's volume would still write it.
 fn git_volumes(
     git: &GitShare,
     project: &Path,
@@ -351,11 +352,14 @@ fn git_volumes(
     let Some(pointer) = pointer else {
         return Ok(vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")]);
     };
-    let _ = project;
-    Ok(vec![
+    let mut volumes = vec![
         format!("{folder}:{GUEST_GIT}:ro"),
         format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
-    ])
+    ];
+    if let Ok(inside) = Path::new(folder).strip_prefix(host_path(project)?) {
+        volumes.push(format!("{folder}:{}:ro", guest_path(GUEST_PROJECT, inside)));
+    }
+    Ok(volumes)
 }
 
 /// A host path below `base` in the container, joined with `/` even when the host is Windows.
@@ -601,6 +605,23 @@ mod tests {
         assert_eq!(
             guest_path(GUEST_GIT, Path::new("worktrees/wt")),
             "/mnt/git/worktrees/wt"
+        );
+    }
+
+    #[test]
+    fn a_repository_inside_the_project_is_covered_where_it_sits_too() {
+        let git = GitShare {
+            folder: PathBuf::from("/project/store"),
+            worktree: Some(PathBuf::new()),
+        };
+        let pointer = Path::new("/tmp/draggy-1-0/git");
+        assert_eq!(
+            git_volumes(&git, Path::new("/project"), Some(pointer)).expect("volumes"),
+            [
+                "/project/store:/mnt/git:ro",
+                "/tmp/draggy-1-0/git:/mnt/project/.git:ro",
+                "/project/store:/mnt/project/store:ro"
+            ]
         );
     }
 
