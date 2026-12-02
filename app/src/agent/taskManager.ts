@@ -1,9 +1,8 @@
-import { CONTEXT_BUCKETS, FALLBACK_CONTEXT_LENGTH, contextSizeFor, getModelInfo, growContext, memoryCeilingFor, nextContextSize, windowCeiling } from "../llama";
+import { foldWindow, getModelInfo, growContext, nextContextSize, peekContextSize } from "../llama";
 
 import { isRemote } from "../ai/providers";
 import { generateId, titleFromContent } from "../utils";
 import {
-  CHARS_PER_TOKEN,
   compactionSurvives,
   foldedTokens,
   planCompaction,
@@ -11,7 +10,7 @@ import {
   runCompaction,
 } from "./compaction";
 import { keepToolResults } from "./contextFit";
-import { compactThreshold } from "./contextBreakdown";
+import { compactBudgetChars } from "./contextBreakdown";
 import { measureTurn, runAgentTurn } from "./agentLoop";
 import { createHookRunner } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
@@ -331,23 +330,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }));
   }
 
-  /** Characters the conversation may occupy before an automatic fold. The user's limit when there
-   * is one, else a share of how far the window can grow, capped for a paid provider. */
-  async function budgetFor(model: string, numCtx: number): Promise<number> {
+  /** Characters the conversation and its notes may take before an automatic fold, measured against the chat's
+   * model and the prompt parts its last turn sent. */
+  async function budgetFor(session: ChatSession, model: string): Promise<number> {
     const settings = host.getSettings();
-    const limit = settings.compactLimit ?? null;
     const info = await getModelInfo(model).catch(swallowed("chat", "model info is optional", null));
-    const maxLocal = CONTEXT_BUCKETS[CONTEXT_BUCKETS.length - 1];
-    const windowTokens = settings.fixedContextSize === "max"
-      ? (info?.contextLength ?? FALLBACK_CONTEXT_LENGTH)
-      : typeof settings.fixedContextSize === "number"
-      ? settings.fixedContextSize
-      : isRemote(model)
-      ? windowCeiling(info?.contextLength ?? null, numCtx)
-      : Math.min(maxLocal, memoryCeilingFor(model) ?? maxLocal, windowCeiling(info?.contextLength ?? null, numCtx));
-
-    return compactThreshold(windowTokens, limit, info?.cloud === true).tokens * CHARS_PER_TOKEN;
-
+    const maxContext = info?.contextLength ?? null;
+    const loaded = peekContextSize(model, 0, maxContext, settings.fixedContextSize);
+    const window = foldWindow(model, maxContext, settings.fixedContextSize, loaded);
+    const parts = session.messages.findLast((message) => message.role === "assistant" && message.metrics?.breakdown)?.metrics?.breakdown;
+    const fixed = parts ? parts.system + parts.tools + parts.memory + parts.skills + parts.loadedSkills : 0;
+    return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed);
   }
 
   /** Folds older conversation into notes, in the idle gap after a turn or now when `manual`. A
@@ -381,16 +374,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         // A summary pass on a model under 3 tokens per second would hold the chat for minutes.
         if (!manual && (await isSlowModel(model))) return "nothing";
         const existing = session.compaction ?? null;
-
-        // The window the model is already loaded at. `contextSizeFor` never
-        // shrinks, so asking it here cannot cause the reload this is avoiding.
-        const numCtx = contextSizeFor(model, 0, null, host.getSettings().fixedContextSize);
+        const fixed = host.getSettings().fixedContextSize;
+        const maxContext = (await getModelInfo(model).catch(swallowed("chat", "model info is optional", null)))?.contextLength ?? null;
 
         const plan = manual
           ? planManualCompaction(session.messages, existing)
           : planCompaction(session.messages, {
               existing,
-              budgetChars: await budgetFor(model, numCtx),
+              budgetChars: await budgetFor(session, active),
             });
 
         if (!plan || signal.aborted) return "nothing";
@@ -403,7 +394,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
         const next = await runCompaction({
           model,
-          numCtx,
+          windowTokens: foldWindow(model, maxContext, fixed, peekContextSize(model, 0, maxContext, fixed)),
           messages: session.messages,
           plan,
           existing,
@@ -421,7 +412,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           s.messages.length >= next.throughIndex ? { ...s, compaction: next } : s,
         );
 
-        markFold(chatId, replyId, { status: "done", tokens, at: Date.now() });
+        // A fold that stopped partway counts only what it reached.
+        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex });
+        markFold(chatId, replyId, { status: "done", tokens: folded, at: Date.now() });
         return "done";
       } catch (error) {
         // Nothing is lost by a fold that failed, and it will be tried again.
@@ -933,8 +926,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             // Another chat asked first, so this chat's own queue goes behind it.
             if (!failed && queueOf(chatId).length > 0) waitForTurn(chatId);
           } else if (failed) {
-            // Retry has to see the whole conversation; only a fixed window too small for it is folded first.
-            if (failedKind === "context" && host.getSettings().fixedContextSize != null) void compactChat(chatId, false);
+            // Retry has to see the whole conversation; only a window that cannot grow is folded first, as /compact would.
+            if (failedKind === "context" && (host.getSettings().fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
           } else if (!dispatchNext(chatId)) {
             void compactChat(chatId, false);
             void wakeForEnded(chatId);
@@ -1235,8 +1228,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     const last = session.messages[typeof index === "number" ? index : session.messages.length - 1];
     if (last?.failed && last.errorKind === "budget") overBudgetOk.add(chatId);
-
     const at = typeof index === "number" && index >= 0 ? index : session.messages.length - 1;
+    // A fold never reaches the last reply, so retrying it waits for the fold rather than cancelling it.
+    const waitForFold = at === session.messages.length - 1;
     const before = session.messages.slice(0, at);
 
     // A failed reply keeps what it produced and resumes from there, so Retry never throws work away.
@@ -1251,7 +1245,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       delete resumed.error;
       const messages = [...session.messages.slice(0, failedIdx), resumed];
       host.updateSession(chatId, (s) => ({ ...s, messages }));
-      void run(chatId, messages, { isContinuation: true, agent: chatAgent.get(chatId) });
+      void run(chatId, messages, { isContinuation: true, waitForFold, agent: chatAgent.get(chatId) });
       return;
     }
 
@@ -1278,7 +1272,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       host.updateSession(chatId, (s) => ({ ...s, compaction: survived }));
     }
 
-    void run(chatId, next, { isRetry: true, agent: chatAgent.get(chatId) });
+    void run(chatId, next, { isRetry: true, waitForFold, agent: chatAgent.get(chatId) });
   }
 
   function editMessage(chatId: string, messageIndex: number, content: string) {
