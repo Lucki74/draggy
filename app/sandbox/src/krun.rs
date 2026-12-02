@@ -18,7 +18,7 @@ pub struct VmSpec {
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
-    /// Core's pid. The VM dies with it, so a host crash leaves no VM behind.
+    /// Core's pid, to check core still runs once the VM is set to die with it.
     pub parent: u32,
     /// With the network on, stdin is this VM's end of a socket pair whose other end passt holds.
     pub net: bool,
