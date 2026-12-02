@@ -42,8 +42,11 @@ import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
 import { canSwitchVersions } from "../agent/turnHistory";
 import { generateId, titleFromContent } from "../utils";
 import type { Utterance } from "../voice/conversation";
-import { listInstalledModels } from "../llama";
+import { listInstalledModels, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
+import { CompareView } from "../compare/CompareView";
+import { isCloudModel, startCompare } from "../compare/startCompare";
+import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
 import { syncMcpTools } from "../tools/mcp";
@@ -787,6 +790,34 @@ export default function AppShell({
     [chatId, store, active.id, selectChat, t],
   );
   const [rewind, setRewind] = useState<(RewindRequest & { chatId: string }) | null>(null);
+  // Undefined while closed, null while models are being picked.
+  const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
+  // Not a useCallback: `environment` is rebuilt on every render.
+  const onStartCompare = async (models: string[], prompt: string) => {
+    const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
+    const entries = startCompare({
+      from: chatId ? store.getSession(chatId) : undefined,
+      workspaceId: active.id,
+      environment,
+      models,
+      prompt,
+      isCloud: (model) => isCloudModel(model, instances),
+      rules: rulesFor(settings.permissionRules, active),
+      label: modelLabel,
+      newId: generateId,
+      addSession: store.addSession,
+      runs,
+    });
+    setCompare(entries);
+  };
+  const onContinueCompare = useCallback(
+    (entry: CompareEntry) => {
+      // The chat saved its model, which opening it puts back on screen.
+      selectChat(entry.chatId);
+      setCompare(undefined);
+    },
+    [selectChat],
+  );
   const onRewindChat = useCallback(
     (index: number) => {
       const session = chatId ? store.getSession(chatId) : undefined;
@@ -1411,6 +1442,20 @@ export default function AppShell({
           </div>
         )}
 
+        {compare !== undefined && (
+          <CompareView
+            entries={compare}
+            getSession={store.getSession}
+            label={modelLabel}
+            t={t}
+            busy={Boolean(chatId && store.getSession(chatId)?.isGenerating)}
+            onStart={onStartCompare}
+            onStop={runs.stop}
+            onContinue={onContinueCompare}
+            onClose={() => setCompare(undefined)}
+          />
+        )}
+
         {rewind && (
           <RewindDialog
             request={rewind}
@@ -1582,6 +1627,7 @@ export default function AppShell({
           onOpenUsage={handleOpenUsage}
           onMeasureContext={measureContext}
           onSelectModel={selectModelHere}
+          onCompare={() => setCompare(null)}
           onOpenSettings={openSettings}
           onNewChat={handleNewChat}
           onTalkTurn={handleTalkTurn}
