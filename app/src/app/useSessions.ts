@@ -12,10 +12,10 @@ import {
 import { workspaceIdOf } from "../workspaces";
 import { logRendererEvent, swallowed } from "../logger";
 
-/** Why conversations are not being saved, said once per launch: the translation key and the reason. */
+/** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved";
-  reason: string;
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  values: Record<string, string>;
 }
 
 /** The conversations and their persistence. Everything here is about state on disk; what a running
@@ -73,13 +73,18 @@ export function useSessions(): SessionStore {
     (async () => {
       const merge = await migrateFromLocalStorage();
       if (merge.error) logRendererEvent("storage", "ERROR", "chats in localStorage not merged", { reason: merge.error });
+      // The database's own account of a refused open or a damaged file comes before the generic one.
+      const notice = await Promise.resolve()
+        .then(() => window.draggy?.db.openNotice())
+        .catch(swallowed("storage", "the open notice only sharpens the message", null));
+      if (notice) warnOnce(notice);
       let restored: ChatSession[] = [];
       try {
         restored = await storageBackend().loadSessions();
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         logRendererEvent("storage", "ERROR", "chats not loaded", { reason });
-        warnOnce({ key: "chatsNotLoaded", reason });
+        warnOnce({ key: "chatsNotLoaded", values: { reason } });
       }
       if (cancelled) return;
 
@@ -94,7 +99,7 @@ export function useSessions(): SessionStore {
   }, [warnOnce]);
 
   const persistSession = useCallback((session: ChatSession) => {
-    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", reason }));
+    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }));
   }, [warnOnce]);
 
   useEffect(() => {
