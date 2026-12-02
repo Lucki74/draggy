@@ -75,7 +75,8 @@ impl Sandbox for KrunSandbox {
         let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
         let mut args = vec!["-c".to_string(), BOOTSTRAP.into(), AGENT_PORT.to_string()];
         if let Some(git) = &git {
-            args.extend(git_mounts(git, &agent_dir).map_err(boot)?);
+            let project = config.vm.project.canonicalize().map_err(boot)?;
+            args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
         }
         let socket = dir.0.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
@@ -242,17 +243,23 @@ fn write_share(agent_dir: &Path, network: bool) -> io::Result<()> {
 }
 
 /// The agent's mount arguments for the project's git, which the guest gets read-only. A worktree's `.git` file is
-/// covered by a copy aimed at the share's place in the guest, read-only too.
-fn git_mounts(git: &GitShare, agent_dir: &Path) -> io::Result<Vec<String>> {
+/// covered by a copy aimed at the share's place in the guest, read-only too, and a repository inside the project
+/// also where it sits, or the project's share would still write it.
+fn git_mounts(git: &GitShare, project: &Path, agent_dir: &Path) -> io::Result<Vec<String>> {
     let Some(inner) = &git.worktree else {
         return Ok(vec![format!("git:{GUEST_PROJECT}/.git")]);
     };
     let pointer = format!("gitdir: {}\n", Path::new(GUEST_GIT).join(inner).display());
     write_new(&agent_dir.join("dotgit"), &pointer)?;
-    Ok(vec![
+    let mut mounts = vec![
         format!("git:{GUEST_GIT}"),
         format!("/mnt/agent/dotgit:{GUEST_PROJECT}/.git"),
-    ])
+    ];
+    if let Ok(relative) = git.folder.strip_prefix(project) {
+        let place = Path::new(GUEST_PROJECT).join(relative);
+        mounts.push(format!("git:{}", place.display()));
+    }
+    Ok(mounts)
 }
 
 fn write_new(path: &Path, text: &str) -> io::Result<()> {
@@ -399,7 +406,7 @@ mod tests {
             worktree: None,
         };
         assert_eq!(
-            git_mounts(&share, project.path()).expect("mounts"),
+            git_mounts(&share, project.path(), project.path()).expect("mounts"),
             ["git:/mnt/project/.git"]
         );
     }
@@ -411,13 +418,31 @@ mod tests {
             worktree: Some(PathBuf::from("worktrees/wt")),
         };
         let agent_dir = tempfile::tempdir().expect("temp dir");
-        let mounts = git_mounts(&share, agent_dir.path()).expect("mounts");
+        let mounts = git_mounts(&share, Path::new("/project"), agent_dir.path()).expect("mounts");
         assert_eq!(
             mounts,
             ["git:/mnt/git", "/mnt/agent/dotgit:/mnt/project/.git"]
         );
         let copy = std::fs::read_to_string(agent_dir.path().join("dotgit")).expect("copy");
         assert_eq!(copy, "gitdir: /mnt/git/worktrees/wt\n");
+    }
+
+    #[test]
+    fn a_repository_inside_the_project_is_covered_where_it_sits_too() {
+        let share = GitShare {
+            folder: PathBuf::from("/project/store"),
+            worktree: Some(PathBuf::new()),
+        };
+        let agent_dir = tempfile::tempdir().expect("temp dir");
+        let mounts = git_mounts(&share, Path::new("/project"), agent_dir.path()).expect("mounts");
+        assert_eq!(
+            mounts,
+            [
+                "git:/mnt/git",
+                "/mnt/agent/dotgit:/mnt/project/.git",
+                "git:/mnt/project/store"
+            ]
+        );
     }
 
     #[tokio::test]
