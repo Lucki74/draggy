@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="96" height="96" alt="Draggy" src="https://github.com/user-attachments/assets/746650c8-1251-443f-a323-43ed7dee89ec"/>
+<img width="96" height="96" alt="Draggy" src="websites/www/assets/img/draggy-icon-128.png"/>
 
 # Draggy
 
