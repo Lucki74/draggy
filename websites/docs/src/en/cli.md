@@ -23,7 +23,7 @@ Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`
 | `--cwd <dir>` | The project folder the tools work in | the current folder |
 | `--tools <list>` | `all`, `none`, or tool names joined by commas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` or `yolo` | `ask` |
-| `--network` | Let commands in the sandbox VM reach the internet. Linux only; needs the `passt` package | off |
+| `--network` | Let commands in the sandbox VM reach the public internet through a proxy. Linux only; does nothing with `--mode yolo` | off |
 | `--max-turns <n>` | Most model requests in one run | |
 | `--output <format>` | `text`, `json` or `stream-json` | `text` |
 | `--json` | Same as `--output json` | |
@@ -52,7 +52,7 @@ Draggy asks on the terminal. `y` allows the call once, `a` allows the same path 
 
 `draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's disk (about 155 MB) from Draggy's releases, checks its SHA-256 against the hash pinned in Draggy, and unpacks it with `zstd`. It needs access to `/dev/kvm`, and libkrun in a `krun` folder next to `draggy` or in the folder `DRAGGY_KRUN_LIB_DIR` names. `--from <dir>` takes the same file from a folder instead of downloading it. The VM keeps its files in Draggy's data folder.
 
-Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. The CLI looks for the `draggy-sandbox` launcher next to `draggy`, or where `DRAGGY_SANDBOX_LAUNCHER` points.
+Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. With it, commands reach the public internet only through a proxy that Draggy runs on your computer, so only tools that use the `HTTP_PROXY` and `HTTPS_PROXY` variables get out, and nothing on your local network or on this computer can be reached. If a command in the VM creates a git repository, or changes the config, hooks or attributes of one, `draggy run` names its path on stderr and leaves it in place: an editor or a terminal that runs git there could run what is in it. When the VM created the repository, Draggy's own git stays off for that project until you remove it. The CLI looks for the `draggy-sandbox` launcher next to `draggy`, or where `DRAGGY_SANDBOX_LAUNCHER` points.
 
 ## Exit codes
 
