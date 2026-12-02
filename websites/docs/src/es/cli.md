@@ -4,6 +4,9 @@ description: "Ejecutar el agente desde una terminal o un script con draggy run: 
 section: reference
 ---
 
+> [!NOTE]
+> El programa de línea de comandos `draggy` todavía no viene en los instaladores. Llegará en una versión posterior; hasta entonces, los comandos de esta página no funcionan con Draggy instalado.
+
 `draggy run` ejecuta el agente con una sola petición en una carpeta de proyecto, con las herramientas de archivos, los comandos y git de solo lectura, y muestra la respuesta. Habla con un proveedor del catálogo incluido usando una clave del entorno. No lee las claves guardadas en la aplicación ni escribe nada en su carpeta de datos.
 
 ```bash

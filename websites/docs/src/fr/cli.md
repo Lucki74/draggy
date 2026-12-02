@@ -4,6 +4,9 @@ description: "Lancer l'agent depuis un terminal ou un script avec draggy run : o
 section: reference
 ---
 
+> [!NOTE]
+> Le programme en ligne de commande `draggy` n'est pas encore inclus dans les programmes d'installation. Il arrivera dans une version ultérieure : d'ici là, les commandes de cette page ne fonctionnent pas avec Draggy installé.
+
 `draggy run` lance l'agent sur une seule demande dans un dossier de projet, avec les outils de fichiers, les commandes et git en lecture seule, puis affiche la réponse. Il s'adresse à un fournisseur du catalogue intégré, avec une clé lue dans l'environnement. Il ne lit pas les clés enregistrées dans l'application et n'écrit rien dans son dossier de données.
 
 ```bash
