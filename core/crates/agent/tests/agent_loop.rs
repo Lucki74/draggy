@@ -481,6 +481,7 @@ fn environment() -> PromptEnvironment {
         code_execution: true,
         library_ready: true,
         has_skills: true,
+        command_sandbox: None,
     }
 }
 
@@ -3473,6 +3474,7 @@ fn a_model_without_tools_is_not_told_about_library_code_execution_or_skills() {
         code_execution: true,
         library_ready: true,
         has_skills: true,
+        command_sandbox: None,
     };
     let prepared = prepared(&turn, &mut skills);
     let system = &prepared.wire[0].content;
