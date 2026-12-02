@@ -23,10 +23,10 @@ export function ResearchReadRow({ step, run, verbose, t }: { step: SearchStep; r
       {notes.map((note) => (
         <blockquote
           key={note.id}
-          className={`m-0 border-s-2 ps-2.5 text-[12.5px] leading-[18px] ${note.verified === false ? "border-danger/60 text-text-tertiary" : "border-ok text-text-secondary"}`}
+          className={`m-0 border-s-2 ps-2.5 text-[0.78125rem] leading-[1.125rem] ${note.verified === false ? "border-danger/60 text-text-tertiary" : "border-ok text-text-secondary"}`}
         >
           “{note.quote}”
-          {note.verified === false && <span className="ms-1.5 text-[11.5px] text-danger">{t("researchQuoteMissing")}</span>}
+          {note.verified === false && <span className="ms-1.5 text-[0.71875rem] text-danger">{t("researchQuoteMissing")}</span>}
         </blockquote>
       ))}
     </div>
@@ -46,7 +46,7 @@ export function ResearchReadRow({ step, run, verbose, t }: { step: SearchStep; r
       open={open && Boolean(quotes)}
       onToggle={quotes ? () => setClicked(!open) : undefined}
       hoverCaret
-      time={question && !live ? <span className="ms-auto min-w-0 max-w-[38%] flex-none truncate ps-3 text-[12px] text-text-tertiary">{question}</span> : undefined}
+      time={question && !live ? <span className="ms-auto min-w-0 max-w-[38%] flex-none truncate ps-3 text-[0.75rem] text-text-tertiary">{question}</span> : undefined}
       details={quotes}
       t={t}
     />

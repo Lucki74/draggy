@@ -135,17 +135,17 @@ export default function Provider({
           t={t}
         />
       </Group>
-      <p className="-mt-3 flex items-start gap-2 text-[13px] leading-5 text-text-tertiary">
+      <p className="-mt-3 flex items-start gap-2 text-[0.8125rem] leading-5 text-text-tertiary">
         <Icon name="lock-simple" size={14} className="mt-[3px] flex-shrink-0" />
         {t("onbKeyStored")}
       </p>
 
       <div className="space-y-2">
-        <p className="text-[13px] font-medium text-text-primary">{t("onbProviderStart")}</p>
+        <p className="text-[0.8125rem] font-medium text-text-primary">{t("onbProviderStart")}</p>
         {options.length > 0 ? (
           <Select value={model ?? ""} options={options} onChange={choose}label={t("onbProviderStart")} />
         ) : (
-          <p className="text-[13px] leading-5 text-text-secondary">{t("onbProviderPick")}</p>
+          <p className="text-[0.8125rem] leading-5 text-text-secondary">{t("onbProviderPick")}</p>
         )}
       </div>
     </div>

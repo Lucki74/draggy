@@ -141,7 +141,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
         </>
       }
     >
-      <div className="flex flex-col gap-2 text-[13px]">
+      <div className="flex flex-col gap-2 text-[0.8125rem]">
         <p className="m-0 text-text-secondary">{t("rewindToolsOnly")}</p>
         {!plan && !failed && <p className="m-0 text-text-tertiary">{t("rewindLoading")}</p>}
         {plan && files.length === 0 && <p className="m-0 text-text-secondary">{t("rewindNoFiles")}</p>}
@@ -149,15 +149,15 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
           <ul aria-label={t("rewindChat")} className="m-0 flex flex-col gap-1 ps-0 list-none">
             {files.map((file) => (
               <li key={file.path} className="flex items-baseline gap-2 min-w-0">
-                <span className="min-w-0 break-all font-mono text-[12px] text-text-primary" title={file.path}>
+                <span className="min-w-0 break-all font-mono text-[0.75rem] text-text-primary" title={file.path}>
                   {shownPath(file.path)}
                 </span>
                 {file.blocked !== null ? (
-                  <span className="flex-none text-[12px] text-danger" title={file.blocked}>
+                  <span className="flex-none text-[0.75rem] text-danger" title={file.blocked}>
                     {t("rewindBlocked")}
                   </span>
                 ) : (
-                  file.changedOutside && <span className="flex-none text-[12px] text-warning">{t("rewindChangedOutside")}</span>
+                  file.changedOutside && <span className="flex-none text-[0.75rem] text-warning">{t("rewindChangedOutside")}</span>
                 )}
               </li>
             ))}

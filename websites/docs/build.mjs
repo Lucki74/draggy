@@ -378,7 +378,7 @@ for (const { code: lang } of LANGS) {
   const nf = shell({ lang, t, slug: "404", titles, file: "404", links: [], shots: new Set() }, {
     title: t["notFound.title"],
     description: t["notFound.text"],
-    body: `<div class="nf"><h1 class="code-404"><span class="sr-only">404</span><span class="glitch" data-text="404" aria-hidden="true">404</span></h1><p>${esc(t["notFound.text"])}</p><p><a class="nav-cta inline" href="${urlOf(lang, "index") || "/"}">${esc(t["notFound.home"])}</a></p></div>`,
+    body: `<div class="nf"><h1 class="code-404"><span class="sr-only">404</span><span class="glitch" data-text="404" aria-hidden="true">404</span></h1><p class="sr-only">${esc(t["notFound.text"])}</p><p><a class="nav-cta inline" href="${urlOf(lang, "index") || "/"}">${esc(t["notFound.home"])}</a></p></div>`,
     tab: null,
     noindex: true,
   });

@@ -70,19 +70,19 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         {!hasPage && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <Icon name="globe-simple" size={20} className="text-text-tertiary" />
-            <p className="max-w-64 text-[13px] leading-5 text-text-secondary">{t("browserEmpty")}</p>
+            <p className="max-w-64 text-[0.8125rem] leading-5 text-text-secondary">{t("browserEmpty")}</p>
           </div>
         )}
         {hasPage && page.error && (
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <Icon name="warning" size={20} className="text-text-tertiary" />
-            <p className="max-w-72 text-[13px] leading-5 text-text-secondary">
+            <p className="max-w-72 text-[0.8125rem] leading-5 text-text-secondary">
               {offline ? t("browserOffline") : t("browserLoadFailed")}
             </p>
             <button
               type="button"
               onClick={() => window.draggy?.browserNavigate(page.url)}
-              className="h-7 rounded-pill bg-surface-raised px-3 text-[12px] font-medium text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-base focus-visible:ring-2 focus-visible:ring-focus"
+              className="h-7 rounded-pill bg-surface-raised px-3 text-[0.75rem] font-medium text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-base focus-visible:ring-2 focus-visible:ring-focus"
             >
               {t("browserRetry")}
             </button>

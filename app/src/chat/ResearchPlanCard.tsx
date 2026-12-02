@@ -20,7 +20,7 @@ const SOURCE_KEY: Record<SourceKind, string> = {
 export const PLAN_APPROVE = "approve";
 
 const chip = (on: boolean) =>
-  `rounded-sm border px-2.5 py-1 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+  `rounded-sm border px-2.5 py-1 text-[0.8125rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
     on ? "border-accent bg-accent-soft text-text-primary" : "border-rule text-text-secondary hover:border-rule-control hover:bg-surface-canvas"
   }`;
 
@@ -39,7 +39,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
   if (step.reply) {
     const approved = step.reply !== "cancelled" && step.reply.choices.includes(PLAN_APPROVE);
     return (
-      <div className="mb-2 flex min-h-7 items-start gap-2 text-[13px] text-text-secondary">
+      <div className="mb-2 flex min-h-7 items-start gap-2 text-[0.8125rem] text-text-secondary">
         <Icon name={approved ? "check" : "x"} size={16} className="mt-0.5 flex-shrink-0" />
         <span className="min-w-0 break-words">
           {approved ? t("researchApproved") : t("researchCancelled")}: {drafted.question}
@@ -66,19 +66,19 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
       data-approval={id}
       className="mb-4 overflow-hidden rounded-md border border-rule-strong bg-surface-base"
     >
-      <div className="flex items-center gap-2 border-b border-rule px-4 py-2 text-[12px] text-accent-ink">
+      <div className="flex items-center gap-2 border-b border-rule px-4 py-2 text-[0.75rem] text-accent-ink">
         <Icon name="magnifying-glass" size={14} className="flex-shrink-0" />
         <span className="font-medium">{t("researchPlanTitle")}</span>
       </div>
 
       <div className="flex flex-col gap-4 p-4">
-        <p className="break-words text-[15px] font-medium text-text-primary">{drafted.question}</p>
+        <p className="break-words text-[0.9375rem] font-medium text-text-primary">{drafted.question}</p>
 
         <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-[12px] text-text-tertiary">{t("researchSubQuestions")}</legend>
+          <legend className="mb-1.5 text-[0.75rem] text-text-tertiary">{t("researchSubQuestions")}</legend>
           {questions.map((text, at) => (
             <div key={at} className="flex items-center gap-2">
-              <span aria-hidden="true" className="w-4 flex-shrink-0 text-end font-mono text-[11px] text-text-tertiary">
+              <span aria-hidden="true" className="w-4 flex-shrink-0 text-end font-mono text-[0.6875rem] text-text-tertiary">
                 {at + 1}
               </span>
               {/* A long question wraps; it stays one line of text, so a newline becomes a space. */}
@@ -90,7 +90,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
                   setQuestions((now) => now.map((one, i) => (i === at ? value : one)));
                 }}
                 aria-label={`${t("researchSubQuestions")} ${at + 1}`}
-                className="min-w-0 flex-1 resize-none rounded-sm border border-rule bg-surface-canvas px-2.5 py-1.5 text-[14px] [field-sizing:content] text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="min-w-0 flex-1 resize-none rounded-sm border border-rule bg-surface-canvas px-2.5 py-1.5 text-[0.875rem] [field-sizing:content] text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus"
               />
               <button
                 type="button"
@@ -108,7 +108,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
             <button
               type="button"
               onClick={() => setQuestions((now) => [...now, ""])}
-              className="ms-6 flex items-center gap-1.5 self-start rounded-sm px-1.5 py-1 text-[13px] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+              className="ms-6 flex items-center gap-1.5 self-start rounded-sm px-1.5 py-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
             >
               <Icon name="plus" size={14} />
               {t("researchAddQuestion")}
@@ -118,12 +118,12 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
 
         <div className="flex flex-wrap gap-x-6 gap-y-3">
           <div role="radiogroup" aria-label={t("researchDepth")} className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-text-tertiary">{t("researchDepth")}</span>
+            <span className="text-[0.75rem] text-text-tertiary">{t("researchDepth")}</span>
             <div className="flex flex-wrap gap-1.5">
               {DEPTH_IDS.map((one) => (
                 <button key={one} type="button" role="radio" aria-checked={depth === one} onClick={() => setDepth(one)} className={chip(depth === one)}>
                   {t(DEPTH_KEY[one])}
-                  <span className="ms-1.5 text-[11px] text-text-tertiary">
+                  <span className="ms-1.5 text-[0.6875rem] text-text-tertiary">
                     {t("researchMinutes").replace("{n}", String(DEPTHS[one].wallMs / 60_000))}
                   </span>
                 </button>
@@ -131,7 +131,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
             </div>
           </div>
           <div role="group" aria-label={t("researchSources")} className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-text-tertiary">{t("researchSources")}</span>
+            <span className="text-[0.75rem] text-text-tertiary">{t("researchSources")}</span>
             <div className="flex flex-wrap gap-1.5">
               {SOURCE_KINDS.map((kind) => (
                 <button

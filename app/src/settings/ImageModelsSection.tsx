@@ -45,12 +45,12 @@ export function ImageModelRow({
           aria-label={fill(t("showModelDetails"), { model: name })}
           className="-mx-1 min-w-0 flex-1 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          <span className="flex items-center gap-2 text-[14px] leading-5 text-text-primary">
+          <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
             <span className="truncate">{title}</span>
             <CapabilityIcons capabilities={["image-generation"]} t={t} />
             <Icon name="caret-down" size={12} className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`} />
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-4 text-text-secondary">
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
             <span className="tabular-nums">{[formatSize(entry.size), quantization].filter(Boolean).join(" · ")}</span>
             {active && <Badge strong>{t("usedForImages")}</Badge>}
           </span>
@@ -79,7 +79,7 @@ export function ImageModelRow({
         />
       )}
       {open && (
-        <dl id={detailsId} className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[12px] leading-4">
+        <dl id={detailsId} className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[0.75rem] leading-4">
           <dt className="text-text-secondary">{t("modelFile")}</dt>
           <dd className="min-w-0 break-all font-mono text-text-primary">{files.join(", ") || entry.id}</dd>
           <dt className="text-text-secondary">{t("modelAbilities")}</dt>

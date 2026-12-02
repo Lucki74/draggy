@@ -15,7 +15,7 @@ export interface VersionSwitchProps {
 export function VersionSwitch({ idx, slot, total, onSwitchVersion, t }: VersionSwitchProps) {
   if (total < 2) return null;
   return (
-    <div className="flex items-center text-[12px] text-text-secondary tabular-nums">
+    <div className="flex items-center text-[0.75rem] text-text-secondary tabular-nums">
       <IconButton name="caret-left" size="sm" label={t("previousVersion")} disabled={slot <= 0} onClick={() => onSwitchVersion(idx, slot - 1)} />
       <span>
         {slot + 1} / {total}

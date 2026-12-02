@@ -124,8 +124,8 @@ export default function SettingsPage(props: SettingsPageProps) {
     >
       <Icon name={page.icon} size={16} className="flex-shrink-0" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] leading-5">{t(page.label)}</span>
-        {match && <span className="block truncate text-[12px] leading-4 text-text-tertiary">{match}</span>}
+        <span className="block truncate text-[0.8125rem] leading-5">{t(page.label)}</span>
+        {match && <span className="block truncate text-[0.75rem] leading-4 text-text-tertiary">{match}</span>}
       </span>
     </button>
   );
@@ -135,7 +135,7 @@ export default function SettingsPage(props: SettingsPageProps) {
       <div className="flex min-h-0 flex-1">
         <nav aria-label={t("settings")} className="w-[232px] flex-shrink-0 overflow-y-auto border-e border-rule px-3 pb-6">
           <header className="flex items-center justify-between px-2 pb-3 pt-2">
-            <h1 className="text-[15px] font-semibold leading-6">{t("settings")}</h1>
+            <h1 className="text-[0.9375rem] font-semibold leading-6">{t("settings")}</h1>
             {onClose && (
               <button
                 type="button"
@@ -165,14 +165,14 @@ export default function SettingsPage(props: SettingsPageProps) {
               }}
               placeholder={t("settingsSearch")}
               aria-label={t("settingsSearch")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
+              className="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
             />
           </label>
 
           {results ? (
             <div className="pt-3">
               {results.length === 0 ? (
-                <p className="px-2 py-1.5 text-[13px] leading-5 text-text-tertiary">{fill(t("settingsNoMatch"), { query: query.trim() })}</p>
+                <p className="px-2 py-1.5 text-[0.8125rem] leading-5 text-text-tertiary">{fill(t("settingsNoMatch"), { query: query.trim() })}</p>
               ) : (
                 results.map(({ page, match }) => navItem(page, match))
               )}
@@ -180,7 +180,7 @@ export default function SettingsPage(props: SettingsPageProps) {
           ) : (
             SETTINGS_GROUPS.map((group) => (
               <div key={group.id} className="pt-4">
-                <p className="px-2 pb-1 text-[12px] font-medium leading-4 text-text-tertiary">{t(group.label)}</p>
+                <p className="px-2 pb-1 text-[0.75rem] font-medium leading-4 text-text-tertiary">{t(group.label)}</p>
                 {group.pages.map((page) => navItem(page))}
               </div>
             ))

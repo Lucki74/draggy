@@ -54,7 +54,7 @@ export default function CostChart({ days, format, ariaLabel, spentLabel, account
               <text
                 x={x + bar / 2}
                 y={HEIGHT - 4}
-                fontSize="10"
+                fontSize="0.625rem"
                 fill="var(--text-tertiary)"
                 textAnchor={index === 0 ? "start" : index === days.length - 1 ? "end" : "middle"}
               >
