@@ -368,7 +368,6 @@ fn process_ids(listed: &str) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::Digest;
 
     #[test]
     fn the_image_is_named_after_the_pinned_tarball() {
@@ -529,7 +528,9 @@ mod tests {
     }
 
     /// A download of `body` that matches its own pin.
+    #[cfg(unix)]
     fn download_of(body: &str) -> Download {
+        use sha2::Digest;
         Download {
             url: "https://example.invalid/draggy-sandbox-test-amd64.tar.zst".into(),
             file: "draggy-sandbox-test-amd64.tar.zst".into(),
