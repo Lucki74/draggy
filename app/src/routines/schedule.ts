@@ -41,7 +41,7 @@ function dayName(index: number, locale: string): string {
 }
 
 /** One cron field as the set of values it allows, or null when it is not valid. */
-function parseField(field: string, min: number, max: number): Set<number> | null {
+export function parseField(field: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
   for (const part of field.split(",")) {
     const [range, stepText, ...extra] = part.split("/");
