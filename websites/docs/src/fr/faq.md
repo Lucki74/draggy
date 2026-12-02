@@ -30,7 +30,7 @@ Oui, avec les serveurs locaux. Lancez-en un, puis appuyez sur Rechercher dans Pa
 
 ## Demande-t-il avant de modifier des choses ?
 
-En mode par défaut, Accepter les modifications, les modifications ordinaires de fichiers passent sans demander, mais déplacer et supprimer des fichiers demandent d'abord. Les commandes en lecture seule s'exécutent d'elles-mêmes dans un bac à sable, et toute autre commande demande d'abord. Demander d'abord demande aussi avant chaque modification. Turbo avance dans le dossier du projet et demande avant tout ce qui en sort. YOLO ne demande rien et n'a pas de bac à sable. Plan seulement ne modifie rien. Les modifications faites par le modèle peuvent être annulées ; une commande, elle, ne peut pas l'être, et les fichiers supprimés vont dans la corbeille.
+En mode par défaut, Accepter les modifications, les modifications ordinaires de fichiers passent sans demander, mais déplacer et supprimer des fichiers demandent d'abord. Les commandes en lecture seule s'exécutent d'elles-mêmes dans un bac à sable sous Windows et Linux, et toute autre commande demande d'abord. Demander d'abord demande aussi avant chaque modification. Turbo avance dans le dossier du projet et demande avant tout ce qui en sort. YOLO ne demande rien et n'a pas de bac à sable. Plan seulement ne modifie rien. Les modifications faites par le modèle peuvent être annulées ; une commande, elle, ne peut pas l'être, et les fichiers supprimés vont dans la corbeille.
 
 ## Pourquoi mon ordinateur m'avertit-il à l'ouverture ?
 

@@ -4,11 +4,11 @@ description: "Ce que le modèle peut exécuter, dans quel shell, et ce que couvr
 section: control
 ---
 
-Dans Code, le modèle exécute des commandes dans le dossier du projet : git, gh, gestionnaires de paquets, tests, compilations. **Demander d'abord** et **Accepter les modifications** lancent d'eux-mêmes les commandes en lecture seule et demandent pour les autres, avec la commande complète affichée avant. **Turbo** et **YOLO** les lancent sans demander. Plan seulement refuse les commandes. Sous Windows, elles s'exécutent dans un [bac à sable](doc:permissions#sandbox).
+Dans Code, le modèle exécute des commandes dans le dossier du projet : git, gh, gestionnaires de paquets, tests, compilations. **Demander d'abord** et **Accepter les modifications** lancent d'eux-mêmes les commandes en lecture seule et demandent pour les autres, avec la commande complète affichée avant. **Turbo** et **YOLO** les lancent sans demander. Plan seulement refuse les commandes. Sous Windows et Linux, elles s'exécutent dans un [bac à sable](doc:permissions#sandbox).
 
 ## Quel shell
 
-Le modèle peut choisir `pwsh`, `powershell`, `cmd`, `bash` ou `sh`. S'il n'en choisit aucun sous Windows, Draggy utilise `bash` si Git pour Windows est installé, puis PowerShell 7, puis Windows PowerShell. `bash` vient de Git pour Windows, et non de WSL. Dans le [bac à sable](doc:permissions#sandbox) de Windows, seul `cmd` démarre : les commandes y tournent donc dans `cmd`, et le résultat le signale si le modèle avait choisi un autre interpréteur.
+Le modèle peut choisir `pwsh`, `powershell`, `cmd`, `bash` ou `sh`. S'il n'en choisit aucun sous Windows, Draggy utilise `bash` si Git pour Windows est installé, puis PowerShell 7, puis Windows PowerShell. `bash` vient de Git pour Windows, et non de WSL. Dans le [bac à sable](doc:permissions#sandbox), les commandes tournent dans `bash`, ou dans `sh` si le modèle le choisit. Les autres interpréteurs n'y démarrent pas.
 
 ## Commandes d'outils en arrière-plan
 
