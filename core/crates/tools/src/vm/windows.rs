@@ -464,7 +464,9 @@ mod tests {
         if let Some(bogus) = std::env::var_os(BOGUS_ROOT) {
             let system = Setup::new(PathBuf::new()).system;
             assert!(!system.starts_with(&bogus), "{system:?}");
-            assert!(system.to_string_lossy().ends_with("System32"), "{system:?}");
+            // Windows reports the folder in either case, "System32" or "system32".
+            let name = system.to_string_lossy().to_lowercase();
+            assert!(name.ends_with("system32"), "{system:?}");
             #[cfg(windows)]
             assert!(system.join("cmd.exe").is_file(), "{system:?}");
             return;
