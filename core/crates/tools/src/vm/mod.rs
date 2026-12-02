@@ -5,6 +5,8 @@ pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
 #[cfg(target_os = "linux")]
+mod launch;
+#[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(any(windows, test))]
 mod mux;
