@@ -67,6 +67,8 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl or Cmd with these keys zooms the whole window, so the picture stays as it is.
+      if (e.ctrlKey || e.metaKey) return;
       const arrows: Record<string, [number, number]> = {
         ArrowLeft: [PAN_STEP, 0],
         ArrowRight: [-PAN_STEP, 0],
