@@ -759,7 +759,12 @@ fn network_with_yolo_says_it_does_nothing() {
         &[],
     );
     assert_eq!(finished.code, Some(0), "{}", finished.stderr);
-    let line = "draggy: --network does nothing with --mode yolo";
+    // On Windows the CLI runs commands only in the sandbox, so the line about commands says it instead.
+    let line = if cfg!(windows) {
+        "draggy: commands are left out: on Windows the CLI runs them only in the sandbox, and yolo runs none there."
+    } else {
+        "draggy: --network does nothing with --mode yolo"
+    };
     assert_eq!(
         finished.stderr.matches(line).count(),
         1,
