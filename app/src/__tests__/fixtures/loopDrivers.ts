@@ -122,7 +122,7 @@ export async function prepareTurnCase(input: Json): Promise<unknown> {
         nativeTools: prepared.nativeTools,
         nativeThinking: prepared.nativeThinking,
         cleanStream: prepared.cleanStream,
-        tools: prepared.definitions.map((definition) => definition.function.name),
+        tools: prepared.definitionsAfter([]).map((definition) => definition.function.name),
         promptParts: asJson({
           systemChars: prepared.promptParts.systemChars,
           memoryChars: prepared.promptParts.memoryChars,
