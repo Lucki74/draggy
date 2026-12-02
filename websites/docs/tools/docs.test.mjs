@@ -104,3 +104,7 @@ test("every breadcrumb list item in the structured data has an item URL", () => 
     }
   }
 });
+
+test("no heading text is escaped twice in the contents or its labels", () => {
+  for (const file of pages) assert.doesNotMatch(read(file), /&amp;(#39|quot|amp|lt|gt);/, relative(base, file));
+});
