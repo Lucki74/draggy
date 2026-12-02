@@ -1,5 +1,5 @@
 //! Boots real libkrun VMs. Runs only when DRAGGY_KRUN_LIB_DIR, DRAGGY_KRUN_ROOT_DISK and DRAGGY_KRUN_LAUNCHER are
-//! set; network-on tests also need DRAGGY_KRUN_PASST. scripts/sandbox-image/README.md says how to get each.
+//! set; scripts/sandbox-image/README.md says how to get each. Network-on tests also need the internet.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -36,7 +36,6 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         root_disk,
         // Tests boot VMs in parallel from one image, so none may write it.
         root_read_only: true,
-        passt: var("DRAGGY_KRUN_PASST"),
     })
 }
 
@@ -55,10 +54,6 @@ fn guarded(project: &Path) -> Option<KrunConfig> {
 
 async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
     let config = config(project, network)?;
-    if network && config.passt.is_none() {
-        eprintln!("skipped: set DRAGGY_KRUN_PASST to boot a VM with the network on");
-        return None;
-    }
     let started = Instant::now();
     let vm = KrunSandbox::start(config).await.expect("the VM boots");
     eprintln!("boot to agent ready: {} ms", started.elapsed().as_millis());
@@ -131,62 +126,269 @@ async fn nothing_outside_the_project_is_visible() {
     vm.stop().await;
 }
 
-/// Connects to a port on the host's 127.0.0.1, by that address and by the guest's gateway.
-async fn assert_host_127_0_0_1_unreachable(vm: &KrunSandbox) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a host loopback port");
-    let port = listener.local_addr().expect("bound").port();
-    let connect = format!(
-        "gw=$(ip route 2>/dev/null | awk '/default/ {{print $3}}'); for host in 127.0.0.1 $gw; do \
-         python3 -c \"import socket,sys; socket.create_connection((sys.argv[1], {port}), 3)\" $host && echo reached $host; done; true"
+/// Every IPv4 address of the host's own interfaces, loopback, Docker, libvirt and VPN ones included.
+fn host_addresses() -> Vec<String> {
+    let trie = std::fs::read_to_string("/proc/net/fib_trie").expect("the routing table");
+    let lines: Vec<&str> = trie.lines().collect();
+    let mut found: Vec<String> = lines
+        .windows(2)
+        .filter(|pair| pair[1].trim() == "/32 host LOCAL")
+        .filter_map(|pair| pair[0].rsplit(' ').next().map(String::from))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Counts connections that reach a listener on every host address, from wherever they come.
+struct Witness {
+    tcp: std::net::TcpListener,
+    udp: std::net::UdpSocket,
+}
+
+impl Witness {
+    fn new() -> Self {
+        let tcp = std::net::TcpListener::bind("0.0.0.0:0").expect("a wildcard port");
+        let port = tcp.local_addr().expect("bound").port();
+        let udp = std::net::UdpSocket::bind(("0.0.0.0", port)).expect("the same UDP port");
+        tcp.set_nonblocking(true).expect("non-blocking");
+        udp.set_nonblocking(true).expect("non-blocking");
+        Self { tcp, udp }
+    }
+
+    fn port(&self) -> u16 {
+        self.tcp.local_addr().expect("bound").port()
+    }
+
+    fn assert_untouched(&self) {
+        assert!(
+            self.tcp.accept().is_err(),
+            "a host port saw a TCP connection"
+        );
+        assert!(
+            self.udp.recv(&mut [0; 64]).is_err(),
+            "a host port saw a UDP datagram"
+        );
+    }
+}
+
+/// Tries every way out but the proxy: TCP, UDP and raw IP to the host's addresses and the internet, a raw frame on every
+/// interface, and vsock to the host's ports. Prints what got through.
+const DIRECT: &str = r#"python3 - "$@" <<'EOF'
+import os, socket, sys
+port, targets = int(sys.argv[1]), sys.argv[2:] + ["1.1.1.1"]
+print("interfaces", " ".join(sorted(os.listdir("/sys/class/net"))))
+for host in targets:
+    try:
+        socket.create_connection((host, port if host != "1.1.1.1" else 443), 2).close()
+        print("tcp reached", host)
+    except OSError:
+        pass
+    for kind, proto in ((socket.SOCK_DGRAM, 0), (socket.SOCK_RAW, socket.IPPROTO_TCP)):
+        try:
+            socket.socket(socket.AF_INET, kind, proto).sendto(b"x" * 40, (host, port))
+            print("sent", kind, "to", host)
+        except OSError:
+            pass
+for name in os.listdir("/sys/class/net"):
+    if name != "lo" and open(f"/sys/class/net/{name}/operstate").read().strip() not in ("down",):
+        raw = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+        raw.bind((name, 0))
+        raw.send(b"\xff" * 6 + b"\x00" * 6 + b"\x08\x00" + b"x" * 46)
+        print("frame on", name)
+for cid, vport in ((2, 1100), (2, 1102), (1, 1101), (3, 1101)):
+    try:
+        vsock = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+        vsock.settimeout(1)
+        vsock.connect((cid, vport))
+        print("vsock reached", cid, vport)
+    except OSError:
+        pass
+EOF"#;
+
+/// Checks the guest has no device but loopback (and the kernel's inert dummy0) and that nothing above gets out.
+async fn assert_no_direct_way_out(vm: &KrunSandbox) {
+    let witness = Witness::new();
+    let command = format!(
+        "set -- {} {}\n{DIRECT}",
+        witness.port(),
+        // 127.0.0.0/8 in the guest is the guest's own loopback.
+        host_addresses()
+            .into_iter()
+            .filter(|host| !host.starts_with("127."))
+            .collect::<Vec<_>>()
+            .join(" ")
     );
-    let output = run(vm, &connect, "").await;
-    assert!(
-        !output.stdout.head.contains("reached"),
-        "the guest reached a host loopback port: {output:?}"
-    );
-    listener.set_nonblocking(true).expect("non-blocking");
-    assert!(
-        listener.accept().is_err(),
-        "the host saw a connection from the guest"
-    );
+    let output = run(vm, &command, "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    let mut lines = output.stdout.head.lines();
+    assert_eq!(lines.next(), Some("interfaces dummy0 lo"), "{output:?}");
+    let escaped: Vec<&str> = lines
+        .filter(|line| !line.starts_with("frame on dummy0"))
+        .collect();
+    assert!(escaped.is_empty(), "got out without the proxy: {escaped:?}");
+    witness.assert_untouched();
+}
+
+/// Sends one proxy request from the guest and prints the proxy's status line.
+fn through_relay(request: &str) -> String {
+    format!(
+        "python3 -c \"import socket; s = socket.create_connection(('127.0.0.1', 3128), 5); s.sendall(b'{request}\\r\\n\\r\\n'); print(s.recv(200).split(b'\\r\\n')[0].decode())\""
+    )
 }
 
 #[tokio::test]
-async fn network_off_reaches_neither_the_hosts_127_0_0_1_nor_dns() {
+async fn network_off_has_no_relay_and_no_way_out() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), false).await else {
         return;
     };
-    assert_host_127_0_0_1_unreachable(&vm).await;
-    let dns = run(&vm, "getent hosts example.com", "").await;
-    assert_ne!(code(&dns), Some(0), "DNS resolved: {dns:?}");
+    assert_no_direct_way_out(&vm).await;
+    let relay = run(&vm, &through_relay("CONNECT example.com:443 HTTP/1.1"), "").await;
+    assert!(
+        relay.stderr.head.contains("Connection refused"),
+        "{relay:?}"
+    );
+    let env = run(&vm, "env | grep -ic proxy", "").await;
+    assert_eq!(env.stdout.head.trim(), "0", "{env:?}");
+    assert!(vm.proxy_socket().is_none());
     vm.stop().await;
 }
 
+/// Fetches a URL with urllib, which follows the proxy variables, and prints its size and SHA-256.
+fn fetch(url: &str) -> String {
+    format!(
+        "python3 -c \"import hashlib, urllib.request; body = urllib.request.urlopen('{url}', timeout=60).read(); print(len(body), hashlib.sha256(body).hexdigest())\""
+    )
+}
+
 #[tokio::test]
-async fn network_on_reaches_example_com_but_not_the_hosts_127_0_0_1() {
+async fn network_on_reaches_example_com_only_through_the_proxy() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), true).await else {
         return;
     };
-    let dns = run(&vm, "getent hosts example.com", "").await;
-    assert_eq!(code(&dns), Some(0), "DNS failed: {dns:?}");
-    let https = run(
+    let https = run(&vm, &fetch("https://example.com"), "").await;
+    assert_eq!(
+        code(&https),
+        Some(0),
+        "HTTPS through the proxy failed: {https:?}"
+    );
+    let plain = run(&vm, &through_relay("GET http://example.com/ HTTP/1.1"), "").await;
+    assert!(plain.stdout.head.contains(" 200 "), "{plain:?}");
+    assert_no_direct_way_out(&vm).await;
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn the_proxy_refuses_the_host_and_private_addresses() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let witness = Witness::new();
+    let port = witness.port();
+    let mut targets: Vec<String> = host_addresses()
+        .iter()
+        .map(|host| format!("{host}:{port}"))
+        .collect();
+    targets.extend([
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+        "169.254.169.254:80".into(),
+        "192.168.1.39:22".into(),
+        "10.0.0.1:80".into(),
+    ]);
+    assert!(targets.iter().any(|target| target.starts_with("127.")));
+    for target in &targets {
+        for request in [
+            format!("CONNECT {target} HTTP/1.1"),
+            format!("GET http://{target}/ HTTP/1.1"),
+        ] {
+            let output = run(&vm, &through_relay(&request), "").await;
+            assert!(
+                output.stdout.head.starts_with("HTTP/1.1 403"),
+                "{request}: {output:?}"
+            );
+        }
+    }
+    witness.assert_untouched();
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn fifty_proxied_requests_at_once_all_complete() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let command = "python3 -c \"
+import concurrent.futures, urllib.request
+get = lambda _: urllib.request.urlopen('https://example.com', timeout=60).status
+with concurrent.futures.ThreadPoolExecutor(50) as pool:
+    print(list(pool.map(get, range(50))).count(200))
+\"";
+    let output = run(&vm, command, "").await;
+    assert_eq!(output.stdout.head.trim(), "50", "{output:?}");
+    vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_large_download_arrives_intact() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let started = Instant::now();
+    let output = run(
         &vm,
-        "python3 -c \"import socket; socket.create_connection(('example.com', 443), 5)\"",
+        &fetch("https://www.python.org/ftp/python/3.12.0/Python-3.12.0.tgz"),
         "",
     )
     .await;
-    assert_eq!(code(&https), Some(0), "HTTPS connect failed: {https:?}");
-    assert_host_127_0_0_1_unreachable(&vm).await;
-    let passt = vm.passt_pid().expect("passt runs");
+    let seconds = started.elapsed().as_secs_f64();
+    assert_eq!(
+        output.stdout.head.trim(),
+        "27195214 51412956d24a1ef7c97f1cb5f70e185c13e3de1f50d131c0aac6338080687afb",
+        "{output:?}"
+    );
+    eprintln!(
+        "27 MB through the proxy in {seconds:.1} s: {:.1} MB/s",
+        27.195214 / seconds
+    );
     vm.stop().await;
+}
+
+/// Opens a connection to the proxy from the host side and leaves it idle, as a slow guest would.
+async fn idle_proxy_connection(vm: &KrunSandbox) -> tokio::net::UnixStream {
+    let socket = vm.proxy_socket().expect("the network is on");
+    tokio::net::UnixStream::connect(&socket)
+        .await
+        .expect("the proxy accepts")
+}
+
+/// The proxy would wait 10 s for the idle connection's request; ending it sooner means the stop cut it.
+async fn assert_closed_at_once(mut held: tokio::net::UnixStream) {
+    use tokio::io::AsyncReadExt;
+    let read = tokio::time::timeout(Duration::from_secs(2), held.read(&mut [0; 16])).await;
     assert!(
-        !Path::new(&format!("/proc/{passt}")).exists(),
-        "passt outlived stop"
+        matches!(read, Ok(Ok(0) | Err(_))),
+        "the proxy kept serving after the stop: {read:?}"
     );
 }
 
+#[tokio::test]
+async fn stopping_ends_the_proxy_and_removes_its_socket() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let socket = vm.proxy_socket().expect("the network is on");
+    let held = idle_proxy_connection(&vm).await;
+    vm.stop().await;
+    assert_closed_at_once(held).await;
+    assert!(!socket.exists(), "the proxy socket outlived the stop");
+}
 /// Cancels `command` after 300 ms and checks the guest has no process named `name` left.
 async fn assert_cancel_leaves_nothing(command: &str, name: &str) {
     let project = tempfile::tempdir().expect("temp dir");
@@ -260,27 +462,24 @@ async fn long_commands_with_newlines_work() {
     vm.stop().await;
 }
 
-/// A dropped sandbox stands in for a cancelled task: neither the VM nor passt may keep running.
+/// A dropped sandbox stands in for a cancelled task: neither the VM nor its proxy may keep running.
 #[tokio::test]
-async fn dropping_a_networked_vm_leaves_no_passt() {
+async fn dropping_a_networked_vm_ends_the_vm_and_its_proxy() {
     let project = tempfile::tempdir().expect("temp dir");
     let Some(vm) = boot(project.path(), true).await else {
         return;
     };
-    let pids = [
-        vm.pid().expect("the launcher runs"),
-        vm.passt_pid().expect("passt runs"),
-    ];
+    let pid = vm.pid().expect("the launcher runs");
+    let held = idle_proxy_connection(&vm).await;
     drop(vm);
+    assert_closed_at_once(held).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    for pid in pids {
-        // A killed child stays a zombie until reaped, which counts as gone.
-        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        assert!(
-            state.is_empty() || state.contains(") Z "),
-            "{pid} outlived the drop: {state}"
-        );
-    }
+    // A killed child stays a zombie until reaped, which counts as gone.
+    let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    assert!(
+        state.is_empty() || state.contains(") Z "),
+        "{pid} outlived the drop: {state}"
+    );
 }
 
 #[tokio::test]
@@ -399,16 +598,15 @@ async fn helper_boots_a_networked_vm_and_waits() {
     let Some(vm) = boot(project.path(), true).await else {
         return;
     };
-    let pids = (vm.pid().expect("launcher"), vm.passt_pid().expect("passt"));
-    println!("pids {} {}", pids.0, pids.1);
+    println!("pid {}", vm.pid().expect("launcher"));
     tokio::time::sleep(Duration::from_secs(60)).await;
 }
 
 #[tokio::test]
-async fn a_host_crash_takes_the_vm_and_passt_with_it() {
+async fn a_host_crash_takes_the_vm_with_it() {
     use std::io::BufRead;
     let project = tempfile::tempdir().expect("temp dir");
-    if config(project.path(), true).is_none_or(|config| config.passt.is_none()) {
+    if config(project.path(), true).is_none() {
         return;
     }
     let mut helper = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -422,34 +620,31 @@ async fn a_host_crash_takes_the_vm_and_passt_with_it() {
         .spawn()
         .expect("the helper starts");
     let stdout = std::io::BufReader::new(helper.stdout.take().expect("piped"));
-    let pids: Vec<u32> = stdout
+    let pid: u32 = stdout
         .lines()
         .map_while(Result::ok)
         .find_map(|line| {
-            line.strip_prefix("pids ").map(|rest| {
-                rest.split(' ')
-                    .map(|pid| pid.parse().expect("a pid"))
-                    .collect()
-            })
+            line.strip_prefix("pid ")
+                .map(|pid| pid.parse().expect("a pid"))
         })
         .expect("the helper booted a VM");
     // A crash leaves the VM's folder behind; find it in the launcher's spec to clean up after the check.
-    let cmdline = std::fs::read(format!("/proc/{}/cmdline", pids[0])).expect("the launcher runs");
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).expect("the launcher runs");
     let spec = cmdline.split(|byte| *byte == 0).nth(2).expect("the spec");
     let spec: serde_json::Value = serde_json::from_slice(spec).expect("JSON");
     let socket = PathBuf::from(spec["socket"].as_str().expect("a socket path"));
     helper.kill().expect("SIGKILL");
     helper.wait().expect("reaped");
-    let gone = |pid: &u32| {
+    let gone = || {
         // A killed child stays a zombie until its new parent reaps it, which counts as gone.
         let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         state.is_empty() || state.contains(") Z ")
     };
     let started = Instant::now();
-    while !pids.iter().all(gone) && started.elapsed() < Duration::from_secs(5) {
+    while !gone() && started.elapsed() < Duration::from_secs(5) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(pids.iter().all(gone), "{pids:?} outlived the host");
+    assert!(gone(), "{pid} outlived the host");
     std::fs::remove_dir_all(socket.parent().expect("the VM folder")).expect("removed");
 }
 
@@ -557,6 +752,26 @@ async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
         "{output:?}"
     );
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn network_on_proxies_while_git_stays_read_only_and_raw_sockets_stay_closed() {
+    let project = repository();
+    let Some(vm) = boot(project.path(), true).await else {
+        return;
+    };
+    let https = run(&vm, &fetch("https://example.com"), "").await;
+    assert_eq!(code(&https), Some(0), "{https:?}");
+    let hook = run(&vm, "touch .git/hooks/x", "").await;
+    assert_ne!(code(&hook), Some(0), "{hook:?}");
+    let raw = "python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_TCP)'";
+    let output = run(&vm, raw, "").await;
+    assert!(
+        output.stderr.head.contains("Operation not permitted"),
+        "{output:?}"
+    );
+    vm.stop().await;
+    assert!(!project.path().join(".git/hooks/x").exists());
 }
 
 #[tokio::test]
