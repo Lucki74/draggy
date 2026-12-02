@@ -20,12 +20,16 @@ export const BLOCKING_EXIT_CODE = 2;
 /** A Stop hook may send the model back this many times in one turn. */
 export const MAX_STOP_CONTINUES = 3;
 
+export const NOT_AN_OBJECT = "the file is not a JSON object";
+export const HOOKS_NOT_AN_OBJECT = "\"hooks\" is not an object";
+
 /** Parse `{ "hooks": { "PreToolUse": [...] } }`; bad entries are skipped and reported. */
 export function parseHooksConfig(raw: unknown): { hooks: HookEntry[]; errors: string[] } {
   const hooks: HookEntry[] = [];
+  if (!isRecord(raw)) return { hooks, errors: [NOT_AN_OBJECT] };
   const errors: string[] = [];
-  const root = isRecord(raw) && isRecord(raw.hooks) ? raw.hooks : null;
-  if (!root) return { hooks, errors: isRecord(raw) && raw.hooks !== undefined ? ["hooks must be an object"] : [] };
+  const root = isRecord(raw.hooks) ? raw.hooks : null;
+  if (!root) return { hooks, errors: raw.hooks !== undefined ? [HOOKS_NOT_AN_OBJECT] : [] };
   for (const [event, list] of Object.entries(root)) {
     if (!(HOOK_EVENTS as readonly string[]).includes(event)) {
       errors.push(`unknown event ${event}`);
@@ -138,9 +142,11 @@ export function buildHookPayload(event: HookEvent, context: Omit<HookPayload, "h
 export type HookDecision =
   | { action: "continue"; context?: string }
   | { action: "deny"; message: string }
-  | { action: "error"; message: string };
+  | { action: "error"; message: string }
+  | { action: "unanswered"; cause: "cannotStart" | "timedOut" | "killed"; message: string };
 
-/** Exit 2 blocks with stderr, or stdout if empty; other non-zero exits are errors. */
+/** Exit 2 blocks with stderr, or stdout if empty; other non-zero exits are errors. A hook that timed out or was killed
+ * never answered, so it allows nothing. */
 export function decideFromExit(
   event: HookEvent,
   exitCode: number | null,
@@ -148,13 +154,14 @@ export function decideFromExit(
   stderr: string,
   timedOut = false,
 ): HookDecision {
-  if (timedOut) return { action: "error", message: "hook timed out" };
+  if (timedOut) return { action: "unanswered", cause: "timedOut", message: "hook timed out" };
+  if (exitCode === null) return { action: "unanswered", cause: "killed", message: "hook was stopped before it finished" };
   if (exitCode === BLOCKING_EXIT_CODE) {
     const fallback = event === "Stop" ? "Stop hook blocked the finish." : "Blocked by hook.";
     const message = (stderr.trim() || stdout.trim() || fallback).trim();
     return { action: "deny", message };
   }
-  if (exitCode !== 0) return { action: "error", message: `hook exited with ${exitCode ?? "no code"}` };
+  if (exitCode !== 0) return { action: "error", message: `hook exited with ${exitCode}` };
   if (event === "SessionStart" && stdout.trim()) return { action: "continue", context: stdout.trim() };
   return { action: "continue" };
 }

@@ -1212,6 +1212,8 @@ async function runTurn(
     }
     const pre = await host.runHooks?.("PreToolUse", name, args);
     if (pre?.action === "deny") return pre.message;
+    // Stop pressed while the hook ran: the hook was cut short, so it has not allowed anything.
+    if (signal.aborted) return CANCELLED_RESULT;
     // A failed hook does not block, so the model is told the call ran without that check.
     if (pre?.action === "error") return `${await runCheckedTool(name, args)}\n\nA PreToolUse hook failed, so this call ran without it: ${pre.message}`;
     return runCheckedTool(name, args);

@@ -33,7 +33,7 @@ describe("parseHooksConfig", () => {
   });
 
   it("treats a missing or empty config as no hooks without errors", () => {
-    expect(parseHooksConfig(undefined)).toEqual({ hooks: [], errors: [] });
+    expect(parseHooksConfig(undefined)).toEqual({ hooks: [], errors: ["the file is not a JSON object"] });
     expect(parseHooksConfig({})).toEqual({ hooks: [], errors: [] });
   });
 
@@ -94,7 +94,8 @@ describe("decideFromExit", () => {
 
   it("other non-zero exits and timeouts are errors", () => {
     expect(decideFromExit("PreToolUse", 1, "", "boom").action).toBe("error");
-    expect(decideFromExit("PreToolUse", null, "", "", true)).toEqual({ action: "error", message: "hook timed out" });
+    expect(decideFromExit("PreToolUse", null, "", "", true)).toEqual({ action: "unanswered", cause: "timedOut", message: "hook timed out" });
+    expect(decideFromExit("PreToolUse", null, "", "")).toEqual({ action: "unanswered", cause: "killed", message: "hook was stopped before it finished" });
   });
 
   it("SessionStart stdout becomes context", () => {

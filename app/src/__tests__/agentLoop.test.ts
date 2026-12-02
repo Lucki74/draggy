@@ -10,6 +10,7 @@ import { registerPlanTools } from "../tools/plan";
 import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
+import { createHookRunner } from "../agent/hookRunner";
 import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
 import { setRun } from "../research/session";
 import { BUILTIN_TOOLS } from "../tools/builtin";
@@ -720,6 +721,61 @@ describe("PreToolUse hooks", () => {
     await run([userMessage("q")], undefined, host).promise;
     expect(toolCalls).toEqual([]);
     expect(toolMessage(requests)).toBe("blocked by policy");
+  });
+
+  it("blocks the call in every mode, YOLO too, when a hook never answers or the hooks file cannot be read, and runs it otherwise", async () => {
+    const notices = vi.fn((..._args: unknown[]) => true);
+    // Read-only, so plan mode would run it too.
+    resetRegistry();
+    registerTool({ ...fakeSearch, annotations: { readOnly: true, readOnlyHint: true } });
+    const cases = [
+      { result: { success: false, error: "bash is not installed on this computer." }, said: 'the hook "guard.sh" could not start: bash is not installed on this computer.' },
+      { result: { success: false, exitCode: null, timedOut: true }, said: 'the hook "guard.sh" timed out after 5 s.' },
+      { result: { success: false, exitCode: null, timedOut: false }, said: 'the hook "guard.sh" was stopped before it finished.' },
+      { result: { success: true, exitCode: 0 }, unreadable: "the file is not a JSON object", said: "the project's hooks file .draggy/hooks.json cannot be read: the file is not a JSON object." },
+      { result: { success: false, exitCode: 1, stderr: "crashed" }, said: null },
+      { result: { success: true, exitCode: 0 }, said: null },
+    ];
+    for (const mode of ["plan", "ask", "acceptEdits", "turbo", "auto"] as const) {
+      for (const { result, unreadable, said } of cases) {
+        toolCalls = [];
+        const { requests } = installFetch(searchCall, ["tools"]);
+        (window as unknown as { draggy: { hooks: unknown } }).draggy.hooks = { run: async () => result };
+        const host = makeHost();
+        const hooks = createHookRunner({
+          entries: [{ event: "PreToolUse", matcher: "", command: "guard.sh", timeout: 5, enabled: true }],
+          loadProject: async () => ({ entries: [], untrusted: false, unreadable }),
+          onNotice: notices,
+          workspaceId: "/p",
+          chatId: "blocked-chat",
+          cwd: "/p",
+          permissionMode: mode,
+        });
+        host.host.runHooks = hooks.runHooks;
+        await runAgentTurn({ model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode, grants: [] }, signal: new AbortController().signal }, host.host);
+        if (said) {
+          expect(toolCalls, `${mode} ${said}`).toEqual([]);
+          expect(toolMessage(requests), mode).toContain(`This call was blocked because ${said}`);
+        } else {
+          expect(toolCalls, `${mode} ${JSON.stringify(result)}`).toHaveLength(1);
+        }
+      }
+    }
+    // Once per hook and cause, and once for the file; the exit 1 failure is shown on each call.
+    expect(notices.mock.calls.filter(([notice]) => (notice as { kind: string }).kind !== "error")).toHaveLength(4);
+  });
+
+  it("does not run the tool when the turn is stopped while its hook runs", async () => {
+    installFetch(searchCall, ["tools"]);
+    const host = makeHost();
+    const controller = new AbortController();
+    host.host.runHooks = async (event) => {
+      if (event === "PreToolUse") controller.abort();
+      return { action: "continue" };
+    };
+    const turn = { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode: "auto" as const, grants: [] }, signal: controller.signal };
+    await runAgentTurn(turn, host.host).catch(() => undefined);
+    expect(toolCalls).toEqual([]);
   });
 
   it("runs the tool when a hook fails and tells the model which hook failed", async () => {
