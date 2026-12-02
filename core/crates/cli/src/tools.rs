@@ -173,6 +173,8 @@ pub struct Workspace {
     runtime: Handle,
     /// The editor's files, when it offers them; the file tools then read and write through it.
     editor: Option<Box<dyn EditorFiles>>,
+    /// The sandbox VM commands run in, when it is set up.
+    vm: Option<crate::sandbox::Vm>,
 }
 
 impl Workspace {
@@ -191,7 +193,13 @@ impl Workspace {
             keys,
             runtime,
             editor: None,
+            vm: None,
         }
+    }
+
+    pub fn with_vm(mut self, vm: Option<crate::sandbox::Vm>) -> Self {
+        self.vm = vm;
+        self
     }
 
     pub fn with_editor(mut self, editor: Option<Box<dyn EditorFiles>>) -> Self {
@@ -447,7 +455,7 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<Str
     }
 }
 
-/// Runs one command in the project folder, on this machine with no sandbox, and stops it with the turn.
+/// Runs one command in the project folder, in the sandbox VM when there is one, and stops it with the turn.
 fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String, String> {
     if flag(args, "background") {
         return Err("TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.".to_owned());
@@ -472,6 +480,8 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String
         sandbox: None,
     };
     let stop = cancel.clone();
+    let vm = ws.vm.clone();
+    let root = ws.root.clone();
     let result = ws.runtime.block_on(async move {
         let watcher = tokio::spawn(async move {
             while !stop.is_aborted() {
@@ -479,7 +489,10 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String
             }
             token.cancel();
         });
-        let result = run_command(request).await;
+        let result = match vm {
+            Some(vm) => vm.run(&root, request).await,
+            None => run_command(request).await,
+        };
         watcher.abort();
         result
     });

@@ -1,0 +1,315 @@
+//! The command sandbox for the CLI: on Linux the same VM the app uses, in the same data folder, set up with
+//! `draggy sandbox install`. Elsewhere commands run on this computer, as before.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use draggy_tools::app_data;
+use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
+use draggy_tools::vm::git_guard::GitGuard;
+use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status, Unavailable};
+use tokio::runtime::Handle;
+
+use crate::run::Notices;
+
+/// The VM a run's commands go to.
+#[derive(Clone)]
+pub struct Vm {
+    vms: Arc<Vms>,
+    network: bool,
+    notices: Notices,
+}
+
+/// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
+struct Vms {
+    pool: Arc<LinuxPool>,
+    runtime: Handle,
+}
+
+impl Drop for Vms {
+    fn drop(&mut self) {
+        let stop = self.pool.stop_all();
+        if Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.runtime.block_on(stop));
+        } else {
+            self.runtime.block_on(stop);
+        }
+    }
+}
+
+impl Vm {
+    pub async fn run(
+        &self,
+        project: &Path,
+        request: CommandRequest,
+    ) -> Result<CommandOutput, ShellError> {
+        let result = run_in_vm(&self.vms.pool, project, self.network, request, None).await;
+        self.notices
+            .git(&GitGuard::global().notice_settled(project).await);
+        result
+    }
+}
+
+/// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
+fn launcher() -> Option<PathBuf> {
+    if let Some(path) =
+        std::env::var_os("DRAGGY_SANDBOX_LAUNCHER").filter(|value| !value.is_empty())
+    {
+        return Some(PathBuf::from(path));
+    }
+    Some(
+        std::env::current_exe()
+            .ok()?
+            .parent()?
+            .join("draggy-sandbox"),
+    )
+}
+
+/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
+fn lib_dir() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    Some(std::env::current_exe().ok()?.parent()?.join("krun"))
+}
+
+fn setup() -> Result<Setup, String> {
+    let dir = app_data::data_dir(std::env::var_os("APPDATA"))?;
+    Ok(Setup::new(
+        dir.join("sandbox").join("vm"),
+        launcher(),
+        lib_dir(),
+    ))
+}
+
+fn megabytes(bytes: u64) -> u64 {
+    bytes.div_ceil(1_000_000)
+}
+
+/// Why commands cannot go to the VM, in words for the terminal.
+fn reason(status: &Status) -> String {
+    match status {
+        Status::Ready => String::new(),
+        Status::Missing { bytes } => format!(
+            "the sandbox is not set up yet; `draggy sandbox install` downloads it ({} MB)",
+            megabytes(*bytes)
+        ),
+        Status::Unavailable { reason } => match reason {
+            Unavailable::Arch => "the sandbox does not run on this processor".to_owned(),
+            Unavailable::NoKvm => {
+                "/dev/kvm is missing; turn on virtualization in the firmware settings".to_owned()
+            }
+            Unavailable::KvmDenied => {
+                "this user cannot open /dev/kvm; add yourself to the kvm group".to_owned()
+            }
+            Unavailable::NoLauncher => {
+                "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
+            }
+            Unavailable::NoLibkrun => {
+                "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
+                    .to_owned()
+            }
+            Unavailable::NoZstd => {
+                "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
+                    .to_owned()
+            }
+        },
+    }
+}
+
+/// The project's VM, already booting, or the reason commands run on this computer instead.
+pub fn open(
+    runtime: &Handle,
+    project: &Path,
+    network: bool,
+    notices: Notices,
+) -> Result<Vm, String> {
+    let setup = setup()?;
+    let status = setup.status();
+    if status != Status::Ready {
+        return Err(reason(&status));
+    }
+    setup.sweep_runs();
+    let _inside = runtime.enter();
+    let pool = Arc::new(setup).pool();
+    pool.watch_idle();
+    // Booting while the model thinks keeps the first command from waiting for it.
+    let booting = Arc::clone(&pool);
+    let folder = project.to_path_buf();
+    // A boot that fails here fails again at the first command, which reports it.
+    runtime.spawn(async move {
+        let _ = booting.prepare(&folder, network).await;
+    });
+    Ok(Vm {
+        vms: Arc::new(Vms {
+            pool,
+            runtime: runtime.clone(),
+        }),
+        network,
+        notices,
+    })
+}
+
+/// `draggy sandbox`: what is set up and what is not.
+pub fn status() -> u8 {
+    match setup() {
+        Ok(setup) => {
+            let status = setup.status();
+            if status == Status::Ready {
+                println!(
+                    "The sandbox is set up. Commands run in a VM that sees only the project folder, except in yolo."
+                );
+            } else {
+                println!("Commands run on this computer: {}.", reason(&status));
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
+/// `draggy sandbox install`: fetches what is missing, from the releases or from `from`, a folder of the same files.
+pub fn install(from: Option<&Path>) -> u8 {
+    let setup = match setup() {
+        Ok(setup) => setup,
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    match setup.status() {
+        Status::Ready => {
+            println!("The sandbox is already set up.");
+            return 0;
+        }
+        Status::Unavailable { .. } => {
+            eprintln!("draggy: {}.", reason(&setup.status()));
+            return 1;
+        }
+        Status::Missing { .. } => {}
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("draggy: Could not start the runtime: {error}");
+            return 1;
+        }
+    };
+    let from = from.map(Path::to_path_buf);
+    let result = runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
+        let from = from.clone();
+        async move {
+            eprintln!(
+                "Getting {} ({} MB)",
+                download.file,
+                megabytes(download.size)
+            );
+            tokio::task::spawn_blocking(move || fetch(&download, &dest, from.as_deref()))
+                .await
+                .map_err(|error| error.to_string())?
+        }
+    }));
+    match result {
+        Ok(()) => {
+            println!("The sandbox is set up.");
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
+/// A download that sends nothing for this long is given up.
+const STALL: Duration = Duration::from_secs(30);
+
+fn fetch(download: &Download, dest: &Path, from: Option<&Path>) -> Result<(), String> {
+    if let Some(folder) = from {
+        let source = folder.join(&download.file);
+        return std::fs::copy(&source, dest)
+            .map(|_| ())
+            .map_err(|error| format!("{}: {error}", source.display()));
+    }
+    fetch_url(&download.url, download.size, dest, STALL)
+}
+
+/// Fails when the server sends nothing for `stall` or more than `size` bytes, the pinned size.
+fn fetch_url(url: &str, size: u64, dest: &Path, stall: Duration) -> Result<(), String> {
+    let failed = |error: &dyn std::fmt::Display| format!("{url}: {error}");
+    // The blocking client applies its timeout to each read, so a slow but steady download still finishes.
+    let response = reqwest::blocking::Client::builder()
+        .timeout(stall)
+        .build()
+        .and_then(|client| client.get(url).send())
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|error| failed(&error))?;
+    let mut file = std::fs::File::create(dest).map_err(|error| error.to_string())?;
+    let copied =
+        std::io::copy(&mut response.take(size + 1), &mut file).map_err(|error| failed(&error))?;
+    if copied > size {
+        return Err(failed(&format!("sent more than the pinned {size} bytes")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// Answers one request with `length` as Content-Length, then `pieces` of `body` with `pause` after each, then
+    /// holds the connection open for a while.
+    fn serve(length: usize, body: Vec<u8>, pieces: usize, pause: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let url = format!("http://{}/disk", listener.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accepts");
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            for piece in body.chunks(body.len().div_ceil(pieces)) {
+                let _ = stream.write_all(piece);
+                let _ = stream.flush();
+                std::thread::sleep(pause);
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        url
+    }
+
+    #[test]
+    fn a_stalled_download_fails_and_a_slow_one_finishes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dest = dir.path().join("disk");
+        let url = serve(100, vec![1; 10], 1, Duration::from_secs(5));
+        let started = Instant::now();
+        let error = fetch_url(&url, 100, &dest, Duration::from_millis(300)).expect_err("stalls");
+        assert!(started.elapsed() < Duration::from_secs(3), "{error}");
+
+        let url = serve(100, vec![1; 100], 10, Duration::from_millis(100));
+        fetch_url(&url, 100, &dest, Duration::from_millis(300)).expect("trickles in");
+        assert_eq!(std::fs::read(&dest).expect("read").len(), 100);
+    }
+
+    #[test]
+    fn a_download_larger_than_its_pin_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let url = serve(1000, vec![1; 1000], 1, Duration::ZERO);
+        let error = fetch_url(&url, 100, &dir.path().join("disk"), Duration::from_secs(5))
+            .expect_err("too much");
+        assert!(error.contains("more than the pinned 100 bytes"), "{error}");
+    }
+}

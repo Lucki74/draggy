@@ -5,6 +5,8 @@ mod acp;
 mod host;
 mod model;
 mod run;
+#[cfg_attr(not(target_os = "linux"), path = "sandbox_none.rs")]
+mod sandbox;
 mod stream;
 mod tools;
 
@@ -20,12 +22,16 @@ use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
        draggy acp [options]
+       draggy sandbox [install [--from <dir>]]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
 
 `draggy acp` speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an editor such as Zed can run
 the agent. The editor sends the prompts and the project folder, and answers the permission questions. --output,
 --cwd and a prompt do not apply to it; --timeout limits each prompt.
+
+`draggy sandbox` says where commands run. On Linux, `draggy sandbox install` downloads the guest's disk and sets up
+the VM that commands then run in; --from takes the same file from a folder instead.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
@@ -34,6 +40,7 @@ Options:
       --cwd <dir>        The project folder the tools work in (default: the current folder)
       --tools <list>     all, none, or names joined by commas (default: all)
       --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
+      --network          Let commands in the sandbox VM reach the public internet through a proxy
       --max-turns <n>    Most model requests in one run
       --output <format>  text, json or stream-json (default: text)
       --json             Same as --output json
@@ -47,7 +54,8 @@ Options:
 Tools: {tools}. {commands}
 
 Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
-nothing. Questions are asked on the terminal; when stdin is not a terminal, a call that needs one is refused.
+nothing and runs commands on this computer, never in the VM. Questions are asked on the terminal; when stdin is not
+a terminal, a call that needs one is refused.
 
 The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.
 
@@ -70,6 +78,10 @@ enum Command {
     Version,
     Run(Box<RunOptions>),
     Acp(Box<RunOptions>),
+    Sandbox {
+        install: bool,
+        from: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +96,7 @@ struct RunOptions {
     format: Format,
     tools: Vec<String>,
     mode: PermissionMode,
+    network: bool,
     cwd: Option<PathBuf>,
     max_turns: Option<usize>,
     prompt: String,
@@ -106,6 +119,8 @@ fn usage() -> String {
     let names = tools::choose("all").unwrap_or_default();
     let commands = if cfg!(windows) {
         "Commands are not available on Windows yet."
+    } else if cfg!(target_os = "linux") {
+        "Commands run in a VM that sees only the project folder once `draggy sandbox install` has set it up, except in yolo; until then they run on this computer as you."
     } else {
         "Commands run on this computer as you, with no sandbox."
     };
@@ -171,6 +186,7 @@ fn parse_args(
         Some("-V" | "--version") => return Ok(Command::Version),
         Some("run") => false,
         Some("acp") => true,
+        Some("sandbox") => return sandbox_args(&args[1..]),
         Some(other) => return Err(format!("Unknown command `{other}`. Try `draggy run`.")),
         None => return Err("Missing command. Try `draggy run \"your prompt\"`.".to_owned()),
     };
@@ -185,6 +201,7 @@ fn parse_args(
     let mut format = None;
     let mut tools = None;
     let mut mode = PermissionMode::Ask;
+    let mut network = false;
     let mut cwd = None;
     let mut max_turns = None;
     let mut words: Vec<&str> = Vec::new();
@@ -214,6 +231,7 @@ fn parse_args(
                 "--cwd" => cwd = Some(PathBuf::from(value_of(arg, args, &mut index)?)),
                 "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
                 "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
+                "--network" => network = true,
                 "--max-turns" => {
                     max_turns = Some(positive(
                         arg,
@@ -289,6 +307,7 @@ fn parse_args(
         format: format.unwrap_or(Format::Text),
         tools,
         mode,
+        network,
         cwd,
         max_turns,
         prompt,
@@ -298,6 +317,26 @@ fn parse_args(
     } else {
         Command::Run(options)
     })
+}
+
+fn sandbox_args(args: &[String]) -> Result<Command, String> {
+    match args {
+        [] => Ok(Command::Sandbox {
+            install: false,
+            from: None,
+        }),
+        [install] if install == "install" => Ok(Command::Sandbox {
+            install: true,
+            from: None,
+        }),
+        [install, flag, folder] if install == "install" && flag == "--from" => {
+            Ok(Command::Sandbox {
+                install: true,
+                from: Some(PathBuf::from(folder)),
+            })
+        }
+        _ => Err("Use `draggy sandbox` or `draggy sandbox install [--from <dir>]`.".to_owned()),
+    }
 }
 
 /// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
@@ -336,6 +375,11 @@ fn main() -> ExitCode {
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
         Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
+        Ok(Command::Sandbox { install, from }) => ExitCode::from(if install {
+            sandbox::install(from.as_deref())
+        } else {
+            sandbox::status()
+        }),
         Err(message) => {
             eprintln!("draggy: {message}\n\n{}", usage());
             ExitCode::from(USAGE_EXIT)
@@ -366,6 +410,27 @@ mod tests {
             Ok(Command::Run(options)) => *options,
             other => panic!("expected a run, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn sandbox_takes_install_and_a_folder() {
+        assert_eq!(
+            parse(&["sandbox"]),
+            Ok(Command::Sandbox {
+                install: false,
+                from: None
+            })
+        );
+        assert_eq!(
+            parse(&["sandbox", "install", "--from", "dl"]),
+            Ok(Command::Sandbox {
+                install: true,
+                from: Some(PathBuf::from("dl"))
+            })
+        );
+        assert!(parse(&["sandbox", "remove"]).is_err());
+        assert!(options(&["run", "hi", "-m", "q", "--network"]).network);
+        assert!(!options(&["run", "hi", "-m", "q"]).network);
     }
 
     #[test]

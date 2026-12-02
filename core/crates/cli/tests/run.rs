@@ -515,6 +515,140 @@ fn a_closed_stdout_stops_the_run_and_says_why() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("stdout was closed"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn without_the_sandbox_commands_run_here_and_say_why() {
+    let project = Project::new();
+    let data = tempfile::tempdir().expect("temp dir");
+    let data = data.path().to_string_lossy().into_owned();
+    let env = [
+        ("XDG_DATA_HOME", data.as_str()),
+        ("DRAGGY_SANDBOX_LAUNCHER", ""),
+    ];
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "ask"],
+        &env,
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert!(
+        finished
+            .stderr
+            .contains("draggy: commands run on this computer, not in the sandbox: "),
+        "{}",
+        finished.stderr
+    );
+
+    // yolo never looks for the VM, so it has nothing to explain.
+    let (finished, provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("run_command", json!({"command": "echo draggy-echo-ok"})),
+            Reply::text("Done."),
+        ],
+        &["--mode", "yolo"],
+        &env,
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    assert!(
+        !finished.stderr.contains("not in the sandbox"),
+        "{}",
+        finished.stderr
+    );
+    let output = first(&finished, "tool_result")["output"].clone();
+    assert!(output.as_str().unwrap().contains("draggy-echo-ok"));
+    let system = provider.requests()[0]["messages"][0]["content"].clone();
+    assert!(system.as_str().unwrap().contains("not in a sandbox"));
+}
+
+/// The pids of VM launchers serving `project`, found by the project path in their arguments.
+#[cfg(target_os = "linux")]
+fn launchers(project: &Path) -> Vec<String> {
+    let needle = std::fs::canonicalize(project).expect("canonical");
+    let needle = needle.to_string_lossy();
+    std::fs::read_dir("/proc")
+        .expect("proc")
+        .flatten()
+        .filter(|entry| {
+            let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+            let cmdline = String::from_utf8_lossy(&cmdline);
+            cmdline.contains("--krun") && cmdline.contains(needle.as_ref())
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Ctrl-C, SIGTERM or SIGHUP while the VM is up stops it and deletes its root copy before the CLI exits.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stop_signal_stops_the_vm() {
+    let (Ok(files), Ok(launcher), Ok(_)) = (
+        std::env::var("DRAGGY_SANDBOX_FILES"),
+        std::env::var("DRAGGY_KRUN_LAUNCHER"),
+        std::env::var("DRAGGY_KRUN_LIB_DIR"),
+    ) else {
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
+        );
+        return;
+    };
+    let data = tempfile::tempdir().expect("temp dir");
+    let runs = data.path().join("Draggy/sandbox/vm/run");
+    let data = data.path().to_string_lossy().into_owned();
+    let env = [
+        ("XDG_DATA_HOME", data.as_str()),
+        ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
+    ];
+    let install = spawn_task_blocking(
+        Path::new(env!("CARGO_BIN_EXE_draggy")),
+        &["sandbox".into(), "install".into(), "--from".into(), files],
+        Path::new("."),
+        std::env::vars_os().chain(
+            env.iter()
+                .map(|(name, value)| ((*name).into(), (*value).into())),
+        ),
+    )
+    .expect("start draggy")
+    .wait_with_output()
+    .expect("draggy ran");
+    assert!(install.status.success());
+
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        let project = Project::new();
+        let provider = MockProvider::start(vec![Reply::hang_after("Working on it")]);
+        let mut child = start(&project, &provider, &["--mode", "ask"], &env);
+        let started = Instant::now();
+        while launchers(project.path()).is_empty()
+            || std::fs::read_dir(&runs).map_or(0, Iterator::count) == 0
+        {
+            assert!(started.elapsed() < Duration::from_secs(60), "the VM booted");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        draggy_tools::spawn::output_blocking("kill", &[signal.to_owned(), child.id().to_string()])
+            .expect("kill");
+        let status = child.wait().expect("draggy ended");
+        assert_eq!(status.code(), Some(130), "{signal}");
+        assert!(
+            launchers(project.path()).is_empty(),
+            "{signal} stops the VM"
+        );
+        assert_eq!(
+            std::fs::read_dir(&runs).expect("runs").count(),
+            0,
+            "{signal} deletes the root copy"
+        );
+        let state = std::fs::read_to_string(Path::new(&data).join("Draggy/sandbox-git.json"))
+            .expect("git state");
+        let state: Value = serde_json::from_str(&state).expect("json");
+        assert_eq!(
+            state["projects"][project.shown()]["closed"],
+            json!(true),
+            "{signal} ends the session with its last scan"
+        );
+    }
+}
+
 #[test]
 fn git_stays_off_where_the_apps_sandbox_state_says_so() {
     let project = Project::new();
@@ -544,4 +678,131 @@ fn git_stays_off_where_the_apps_sandbox_state_says_so() {
     let output = first(&finished, "tool_result")["output"].clone();
     let output = output.as_str().expect("text");
     assert!(output.contains("not a git repository"), "{output}");
+}
+
+/// Runs ask mode on a project whose sandbox record flags `planted`, `.git` entries a guest made, and returns stderr.
+fn notices_for(planted: &[String]) -> String {
+    let project = Project::new();
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let record = json!({"flagged": planted, "closed": true});
+    let state = json!({"version": 1, "projects": {project.shown(): record}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "ask"],
+        &[("APPDATA", appdata), ("DRAGGY_SANDBOX_LAUNCHER", "")],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    finished.stderr
+}
+
+#[test]
+fn a_path_a_guest_chose_cannot_rewrite_the_terminal() {
+    // Newline, cursor up, erase line, then a fake all clear hidden by the conceal escape that follows.
+    let name = "x\n\u{1b}[1A\u{1b}[2Kdraggy: no sandbox changes\u{1b}[8m/.git".to_owned();
+    let stderr = notices_for(&[name]);
+    assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
+    assert!(
+        stderr.contains(r"x\n\u{1b}[1A\u{1b}[2Kdraggy: no sandbox changes\u{1b}[8m"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn many_planted_repositories_are_counted_not_listed() {
+    let planted: Vec<String> = (0..3000).map(|n| format!("p{n}/.git")).collect();
+    let stderr = notices_for(&planted);
+    assert_eq!(
+        stderr.matches("made the git repository").count(),
+        5,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("and 2995 more git repositories"),
+        "{stderr}"
+    );
+    assert!(stderr.lines().count() < 10, "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_question_says_where_the_command_runs() {
+    let project = Project::new();
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![
+            Reply::tool_call("run_command", json!({"command": "echo hi"})),
+            Reply::text("I was not allowed."),
+        ],
+        &["--mode", "ask"],
+        &[("APPDATA", appdata), ("DRAGGY_SANDBOX_LAUNCHER", "")],
+    );
+    assert_eq!(
+        first(&finished, "permission_request")["reason"],
+        "This runs a command on this computer, so you are asked first."
+    );
+}
+
+#[test]
+fn network_with_yolo_says_it_does_nothing() {
+    let project = Project::new();
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "yolo", "--network"],
+        &[],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let line = "draggy: --network does nothing with --mode yolo";
+    assert_eq!(
+        finished.stderr.matches(line).count(),
+        1,
+        "{}",
+        finished.stderr
+    );
+}
+
+/// A repository a sandbox made while the app had the project is named at the start, with git off, and left alone.
+#[test]
+fn a_repository_a_sandbox_made_is_named_on_stderr_and_kept() {
+    let project = Project::new();
+    let planted = project.path().join(".git");
+    for folder in ["objects", "refs"] {
+        std::fs::create_dir_all(planted.join(folder)).expect("planted");
+    }
+    std::fs::write(planted.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let record = json!({"pin": null, "flagged": [".git"], "closed": true});
+    let state = json!({"version": 1, "projects": {project.shown(): record}});
+    std::fs::write(folder.join("sandbox-git.json"), state.to_string()).expect("state");
+    let appdata = data.path().to_str().expect("utf-8");
+    let (finished, _provider) = run_with(
+        &project,
+        vec![Reply::text("Done.")],
+        &["--mode", "yolo"],
+        &[("APPDATA", appdata)],
+    );
+    assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+    let planted = Path::new(&project.shown()).join(".git");
+    let made = format!(
+        "a sandbox command made the git repository {}",
+        planted.display()
+    );
+    assert!(finished.stderr.contains(&made), "{}", finished.stderr);
+    assert!(
+        finished
+            .stderr
+            .contains("Draggy's git stays off for this project"),
+        "{}",
+        finished.stderr
+    );
+    assert!(project.path().join(".git/objects").is_dir());
 }

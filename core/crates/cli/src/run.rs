@@ -1,10 +1,11 @@
 //! One headless turn: the request, the ports, the stop signals, and the summary that ends the output.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{
@@ -12,12 +13,13 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::Grant;
+use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
 use draggy_providers::types::{FinishReason, TokenUsage, UsageSource};
+use draggy_tools::vm::git_guard::{GitGuard, Notice};
 
 use tokio::runtime::Handle;
 
@@ -25,12 +27,19 @@ use crate::host::{
     Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs, Terminal,
 };
 use crate::model::{self, HttpModel, Sampling, Target};
-use crate::stream::{Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary};
+use crate::stream::{
+    Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary, printable,
+};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
-use crate::{RunOptions, USAGE_EXIT};
+use crate::{RunOptions, USAGE_EXIT, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description promises a sandbox, background tasks and a kept folder.
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
+/// Told instead when commands go to the VM, where host paths do not exist.
+const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
+const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
+const VM_PROXY_NOTE: &str = " The VM reaches the public internet only through the proxy in HTTP_PROXY and HTTPS_PROXY: tools that ignore those variables get no network, and nothing on the local network or this computer is reachable.";
+const YOLO_NETWORK: &str = "--network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
 
 /// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -143,6 +152,87 @@ pub struct Session {
     pub cwd: PathBuf,
     offered: Vec<Tool>,
     runtime: Handle,
+    /// Where commands run, when the sandbox VM is set up.
+    vm: Option<sandbox::Vm>,
+    pub notices: Notices,
+}
+
+/// Repositories named one by one in a notice; past this, a count stands for the rest.
+const NAMED: usize = 5;
+
+/// What a session tells the user besides the answer: printed to stderr, and kept for the editor to show over ACP.
+#[derive(Clone, Default)]
+pub struct Notices(Arc<Mutex<NoticeLines>>);
+
+#[derive(Default)]
+struct NoticeLines {
+    /// Every line already printed, so each path is named once per session.
+    shown: HashSet<String>,
+    pending: Vec<String>,
+}
+
+impl Notices {
+    /// Prints `text` with control characters escaped, since it can hold a path a sandbox command chose.
+    pub fn line(&self, text: &str) {
+        let line = printable(&format!("draggy: {text}"));
+        eprintln!("{line}");
+        self.lock().pending.push(line);
+    }
+
+    /// What a sandbox did to git in the project: never deleted here, only named, since git run there by an editor or
+    /// a terminal could run what such a repository holds.
+    pub fn git(&self, notice: &Notice) {
+        let planted = notice.planted.iter().map(|path| {
+            format!(
+                "a sandbox command made the git repository {}. It was left in place; an editor or a terminal that runs git there could run what is in it.",
+                path.display()
+            )
+        });
+        let changed = notice.changed.iter().map(|path| {
+            format!(
+                "a sandbox command changed the config, hooks or attributes of the git repository {}. An editor or a terminal that runs git there could run what is in it.",
+                path.display()
+            )
+        });
+        let mut fresh: Vec<String> = Vec::new();
+        {
+            let mut lines = self.lock();
+            for line in planted.chain(changed) {
+                if lines.shown.insert(line.clone()) {
+                    fresh.push(line);
+                }
+            }
+        }
+        for line in fresh.iter().take(NAMED) {
+            self.line(line);
+        }
+        if fresh.len() > NAMED {
+            self.line(&format!(
+                "and {} more git repositories a sandbox command made or changed.",
+                fresh.len() - NAMED
+            ));
+        }
+        if let Some(off) = &notice.git_off {
+            let off = off.to_string();
+            if self.lock().shown.insert(off.clone()) {
+                self.line(&off);
+            }
+        }
+    }
+
+    /// The lines printed since the last call.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().pending)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, NoticeLines> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// YOLO keeps the host, as in the app; every other mode sends commands to the VM when one is set up.
+fn wants_vm(mode: PermissionMode, offered: &[Tool]) -> bool {
+    mode != PermissionMode::Auto && offered.iter().any(|tool| tool.annotations.executes)
 }
 
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
@@ -170,10 +260,31 @@ impl Session {
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
         let client =
             model::client(Duration::from_secs(options.timeout_secs)).map_err(Refused::Failed)?;
-        let offered = tools::catalog()
+        let offered: Vec<Tool> = tools::catalog()
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
+        let notices = Notices::default();
+        if options.network && options.mode == PermissionMode::Auto {
+            notices.line(YOLO_NETWORK);
+        }
+        notices.git(&GitGuard::global().notice(&cwd));
+        let vm = if wants_vm(options.mode, &offered) {
+            match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
+                Ok(vm) => Some(vm),
+                Err(reason) if options.network => return Err(Refused::Usage(reason)),
+                Err(reason) => {
+                    if !reason.is_empty() {
+                        notices.line(&format!(
+                            "commands run on this computer, not in the sandbox: {reason}."
+                        ));
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Self {
             options: options.clone(),
             target,
@@ -181,6 +292,8 @@ impl Session {
             cwd,
             offered,
             runtime,
+            vm,
+            notices,
         })
     }
 
@@ -216,6 +329,7 @@ impl Session {
             history,
             prompt,
             grants,
+            self.vm.is_some(),
         );
         let mut client = HttpModel {
             target: self.target.clone(),
@@ -232,8 +346,9 @@ impl Session {
             "DRAGGY_API_KEY".to_owned(),
             model::key_variable(&self.options.provider),
         ];
-        let workspace =
-            Workspace::new(self.cwd.clone(), keys, self.runtime.clone()).with_editor(editor);
+        let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone())
+            .with_editor(editor)
+            .with_vm(self.vm.clone());
         let commands = self
             .offered
             .iter()
@@ -242,7 +357,12 @@ impl Session {
             .collect();
         let failed = Rc::new(Cell::new(false));
         let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
-        let mut host = Host::new(Rc::clone(&sink), asker, commands);
+        let place = if self.vm.is_some() {
+            "in the sandbox VM, which sees only the project folder"
+        } else {
+            "on this computer"
+        };
+        let mut host = Host::new(Rc::clone(&sink), asker, commands, place);
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
@@ -306,10 +426,18 @@ fn turn_request(
     history: &[Message],
     prompt: &str,
     grants: Vec<Grant>,
+    in_vm: bool,
 ) -> TurnRequest {
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
-    if runs_commands {
+    if runs_commands && in_vm {
+        let offline = if options.network {
+            VM_PROXY_NOTE
+        } else {
+            VM_OFFLINE_NOTE
+        };
+        instructions.push(format!("{VM_NOTE}{offline}"));
+    } else if runs_commands {
         instructions.push(UNBOXED_NOTE.to_owned());
     }
     let (date, now) = utc_now();
@@ -497,23 +625,47 @@ fn run_cost(entry: Option<&CatalogEntry>, model: &str, passes: &[TokenUsage]) ->
     })
 }
 
-/// Stops the run at the deadline, or on Ctrl-C. A failed Ctrl-C hookup leaves the default, which ends the process.
+/// Stops the run at the deadline, or on Ctrl-C, SIGTERM or SIGHUP. A failed hookup leaves the default, which ends the process.
 fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
     let on_deadline = Arc::clone(&halt);
     runtime.spawn(async move {
         tokio::time::sleep(limit).await;
         on_deadline.stop(Outcome::Timeout);
     });
+    let on_ctrl_c = Arc::clone(&halt);
     runtime.spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
-            halt.stop(Outcome::Cancelled);
+            on_ctrl_c.stop(Outcome::Cancelled);
         }
     });
+    // Ending through the run, not the signal, is what stops the sandbox VM and deletes its root copy.
+    #[cfg(unix)]
+    for kind in [
+        tokio::signal::unix::SignalKind::terminate(),
+        tokio::signal::unix::SignalKind::hangup(),
+    ] {
+        let on_signal = Arc::clone(&halt);
+        runtime.spawn(async move {
+            if let Ok(mut signal) = tokio::signal::unix::signal(kind)
+                && signal.recv().await.is_some()
+            {
+                on_signal.stop(Outcome::Cancelled);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_yolo_a_command_goes_to_the_host_not_the_vm_and_in_ask_mode_with_a_vm_available_it_goes_to_the_vm()
+     {
+        let tools = tools::catalog();
+        assert!(!wants_vm(PermissionMode::Auto, &tools));
+        assert!(wants_vm(PermissionMode::Ask, &tools));
+    }
 
     #[test]
     fn the_first_stop_wins() {

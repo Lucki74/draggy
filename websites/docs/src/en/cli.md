@@ -23,6 +23,7 @@ Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`
 | `--cwd <dir>` | The project folder the tools work in | the current folder |
 | `--tools <list>` | `all`, `none`, or tool names joined by commas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` or `yolo` | `ask` |
+| `--network` | Let commands in the sandbox VM reach the public internet through a proxy. Linux only; does nothing with `--mode yolo` | off |
 | `--max-turns <n>` | Most model requests in one run | |
 | `--output <format>` | `text`, `json` or `stream-json` | `text` |
 | `--json` | Same as `--output json` | |
@@ -40,12 +41,18 @@ The modes match the app's [permissions](doc:permissions), with one difference: t
 - `plan` reads and refuses everything else.
 - `ask` asks before every edit and every command.
 - `accept-edits` makes edits and asks before commands.
-- `yolo` asks for nothing.
+- `yolo` asks for nothing, and runs commands on your computer, not in the VM.
 
 Draggy asks on the terminal. `y` allows the call once, `a` allows the same path for the rest of the run, and anything else refuses it. For a command it asks every time, and there is no `a`. When stdin is not a terminal, as in a pipe or a script, a call that needs a question is refused and the model is told why.
 
 > [!WARNING]
-> Commands are not sandboxed yet. On Linux and macOS, `run_command` runs them directly on your computer, as you. It is not available on Windows yet. In `ask` and `accept-edits` you are asked before each one, and `yolo` runs them without asking. The model is told that its commands are not sandboxed. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands. Other variables pass as they are.
+> On Linux, commands run in a Debian VM that sees only the project folder, once `draggy sandbox install` has set it up (see below). `yolo` never uses the VM: as with YOLO in the app, its commands run directly on your computer. Until the VM is set up, and on macOS, `run_command` runs them directly on your computer, as you, and `draggy run` prints why. It is not available on Windows yet. Either way, in `ask` and `accept-edits` you are asked before each command, and `yolo` runs them without asking. `DRAGGY_API_KEY` and the provider's key variable, such as `OPENAI_API_KEY`, are not handed to commands on your computer, and none of your variables reach the VM.
+
+## Sandbox
+
+`draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's disk (about 155 MB) from Draggy's releases, checks its SHA-256 against the hash pinned in Draggy, and unpacks it with `zstd`. It needs access to `/dev/kvm`, and libkrun in a `krun` folder next to `draggy` or in the folder `DRAGGY_KRUN_LIB_DIR` names. `--from <dir>` takes the same file from a folder instead of downloading it. The VM keeps its files in Draggy's data folder.
+
+Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. With it, commands reach the public internet only through a proxy that Draggy runs on your computer, so only tools that use the `HTTP_PROXY` and `HTTPS_PROXY` variables get out, and nothing on your local network or on this computer can be reached. If a command in the VM creates a git repository, or changes the config, hooks or attributes of one, `draggy run` names its path on stderr and leaves it in place: an editor or a terminal that runs git there could run what is in it. When the VM created the repository, Draggy's own git stays off for that project until you remove it. The CLI looks for the `draggy-sandbox` launcher next to `draggy`, or where `DRAGGY_SANDBOX_LAUNCHER` points.
 
 ## Exit codes
 
@@ -94,12 +101,12 @@ This is schema version 1. The version is on the `start` line and goes up wheneve
 
 `draggy acp` serves the same agent to an editor such as Zed over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). The editor starts Draggy, sends it JSON-RPC messages on stdin and reads the replies on stdout. Draggy speaks version 1 of ACP. An editor that only speaks a later version will not connect.
 
-It takes the flags of `draggy run` that choose the model and the agent: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` and `--timeout`, which here limits each prompt. The key comes from the same variables. The editor sends the prompts and the project folder of each session, so there is no prompt, `--cwd` or `--output`.
+It takes the flags of `draggy run` that choose the model and the agent: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--network`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` and `--timeout`, which here limits each prompt. The key comes from the same variables. The editor sends the prompts and the project folder of each session, so there is no prompt, `--cwd` or `--output`.
 
 - The default mode is `ask`: every edit and every command becomes a permission question in the editor. You can allow the call once or reject it. For the file tools you can also allow that path for the rest of the session. Draggy asks before every command.
 - When the editor says it can read and write files, `read_file`, `write_file` and `edit_file` go through the editor, so they see unsaved changes and the editor saves the result. Otherwise they work on the disk.
 - Stopping the reply in the editor cancels the turn, including a permission question that is still open.
-- Commands run as they do with `draggy run`: directly on your computer, not sandboxed, and not on Windows yet.
+- Commands run as they do with `draggy run`: in the sandbox VM on Linux once it is set up, except in `yolo`, otherwise directly on your computer, and not on Windows yet.
 
 In Zed, add Draggy as a custom agent in your settings file, then pick it from the new-thread menu of the agent panel:
 

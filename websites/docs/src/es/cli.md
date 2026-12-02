@@ -23,6 +23,7 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 | `--cwd <dir>` | La carpeta de proyecto en la que trabajan las herramientas | la carpeta actual |
 | `--tools <list>` | `all`, `none`, o nombres de herramientas separados por comas | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` o `yolo` | `ask` |
+| `--network` | Deja que los comandos de la VM aislada accedan a internet a través de un proxy. Solo Linux; no hace nada con `--mode yolo` | desactivado |
 | `--max-turns <n>` | Máximo de peticiones al modelo en una ejecución | |
 | `--output <format>` | `text`, `json` o `stream-json` | `text` |
 | `--json` | Igual que `--output json` | |
@@ -40,12 +41,18 @@ Los modos siguen los [permisos](doc:permissions) de la aplicación, con una dife
 - `plan` (**Solo planificar**) lee y rechaza todo lo demás.
 - `ask` (**Preguntar antes**) pregunta antes de cada edición y de cada comando.
 - `accept-edits` (**Aceptar cambios**) hace las ediciones y pregunta antes de los comandos.
-- `yolo` (**YOLO**) no pregunta nada.
+- `yolo` (**YOLO**) no pregunta nada y ejecuta los comandos en tu ordenador, no en la VM.
 
 Draggy pregunta en la terminal. `y` permite la llamada una vez, `a` permite la misma ruta durante el resto de la ejecución y cualquier otra respuesta la rechaza. Por un comando pregunta siempre, y no hay `a`. Cuando la entrada estándar no es una terminal, como en una tubería o un script, una llamada que necesita preguntar se rechaza y el modelo recibe el motivo.
 
 > [!WARNING]
-> Los comandos todavía no se ejecutan en un entorno aislado. En Linux y macOS, `run_command` los ejecuta directamente en tu ordenador, con tus permisos. En Windows todavía no está disponible. En `ask` y `accept-edits` se te pregunta antes de cada uno, y `yolo` los ejecuta sin preguntar. El modelo sabe que sus comandos no pasan por un entorno aislado. `DRAGGY_API_KEY` y la variable de clave del proveedor, como `OPENAI_API_KEY`, no se pasan a los comandos. Las demás variables pasan tal cual.
+> En Linux, los comandos se ejecutan en una VM Debian que solo ve la carpeta del proyecto, una vez que `draggy sandbox install` la ha preparado (mira más abajo). `yolo` nunca usa la VM: igual que YOLO en la app, ejecuta los comandos directamente en tu ordenador. Mientras la VM no esté preparada, y en macOS, `run_command` los ejecuta directamente en tu ordenador, con tus permisos, y `draggy run` te dice por qué. En Windows todavía no está disponible. En los dos casos, en `ask` y `accept-edits` se te pregunta antes de cada comando, y `yolo` los ejecuta sin preguntar. `DRAGGY_API_KEY` y la variable de clave del proveedor, como `OPENAI_API_KEY`, no se pasan a los comandos que se ejecutan en tu ordenador, y ninguna de tus variables entra en la VM.
+
+## Entorno aislado
+
+`draggy sandbox` te dice dónde se ejecutan los comandos. `draggy sandbox install` descarga el disco del invitado (unos 155 MB) de las versiones publicadas de Draggy, compara su SHA-256 con el que Draggy tiene fijado y lo descomprime con `zstd`. Necesita acceso a `/dev/kvm` y libkrun en una carpeta `krun` junto a `draggy` o en la carpeta que indique `DRAGGY_KRUN_LIB_DIR`. Con `--from <dir>` toma el mismo archivo de una carpeta en lugar de descargarlo. La VM guarda sus archivos en la carpeta de datos de Draggy.
+
+Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
 
 ## Códigos de salida
 
@@ -94,12 +101,12 @@ Esta es la versión 1 del esquema. La versión va en la línea `start` y sube ca
 
 `draggy acp` pone el mismo agente al servicio de un editor como Zed mediante el [Agent Client Protocol](https://agentclientprotocol.com) (ACP). El editor inicia Draggy, le envía mensajes JSON-RPC por la entrada estándar y lee las respuestas en la salida estándar. Draggy habla la versión 1 de ACP. Un editor que solo hable una versión posterior no se conectará.
 
-Acepta las opciones de `draggy run` que eligen el modelo y el agente: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` y `--timeout`, que aquí limita cada petición. La clave sale de las mismas variables. El editor envía las peticiones y la carpeta del proyecto de cada sesión, así que no hay petición, ni `--cwd`, ni `--output`.
+Acepta las opciones de `draggy run` que eligen el modelo y el agente: `-p`, `-m`, `--base-url`, `--tools`, `--mode`, `--network`, `--max-turns`, `--system`, `--max-tokens`, `--temperature` y `--timeout`, que aquí limita cada petición. La clave sale de las mismas variables. El editor envía las peticiones y la carpeta del proyecto de cada sesión, así que no hay petición, ni `--cwd`, ni `--output`.
 
 - El modo por defecto es `ask`: cada edición y cada comando se convierte en una pregunta de permiso en el editor. Puedes permitir la llamada una vez o rechazarla. Para las herramientas de archivos también puedes permitir esa ruta durante el resto de la sesión. Por un comando pregunta cada vez.
 - Cuando el editor indica que puede leer y escribir archivos, `read_file`, `write_file` y `edit_file` pasan por él: ven los cambios sin guardar y es el editor quien guarda el resultado. Si no, trabajan sobre el disco.
 - Detener la respuesta en el editor cancela el turno, incluida una pregunta de permiso que siga abierta.
-- Los comandos se ejecutan igual que con `draggy run`: directamente en tu ordenador, sin entorno aislado, y todavía no en Windows.
+- Los comandos se ejecutan igual que con `draggy run`: en la VM aislada en Linux una vez preparada, salvo en `yolo`; si no, directamente en tu ordenador, y todavía no en Windows.
 
 En Zed, añade Draggy como agente personalizado en tu archivo de configuración y luego elígelo en el menú de nuevo hilo del panel del agente:
 
