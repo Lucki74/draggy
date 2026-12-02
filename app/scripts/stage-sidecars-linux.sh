@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The Linux stage-sidecars.ps1: copies pinned node, then ffmpeg and ffprobe, into src-tauri/binaries under Tauri's target-triple names.
+# The Linux stage-sidecars.ps1: copies pinned node, then ffmpeg and ffprobe, into src-tauri/binaries under Tauri's target-triple names,
+# and unpacks the pinned libkrun into src-tauri/binaries/krun.
 # ffmpeg and ffprobe come from vendor/ffmpeg (scripts/fetch-sidecars-unix.sh linux checks them against ffmpeg-pin-linux.json).
 # A debug build (TAURI_ENV_DEBUG=true) may fall back to an unpinned copy on PATH.
 set -euo pipefail
@@ -61,5 +62,27 @@ elif [ "${TAURI_ENV_DEBUG:-}" = "true" ]; then
   echo "npm missing from vendor/node/npm; a debug build uses the one on PATH"
 else
   echo "npm missing at $vendor/node/npm; run scripts/fetch-sidecars-unix.sh" >&2
+  exit 1
+fi
+
+# libkrun for the VM sandbox. fetch-sidecars-unix.sh linux puts the pinned tarball in vendor/krun.
+krun_pin="$here/sandbox-krun-pin.json"
+krun="$vendor/krun/$(node -p "require(process.argv[1]).amd64.file" "$krun_pin")"
+rm -rf "$dir/krun" && mkdir -p "$dir/krun"
+if [ -f "$krun" ]; then
+  hash="$(sha256sum "$krun" | cut -d ' ' -f 1)"
+  expected="$(node -p "require(process.argv[1]).amd64.sha256" "$krun_pin")"
+  if [ "$hash" != "$expected" ]; then
+    echo "$krun sha256 $hash does not match pin $expected" >&2
+    exit 1
+  fi
+  tar --zstd -xf "$krun" -C "$dir/krun"
+  echo "staged libkrun"
+elif [ "${TAURI_ENV_DEBUG:-}" = "true" ]; then
+  # The bundle needs the folder; without libkrun a debug build reports the sandbox as unavailable.
+  : > "$dir/krun/missing"
+  echo "libkrun missing from vendor/krun; a debug build runs no VM"
+else
+  echo "libkrun missing at $krun; run scripts/fetch-sidecars-unix.sh linux" >&2
   exit 1
 fi
