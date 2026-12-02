@@ -151,10 +151,11 @@ impl Sandbox for WslcSandbox {
                     None => stderr_open = false,
                 },
                 () = cancel.cancelled() => {
+                    // A client nobody reads blocks the session, so the kill below would wait behind it forever.
+                    let _ = child.kill().await;
                     if let Some(args) = guard.args.take() {
                         let _ = spawn::exec_hidden(WSLC, &args, |_| {}).await;
                     }
-                    let _ = child.kill().await;
                     return Ok(sink.finish(None));
                 }
             }
