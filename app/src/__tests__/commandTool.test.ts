@@ -110,6 +110,19 @@ describe("running as administrator", () => {
   });
 });
 
+describe("where a command runs", () => {
+  it("in YOLO a command goes to the host, not the VM; in ask mode with a VM available it goes to the VM", async () => {
+    const { calls } = stubCommands(async () => ({ success: true, exitCode: 0, output: "" }));
+    const { context } = harness();
+    await runTool("run_command", { command: "ls" }, { ...context, permissionMode: "auto" }, CODE);
+    await runTool("run_command", { command: "ls" }, { ...context, permissionMode: "ask" }, CODE);
+    expect(calls[0].options).toMatchObject({ outsideSandbox: true });
+    expect(calls[0].options).not.toHaveProperty("sandbox");
+    expect(calls[1].options).toMatchObject({ sandbox: true });
+    expect(calls[1].options).not.toHaveProperty("outsideSandbox");
+  });
+});
+
 describe("the sandbox VM's network on Linux", () => {
   it("stays off unless the setting turns it on", async () => {
     const { calls } = stubCommands(async () => ({ success: true, exitCode: 0, output: "" }));
