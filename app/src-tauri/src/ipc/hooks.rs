@@ -145,14 +145,10 @@ fn host_launch(
     Ok((launch, invocation.shell))
 }
 
-/// Whether the shell's exit code says it found no command to run: 127 and 126 (found, not runnable) from POSIX
-/// shells and from the PowerShell wrapper in `shells::invocation`, 9009 from cmd.
+/// Whether the shell's exit code says it found no command to run: 127, or 126 (found, not runnable), from POSIX shells
+/// and the PowerShell wrapper in `shells::invocation`. cmd exits 1 then, like most failures, so it cannot tell.
 fn command_missing(shell: &str, code: i32) -> bool {
-    match code {
-        9009 => shell == "cmd",
-        126 | 127 => shell != "cmd",
-        _ => false,
-    }
+    matches!(code, 126 | 127) && shell != "cmd"
 }
 
 /// The hook's time limit in milliseconds: the default when missing or invalid, never above the maximum.
@@ -590,9 +586,9 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn cmd_and_powershell_tell_an_unknown_command_from_a_failing_one() {
+    async fn powershell_tells_an_unknown_command_from_a_failing_one() {
         let dir = tempfile::tempdir().expect("tempdir");
-        for shell in ["cmd", "powershell"] {
+        for shell in ["powershell"] {
             let missing = run_at(
                 &Env::system(),
                 "draggy-no-such-hook-command",
