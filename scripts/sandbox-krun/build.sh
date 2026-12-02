@@ -31,7 +31,7 @@ echo "deb http://snapshot.debian.org/archive/debian/$SNAPSHOT trixie main" > /et
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update
 apt-get -qq install -y --no-install-recommends \
-  bc bison flex libelf-dev libc6-dev make gcc python3 python3-pyelftools patchelf libclang-dev git curl ca-certificates zstd >/dev/null
+  bc bison flex cpio xz-utils libelf-dev libc6-dev make gcc python3 python3-pyelftools patchelf libclang-dev git curl ca-certificates zstd >/dev/null
 
 fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
 fetch /src/libkrun https://github.com/containers/libkrun "$KRUN_COMMIT"
