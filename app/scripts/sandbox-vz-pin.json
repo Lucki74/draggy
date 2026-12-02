@@ -5,6 +5,6 @@
   "packages": { "linux-image-6.12.117+deb13-arm64": "6.12.117-1", "busybox-static": "1:1.37.0-6+b9" },
   "arm64": {
     "Image": { "size": 37732288, "sha256": "0c57da85c644612106cba32d3528151c73b752ad72eb0f20b898f677406e5e65" },
-    "initramfs.cpio.gz": { "size": 1791097, "sha256": "e2461186909ef3029a1385be126d05cf153cca7d9112f900a06e43a25f0c0aca" }
+    "initramfs.cpio.gz": { "size": 1630940, "sha256": "de9a92716f4f4a76c34970b4385d7807d9f00792bd56f4fb3ab0aabbe9694fa0" }
   }
 }
