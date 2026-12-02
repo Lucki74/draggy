@@ -4,6 +4,9 @@ description: "Running the agent from a terminal or a script with draggy run: fla
 section: reference
 ---
 
+> [!NOTE]
+> The `draggy` command-line program is not in the installers yet. It comes with a later build, so the commands on this page do not work with an installed Draggy until then.
+
 `draggy run` runs the agent on one prompt in a project folder, with the file tools, commands and read-only git, and prints the answer. It talks to a provider from the bundled catalog with a key from the environment. It does not read the keys saved in the app, and it writes nothing to the app's data folder.
 
 ```bash
