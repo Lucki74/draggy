@@ -23,7 +23,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--cwd <dir>` | Le dossier de projet où travaillent les outils | le dossier courant |
 | `--tools <list>` | `all`, `none`, ou des noms d'outils séparés par des virgules | `all` |
 | `--mode <mode>` | `plan`, `ask`, `accept-edits` ou `yolo` | `ask` |
-| `--network` | Laisse les commandes de la VM du bac à sable accéder à Internet par un proxy. Linux uniquement ; sans effet avec `--mode yolo` | désactivé |
+| `--network` | Laisse les commandes de la VM du bac à sable accéder à Internet par un proxy. Sans effet avec `--mode yolo` | désactivé |
 | `--max-turns <n>` | Nombre maximal de requêtes au modèle par exécution | |
 | `--output <format>` | `text`, `json` ou `stream-json` | `text` |
 | `--json` | Identique à `--output json` | |
@@ -32,7 +32,7 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 | `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
 | `--timeout <secs>` | Arrête toute l'exécution au bout de ce délai | 600 |
 
-Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, `run_command` n'existe pas encore, donc `--tools all` l'omet et le nommer est une erreur d'utilisation.
+Les outils sont `read_file`, `write_file`, `edit_file`, `run_command`, `git_status` et `git_diff`, avec les mêmes descriptions que celles que l'application donne au modèle. Sous Windows, la CLI n'exécute les commandes que dans le bac à sable : tant qu'il n'est pas installé, et en `yolo`, `draggy run` omet `run_command` et indique pourquoi.
 
 ## Modes
 
@@ -46,11 +46,13 @@ Les modes reprennent les [autorisations](doc:permissions) de l'application, à u
 Draggy pose la question dans le terminal. `y` autorise l'appel une fois, `a` autorise le même chemin pour le reste de l'exécution, et toute autre réponse le refuse. Pour une commande, il demande à chaque fois, et `a` n'existe pas. Quand l'entrée standard n'est pas un terminal, comme dans un tube ou un script, un appel qui demande une question est refusé et le modèle en apprend la raison.
 
 > [!WARNING]
-> Sous Linux, les commandes s'exécutent dans une VM Debian qui ne voit que le dossier du projet, une fois que `draggy sandbox install` l'a installée (voir plus bas). `yolo` n'utilise jamais la VM : comme YOLO dans l'application, il lance les commandes directement sur votre ordinateur. Tant que la VM n'est pas installée, et sous macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits, et `draggy run` indique pourquoi. Il n'est pas encore disponible sous Windows. Dans les deux cas, en `ask` et `accept-edits`, Draggy vous demande avant chaque commande, et `yolo` les lance sans demander. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes lancées sur votre ordinateur, et aucune de vos variables n'entre dans la VM.
+> Sous Linux, les commandes s'exécutent dans une VM Debian qui ne voit que le dossier du projet, une fois que `draggy sandbox install` l'a installée (voir plus bas). `yolo` n'utilise jamais la VM : comme YOLO dans l'application, il lance les commandes directement sur votre ordinateur. Tant que la VM n'est pas installée, et sous macOS, `run_command` les exécute directement sur votre ordinateur, avec vos droits, et `draggy run` indique pourquoi. Sous Windows, elles s'exécutent dans un conteneur WSL qui ne voit que le dossier du projet ; la CLI n'y a pas de shell à elle, donc elle n'en exécute aucune tant que le conteneur n'est pas installé, ni en `yolo`. Dans les deux cas, en `ask` et `accept-edits`, Draggy vous demande avant chaque commande, et `yolo` les lance sans demander. `DRAGGY_API_KEY` et la variable de clé du fournisseur, comme `OPENAI_API_KEY`, ne sont pas transmises aux commandes lancées sur votre ordinateur, et aucune de vos variables n'entre dans la VM.
 
 ## Bac à sable
 
 `draggy sandbox` indique où s'exécutent les commandes. `draggy sandbox install` télécharge le disque de l'invité (environ 155 Mo) depuis les versions publiées de Draggy, compare son empreinte SHA-256 à celle fixée dans Draggy, puis le décompresse avec `zstd`. Il faut un accès à `/dev/kvm`, et libkrun dans un dossier `krun` à côté de `draggy` ou dans le dossier indiqué par `DRAGGY_KRUN_LIB_DIR`. Avec `--from <dir>`, le même fichier est pris dans un dossier au lieu d'être téléchargé. La VM garde ses fichiers dans le dossier de données de Draggy.
+
+Sous Windows, `draggy sandbox install` installe d'abord WSL s'il manque ou s'il est trop ancien pour les conteneurs. La commande vous le demande avant : Windows demande ensuite les droits d'administrateur, et WSL ne fonctionne qu'après un redémarrage de Windows. Après le redémarrage, relancez `draggy sandbox install`. Elle télécharge l'image (environ 155 Mo), vérifie son empreinte SHA-256 et l'importe dans votre propre session WSL : lancez-la donc avec votre compte, pas depuis un terminal ouvert en administrateur. `draggy sandbox` signale quand la virtualisation est désactivée ou que la plateforme de machine virtuelle n'est pas activée, car WSL ne peut alors pas démarrer.
 
 Chaque projet a sa propre VM. Elle démarre avec l'exécution, s'arrête après cinq minutes d'inactivité et repart chaque fois d'un disque propre : seules les modifications dans le dossier du projet restent. La VM n'a pas de réseau, sauf si vous passez `--network`. Dans ce cas, les commandes n'accèdent à Internet que par un proxy que Draggy fait tourner sur votre ordinateur : seuls les outils qui utilisent les variables `HTTP_PROXY` et `HTTPS_PROXY` sortent, et rien sur votre réseau local ni sur cet ordinateur n'est joignable. Si une commande de la VM crée un dépôt git, ou modifie la configuration, les hooks ou les attributs d'un dépôt, `draggy run` indique son chemin sur stderr et le laisse en place : un éditeur ou un terminal qui lance git à cet endroit pourrait exécuter ce qu'il contient. Si c'est la VM qui a créé le dépôt, le git de Draggy reste désactivé pour ce projet jusqu'à ce que vous le supprimiez. La CLI cherche le lanceur `draggy-sandbox` à côté de `draggy`, ou à l'emplacement indiqué par `DRAGGY_SANDBOX_LAUNCHER`.
 
@@ -106,7 +108,7 @@ Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `
 - Le mode par défaut est `ask` : chaque modification et chaque commande devient une question d'autorisation dans l'éditeur. Vous pouvez autoriser l'appel une fois ou le refuser. Pour les outils de fichiers, vous pouvez aussi autoriser ce chemin pour le reste de la session. Pour une commande, il demande à chaque fois.
 - Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
 - Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
-- Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux une fois installée, sauf en `yolo`, sinon directement sur votre ordinateur, et pas encore sous Windows.
+- Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux une fois installée, sauf en `yolo`, sinon directement sur votre ordinateur ; sous Windows, uniquement dans le bac à sable.
 
 Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
 
