@@ -22,6 +22,7 @@ interface Choice {
   label: string;
   detail?: string;
   capabilities?: string[];
+  cloud?: boolean;
 }
 
 /** The composer's model list: the engine's models, then each provider's ticked ones under its name.
@@ -35,7 +36,7 @@ export default function ModelChoices({
   open: boolean;
   /** The ticked model, or several when comparing. */
   model: string | string[];
-  onPick: (name: string) => void;
+  onPick: (name: string, cloud: boolean) => void;
   t: Translate;
 }) {
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
@@ -79,7 +80,7 @@ export default function ModelChoices({
     ...groups.map((group) => ({
       title: group.label,
       type: group.type,
-      choices: group.models.map((entry) => ({ name: entry.ref, label: entry.name || entry.id })),
+      choices: group.models.map((entry) => ({ name: entry.ref, label: entry.name || entry.id, cloud: entry.cloud })),
     })),
   ];
   const total = sections.reduce((sum, section) => sum + section.choices.length, 0);
@@ -119,7 +120,7 @@ export default function ModelChoices({
                 <button
                   key={choice.name}
                   type="button"
-                  onClick={() => onPick(choice.name)}
+                  onClick={() => onPick(choice.name, Boolean(choice.cloud))}
                   aria-current={picked(choice.name) ? "true" : undefined}
                   className={`w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start transition-colors hover:bg-surface-raised ${
                     picked(choice.name) ? "bg-surface-tint" : ""

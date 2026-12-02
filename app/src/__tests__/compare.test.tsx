@@ -201,6 +201,21 @@ describe("the compare view", () => {
     await waitFor(() => expect(start().disabled).toBe(false));
   });
 
+  it("says each cloud model is billed once more than one is picked", async () => {
+    const instance = { id: "openai", label: "OpenAI", kind: "cloud", type: "openai", enabled: true, pinnedModels: ["gpt-a", "gpt-b"] };
+    Object.assign(window.draggy!, { providers: { ...window.draggy!.providers, list: async () => [instance], models: async () => ({ success: false }) } });
+    picking();
+    const billed = () => screen.queryByText(en("compareBilled"));
+
+    fireEvent.click(await screen.findByRole("button", { name: /alpha/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /gpt-a/i }));
+    expect(billed()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /gpt-b/i }));
+    expect(billed()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /gpt-a/i }));
+    expect(billed()).toBeNull();
+  });
+
   it("asks for at least 2 models and a prompt before starting", async () => {
     const onStart = vi.fn(async () => {});
     const start = picking(onStart);

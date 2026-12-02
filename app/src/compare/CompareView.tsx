@@ -31,8 +31,13 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
   const [prompt, setPrompt] = useState("");
   // Starting waits on the provider list, and a second click would start a second set of chats.
   const [starting, setStarting] = useState(false);
-  const toggle = (name: string) =>
+  // Every model picked that runs in the cloud, so the bill can be mentioned before it is run up.
+  const [cloud, setCloud] = useState<string[]>([]);
+  const toggle = (name: string, isCloud: boolean) => {
     setModels((now) => (now.includes(name) ? now.filter((one) => one !== name) : now.length < MAX_COMPARED ? [...now, name] : now));
+    if (isCloud) setCloud((now) => (now.includes(name) ? now : [...now, name]));
+  };
+  const billed = models.filter((name) => cloud.includes(name)).length > 1;
   const ready = models.length >= 2 && prompt.trim().length > 0;
 
   return (
@@ -47,6 +52,7 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
         <div className="flex flex-col gap-3">
           <p className="text-[13px] text-text-secondary">{t("comparePickModels")}</p>
           <ModelChoices open model={models} onPick={toggle} t={t} />
+          {billed && <p className="text-[12px] text-text-secondary">{t("compareBilled")}</p>}
           <textarea
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
