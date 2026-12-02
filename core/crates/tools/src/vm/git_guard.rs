@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -339,6 +339,8 @@ struct Record {
 #[derive(Default)]
 struct Inner {
     file: Option<PathBuf>,
+    /// The file as this process last read or wrote it; a different one means the app or the CLI saved since.
+    stamp: Option<(SystemTime, u64)>,
     unreadable: Option<GitOff>,
     projects: BTreeMap<PathBuf, Record>,
     live: HashMap<PathBuf, Live>,
@@ -377,12 +379,14 @@ impl GitGuard {
     /// Reads the state, kept in `file` from now on; call once at startup. A missing file is a first run. An
     /// unreadable one turns git off for every project and is left alone, and the error says why.
     pub fn load(&self, file: &Path) -> Result<(), GitOff> {
+        let stamp = stamp(file);
         let read = read_state(file).map_err(|error| GitOff::Unreadable {
             file: file.to_path_buf(),
             error,
         });
         let mut inner = self.lock();
         inner.file = Some(file.to_path_buf());
+        inner.stamp = stamp;
         inner.unreadable = read.as_ref().err().cloned();
         inner.projects = read.as_ref().cloned().unwrap_or_default();
         read.map(|_| ())
@@ -402,6 +406,7 @@ impl GitGuard {
         let current = scan(&project);
         let watched = fingerprints(&project, &current, shared.as_deref());
         let mut inner = self.lock();
+        refresh(&mut inner, None);
         if let Some(live) = inner.live.get_mut(&project) {
             live.sessions += 1;
             return Ok(project);
@@ -442,7 +447,7 @@ impl GitGuard {
         inner
             .live
             .insert(project.clone(), Live { sessions: 1, scans });
-        save(&inner);
+        save(&mut inner, &project);
         Ok(project)
     }
 
@@ -473,7 +478,7 @@ impl GitGuard {
         let differ: Vec<String> = differ.map(|(entry, _)| entry).collect();
         record.changed.extend(differ);
         if (record.flagged.len(), record.changed.len()) != before {
-            save(&inner);
+            save(&mut inner, project);
         }
     }
 
@@ -485,7 +490,7 @@ impl GitGuard {
             if let Some(record) = inner.projects.get_mut(project) {
                 record.closed = true;
             }
-            save(&inner);
+            save(&mut inner, project);
         }
     }
 
@@ -517,7 +522,8 @@ impl GitGuard {
     pub async fn plan(&self, cwd: &Path) -> GitPlan {
         let cwd = real(cwd);
         let project = {
-            let inner = self.lock();
+            let mut inner = self.lock();
+            refresh(&mut inner, None);
             if let Some(off) = &inner.unreadable {
                 return GitPlan::Off(off.clone());
             }
@@ -531,9 +537,16 @@ impl GitGuard {
         decide(&project, record.as_ref(), &cwd)
     }
 
+    /// `notice` once the project's scans in flight end, whether or not a VM runs for it now.
+    pub async fn notice_settled(&self, project: &Path) -> Notice {
+        self.settled(&real(project)).await;
+        self.notice(project)
+    }
+
     pub fn notice(&self, project: &Path) -> Notice {
         let project = real(project);
-        let inner = self.lock();
+        let mut inner = self.lock();
+        refresh(&mut inner, None);
         let record = inner.projects.get(&project);
         let planted = record
             .map(|record| {
@@ -580,8 +593,39 @@ fn read_state(file: &Path) -> Result<BTreeMap<PathBuf, Record>, String> {
     Ok(state.projects)
 }
 
-/// Writes through a temporary file, so a crash mid-write leaves the old state. Never over an unreadable file.
-fn save(inner: &Inner) {
+fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(file).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Takes in what the app or the CLI saved since this process last read or wrote the file. Projects with a VM here,
+/// and `keep`, stay as this process has them: only the process running a project's VM changes its record.
+fn refresh(inner: &mut Inner, keep: Option<&Path>) {
+    let Some(file) = inner.file.clone() else {
+        return;
+    };
+    let now = stamp(&file);
+    if now == inner.stamp {
+        return;
+    }
+    inner.stamp = now;
+    match read_state(&file) {
+        Ok(projects) => {
+            inner.unreadable = None;
+            for (project, record) in projects {
+                if !inner.live.contains_key(&project) && keep != Some(project.as_path()) {
+                    inner.projects.insert(project, record);
+                }
+            }
+        }
+        Err(error) => inner.unreadable = Some(GitOff::Unreadable { file, error }),
+    }
+}
+
+/// Writes through a temporary file, so a crash mid-write leaves the old state. Never over an unreadable file. Reads
+/// first what another process saved, so writing `project` keeps the records it made.
+fn save(inner: &mut Inner, project: &Path) {
+    refresh(inner, Some(project));
     let (Some(file), None) = (&inner.file, &inner.unreadable) else {
         return;
     };
@@ -595,6 +639,7 @@ fn save(inner: &Inner) {
     if let Err(error) = written {
         tracing::warn!(target: "sandbox.git", %error, "state not saved");
     }
+    inner.stamp = stamp(file);
 }
 
 /// How git runs in `cwd` inside `project`. Once a session closed with its last scan, a repository that is not flagged
@@ -661,8 +706,7 @@ pub struct Guarded<S> {
 impl<S> Guarded<S> {
     /// The `.git` entries the guest made so far and whether Draggy's git is off, once the scans in flight end.
     pub async fn notice(&self) -> Notice {
-        GLOBAL.settled(&self.session.project).await;
-        GLOBAL.notice(&self.session.project)
+        GLOBAL.notice_settled(&self.session.project).await
     }
 
     pub fn inner(&self) -> &S {
@@ -904,6 +948,40 @@ mod tests {
         let guard = GitGuard::default();
         guard.load(file).expect("readable");
         guard
+    }
+
+    /// The app and the CLI each hold a guard on the one file; what one records, the other sees before its git runs.
+    #[tokio::test]
+    async fn what_another_process_records_is_seen_before_git_runs() {
+        let (_state, state) = project();
+        let file = state.join(STATE_FILE);
+        let (_dir, root) = project();
+        let cli = restart(&file);
+        let app = restart(&file);
+        assert_eq!(cli.plan(&root).await, GitPlan::Free);
+        app.open(&root).expect("opens");
+        repository_at(&root.join(".git"));
+        app.close(&root);
+        let off = GitPlan::Off(GitOff::Unpinned(root.join(".git")));
+        assert_eq!(cli.plan(&root).await, off);
+        assert_eq!(cli.notice(&root).planted, [root.join(".git")]);
+    }
+
+    #[tokio::test]
+    async fn a_save_keeps_what_another_process_recorded_meanwhile() {
+        let (_state, state) = project();
+        let file = state.join(STATE_FILE);
+        let (_app_dir, in_app) = project();
+        let (_cli_dir, in_cli) = project();
+        let cli = restart(&file);
+        let app = restart(&file);
+        cli.open(&in_cli).expect("opens");
+        app.open(&in_app).expect("opens");
+        repository_at(&in_app.join(".git"));
+        app.close(&in_app);
+        cli.close(&in_cli);
+        let off = GitPlan::Off(GitOff::Unpinned(in_app.join(".git")));
+        assert_eq!(restart(&file).plan(&in_app).await, off);
     }
 
     #[tokio::test]
