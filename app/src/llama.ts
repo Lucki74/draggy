@@ -301,6 +301,21 @@ export function windowCeiling(maxContext: number | null, loaded = 0): number {
   return Math.max(loaded, maxContext ?? FALLBACK_CONTEXT_LENGTH);
 }
 
+/** The window folding is measured against: null when a provider does not say. A fixed size is for the local
+ * engine only, so it never reaches a provider's model. */
+export function foldWindow(
+  model: string,
+  maxContext: number | null,
+  fixedContext: number | "max" | null | undefined,
+  loaded = 0,
+): number | null {
+  if (isRemote(model)) return maxContext;
+  if (fixedContext === "max") return maxContext ?? FALLBACK_CONTEXT_LENGTH;
+  if (typeof fixedContext === "number") return fixedContext;
+  const maxLocal = CONTEXT_BUCKETS[CONTEXT_BUCKETS.length - 1];
+  return Math.min(maxLocal, memoryCeilingFor(model) ?? maxLocal, windowCeiling(maxContext, loaded));
+}
+
 /** Tokens a window keeps free above the prompt for the reply. */
 export const REPLY_HEADROOM_TOKENS = 2048;
 

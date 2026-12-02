@@ -1,6 +1,6 @@
 //! Installs the sandbox from a local copy of the pinned root disk, then runs commands through the pool as the
 //! command tool does. Runs only when DRAGGY_SANDBOX_FILES (a folder holding that file), DRAGGY_KRUN_LAUNCHER and
-//! DRAGGY_KRUN_LIB_DIR are set; the network-on test also needs the system passt.
+//! DRAGGY_KRUN_LIB_DIR are set.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, run_in_vm};
 use draggy_tools::spawn::CancelToken;
-use draggy_tools::vm::linux::{LinuxVm, Setup, Status};
-use draggy_tools::vm::pool::Pool;
+use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
+use draggy_tools::vm::linux::{LinuxPool, Setup, Status};
 
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -27,6 +27,12 @@ async fn installed() -> Option<Arc<Setup>> {
         return None;
     };
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("vm-setup");
+    static LOADED: std::sync::Once = std::sync::Once::new();
+    LOADED.call_once(|| {
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("vm_linux-{STATE_FILE}"));
+        let _ = std::fs::remove_file(&file);
+        GitGuard::global().load(&file).expect("readable");
+    });
     let setup = Setup::new(dir.clone(), Some(launcher), Some(lib_dir));
     let _one = INSTALL.lock().await;
     if setup.status() != Status::Ready {
@@ -71,7 +77,7 @@ fn command(project: &Path, text: &str) -> CommandRequest {
     }
 }
 
-async fn run(pool: &Pool<LinuxVm>, project: &Path, network: bool, text: &str) -> CommandOutput {
+async fn run(pool: &LinuxPool, project: &Path, network: bool, text: &str) -> CommandOutput {
     run_in_vm(pool, project, network, command(project, text), None)
         .await
         .expect("runs")
@@ -219,16 +225,35 @@ async fn the_network_is_off_unless_asked_for() {
     };
     let pool = setup.pool();
     let project = tempfile::tempdir().expect("temp dir");
-    let probe = "getent hosts github.com && echo reached";
+    let probe = "echo proxy=$HTTPS_PROXY; python3 -c \"import urllib.request; print('status', urllib.request.urlopen('https://example.com', timeout=30).status)\"";
     let off = run(&pool, project.path(), false, probe).await;
-    assert!(!off.output.contains("reached"), "{}", off.output);
-    if !Setup::network_available() {
-        eprintln!("skipped network on: /usr/bin/passt is missing");
-        return;
-    }
+    assert!(off.output.contains("proxy=\n"), "{}", off.output);
+    assert!(!off.output.contains("status 200"), "{}", off.output);
     let on = run(&pool, project.path(), true, probe).await;
-    assert!(on.output.contains("reached"), "{}", on.output);
+    assert!(
+        on.output.contains("proxy=http://127.0.0.1:3128"),
+        "{}",
+        on.output
+    );
+    assert!(on.output.contains("status 200"), "{}", on.output);
     pool.stop_all().await;
+}
+
+#[tokio::test]
+async fn a_repository_the_guest_makes_reaches_the_notice_and_turns_git_off() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = setup.pool();
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path().canonicalize().expect("real");
+    let made = run(&pool, &root, false, "git init -q && echo made").await;
+    assert!(made.output.contains("made"), "{}", made.output);
+    let notice = GitGuard::global().notice_settled(&root).await;
+    assert_eq!(notice.planted, [root.join(".git")]);
+    assert_eq!(notice.git_off, Some(GitOff::Unpinned(root.join(".git"))));
+    pool.stop_all().await;
+    assert!(root.join(".git").exists(), "nothing is deleted");
 }
 
 /// Kills the launcher of the VM serving `project`, found by the project path in its arguments.

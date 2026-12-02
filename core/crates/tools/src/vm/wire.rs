@@ -6,10 +6,10 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{ExecOutput, SandboxError};
+use super::{ExecOutput, SandboxError, decode_split};
 use tokio::sync::mpsc;
 
-use crate::spawn::{CancelToken, Capture, CaptureLimits, Stream};
+use crate::spawn::{CancelToken, Capture, CaptureLimits, Captured, Stream};
 
 /// Host to guest: liveness check, answered with `PING` and nothing else.
 pub const PING: u8 = b'P';
@@ -86,7 +86,43 @@ pub async fn ping<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::Resu
     }
 }
 
-/// Runs one request over a fresh connection. Cancel drops the connection, which tells the agent to kill the run.
+/// One output stream: its capture, plus a character the last frame split.
+struct Sink {
+    capture: Capture,
+    cut: Vec<u8>,
+    stream: Stream,
+}
+
+impl Sink {
+    fn new(limits: CaptureLimits, stream: Stream) -> Self {
+        Self {
+            capture: Capture::new(limits),
+            cut: Vec::new(),
+            stream,
+        }
+    }
+
+    fn push(&mut self, text: String, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) {
+        if text.is_empty() {
+            return;
+        }
+        self.capture.push(&text);
+        if let Some(output) = output {
+            // A caller that stopped listening still gets the captured output.
+            let _ = output.send((self.stream, text));
+        }
+    }
+
+    /// A character still split at the end is invalid, so it becomes U+FFFD.
+    fn finish(mut self, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) -> Captured {
+        let rest = String::from_utf8_lossy(&self.cut).into_owned();
+        self.push(rest, output);
+        self.capture.finish()
+    }
+}
+
+/// Runs one request over a fresh connection. Cancel drops the connection, which tells the agent to kill the run's
+/// process group.
 pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: &Request,
@@ -94,8 +130,8 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     cancel: &CancelToken,
     limits: CaptureLimits,
 ) -> Result<ExecOutput, SandboxError> {
-    let mut stdout = Capture::new(limits);
-    let mut stderr = Capture::new(limits);
+    let mut stdout = Sink::new(limits, Stream::Stdout);
+    let mut stderr = Sink::new(limits, Stream::Stderr);
     let body =
         serde_json::to_vec(request).map_err(|error| SandboxError::Protocol(error.to_string()))?;
     write_frame(&mut stream, REQUEST, &body)
@@ -105,22 +141,18 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
         let frame = tokio::select! {
             frame = read_frame(&mut stream) => frame.map_err(SandboxError::Agent)?,
             () = cancel.cancelled() => {
-                return Ok(ExecOutput { exit: None, cancelled: true, stdout: stdout.finish(), stderr: stderr.finish() });
+                return Ok(ExecOutput { exit: None, cancelled: true, stdout: stdout.finish(output), stderr: stderr.finish(output) });
             }
         };
         match frame {
             Some((kind @ (STDOUT | STDERR), bytes)) => {
-                let text = String::from_utf8_lossy(&bytes);
-                let (capture, stream) = if kind == STDOUT {
-                    (&mut stdout, Stream::Stdout)
+                let sink = if kind == STDOUT {
+                    &mut stdout
                 } else {
-                    (&mut stderr, Stream::Stderr)
+                    &mut stderr
                 };
-                capture.push(&text);
-                if let Some(output) = output {
-                    // A caller that stopped listening still gets the captured output.
-                    let _ = output.send((stream, text.into_owned()));
-                }
+                let text = decode_split(&mut sink.cut, &bytes);
+                sink.push(text, output);
             }
             Some((EXIT, body)) => {
                 let exit: Exit = serde_json::from_slice(&body)
@@ -128,8 +160,8 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
                 return Ok(ExecOutput {
                     exit: Some(exit),
                     cancelled: false,
-                    stdout: stdout.finish(),
-                    stderr: stderr.finish(),
+                    stdout: stdout.finish(output),
+                    stderr: stderr.finish(output),
                 });
             }
             Some((kind, _)) => {

@@ -1,6 +1,7 @@
 import { registerTools, unregisterGroup } from "./registry";
 import type { ToolParameter, ToolSpec } from "./registry";
 import type { ToolAnnotations } from "../agent/permissions";
+import { toolSearch } from "./toolSearch";
 
 /** Turns an MCP server's tools into tools Draggy can call. The registry already had an unused
  * "external" group, so this side is only a translation. */
@@ -210,6 +211,7 @@ export function syncMcpTools(
     }
   }
 
-  if (specs.length > 0) registerTools(specs);
+  // tool_search comes and goes with the tools it searches. The registry offers it only once they are deferred.
+  if (specs.length > 0) registerTools([...specs, toolSearch]);
   return specs.length;
 }

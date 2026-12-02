@@ -164,7 +164,15 @@ describe("the breakdown", () => {
     render(<ContextWheel view={view()} t={t} />);
     open();
 
-    expect(screen.getByText("Compacts automatically at 122k tokens")).toBeTruthy();
+    expect(screen.getByText("Compacts automatically at 153k tokens")).toBeTruthy();
+  });
+
+  it("points to /compact-limit when the provider does not say how big the window is", () => {
+    render(<ContextWheel view={view({ windowUnknown: true })} t={t} />);
+    open();
+
+    expect(screen.getByText(/set a limit with \/compact-limit/)).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).not.toContain("Compacts");
   });
 
   it("says so when the point is the user's own limit", () => {
@@ -245,7 +253,7 @@ describe("the breakdown", () => {
     render(<ContextWheel view={localView} t={t} />);
     open();
 
-    expect(screen.getByText(/78\.6k/)).toBeTruthy();
+    expect(screen.getByText(/98\.3k/)).toBeTruthy();
   });
 });
 
