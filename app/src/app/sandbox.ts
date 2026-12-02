@@ -1,5 +1,6 @@
-/** The Linux sandbox VM as the renderer sees it: one status shared by the chat notice, the settings page and the
- * agent's tool environment. Other systems answer `none` and nothing here changes how they run commands. */
+/** The command sandbox as the renderer sees it, a VM on Linux and a WSL container on Windows: one status shared by
+ * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS answers `none` and
+ * nothing here changes how it runs commands. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { SandboxGitNotice, SandboxStatus } from "../types";
@@ -26,6 +27,7 @@ let state: SandboxState = {
   gitNotices: {},
 };
 const listeners = new Set<() => void>();
+let resumed = false;
 
 function publish(next: Partial<SandboxState>) {
   state = { ...state, ...next };
@@ -47,9 +49,34 @@ export async function refreshSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api) return;
   try {
-    publish({ status: await api.status() });
+    const status = await api.status();
+    publish({ status });
+    // The user agreed to the whole setup before Windows restarted for WSL, so the download goes on by itself, once:
+    // a failure stays in the notice with its button.
+    if (status.state === "missing" && status.resume === true && !resumed) {
+      resumed = true;
+      void installSandbox();
+    }
   } catch (error) {
     logRendererError("sandbox", "status failed", error);
+  }
+}
+
+/** Windows: installs WSL, which shows Windows' administrator prompt. Call it only after the user agreed to the whole
+ * setup. When WSL works without a restart, the download follows at once. */
+export async function installWsl(): Promise<void> {
+  const api = window.draggy?.sandbox;
+  if (!api || state.installing) return;
+  publish({ installing: true, failure: null });
+  try {
+    const answer = await api.installWsl();
+    publish({ failure: answer.success ? null : (answer.error ?? "") });
+  } catch (error) {
+    logRendererError("sandbox", "WSL install failed", error);
+    publish({ failure: String(error) });
+  } finally {
+    publish({ installing: false });
+    await refreshSandbox();
   }
 }
 
@@ -84,7 +111,7 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** What the agent is told: commands go to the VM, or ask first because none can start. Undefined off Linux. */
+/** What the agent is told: commands go to the sandbox, or ask first because none can start. Undefined on macOS. */
 export function commandSandbox(status: SandboxStatus): "vm" | "none" | undefined {
   if (status.state === "none") return undefined;
   return status.state === "ready" ? "vm" : "none";

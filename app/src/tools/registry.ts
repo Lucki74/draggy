@@ -52,7 +52,7 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
-  /** Linux: `vm` when commands run in the sandbox VM, `none` when no VM can start and each one asks first. */
+  /** Linux and Windows: `vm` when commands run in the sandbox, `none` when none can start and each one asks first. */
   commandSandbox?: "vm" | "none";
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;

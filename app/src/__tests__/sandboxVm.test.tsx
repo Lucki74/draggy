@@ -15,6 +15,7 @@ async function withStatus(status: SandboxStatus) {
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true })),
+    installWsl: vi.fn(async () => ({ success: true })),
     prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
     gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
@@ -64,6 +65,55 @@ describe("the notice when no VM can run commands", () => {
     unmount();
     await withStatus({ state: "none" });
     expect(render(<SandboxNotice t={t} />).container.textContent).toBe("");
+  });
+});
+
+describe("setting up the sandbox on Windows", () => {
+  it("installs WSL only after a yes, and never downloads before it", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("sandboxFallback sandboxUnavailableNoWsl");
+    fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+    expect(screen.getByText("sandboxWslConfirmTitle")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "cancel" })[0]);
+    expect(screen.queryByText("sandboxWslConfirmTitle")).toBeNull();
+    expect(api.installWsl).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxWslConfirmInstall" }));
+    });
+    expect(api.installWsl).toHaveBeenCalledTimes(1);
+    expect(api.install).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the download after the restart only when the user asked for the setup", async () => {
+    const asked = await withStatus({ state: "missing", bytes: 154_000_000, resume: true });
+    await waitFor(() => expect(asked.install).toHaveBeenCalledTimes(1));
+    expect(asked.installWsl).not.toHaveBeenCalled();
+    // A download that fails leaves the marker, so the status still says resume: it is not tried again on its own.
+    asked.install.mockResolvedValue({ success: false });
+    await act(async () => {
+      await refreshSandbox();
+    });
+    expect(asked.install).toHaveBeenCalledTimes(1);
+    const notAsked = await withStatus({ state: "missing", bytes: 154_000_000 });
+    expect(notAsked.install).not.toHaveBeenCalled();
+    const noWsl = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    expect(noWsl.installWsl).not.toHaveBeenCalled();
+  });
+
+  it("names the restart, missing virtualization and WSL's own error, and offers nothing for them", async () => {
+    for (const [status, text] of [
+      [{ state: "unavailable", reason: "restartPending" }, "sandboxUnavailableRestartPending"],
+      [{ state: "unavailable", reason: "noVirtualization" }, "sandboxUnavailableNoVirtualization"],
+      [{ state: "failed", error: "E_UNEXPECTED" }, "sandboxWslFailed E_UNEXPECTED"],
+    ] as const) {
+      await withStatus(status);
+      const { unmount } = render(<SandboxNotice t={t} />);
+      expect(screen.getByRole("status").textContent).toContain(text);
+      expect(screen.queryByRole("button")).toBeNull();
+      unmount();
+    }
   });
 });
 

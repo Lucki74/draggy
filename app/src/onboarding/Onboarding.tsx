@@ -25,6 +25,7 @@ import Provider from "./steps/Provider";
 import Ready from "./steps/Ready";
 import Preferences, { type ExtraKind, type ExtraOffer } from "./steps/Preferences";
 import { logSwallow, swallowed } from "../logger";
+import { installWsl, refreshSandbox, useSandbox } from "../app/sandbox";
 
 export interface SetupOutcome {
   path: OnboardingPath;
@@ -89,6 +90,13 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     }
   });
   const [extrasChosen, setExtrasChosen] = useState<Record<ExtraKind, boolean>>({ voice: false, library: false, image: false });
+  // Windows without WSL: the sandbox is offered with the extras, on by default, since commands need it.
+  const { status: sandboxStatus } = useSandbox();
+  const wslBytes = sandboxStatus.state === "needsWsl" ? sandboxStatus.bytes : null;
+  const [sandboxChosen, setSandboxChosen] = useState(true);
+  useEffect(() => {
+    void refreshSandbox();
+  }, []);
   // Read before the first save, so only a language never chosen is guessed from the system.
   const [firstVisit] = useState(() => {
     try {
@@ -230,8 +238,10 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         else download.dropExtra(tier.reference);
       }
     }
+    // The user ticked it on this step, so Windows' administrator prompt comes now; the rest follows the restart.
+    if (step === "preferences" && wslBytes !== null && sandboxChosen) void installWsl();
     setStep(nextStep(steps, step));
-  }, [step, flowState, choice, download, path, steps, surroundings, extrasChosen, offers]);
+  }, [step, flowState, choice, download, path, steps, surroundings, extrasChosen, offers, wslBytes, sandboxChosen]);
 
   const back = useCallback(() => setStep((current) => previousStep(steps, current)), [steps]);
 
@@ -288,6 +298,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
       value: [
         t(mode === "code" ? "codeMode" : "chatMode"),
         ...EXTRA_KINDS.filter((kind) => extrasChosen[kind] && !offers[kind]?.installed).map((kind) => t(EXTRA_LABELS[kind])),
+        ...(wslBytes !== null && sandboxChosen ? [t("onbExtraSandbox")] : []),
       ].join(" · "),
       step: "preferences" as const,
     },
@@ -374,6 +385,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               offers={offers}
               chosen={extrasChosen}
               onExtra={(kind, on) => setExtrasChosen((current) => ({ ...current, [kind]: on }))}
+              sandbox={wslBytes === null ? null : { bytes: wslBytes, chosen: sandboxChosen, onChoose: setSandboxChosen }}
               language={settings.language}
               t={t}
             />

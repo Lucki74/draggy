@@ -1519,8 +1519,26 @@ export interface ExchangeRates {
 /** Where the model's commands can run on Linux. */
 export type SandboxStatus =
   | { state: "ready" }
-  | { state: "missing"; bytes: number }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" | "noZstd" }
+  /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
+  | { state: "missing"; bytes: number; resume?: boolean }
+  /** Windows: WSL has to be installed or updated first, as administrator, and Windows restarted. */
+  | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
+  | {
+      state: "unavailable";
+      reason:
+        | "arch"
+        | "noKvm"
+        | "kvmDenied"
+        | "noLauncher"
+        | "noLibkrun"
+        | "noZstd"
+        | "noWsl"
+        | "wslOld"
+        | "noVirtualization"
+        | "restartPending";
+    }
+  /** Windows: WSL answered with an error none of the reasons explain. */
+  | { state: "failed"; error: string }
   | { state: "none" };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
@@ -2184,10 +2202,12 @@ declare global {
       };
 
       sandbox: {
-        /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
+        /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
         status: () => Promise<SandboxStatus>;
-        /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
+        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
+        /** Windows: installs WSL behind the administrator prompt. Call it only after the user agreed. */
+        installWsl: () => Promise<{ success: boolean; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

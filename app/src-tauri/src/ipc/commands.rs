@@ -24,6 +24,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:cancel" => commands_cancel);
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:install" => sandbox_install);
+    register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
 }
@@ -47,12 +48,17 @@ fn data_dir(app: &AppHandle) -> PathBuf {
 }
 
 async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()))
+    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await)
 }
 
 /// Downloads the sandbox. The renderer calls it only after the user agreed to the download.
 async fn sandbox_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// Installs WSL on Windows, behind its administrator prompt. The renderer calls it only after the user agreed.
+async fn sandbox_install_wsl(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::install_wsl(&data_dir(&app), resource_dir(&app).as_deref()).await)
 }
 
 /// Boots the VM for a chat that can run commands, so its first command does not wait for the boot.
@@ -120,8 +126,8 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     } else {
         flag(options, "sandbox") && !outside
     };
-    // On Linux the sandbox is the project's VM: the project read-write, the network as the user's setting says.
-    #[cfg(target_os = "linux")]
+    // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
+    #[cfg(any(target_os = "linux", windows))]
     if sandboxed {
         if flag(options, "background") {
             return Ok(refused(

@@ -28,6 +28,7 @@ export default function Preferences({
   offers,
   chosen,
   onExtra,
+  sandbox,
   language,
   t,
 }: {
@@ -38,6 +39,8 @@ export default function Preferences({
   offers: Record<ExtraKind, ExtraOffer | null>;
   chosen: Record<ExtraKind, boolean>;
   onExtra: (kind: ExtraKind, on: boolean) => void;
+  /** Windows without WSL: the command sandbox, which installs WSL behind an administrator prompt and a restart. */
+  sandbox: { bytes: number; chosen: boolean; onChoose: (on: boolean) => void } | null;
   language: string;
   t: (key: string) => string;
 }) {
@@ -114,6 +117,14 @@ export default function Preferences({
         {extraRow("voice", "onbExtraVoice", "onbExtraVoiceHint")}
         {extraRow("library", "onbExtraLibrary", "onbExtraLibraryHint")}
         {extraRow("image", "onbExtraImage", "onbExtraImageHint")}
+        {sandbox && (
+          <Row
+            label={t("onbExtraSandbox")}
+            description={fill(t("onbExtraSandboxHint"), { size: String(Math.ceil(sandbox.bytes / 1_000_000)) })}
+          >
+            <Checkbox checked={sandbox.chosen} onChange={sandbox.onChoose} label={t("onbExtraSandbox")} />
+          </Row>
+        )}
       </Group>
 
       <div className="space-y-3">

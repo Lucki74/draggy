@@ -1,13 +1,13 @@
-//! The model's commands in a VM on Linux: one VM per project from core's pool, set up only after the user agrees.
-//! Other systems answer `none` and keep the sandbox they have.
+//! The model's commands in a sandbox: one per project from core's pool, a libkrun VM on Linux and a WSL container on
+//! Windows, set up only after the user agrees. macOS answers `none` and keeps running commands as it does.
 
 use std::path::Path;
 
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, Notice};
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", windows))]
+mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -15,7 +15,11 @@ mod linux {
 
     use draggy_tools::shell::{CommandRequest, run_in_vm};
     use draggy_tools::spawn::CancelToken;
-    use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status};
+    #[cfg(target_os = "linux")]
+    use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+    use draggy_tools::vm::setup::{Download, Status};
+    #[cfg(windows)]
+    use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
 
     /// One command for the project's VM, as `commands:run` hands it over.
@@ -29,6 +33,7 @@ mod linux {
         pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
     }
 
+    #[cfg(target_os = "linux")]
     const LAUNCHER: &str = "draggy-sandbox";
     /// A download that sends nothing for this long is given up.
     const STALL: Duration = Duration::from_secs(30);
@@ -37,7 +42,7 @@ mod linux {
 
     struct Vms {
         setup: Arc<Setup>,
-        pool: Arc<LinuxPool>,
+        pool: Arc<HostPool>,
     }
 
     static VMS: OnceLock<Vms> = OnceLock::new();
@@ -47,23 +52,65 @@ mod linux {
     /// Made on first use, inside the async runtime the idle watch needs.
     fn vms(data_dir: &Path, resource_dir: Option<&Path>) -> &'static Vms {
         VMS.get_or_init(|| {
-            let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
-            let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-            let setup = Arc::new(Setup::new(
-                data_dir.join("sandbox").join("vm"),
-                launcher,
-                lib_dir,
-            ));
-            setup.sweep_runs();
+            #[cfg(target_os = "linux")]
+            let setup = {
+                let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
+                let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
+                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir);
+                setup.sweep_runs();
+                Arc::new(setup)
+            };
+            #[cfg(windows)]
+            let setup = {
+                let _ = resource_dir;
+                let setup = Arc::new(Setup::new(data_dir.join("sandbox").join("wsl")));
+                // Containers a crashed run left behind; the first boot does not wait for it.
+                let sweeping = Arc::clone(&setup);
+                tokio::spawn(async move { sweeping.sweep_runs().await });
+                setup
+            };
             let pool = Arc::clone(&setup).pool();
             pool.watch_idle();
             Vms { setup, pool }
         })
     }
 
-    pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        serde_json::to_value(vms(data_dir, resource_dir).setup.status())
-            .unwrap_or_else(|_| json!({ "state": "none" }))
+    /// Linux looks at files; Windows asks WSL once per run of the app.
+    async fn current(setup: &Setup) -> Status {
+        #[cfg(target_os = "linux")]
+        return setup.status();
+        #[cfg(windows)]
+        return setup.status().await;
+    }
+
+    /// The status, and on Windows `resume` when the user asked for the setup and only the import is left, as after
+    /// the restart WSL needs, so the renderer goes on with it.
+    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let status = serde_json::to_value(current(setup).await)
+            .unwrap_or_else(|_| json!({ "state": "none" }));
+        #[cfg(windows)]
+        if setup.resume_pending() {
+            let mut status = status;
+            status["resume"] = json!(true);
+            return status;
+        }
+        status
+    }
+
+    /// Installs WSL behind Windows' administrator prompt. The renderer calls it only after the user agreed.
+    pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        #[cfg(windows)]
+        let result = vms(data_dir, resource_dir).setup.install_wsl().await;
+        #[cfg(not(windows))]
+        let result: Result<(), String> = {
+            let _ = (data_dir, resource_dir);
+            Err("WSL is only for Windows.".into())
+        };
+        match result {
+            Ok(()) => json!({ "success": true }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
     }
 
     pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
@@ -119,7 +166,7 @@ mod linux {
         network: bool,
     ) -> Value {
         let vms = vms(data_dir, resource_dir);
-        if vms.setup.status() != Status::Ready {
+        if current(&vms.setup).await != Status::Ready {
             return json!({ "success": false });
         }
         match vms.pool.prepare(root, network).await {
@@ -130,7 +177,7 @@ mod linux {
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
         let vms = vms(data_dir, resource_dir);
-        if vms.setup.status() != Status::Ready {
+        if current(&vms.setup).await != Status::Ready {
             return json!({ "success": false, "error": NOT_READY });
         }
         let cancel = CancelToken::new();
@@ -294,23 +341,24 @@ fn notice_json(notice: Notice) -> Value {
     json!({ "planted": planted, "changed": changed, "more": more, "gitOff": git_off })
 }
 
-/// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
-/// `none` off Linux.
-pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::status(data_dir, resource_dir);
-    #[cfg(not(target_os = "linux"))]
+/// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
+/// the reason, `failed` with WSL's error, or `none` on macOS.
+pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::status(data_dir, resource_dir).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir);
         json!({ "state": "none" })
     }
 }
 
-/// Downloads and sets up what is missing. The renderer calls it only after the user agreed.
+/// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
+/// the user asked for before Windows restarted. It never runs an administrator step.
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::install(data_dir, resource_dir).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows))]
+    return host::install(data_dir, resource_dir).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir);
         json!({ "success": false })
@@ -324,25 +372,30 @@ pub async fn prepare(
     root: &Path,
     network: bool,
 ) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::prepare(data_dir, resource_dir, root, network).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows))]
+    return host::prepare(data_dir, resource_dir, root, network).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir, root, network);
         json!({ "success": false })
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::{VmRun, cancel, run, stop_all};
+#[cfg(any(target_os = "linux", windows))]
+pub use host::{VmRun, cancel, install_wsl, run, stop_all};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub async fn stop_all() {}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub async fn install_wsl(_data_dir: &Path, _resource_dir: Option<&Path>) -> Value {
+    json!({ "success": false })
+}
 
 #[cfg(test)]
 mod tests {
