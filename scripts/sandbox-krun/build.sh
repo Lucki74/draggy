@@ -50,7 +50,7 @@ cp /build.sh build.sh
 cat > SOURCES.txt <<EOF
 Sources of draggy-krun-$KRUN_VERSION-$KRUNFW_VERSION, built by build.sh from the Draggy repository.
 libkrun/: https://github.com/containers/libkrun commit $KRUN_COMMIT
-libkrunfw/: https://github.com/containers/libkrunfw commit $KRUNFW_COMMIT, with its kernel configs and patches
+libkrunfw/: https://github.com/containers/libkrunfw commit $KRUNFW_COMMIT, with its kernel configs
 libkrunfw/$tarball: $KERNEL_URL sha256 $KERNEL_SHA256
 EOF
 src="draggy-krun-src-$KRUN_VERSION-$KRUNFW_VERSION"
