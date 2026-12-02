@@ -160,5 +160,5 @@ export function hookNoticeText(notice: HookNotice, t: (key: string) => string): 
   const what = notice.cause === "cannotStart" ? "hookCannotStart" : notice.cause === "timedOut" ? "hookTimedOut" : "hookKilled";
   const error = notice.message.trim().replace(/\.$/, "");
   const where = t(notice.project ? "hookFixInProject" : "hookFixInSettings");
-  return `${t(what).replace("{command}", notice.command).replace("{error}", error).replace("{seconds}", String(notice.seconds))} ${where}`;
+  return `${t(what).replace("{command}", () => notice.command).replace("{error}", () => error).replace("{seconds}", String(notice.seconds))} ${where}`;
 }
