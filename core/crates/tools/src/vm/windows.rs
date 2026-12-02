@@ -3,7 +3,6 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -139,11 +138,11 @@ impl Setup {
         }
         let answer = run(&self.wslc(), &["image", "inspect", &image], PROBE).await;
         match answer {
-            Ok(output) if output.status.success() => Status::Ready,
-            Ok(output) if text(&output).contains("not found") => Status::Missing {
+            Ok(output) if output.success => Status::Ready,
+            Ok(output) if output.text.contains("not found") => Status::Missing {
                 bytes: download.size,
             },
-            Ok(output) => self.failed(text(&output)).await,
+            Ok(output) => self.failed(output.text).await,
             Err(error) => self.failed(error).await,
         }
     }
@@ -167,7 +166,7 @@ impl Setup {
         let reg = self.system.join("reg.exe");
         run(&reg, &["query", REBOOT_PENDING], PROBE)
             .await
-            .is_ok_and(|output| output.status.success())
+            .is_ok_and(|output| output.success)
     }
 
     /// Whether this process runs as administrator, whose WSL session is not the one Draggy uses.
@@ -176,7 +175,7 @@ impl Setup {
         let fltmc = self.system.join("fltmc.exe");
         run(&fltmc, &[], PROBE)
             .await
-            .is_ok_and(|output| output.status.success())
+            .is_ok_and(|output| output.success)
     }
 
     /// Installs WSL, or updates one too old for containers, as administrator: Windows shows its UAC prompt. Run it
@@ -194,17 +193,15 @@ impl Setup {
             .join("v1.0")
             .join("powershell.exe");
         let script = elevate_script(&self.system.join("wsl.exe"), reason);
-        let output = spawn::exec_hidden(
-            &powershell,
-            &["-NoProfile", "-NonInteractive", "-Command", &script],
-            |_| {},
-        )
-        .await
-        .map_err(|error| format!("{}: {error}", powershell.display()))?;
+        let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
+        let output = run(&powershell, &args, IMPORT).await;
         self.forget();
-        if !output.status.success() {
+        let output = output.inspect_err(|_| {
             let _ = std::fs::remove_file(self.requested());
-            let said = text(&output);
+        })?;
+        if !output.success {
+            let _ = std::fs::remove_file(self.requested());
+            let said = output.text;
             if said.contains("canceled by the user") {
                 return Err(
                     "Windows did not get administrator rights, so WSL was not installed.".into(),
@@ -256,11 +253,8 @@ impl Setup {
         let _ = std::fs::remove_file(&tarball);
         self.forget();
         match result {
-            Ok(output) if output.status.success() => self.done(),
-            Ok(output) => Err(format!(
-                "The image could not be imported: {}",
-                text(&output)
-            )),
+            Ok(output) if output.success => self.done(),
+            Ok(output) => Err(format!("The image could not be imported: {}", output.text)),
             Err(error) => Err(format!("The image could not be imported: {error}")),
         }
     }
@@ -276,7 +270,7 @@ impl Setup {
         let Ok(listed) = run(&self.wslc(), &["list", "--all"], PROBE).await else {
             return;
         };
-        let names = container_names(&String::from_utf8_lossy(&listed.stdout));
+        let names = container_names(&listed.stdout);
         if names.is_empty() {
             return;
         }
@@ -284,7 +278,7 @@ impl Setup {
         let Ok(running) = run(&tasklist, &["/FO", "CSV", "/NH"], PROBE).await else {
             return;
         };
-        let alive = process_ids(&String::from_utf8_lossy(&running.stdout));
+        let alive = process_ids(&running.stdout);
         for (name, pid) in names {
             if !alive.contains(&pid) {
                 tracing::info!(target: "tools.vm", %name, "leftover container removed");
@@ -308,10 +302,28 @@ impl Setup {
     }
 }
 
+/// What a program that ran to the end said. `text` has both streams, since wslc prints some errors to stdout.
+struct Ran {
+    success: bool,
+    stdout: String,
+    text: String,
+}
+
 /// Runs `program` to the end, or gives up after `limit`.
-async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Output, String> {
+async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Ran, String> {
     match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
-        Ok(Ok(output)) => Ok(output),
+        Ok(Ok(output)) => {
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let text = format!("{} {}", stderr.trim(), stdout.trim())
+                .trim()
+                .to_string();
+            Ok(Ran {
+                success: output.status.success(),
+                stdout,
+                text,
+            })
+        }
         Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
         Err(_) => Err(format!(
             "{} did not answer in {} s",
@@ -319,16 +331,6 @@ async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Output, S
             limit.as_secs()
         )),
     }
-}
-
-/// Both streams, since wslc prints some errors to stdout.
-fn text(output: &Output) -> String {
-    let both = format!(
-        "{} {}",
-        String::from_utf8_lossy(&output.stderr).trim(),
-        String::from_utf8_lossy(&output.stdout).trim()
-    );
-    both.trim().to_string()
 }
 
 /// PowerShell that starts WSL's install elevated, so Windows shows its UAC prompt, and passes its exit code on.
