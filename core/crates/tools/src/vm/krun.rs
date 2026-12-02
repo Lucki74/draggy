@@ -129,11 +129,12 @@ impl Sandbox for KrunSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
+        let output = request.output.as_ref();
         let request = guest_request(request)?;
         let stream = UnixStream::connect(&self.socket)
             .await
             .map_err(SandboxError::Agent)?;
-        wire::run(stream, &request, cancel, limits).await
+        wire::run(stream, &request, output, cancel, limits).await
     }
 
     async fn stop(mut self) {

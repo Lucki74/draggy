@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{ExecOutput, SandboxError};
-use crate::spawn::{CancelToken, Capture, CaptureLimits};
+use tokio::sync::mpsc;
+
+use crate::spawn::{CancelToken, Capture, CaptureLimits, Stream};
 
 /// Host to guest: liveness check, answered with `PING` and nothing else.
 pub const PING: u8 = b'P';
@@ -88,6 +90,7 @@ pub async fn ping<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::Resu
 pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: &Request,
+    output: Option<&mpsc::UnboundedSender<(Stream, String)>>,
     cancel: &CancelToken,
     limits: CaptureLimits,
 ) -> Result<ExecOutput, SandboxError> {
@@ -106,8 +109,19 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
             }
         };
         match frame {
-            Some((STDOUT, bytes)) => stdout.push(&String::from_utf8_lossy(&bytes)),
-            Some((STDERR, bytes)) => stderr.push(&String::from_utf8_lossy(&bytes)),
+            Some((kind @ (STDOUT | STDERR), bytes)) => {
+                let text = String::from_utf8_lossy(&bytes);
+                let (capture, stream) = if kind == STDOUT {
+                    (&mut stdout, Stream::Stdout)
+                } else {
+                    (&mut stderr, Stream::Stderr)
+                };
+                capture.push(&text);
+                if let Some(output) = output {
+                    // A caller that stopped listening still gets the captured output.
+                    let _ = output.send((stream, text.into_owned()));
+                }
+            }
             Some((EXIT, body)) => {
                 let exit: Exit = serde_json::from_slice(&body)
                     .map_err(|error| SandboxError::Protocol(error.to_string()))?;

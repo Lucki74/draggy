@@ -9,7 +9,9 @@ use std::future::Future;
 use std::io;
 use std::path::{Component, PathBuf};
 
-use crate::spawn::{CancelToken, CaptureLimits, Captured};
+use tokio::sync::mpsc;
+
+use crate::spawn::{CancelToken, CaptureLimits, Captured, Stream};
 
 /// Where the project folder appears inside the guest.
 pub const GUEST_PROJECT: &str = "/mnt/project";
@@ -29,6 +31,8 @@ pub struct ExecRequest {
     pub command: String,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Gets every chunk as it arrives, whole; the returned output is still captured within the limits.
+    pub output: Option<mpsc::UnboundedSender<(Stream, String)>>,
 }
 
 /// How a run ended. `exit` is None when it was cancelled.
@@ -95,6 +99,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use tokio::io::DuplexStream;
 
     /// Plays the agent's side of each run from a script, so the host side runs without a VM.
@@ -115,6 +120,7 @@ mod tests {
             cancel: &CancelToken,
             limits: CaptureLimits,
         ) -> Result<ExecOutput, SandboxError> {
+            let request_output = request.output.as_ref();
             let request = guest_request(request)?;
             let (host, mut guest) = tokio::io::duplex(1 << 16);
             let script = self.script;
@@ -124,7 +130,7 @@ mod tests {
                     let _ = script(request, guest).await;
                 }
             });
-            wire::run(host, &request, cancel, limits).await
+            wire::run(host, &request, request_output, cancel, limits).await
         }
 
         async fn stop(self) {}
@@ -167,11 +173,24 @@ mod tests {
         })
     }
 
+    /// Prints one line, then runs until the host hangs up.
+    fn first_line_then_hang(
+        _: wire::Request,
+        mut guest: DuplexStream,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            wire::write_frame(&mut guest, wire::STDOUT, b"line 1\n")
+                .await
+                .expect("writes");
+            let _ = wire::read_frame(&mut guest).await;
+        })
+    }
+
     fn request(command: &str, cwd: &str) -> ExecRequest {
         ExecRequest {
             command: command.into(),
             cwd: cwd.into(),
-            env: Vec::new(),
+            ..ExecRequest::default()
         }
     }
 
@@ -219,6 +238,34 @@ mod tests {
             .expect("ends");
         assert!(output.cancelled);
         assert_eq!(output.exit, None);
+    }
+
+    #[tokio::test]
+    async fn output_reaches_the_caller_before_the_run_ends() {
+        let vm = FakeSandbox::start(first_line_then_hang)
+            .await
+            .expect("starts");
+        let (sender, mut chunks) = mpsc::unbounded_channel();
+        let request = ExecRequest {
+            output: Some(sender),
+            ..request("tail -f log", "")
+        };
+        let cancel = CancelToken::new();
+        let (output, first) = tokio::join!(
+            vm.exec(&request, &cancel, CaptureLimits::unbounded()),
+            async {
+                let first = tokio::time::timeout(Duration::from_secs(5), chunks.recv()).await;
+                cancel.cancel();
+                first
+            }
+        );
+        assert_eq!(
+            first.expect("a chunk arrives while the run goes on"),
+            Some((Stream::Stdout, "line 1\n".to_string()))
+        );
+        let output = output.expect("ends");
+        assert!(output.cancelled);
+        assert_eq!(output.stdout.head, "line 1\n");
     }
 
     #[test]

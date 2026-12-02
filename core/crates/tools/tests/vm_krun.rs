@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use draggy_tools::spawn::{CancelToken, CaptureLimits};
+use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
 use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, VmConfig};
 
@@ -54,6 +54,7 @@ async fn run(vm: &KrunSandbox, command: &str, cwd: &str) -> ExecOutput {
         command: command.into(),
         cwd: cwd.into(),
         env: vec![("GREETING".into(), "hi".into())],
+        ..ExecRequest::default()
     };
     vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
         .await
@@ -249,4 +250,43 @@ async fn dropping_a_networked_vm_leaves_no_passt() {
             "{pid} outlived the drop: {state}"
         );
     }
+}
+
+#[tokio::test]
+async fn output_streams_in_order_before_the_run_ends() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let (sender, mut chunks) = tokio::sync::mpsc::unbounded_channel();
+    let request = ExecRequest {
+        command: "for i in 1 2 3; do echo $i; sleep 0.3; done".into(),
+        output: Some(sender),
+        ..ExecRequest::default()
+    };
+    let started = Instant::now();
+    let reader = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some((stream, text)) = chunks.recv().await {
+            assert_eq!(stream, Stream::Stdout);
+            seen.push((started.elapsed(), text));
+        }
+        seen
+    });
+    let output = vm
+        .exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+        .await
+        .expect("the run completes");
+    let ended = started.elapsed();
+    drop(request);
+    let seen = reader.await.expect("joins");
+    let text: String = seen.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(text, "1\n2\n3\n");
+    assert_eq!(output.stdout.head, text);
+    assert!(
+        seen[0].0 + Duration::from_millis(500) < ended,
+        "the first line came at {:?}, the run ended at {ended:?}",
+        seen[0].0
+    );
+    vm.stop().await;
 }
