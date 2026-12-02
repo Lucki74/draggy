@@ -22,8 +22,10 @@ pub const STDERR: u8 = b'E';
 /// Guest to host: a JSON `Exit`, the last frame of a run.
 pub const EXIT: u8 = b'X';
 
-/// Larger frames mean a broken peer, not output: the agent sends reads of at most 64 KiB.
+/// The largest frame the host sends, a request with a long command.
 const MAX_FRAME: u32 = 16 << 20;
+/// Larger frames from the guest mean a broken peer, not output: the agent sends reads of at most 64 KiB.
+const MAX_GUEST_FRAME: u32 = 64 << 10;
 
 /// What the agent runs: `argv` in `cwd` with exactly `env` on top of its defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +59,7 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     writer.flush().await
 }
 
-/// Reads one frame, or None at a clean end of stream between frames.
+/// Reads one frame from the guest, or None at a clean end of stream between frames.
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut header = [0u8; 5];
     match reader.read_exact(&mut header).await {
@@ -66,7 +68,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Opti
         Err(error) => return Err(error),
     }
     let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]);
-    if len > MAX_FRAME {
+    if len > MAX_GUEST_FRAME {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "frame too large",
@@ -102,21 +104,27 @@ impl Sink {
         }
     }
 
-    fn push(&mut self, text: String, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) {
+    /// Waits while the caller is behind, which stops reads from the guest until it catches up.
+    async fn push(&mut self, text: String, output: Option<&mpsc::Sender<(Stream, String)>>) {
         if text.is_empty() {
             return;
         }
         self.capture.push(&text);
         if let Some(output) = output {
             // A caller that stopped listening still gets the captured output.
-            let _ = output.send((self.stream, text));
+            let _ = output.send((self.stream, text)).await;
         }
     }
 
     /// A character still split at the end is invalid, so it becomes U+FFFD.
-    fn finish(mut self, output: Option<&mpsc::UnboundedSender<(Stream, String)>>) -> Captured {
-        let rest = String::from_utf8_lossy(&self.cut).into_owned();
-        self.push(rest, output);
+    async fn flush(&mut self, output: Option<&mpsc::Sender<(Stream, String)>>) {
+        let rest = String::from_utf8_lossy(&std::mem::take(&mut self.cut)).into_owned();
+        self.push(rest, output).await;
+    }
+
+    /// A cut left here is from a cancelled run, which streams nothing more.
+    fn finish(mut self) -> Captured {
+        self.capture.push(&String::from_utf8_lossy(&self.cut));
         self.capture.finish()
     }
 }
@@ -126,7 +134,7 @@ impl Sink {
 pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: &Request,
-    output: Option<&mpsc::UnboundedSender<(Stream, String)>>,
+    output: Option<&mpsc::Sender<(Stream, String)>>,
     cancel: &CancelToken,
     limits: CaptureLimits,
 ) -> Result<ExecOutput, SandboxError> {
@@ -137,32 +145,43 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     write_frame(&mut stream, REQUEST, &body)
         .await
         .map_err(SandboxError::Agent)?;
+    // Cancel must win while a send waits on a caller that stopped reading, so it races the whole run.
+    let exit = tokio::select! {
+        exit = pump(&mut stream, &mut stdout, &mut stderr, output) => Some(exit?),
+        () = cancel.cancelled() => None,
+    };
+    Ok(ExecOutput {
+        exit,
+        cancelled: exit.is_none(),
+        stdout: stdout.finish(),
+        stderr: stderr.finish(),
+    })
+}
+
+/// Moves the guest's output into the sinks until the exit frame.
+async fn pump<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    stdout: &mut Sink,
+    stderr: &mut Sink,
+    output: Option<&mpsc::Sender<(Stream, String)>>,
+) -> Result<Exit, SandboxError> {
     loop {
-        let frame = tokio::select! {
-            frame = read_frame(&mut stream) => frame.map_err(SandboxError::Agent)?,
-            () = cancel.cancelled() => {
-                return Ok(ExecOutput { exit: None, cancelled: true, stdout: stdout.finish(output), stderr: stderr.finish(output) });
-            }
-        };
-        match frame {
+        match read_frame(stream).await.map_err(SandboxError::Agent)? {
             Some((kind @ (STDOUT | STDERR), bytes)) => {
                 let sink = if kind == STDOUT {
-                    &mut stdout
+                    &mut *stdout
                 } else {
-                    &mut stderr
+                    &mut *stderr
                 };
                 let text = decode_split(&mut sink.cut, &bytes);
-                sink.push(text, output);
+                sink.push(text, output).await;
             }
             Some((EXIT, body)) => {
-                let exit: Exit = serde_json::from_slice(&body)
+                let exit = serde_json::from_slice(&body)
                     .map_err(|error| SandboxError::Protocol(error.to_string()))?;
-                return Ok(ExecOutput {
-                    exit: Some(exit),
-                    cancelled: false,
-                    stdout: stdout.finish(output),
-                    stderr: stderr.finish(output),
-                });
+                stdout.flush(output).await;
+                stderr.flush(output).await;
+                return Ok(exit);
             }
             Some((kind, _)) => {
                 return Err(SandboxError::Protocol(format!("unexpected frame {kind}")));
