@@ -188,6 +188,15 @@ async fn network_on_reaches_example_com_but_not_the_hosts_127_0_0_1() {
     );
 }
 
+/// For runs of `yes`: the host reads the guest at full speed, and tests beside measure this process's memory.
+fn small() -> CaptureLimits {
+    CaptureLimits {
+        limit: 1 << 16,
+        head: 1 << 15,
+        tail: 1 << 15,
+    }
+}
+
 /// Cancels `command` after 300 ms and checks the guest has no process named `name` left.
 async fn assert_cancel_leaves_nothing(
     command: &str,
@@ -210,13 +219,10 @@ async fn assert_cancel_leaves_nothing(
         ..ExecRequest::default()
     };
     let started = Instant::now();
-    let output = tokio::time::timeout(
-        Duration::from_secs(5),
-        vm.exec(&request, &cancel, CaptureLimits::unbounded()),
-    )
-    .await
-    .expect("cancel ends the run")
-    .expect("ends");
+    let output = tokio::time::timeout(Duration::from_secs(5), vm.exec(&request, &cancel, small()))
+        .await
+        .expect("cancel ends the run")
+        .expect("ends");
     assert!(output.cancelled);
     assert!(
         started.elapsed() < Duration::from_millis(1300),
@@ -271,7 +277,7 @@ async fn a_timeout_kills_a_run_whose_caller_stopped_reading() {
     let started = Instant::now();
     let ran = tokio::time::timeout(
         Duration::from_millis(500),
-        vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded()),
+        vm.exec(&request, &CancelToken::new(), small()),
     )
     .await;
     assert!(ran.is_err(), "the run ended on its own: {ran:?}");
@@ -312,12 +318,7 @@ async fn a_caller_that_stopped_reading_does_not_stall_other_runs() {
         cancel.cancel();
         (ran, started.elapsed())
     };
-    let limits = CaptureLimits {
-        limit: 1 << 16,
-        head: 1 << 15,
-        tail: 1 << 15,
-    };
-    let (flooded, (ran, took)) = tokio::join!(vm.exec(&flood, &cancel, limits), other);
+    let (flooded, (ran, took)) = tokio::join!(vm.exec(&flood, &cancel, small()), other);
     assert!(flooded.expect("ends").cancelled);
     let ran = ran.expect("the other run is not stalled");
     eprintln!("the other run took {took:?}");
@@ -348,11 +349,6 @@ async fn a_caller_that_never_reads_keeps_host_memory_bounded() {
         output: Some(sender),
         ..ExecRequest::default()
     };
-    let limits = CaptureLimits {
-        limit: 1 << 16,
-        head: 1 << 15,
-        tail: 1 << 15,
-    };
     let cancel = CancelToken::new();
     let before = resident_bytes();
     let watch = async {
@@ -366,7 +362,7 @@ async fn a_caller_that_never_reads_keeps_host_memory_bounded() {
         cancel.cancel();
         (grown, started.elapsed())
     };
-    let (output, (grown, after)) = tokio::join!(vm.exec(&request, &cancel, limits), watch);
+    let (output, (grown, after)) = tokio::join!(vm.exec(&request, &cancel, small()), watch);
     drop(unread);
     eprintln!("resident memory grew {} KiB in {after:?}", grown >> 10);
     assert!(output.expect("ends").cancelled);
