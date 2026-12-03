@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
 import { commandSandbox, publishGitNotice, recheckSandbox, refreshSandbox, useSandbox, useVmBoot } from "../app/sandbox";
+import { translations } from "../translations";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
 
 /** The Linux sandbox VM in the renderer: the notice that names why commands ask first, the download that waits for a
@@ -80,6 +81,19 @@ describe("a sandbox that did not answer", () => {
     });
     expect(api.status).toHaveBeenLastCalledWith({ fresh: true });
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does not say it did not answer when WSL answered with an error", async () => {
+    await withStatus({ state: "failed", error: "Catastrophic failure. Error code: Wsl/Service/E_UNEXPECTED" });
+    const en = (key: string) => (translations.en as Record<string, string>)[key] ?? key;
+    for (const yolo of [false, true]) {
+      const { unmount } = render(<SandboxNotice t={en} yolo={yolo} />);
+      const text = screen.getByRole("status").textContent ?? "";
+      expect(text).not.toMatch(/did not answer|WSL said/);
+      expect(text).toContain("Wsl/Service/E_UNEXPECTED");
+      unmount();
+    }
+    expect(en("sandboxNoAnswerRefused")).not.toMatch(/did not answer/);
   });
 
   it("is looked at again in the background, and the turn after it answers runs commands in it", async () => {

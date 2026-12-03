@@ -39,8 +39,8 @@ mod host {
     const STALL: Duration = Duration::from_secs(30);
     /// Told to the model when no VM can run its command, so it asks the user instead.
     const NOT_READY: &str = "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
-    /// For a sandbox that is set up but did not answer, which Draggy checks again.
-    const NOT_ANSWERING: &str = "The sandbox did not answer, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval.";
+    /// For a sandbox that is set up but failed or did not answer, which Draggy checks again.
+    const NOT_ANSWERING: &str = "The sandbox is not working, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval.";
 
     struct Vms {
         setup: Arc<Setup>,
