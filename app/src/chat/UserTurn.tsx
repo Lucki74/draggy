@@ -36,7 +36,9 @@ export function UserTurn({
   currentVersionIndex,
   t,
 }: UserTurnProps) {
-  const [isEditing, setIsEditing] = useState(false);
+  // Open until the edit lands as a new version, so cancelling the rewind it asks for keeps the typed text.
+  const [editingAt, setEditingAt] = useState<number | null>(null);
+  const isEditing = editingAt === totalVersions;
   const [editContent, setEditContent] = useState("");
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
   const [editWidth, setEditWidth] = useState(0);
@@ -53,7 +55,8 @@ export function UserTurn({
   }, [isEditing, editContent, editWidth]);
 
   return (
-    <div className="group/turn flex flex-col items-end gap-1.5 max-w-full">
+    // Full width only while editing, so the edit box's min width resolves but hover still reveals the actions only over the turn.
+    <div className={`group/turn flex flex-col items-end gap-1.5 max-w-full ${isEditing ? "w-full" : ""}`}>
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 justify-end">
           {attachments.map((file, fIdx) => {
@@ -100,16 +103,13 @@ export function UserTurn({
             style={{ fontSize: "var(--chat-font-size)" }}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="dense" onClick={() => setIsEditing(false)}>
+            <Button variant="ghost" size="dense" onClick={() => setEditingAt(null)}>
               {t("cancel")}
             </Button>
             <Button
               variant="primary"
               size="dense"
-              onClick={() => {
-                onEditMessage(idx, editContent);
-                setIsEditing(false);
-              }}
+              onClick={() => onEditMessage(idx, editContent)}
             >
               {t("save")}
             </Button>
@@ -138,11 +138,12 @@ export function UserTurn({
           <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
           <IconButton
             name="pencil-simple"
-            label={t("edit")}
+            label={forkDisabled ? t("editBusy") : t("edit")}
             size="sm"
+            disabled={forkDisabled}
             onClick={() => {
               setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-              setIsEditing(true);
+              setEditingAt(totalVersions);
               setEditContent(text);
             }}
           />

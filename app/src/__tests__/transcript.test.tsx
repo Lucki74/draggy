@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Transcript } from "../chat/Transcript";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
@@ -160,5 +160,117 @@ describe("a note added before the next turn", () => {
 
     renderWith(queueWith(["use tabs"]), { ...chatWith([]), isGenerating: false });
     expect(screen.queryByText("use tabs")).toBeNull();
+  });
+});
+
+describe("opening a saved chat", () => {
+  /** jsdom has no layout: the box reports a height the test sets and clamps scrollTop like a browser. */
+  const observers: { callback: ResizeObserverCallback; observed: number; disconnected: boolean }[] = [];
+  let height = 0;
+  let top = 0;
+
+  beforeEach(() => {
+    observers.length = 0;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        entry: (typeof observers)[number];
+        constructor(callback: ResizeObserverCallback) {
+          this.entry = { callback, observed: 0, disconnected: false };
+          observers.push(this.entry);
+        }
+        observe() {
+          this.entry.observed++;
+        }
+        disconnect() {
+          this.entry.disconnected = true;
+        }
+      },
+    );
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const savedChat = (id: string) =>
+    ({
+      id,
+      title: "Saved",
+      isGenerating: false,
+      messages: Array.from({ length: 40 }, (_, i) => ({ id: `${id}-${i}`, role: i % 2 ? "assistant" : "user", content: `Turn ${i}` })),
+    }) as unknown as ChatSession;
+
+  const transcript = (chat: ChatSession) => (
+    <Transcript chat={chat} copiedIndex={null} settings={defaultSettings} onRegenerate={vi.fn()} onSwitchVersion={vi.fn()} onEditMessage={vi.fn()} copyToClipboard={vi.fn()} t={t} />
+  );
+
+  /** Gives the scroll box a fake layout before the switch effect reads it. */
+  const withLayout = () => {
+    height = 1000;
+    top = 0;
+    const descriptors = {
+      scrollHeight: { get: () => height, configurable: true },
+      clientHeight: { get: () => 400, configurable: true },
+      scrollTop: { get: () => top, set: (value: number) => (top = Math.max(0, Math.min(value, height - 400))), configurable: true },
+    };
+    Object.defineProperties(HTMLDivElement.prototype, descriptors);
+  };
+
+  afterEach(() => {
+    for (const name of ["scrollHeight", "clientHeight", "scrollTop"]) delete (HTMLDivElement.prototype as unknown as Record<string, unknown>)[name];
+  });
+
+  /** Late content (pictures, highlighted code, diagrams) makes the transcript taller. */
+  const grow = (to: number) => {
+    height = to;
+    for (const one of observers.filter((entry) => !entry.disconnected)) one.callback([], {} as ResizeObserver);
+  };
+
+  const gap = () => height - top - 400;
+
+  it("ends within 1px of the bottom after pictures and code blocks render", () => {
+    withLayout();
+    render(transcript(savedChat("c1")));
+    expect(gap()).toBeLessThanOrEqual(1);
+
+    grow(2600);
+    grow(4100);
+    expect(gap()).toBeLessThanOrEqual(1);
+  });
+
+  it("stays where the user scrolled while the rest loads", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    grow(2600);
+    const scroller = container.querySelector(".overflow-y-auto")!;
+
+    fireEvent.wheel(scroller, { deltaY: -100 });
+    grow(4100);
+    expect(top).toBe(2200);
+
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    grow(4500);
+    expect(gap()).toBeLessThanOrEqual(1);
+  });
+
+  it("stays put after a scrollbar or keyboard scroll up too", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    top = 300;
+    fireEvent.scroll(scroller);
+
+    grow(3000);
+    expect(top).toBe(300);
+  });
+
+  it("lets go of the old chat's observer on a switch and on unmount", () => {
+    withLayout();
+    const { rerender, unmount } = render(transcript(savedChat("c1")));
+    rerender(transcript(savedChat("c2")));
+    expect(observers.map((one) => one.disconnected)).toEqual([true, false]);
+
+    unmount();
+    expect(observers.every((one) => one.disconnected)).toBe(true);
   });
 });
