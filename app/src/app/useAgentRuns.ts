@@ -17,6 +17,8 @@ import type {
   QueuedMessage,
 } from "../types";
 import { swallowed } from "../logger";
+import { listAllModels } from "../ai/providers";
+import { onProvidersChange } from "../providers/useProviders";
 import { turnPricer } from "../stats/pricing";
 import { commandPlace } from "./sandbox";
 import { budgetStop } from "../stats/budgetGuard";
@@ -90,6 +92,24 @@ export interface AgentRuns {
 /** The task manager wired to React: created once and re-pointed each render, so its handlers keep
  * one identity yet never read a stale model. */
 export function useAgentRuns(input: AgentRunsInput): AgentRuns {
+  // Until the providers' listing loads, every model counts as local and waits its turn.
+  const [cloud, setCloud] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void listAllModels()
+        .then((groups) => {
+          if (live) setCloud(new Set(groups.flatMap((group) => group.models.filter((model) => model.cloud).map((model) => model.ref))));
+        })
+        .catch(swallowed("app", "unlisted models wait their turn like local ones"));
+    load();
+    const stop = onProvidersChange(load);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+
   const host: TaskHost = {
     getModel: () => input.model,
     getLint: () => input.lint ?? null,
@@ -104,6 +124,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       void window.draggy?.browserAgent?.release().catch(swallowed("app", "the main process already logged this call"));
     },
     oneTurnAtATime: true,
+    isCloud: (model) => cloud.has(model),
     getSession: input.getSession,
     addSession: input.addSession,
     updateSession: input.updateSession,
