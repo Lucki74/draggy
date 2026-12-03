@@ -1259,13 +1259,18 @@ fn opening(data: &Path, roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<O
     if has_stream(&real) || !(meta.is_file() || meta.is_dir()) {
         return Err(Refused::NotFile);
     }
-    if meta.is_dir() || is_executable(&path_text(&real)) || marked_executable(&meta) {
+    let no_extension = real.extension().is_none();
+    if meta.is_dir()
+        || is_executable(&path_text(&real))
+        || (no_extension && marked_executable(&meta))
+    {
         return Ok(Opening::Reveal(real));
     }
     Ok(Opening::Open(real))
 }
 
-/// A path under the output folder or the chats folder. None when it names neither, so the project rule decides.
+/// A path under the output folder or the chats folder, with credential names below it refused as in the project.
+/// None when it names neither, so the project rule decides.
 fn made_by_draggy(data: &Path, raw: &str) -> Option<Result<PathBuf, Refused>> {
     if raw.is_empty() {
         return None;
@@ -1278,7 +1283,13 @@ fn made_by_draggy(data: &Path, raw: &str) -> Option<Result<PathBuf, Refused>> {
         Ok(real) => real,
         Err(_) => return Some(Err(Refused::Missing)),
     };
-    let still_inside = fs::canonicalize(&dir).is_ok_and(|dir| fs_guard::is_inside(&dir, &real));
+    let still_inside = fs::canonicalize(&dir).is_ok_and(|dir| {
+        fs_guard::is_inside(&dir, &real)
+            && !real
+                .iter()
+                .skip(dir.iter().count())
+                .any(|part| fs_guard::is_denied_name(&part.to_string_lossy()))
+    });
     Some(if still_inside {
         Ok(real)
     } else {
@@ -1315,7 +1326,7 @@ fn names_inside(dir: &Path, asked: &Path) -> bool {
         || fs::canonicalize(dir).is_ok_and(|real| is_inside(&real, asked))
 }
 
-/// macOS runs a file marked executable in Terminal, whatever its name.
+/// macOS runs a file with no extension in Terminal when it is marked executable. A named type opens by its type.
 #[cfg(unix)]
 fn marked_executable(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -1746,6 +1757,15 @@ mod open_tests {
     }
 
     #[test]
+    fn credentials_in_draggys_folders_are_refused() {
+        let disk = Disk::new();
+        let env = write(&disk.data.join("chats/other/.env"));
+        assert_eq!(disk.open(&env), Err(Refused::Outside));
+        let key = write(&created_dir(&disk.data).join(".ssh/notes.txt"));
+        assert_eq!(disk.open_without_project(&key), Err(Refused::Outside));
+    }
+
+    #[test]
     fn a_file_that_is_gone_says_so() {
         let disk = Disk::new();
         assert_eq!(disk.open("gone.txt"), Err(Refused::Missing));
@@ -1785,6 +1805,16 @@ mod open_tests {
         let _socket =
             std::os::unix::net::UnixListener::bind(disk.project.join("pipe.txt")).unwrap();
         assert_eq!(disk.open("pipe.txt"), Err(Refused::NotFile));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_marked_executable_opens_by_its_type() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = Disk::new();
+        let report = write(&disk.project.join("report.pdf"));
+        fs::set_permissions(&report, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(disk.open("report.pdf"), Ok(Opening::Open(report)));
     }
 
     #[cfg(target_os = "linux")]
