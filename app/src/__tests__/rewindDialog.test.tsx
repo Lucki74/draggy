@@ -140,6 +140,84 @@ describe("RewindDialog", () => {
     expect(screen.queryByText("rewindTooManyVersions")).toBeNull();
   });
 
+  describe("saving an edit", () => {
+    const edited = (over: Partial<Parameters<typeof RewindDialog>[0]["request"]> = {}) => ({ messages: () => messages, index: 0, edit: "go again", ...over });
+
+    it("undoes two edited files and a created one, newest first, then sends the edit once", async () => {
+      const files = stubFiles([state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "new"), { ...state(3, "/p/new.ts", "new"), beforeHash: null }]);
+      const twice: Message[] = [messages[0], { ...messages[1], steps: [...messages[1].steps!, { id: "s3", type: "edit_file", content: "", checkpointId: 3 }] }];
+      const onRewound = open({ request: edited({ messages: () => twice }) });
+      const apply = await screen.findByRole("button", { name: "rewindApply" });
+      expect(screen.getByText("rewindEditDescription")).toBeTruthy();
+      expect(screen.getByText("/p/new.ts")).toBeTruthy();
+      expect(onRewound).not.toHaveBeenCalled();
+      fireEvent.click(apply);
+      await waitFor(() => expect(onRewound).toHaveBeenCalledTimes(1));
+      expect(onRewound).toHaveBeenCalledWith(0);
+      expect(files.revert.mock.calls).toEqual([[3], [2], [1]]);
+    });
+
+    it("goes straight through with no dialog when nothing after the message is left to undo", async () => {
+      const files = stubFiles([]);
+      const onRewound = open({ request: edited() });
+      await waitFor(() => expect(onRewound).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(files.revert).not.toHaveBeenCalled();
+    });
+
+    it("asks nothing and calls no bridge for a chat whose replies changed no file", async () => {
+      const plain: Message[] = [{ id: "u1", role: "user", content: "hi" }, { id: "a1", role: "assistant", content: "hello" }];
+      const onRewound = open({ request: edited({ messages: () => plain }) });
+      await waitFor(() => expect(onRewound).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("names a file edited by hand and waits for Overwrite before touching anything", async () => {
+      const files = stubFiles([state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "hand")]);
+      const onRewound = open({ request: edited() });
+      const apply = await screen.findByRole("button", { name: "rewindOverwrite" });
+      expect(screen.getByText("rewindChangedOutside").closest("li")?.textContent).toContain("/p/b.ts");
+      expect(screen.getByText("rewindOverwriteWarning")).toBeTruthy();
+      expect(files.revert).not.toHaveBeenCalled();
+      fireEvent.click(apply);
+      await waitFor(() => expect(onRewound).toHaveBeenCalledTimes(1));
+    });
+
+    it("does not send on top of a rewind that stopped partway, and says what was restored", async () => {
+      const files = stubFiles([state(1, "/p/a.ts", "new"), state(2, "/p/b.ts", "new")]);
+      files.revert.mockImplementation(async (id: number) => (id === 1 ? { success: false, error: "file is locked", id } : { success: true, id }));
+      const onRewound = open({ request: edited() });
+      fireEvent.click(await screen.findByRole("button", { name: "rewindApply" }));
+      expect(await screen.findByText("rewindFailed")).toBeTruthy();
+      expect(screen.getByText("file is locked")).toBeTruthy();
+      expect(screen.getByText(/rewindRestored \/p\/b\.ts/)).toBeTruthy();
+      expect(onRewound).not.toHaveBeenCalled();
+    });
+
+    it("neither undoes nor sends while a turn runs, even with nothing to undo", async () => {
+      const files = stubFiles([state(1, "/p/a.ts", "new")]);
+      const onRewound = open({ request: edited(), busy: () => true });
+      fireEvent.click(await screen.findByRole("button", { name: "rewindApply" }));
+      expect(await screen.findByText("rewindBusy")).toBeTruthy();
+      expect(files.revert).not.toHaveBeenCalled();
+      cleanup();
+      stubFiles([]);
+      const quiet = open({ request: edited(), busy: () => true });
+      expect(await screen.findByText("rewindBusy")).toBeTruthy();
+      expect(quiet).not.toHaveBeenCalled();
+      expect(onRewound).not.toHaveBeenCalled();
+    });
+
+    it("is not held back by the reply's version limit, since the edit keeps what followed behind the message's own arrows", async () => {
+      stubFiles([state(1, "/p/a.ts", "new")]);
+      const full: Message[] = [messages[0], { ...messages[1], versions: Array.from({ length: 10 }, (_, at) => ({ content: `v${at}` })) }];
+      open({ request: edited({ messages: () => full }) });
+      const apply = (await screen.findByRole("button", { name: "rewindApply" })) as HTMLButtonElement;
+      expect(apply.disabled).toBe(false);
+      expect(screen.queryByText("rewindTooManyVersions")).toBeNull();
+    });
+  });
+
   it("keeps the file name of a long path, cutting its start", async () => {
     const long = `/home/someone/projects/${"deep/".repeat(12)}settings.json`;
     stubFiles([state(1, long, "new")]);

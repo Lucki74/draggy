@@ -55,4 +55,20 @@ describe("UserTurn", () => {
     expect(box?.parentElement).toBe(row);
     expect(row?.classList.contains("w-full")).toBe(true);
   });
+  it("sends nothing when the edit is cancelled", () => {
+    const onEditMessage = vi.fn();
+    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={onEditMessage} onSwitchVersion={vi.fn()} totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    fireEvent.click(screen.getByRole("button", { name: "edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "changed" } });
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    expect(onEditMessage).not.toHaveBeenCalled();
+    expect(screen.getByText("hi")).toBeTruthy();
+  });
+
+  // Saving an edit rewinds, and a rewind waits for the running reply, so editing does too.
+  it("turns editing off while a reply is being written, like rewind", () => {
+    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} onRewind={vi.fn()} forkDisabled totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    expect((screen.getByRole("button", { name: "editBusy" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "rewindBusy" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
