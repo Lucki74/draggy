@@ -774,7 +774,7 @@ export default function AppShell({
     watchingRef.current = viewMode === "chat" ? currentChatId : null;
   });
 
-  const { regenerate, switchVersion, editMessage } = runs;
+  const { regenerate, switchVersion } = runs;
   const chatId = currentChatId ?? "";
 
   useVmBoot({
@@ -856,11 +856,12 @@ export default function AppShell({
     },
     [chatId, store],
   );
+  // Saving an edit is a rewind to that message that sends the new wording once the files are back.
   const onEditMessageChat = useCallback(
     (mIdx: number, content: string) => {
-      if (chatId) editMessage(chatId, mIdx, content);
+      if (chatId) setRewind({ chatId, messages: () => store.getSession(chatId)?.messages ?? [], index: mIdx, edit: content });
     },
-    [chatId, editMessage],
+    [chatId, store],
   );
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
@@ -1496,7 +1497,7 @@ export default function AppShell({
             busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
             onRewound={(cutAt) => {
-              const cut = runs.rewindTo(rewind.chatId, cutAt);
+              const cut = rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit);
               if (cut) setRewind(null);
               return cut;
             }}
