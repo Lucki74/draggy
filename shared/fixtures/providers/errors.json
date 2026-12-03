@@ -214,6 +214,48 @@
       }
     },
     {
+      "name": "vLLM without tool calling switched on is tools-unsupported",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\":{\"message\":\"\\\"auto\\\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set\"}}"
+      },
+      "expected": {
+        "kind": "provider-tools-unsupported",
+        "status": 400,
+        "message": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set",
+        "providerMessage": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
+      }
+    },
+    {
+      "name": "llama.cpp without --jinja is tools-unsupported",
+      "input": {
+        "op": "response",
+        "status": 500,
+        "body": "{\"error\":{\"message\":\"tools param requires --jinja flag\"}}"
+      },
+      "expected": {
+        "kind": "provider-tools-unsupported",
+        "status": 500,
+        "message": "tools param requires --jinja flag",
+        "providerMessage": "tools param requires --jinja flag"
+      }
+    },
+    {
+      "name": "an Ollama model without tools is tools-unsupported, not model-not-found",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\":{\"message\":\"registry.ollama.ai/library/gemma:2b does not support tools\"}}"
+      },
+      "expected": {
+        "kind": "provider-tools-unsupported",
+        "status": 400,
+        "message": "registry.ollama.ai/library/gemma:2b does not support tools",
+        "providerMessage": "registry.ollama.ai/library/gemma:2b does not support tools"
+      }
+    },
+    {
       "name": "a refused connection is unreachable with the cause's words",
       "input": {
         "op": "network",

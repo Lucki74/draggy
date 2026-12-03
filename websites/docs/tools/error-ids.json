@@ -31,6 +31,7 @@
   "provider-rate-limited",
   "provider-refused",
   "provider-region-unavailable",
+  "provider-tools-unsupported",
   "provider-unknown-error",
   "provider-unreachable",
   "tool-call-unreadable",

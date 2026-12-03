@@ -388,7 +388,20 @@ mod watcher_tests {
     use super::{ignored_change, is_change};
     use notify::{RecursiveMode, Watcher};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    /// Events until the stream has been quiet for 500 ms, giving up after 10 s.
+    fn settle(events: &mpsc::Receiver<notify::Event>) -> Vec<notify::Event> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = Vec::new();
+        while let Ok(event) = events.recv_timeout(Duration::from_millis(500)) {
+            seen.push(event);
+            if Instant::now() > deadline {
+                break;
+            }
+        }
+        seen
+    }
 
     /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
     fn reported(act: impl FnOnce(&std::path::Path)) -> Vec<String> {
@@ -427,10 +440,11 @@ mod watcher_tests {
             })
             .unwrap();
         watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        // FSEvents can deliver the setup writes after the watch starts; drop them before acting.
+        settle(&events);
         act(root);
-        std::thread::sleep(Duration::from_millis(300));
-        events
-            .try_iter()
+        settle(&events)
+            .into_iter()
             .flat_map(|event| event.paths)
             .map(|path| {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();

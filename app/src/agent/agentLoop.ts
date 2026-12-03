@@ -157,6 +157,7 @@ import type {
   UserQuestion,
   UserReply,
 } from "../types";
+import { uiFill, uiText } from "../i18n";
 
 // Re-exported for the screens that warm the model with the same value.
 export { KEEP_ALIVE };
@@ -1732,7 +1733,7 @@ ${report}` });
         // An engine left running from before keeps its own window; the prompt is fitted to that one.
         if (autoWindow && started?.contextSize && started.contextSize < numCtx) {
           limitContextSize(model, started.contextSize);
-          throw new ContextOverflowError(`The engine serves a ${started.contextSize}-token window.`, null, true);
+          throw new ContextOverflowError(uiFill("engineWindowServed", { n: started.contextSize }), null, true);
         }
       }
 
@@ -1816,7 +1817,7 @@ ${report}` });
             throw new Error(message);
           }
           const body = attempt.body?.getReader();
-          if (!body) throw new Error("No response");
+          if (!body) throw new Error(uiText("engineNoResponse"));
           // The first chunk is read here so a reply that drops before saying anything is asked for again.
           return openStream(sseToLlamaChunks(body));
         },
@@ -2144,7 +2145,7 @@ ${report}` });
 
       // A pass the window cut off is done again in a bigger or a fitted window, not ended for the turn.
       if (outOfContext && autoWindow && fitRetries < MAX_FIT_RETRIES && !signal.aborted) {
-        throw new ContextOverflowError("The reply ran out of context.");
+        throw new ContextOverflowError(uiText("replyRanOutOfContext"));
       }
       fitRetries = 0;
 
