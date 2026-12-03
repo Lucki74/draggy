@@ -161,6 +161,12 @@ export const COMMAND_PLACE_PROMPTS = {
   none: `Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot.`,
 } as const;
 
+/** Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage. */
+export const VM_NETWORK_PROMPTS = {
+  on: `Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused.`,
+  off: `The VM has no network, so do not try to download or install anything from the internet.`,
+} as const;
+
 export const PLAN_PROMPT = `For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist.`;
 
 export const VOICE_SEARCH_MARKER = /^\s*SEARCH\s*:\s*(.*)/i;
@@ -317,7 +323,10 @@ export function buildSystemPrompt(
 
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
-    parts.push(COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "none"]);
+    const place = COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "none"];
+    // A chat without a project always gets a VM with no network, whatever the setting says.
+    const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork && !environment.chatFolder ? "on" : "off"];
+    parts.push(environment.commandSandbox === "vm" ? `${place} ${network}` : place);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);

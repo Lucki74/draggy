@@ -35,8 +35,8 @@ function BucketTable({
   return (
     <Field label={title}>
       <div className="overflow-x-auto rounded-md shadow-[0_0_0_1px_var(--rule-strong)]">
-        <table className="w-full text-[13px] tabular-nums">
-          <thead className="text-[12px] text-text-tertiary">
+        <table className="w-full text-[0.8125rem] tabular-nums">
+          <thead className="text-[0.75rem] text-text-tertiary">
             <tr>
               <th className="px-3 py-2 text-start font-medium">{keyHeader}</th>
               <th className="px-3 py-2 text-end font-medium">{t("statsTurns")}</th>
@@ -49,7 +49,7 @@ function BucketTable({
             {buckets.map((bucket) => (
               <tr key={bucket.key} className="border-t border-rule">
                 <td
-                  className="px-3 py-2 font-mono text-[12px] text-text-primary"
+                  className="px-3 py-2 font-mono text-[0.75rem] text-text-primary"
                   title={bucket.priceId ? `OpenRouter: ${bucket.priceId}` : undefined}
                 >
                   {bucket.key}
@@ -84,7 +84,7 @@ export default function CostSection({ t, cost, from, to, locale }: CostSectionPr
   const hasLocal = cost.byModel.some((bucket) => bucket.priceId !== undefined);
   const hasMoney = cost.paidTurns > 0 || cost.savedMicros > 0 || hasLocal;
   if (!hasMoney) {
-    return <p className="max-w-[52ch] text-[13px] leading-5 text-text-secondary">{t("costNoBilled")}</p>;
+    return <p className="max-w-[52ch] text-[0.8125rem] leading-5 text-text-secondary">{t("costNoBilled")}</p>;
   }
 
   const days = fillDays(cost.daily, from, to);
@@ -103,8 +103,8 @@ export default function CostSection({ t, cost, from, to, locale }: CostSectionPr
         <Field label={t("costOverTime")}>
           {asTable ? (
             <div className="overflow-x-auto rounded-md shadow-[0_0_0_1px_var(--rule-strong)]">
-              <table className="w-full text-[13px] tabular-nums">
-                <thead className="text-[12px] text-text-tertiary">
+              <table className="w-full text-[0.8125rem] tabular-nums">
+                <thead className="text-[0.75rem] text-text-tertiary">
                   <tr>
                     <th className="px-3 py-2 text-start font-medium">{t("costChartLabel")}</th>
                     <th className="px-3 py-2 text-end font-medium">{t("costSpent")}</th>
@@ -150,7 +150,7 @@ export default function CostSection({ t, cost, from, to, locale }: CostSectionPr
       />
 
       {(cost.estimated || cost.accountMicros > 0 || cost.savedMicros > 0) && (
-        <p className="max-w-[60ch] text-[12px] leading-5 text-text-tertiary">{t("costEstimateNote")}</p>
+        <p className="max-w-[60ch] text-[0.75rem] leading-5 text-text-tertiary">{t("costEstimateNote")}</p>
       )}
     </div>
   );

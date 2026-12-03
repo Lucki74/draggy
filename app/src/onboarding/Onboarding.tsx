@@ -4,6 +4,7 @@ import { Icon } from "../ui/icons/Icon";
 import { useTranslator } from "../i18n";
 import { languages } from "../translations";
 import { SETTINGS_KEY } from "../storage";
+import { textSizePx } from "../app/settings";
 import { displayModelName } from "../llama";
 import { MODE_KEY, type AppMode } from "../app/modes";
 import { writeLocalStorage } from "../utils";
@@ -277,7 +278,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   };
 
   const themeLabel = { light: t("light"), dark: t("dark"), system: t("themeSystem") }[settings.theme];
-  const sizeLabel = { sm: t("textSmall"), base: t("textMedium"), lg: t("textLarge") }[settings.fontSize];
+  const sizeLabel = `${textSizePx(settings.textSize)} px`;
   const summary = [
     { label: t("language"), value: languages.find((entry) => entry.code === settings.language)?.name ?? settings.language, step: "appearance" as const },
     { label: t("theme"), value: `${themeLabel} · ${sizeLabel}`, step: "appearance" as const },
@@ -324,11 +325,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
             <Appearance
               theme={settings.theme}
               accent={settings.accent}
-              fontSize={settings.fontSize}
+              textSize={settings.textSize}
               language={settings.language}
               onTheme={(theme) => onUpdateSettings({ theme })}
               onAccent={(accent) => onUpdateSettings({ accent })}
-              onFontSize={(fontSize) => onUpdateSettings({ fontSize })}
+              onTextSize={(textSize) => onUpdateSettings({ textSize })}
               onLanguage={(language) => onUpdateSettings({ language })}
               t={t}
             />

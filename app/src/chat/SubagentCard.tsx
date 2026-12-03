@@ -25,8 +25,8 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
 
   const details = (
     <div className="flex flex-col gap-1 pt-1">
-      <div className="text-[12px] text-text-tertiary">{t("subagentTask")}</div>
-      <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-text-secondary">{run.task}</p>
+      <div className="text-[0.75rem] text-text-tertiary">{t("subagentTask")}</div>
+      <p className="m-0 whitespace-pre-wrap break-words text-[0.8125rem] text-text-secondary">{run.task}</p>
       {run.steps.length > 0 && (
         <RailContext.Provider value={true}>
           <div role="list" aria-label={t("subagentSteps")} className="ms-1 flex flex-col gap-0.5 border-s border-rule ps-3">
@@ -38,11 +38,11 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
           </div>
         </RailContext.Provider>
       )}
-      {run.steps.length === 0 && active && <div className="text-[12px] text-text-tertiary">{t("subagentNoSteps")}</div>}
+      {run.steps.length === 0 && active && <div className="text-[0.75rem] text-text-tertiary">{t("subagentNoSteps")}</div>}
       {run.summary && (
         <>
-          <div className="pt-1 text-[12px] text-text-tertiary">{t("subagentSummary")}</div>
-          <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-text-secondary">{run.summary}</p>
+          <div className="pt-1 text-[0.75rem] text-text-tertiary">{t("subagentSummary")}</div>
+          <p className="m-0 whitespace-pre-wrap break-words text-[0.8125rem] text-text-secondary">{run.summary}</p>
         </>
       )}
     </div>
@@ -64,7 +64,7 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
             <button
               type="button"
               onClick={() => stopSubagent(step.id)}
-              className="text-[12px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline"
+              className="text-[0.75rem] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline"
             >
               {t("subagentStop")}
             </button>

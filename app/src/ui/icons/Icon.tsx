@@ -28,8 +28,9 @@ export const Icon = memo(function Icon({
   return (
     <svg
       viewBox="0 0 256 256"
-      width={size}
-      height={size}
+      // In rem, so icons grow and shrink with the text beside them.
+      width={`${size / 16}rem`}
+      height={`${size / 16}rem`}
       fill="currentColor"
       // Flipped only in RTL text, with the scale property so a rotate class still applies.
       className={mirrored ? `rtl:-scale-x-100 ${className ?? ""}` : className}

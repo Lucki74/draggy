@@ -29,15 +29,15 @@ export function CiteChip({ children }: { children?: ReactNode }) {
         type="button"
         onClick={open}
         aria-label={`${t("citeSource").replace("{n}", String(cite.n))}: ${title}`}
-        className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-px items-center justify-center rounded-pill border border-rule bg-surface-raised px-1 align-baseline text-[11px] font-medium leading-none tabular-nums text-text-secondary outline-none hover:border-rule-strong hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+        className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-px items-center justify-center rounded-pill border border-rule bg-surface-raised px-1 align-baseline text-[0.6875rem] font-medium leading-none tabular-nums text-text-secondary outline-none hover:border-rule-strong hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
       >
         {cite.n}
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none invisible absolute bottom-full start-0 z-20 mb-1 flex w-72 max-w-[80vw] flex-col gap-1 rounded-md border border-rule-strong bg-surface-base p-3 text-start text-[12px] leading-5 text-text-secondary opacity-0 shadow-lg transition-opacity group-focus-within/cite:visible group-focus-within/cite:opacity-100 group-hover/cite:visible group-hover/cite:opacity-100"
+        className="pointer-events-none invisible absolute bottom-full start-0 z-20 mb-1 flex w-72 max-w-[80vw] flex-col gap-1 rounded-md border border-rule-strong bg-surface-base p-3 text-start text-[0.75rem] leading-5 text-text-secondary opacity-0 shadow-lg transition-opacity group-focus-within/cite:visible group-focus-within/cite:opacity-100 group-hover/cite:visible group-hover/cite:opacity-100"
       >
-        <span className="block break-words text-[13px] font-medium text-text-primary">{title}</span>
+        <span className="block break-words text-[0.8125rem] font-medium text-text-primary">{title}</span>
         <span className="block truncate text-text-tertiary">
           {[cite.source.site || host, cite.source.published?.slice(0, 10)].filter(Boolean).join(" · ")}
         </span>

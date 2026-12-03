@@ -40,7 +40,7 @@ const PATHS = {
 function Glyph({ name }: { name: keyof typeof GLYPH }) {
   if (SEGOE) {
     return (
-      <span aria-hidden="true" className="font-['Segoe_Fluent_Icons','Segoe_MDL2_Assets'] text-[10px]">
+      <span aria-hidden="true" className="font-['Segoe_Fluent_Icons','Segoe_MDL2_Assets'] text-[0.625rem]">
         {GLYPH[name]}
       </span>
     );

@@ -59,13 +59,13 @@ function SourceRow({ source, t }: { source: RunViewSource; t: (key: string) => s
         type="button"
         title={source.url}
         onClick={() => window.open(source.url, "_blank")}
-        className={`-ms-1.5 flex min-h-[26px] min-w-0 flex-1 items-center gap-2 rounded-xs px-1.5 text-start text-[13px] outline-none hover:bg-surface-tint focus-visible:ring-2 focus-visible:ring-focus ${bad ? "text-text-tertiary" : "text-text-secondary hover:text-text-primary"}`}
+        className={`-ms-1.5 flex min-h-[26px] min-w-0 flex-1 items-center gap-2 rounded-xs px-1.5 text-start text-[0.8125rem] outline-none hover:bg-surface-tint focus-visible:ring-2 focus-visible:ring-focus ${bad ? "text-text-tertiary" : "text-text-secondary hover:text-text-primary"}`}
       >
         <SiteBadge hostname={host} small />
         <span className="min-w-0 truncate">{title}</span>
-        <span className="ms-auto max-w-[40%] flex-none truncate ps-2 text-[12px] text-text-tertiary">{host}</span>
-        {source.status === "reading" && <span className="live-sweep flex-none text-[12px]">{t(STATUS_KEY.reading)}</span>}
-        {source.status === "skipped" && <span className="flex-none text-[12px] text-text-tertiary">{t(STATUS_KEY.skipped)}</span>}
+        <span className="ms-auto max-w-[40%] flex-none truncate ps-2 text-[0.75rem] text-text-tertiary">{host}</span>
+        {source.status === "reading" && <span className="live-sweep flex-none text-[0.75rem]">{t(STATUS_KEY.reading)}</span>}
+        {source.status === "skipped" && <span className="flex-none text-[0.75rem] text-text-tertiary">{t(STATUS_KEY.skipped)}</span>}
         {bad && (
           <span className="flex-none text-danger" title={t(STATUS_KEY[source.status])}>
             <Icon name="x" size={11} />
@@ -102,13 +102,13 @@ function RunTree({ run, t }: { run: ResearchRunView; t: (key: string) => string 
       <div role="list" className="flex flex-col gap-1">
         {run.questions.map((question, index) => (
           <div role="listitem" key={index}>
-            <div className="flex min-h-6 items-start gap-2 text-[13px] text-text-secondary">
+            <div className="flex min-h-6 items-start gap-2 text-[0.8125rem] text-text-secondary">
               <span
                 aria-hidden="true"
                 className={`mt-[9px] size-[6px] flex-none rounded-full ${question.notes > 0 ? "bg-text-tertiary" : "border border-rule-strong"}`}
               />
               <span className="min-w-0 flex-1 break-words pt-0.5">{question.text}</span>
-              <span className="flex-none pt-0.5 text-[12px] tabular-nums text-text-tertiary">
+              <span className="flex-none pt-0.5 text-[0.75rem] tabular-nums text-text-tertiary">
                 {count(t, question.notes, "researchRunNotesOne", "researchRunNotes")}
               </span>
             </div>
@@ -118,12 +118,12 @@ function RunTree({ run, t }: { run: ResearchRunView; t: (key: string) => string 
       </div>
       {other.length > 0 && (
         <div>
-          <div className="min-h-6 pt-0.5 text-[12px] text-text-tertiary">{t("researchRunSourceList")}</div>
+          <div className="min-h-6 pt-0.5 text-[0.75rem] text-text-tertiary">{t("researchRunSourceList")}</div>
           <SourceList sources={other} t={t} />
         </div>
       )}
       {run.endedAt !== undefined && !run.notes.some((note) => note.verified !== false) && (
-        <p role="note" className="m-0 flex items-start gap-2 pt-1 text-[12px] leading-[18px] text-text-tertiary">
+        <p role="note" className="m-0 flex items-start gap-2 pt-1 text-[0.75rem] leading-[1.125rem] text-text-tertiary">
           <span className="flex h-[18px] flex-shrink-0 items-center">
             <Icon name="warning" size={13} className="text-danger" />
           </span>
@@ -142,7 +142,7 @@ function Coverage({ run }: { run: ResearchRunView }) {
   return (
     <div role="list" className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-6 gap-y-1 pt-1 pb-0.5">
       {run.questions.map((question, index) => (
-        <div role="listitem" key={index} title={question.text} className="flex min-w-0 items-center gap-2 text-[12.5px] text-text-secondary">
+        <div role="listitem" key={index} title={question.text} className="flex min-w-0 items-center gap-2 text-[0.78125rem] text-text-secondary">
           <span className="min-w-0 truncate">{question.topic ?? question.text}</span>
           <span aria-hidden="true" className="flex flex-none gap-[3px]">
             {Array.from({ length: TICKS }, (_, tick) => (

@@ -57,8 +57,8 @@ function LibraryHits({
           className="flex items-center gap-2 h-8 px-2 rounded-xs hover:bg-surface-raised text-start"
         >
           <Icon name="file-text" size={14} className="flex-shrink-0 text-text-secondary" />
-          <span className="font-mono text-[12px] text-text-primary truncate flex-1 min-w-0">{hit.name}</span>
-          <span className="text-[12px] tabular-nums text-text-secondary flex-shrink-0">
+          <span className="font-mono text-[0.75rem] text-text-primary truncate flex-1 min-w-0">{hit.name}</span>
+          <span className="text-[0.75rem] tabular-nums text-text-secondary flex-shrink-0">
             {(hit.score * 100).toFixed(0)}% {t("match")}
           </span>
         </button>
@@ -74,7 +74,7 @@ function GitDiffOutput({ diff, t }: { diff: string; t: (key: string) => string }
 
   return (
     <details open={verbose}>
-      <summary className="cursor-pointer text-[12px] text-text-secondary hover:text-text-primary">
+      <summary className="cursor-pointer text-[0.75rem] text-text-secondary hover:text-text-primary">
         {t("gitShowDiff")}{" "}
         <span className="text-ok tabular-nums">+{added}</span>{" "}
         <span className="text-danger tabular-nums">-{removed}</span>
@@ -102,7 +102,7 @@ function OutputLines({ text, tone, label, follow }: { text: string; tone: string
     <div
       ref={box}
       data-testid="command-output"
-      className={`max-h-[360px] overflow-y-auto overflow-x-hidden rounded-xs bg-surface-tint px-3 py-2 font-mono text-[12px] leading-[19px] ${tone}`}
+      className={`max-h-[360px] overflow-y-auto overflow-x-hidden rounded-xs bg-surface-tint px-3 py-2 font-mono text-[0.75rem] leading-[1.1875rem] ${tone}`}
     >
       {label && <div className="mb-1 font-sans text-text-secondary">{label}</div>}
       <div className="code-wrap">
@@ -147,7 +147,7 @@ function StepTime({ step }: { step: SearchStep }) {
   const seconds = useSeconds(step.startedAt, live);
   const text = live ? (seconds >= 1 ? `${seconds}s` : "") : verbose && step.tookMs !== undefined ? `${(step.tookMs / 1000).toFixed(1)}s` : "";
   if (!text) return null;
-  return <span className="ms-auto flex-none ps-2 text-[12px] tabular-nums text-text-tertiary">{text}</span>;
+  return <span className="ms-auto flex-none ps-2 text-[0.75rem] tabular-nums text-text-tertiary">{text}</span>;
 }
 
 /** A file edit as a folded card: the file and counts on one line, the diff inside. */
@@ -187,14 +187,14 @@ function EditCard({
         aria-expanded={expanded}
         aria-label={expanded ? t("hideStepDetails") : t("showStepDetails")}
         onClick={() => setClicked(!expanded)}
-        className="step-line flex min-h-[34px] min-w-0 flex-1 items-center gap-2 px-2.5 text-start text-[13px] text-text-secondary hover:text-text-primary"
+        className="step-line flex min-h-[34px] min-w-0 flex-1 items-center gap-2 px-2.5 text-start text-[0.8125rem] text-text-secondary hover:text-text-primary"
       >
         <Icon name="file-code" size={14} className="flex-shrink-0 text-text-tertiary" />
         {active && <span className="flex-shrink-0 live-sweep">{verb}</span>}
-        <span className="min-w-0 flex-none truncate font-mono text-[12px] text-text-primary" title={path || undefined}>{name}</span>
-        {folder && <span className="min-w-0 truncate font-mono text-[12px] text-text-tertiary">{folder}</span>}
+        <span className="min-w-0 flex-none truncate font-mono text-[0.75rem] text-text-primary" title={path || undefined}>{name}</span>
+        {folder && <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">{folder}</span>}
         {totals && (
-          <span className="ms-auto flex-none whitespace-nowrap font-mono text-[12px] tabular-nums">
+          <span className="ms-auto flex-none whitespace-nowrap font-mono text-[0.75rem] tabular-nums">
             <span className="text-ok">+{totals.added}</span> <span className="text-danger">−{totals.removed}</span>
           </span>
         )}
@@ -207,7 +207,7 @@ function EditCard({
           type="button"
           disabled={isReverted}
           onClick={() => onRevert(step.checkpointId as number)}
-          className="flex-none pe-2.5 text-[12px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline disabled:text-text-tertiary disabled:no-underline"
+          className="flex-none pe-2.5 text-[0.75rem] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline disabled:text-text-tertiary disabled:no-underline"
         >
           {isReverted ? t("changeUndone") : t("undoChange")}
         </button>
@@ -285,11 +285,11 @@ function FileCard({
     ? content
     : content.slice(0, Math.min(revealed, content.length));
   const lineCount = content ? content.split("\n").length : 0;
-  const actionClass = "text-[12px] text-text-secondary hover:text-text-primary underline-offset-2 hover:underline disabled:no-underline disabled:text-text-tertiary";
+  const actionClass = "text-[0.75rem] text-text-secondary hover:text-text-primary underline-offset-2 hover:underline disabled:no-underline disabled:text-text-tertiary";
 
   return (
     <div className="step-rise mb-3.5 w-full" data-testid="file-step">
-      <div className="flex min-h-6 items-center gap-2 text-[13px] text-text-secondary">
+      <div className="flex min-h-6 items-center gap-2 text-[0.8125rem] text-text-secondary">
         <StepMark active={writing} />
         <span className="min-w-0">{writing ? t("writingFile") : t("fileCreated")}</span>
         <span className="ms-auto flex flex-shrink-0 items-center gap-3 ps-2">
@@ -310,7 +310,7 @@ function FileCard({
           )}
         </span>
       </div>
-      <dl className="ms-5 mt-0.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 font-mono text-[12.5px] leading-[1.6]">
+      <dl className="ms-5 mt-0.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 font-mono text-[0.78125rem] leading-[1.6]">
         <dt className="text-text-tertiary">file</dt>
         <dd className="m-0 break-words text-text-primary">{step.filename || t("untitledFile")}</dd>
         <dt className="col-span-2 text-text-tertiary">content</dt>
@@ -325,7 +325,7 @@ function FileCard({
         </dd>
       </dl>
       {!writing && lineCount > 0 && (
-        <div className="step-rise ms-5 mt-1 text-[13px] text-text-tertiary">
+        <div className="step-rise ms-5 mt-1 text-[0.8125rem] text-text-tertiary">
           {t(lineCount === 1 ? "createdWithLines_one" : "createdWithLines_other").replace("{n}", String(lineCount))}
         </div>
       )}
@@ -360,7 +360,7 @@ function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string
       : step.content;
 
   return (
-    <div className="flex items-center gap-2 h-7 mb-2 text-[13px] text-text-secondary">
+    <div className="flex items-center gap-2 h-7 mb-2 text-[0.8125rem] text-text-secondary">
       <Spark />
       <span className="tabular-nums">{label}</span>
     </div>
@@ -407,7 +407,7 @@ export function WorkBlock({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={result.snippet || result.title}
-                className="-ms-1.5 flex min-h-[26px] items-center gap-2 rounded-xs px-1.5 text-[13px] !text-text-secondary !no-underline hover:bg-surface-tint hover:!text-text-primary"
+                className="-ms-1.5 flex min-h-[26px] items-center gap-2 rounded-xs px-1.5 text-[0.8125rem] !text-text-secondary !no-underline hover:bg-surface-tint hover:!text-text-primary"
                 onClick={(e) => {
                   e.preventDefault();
                   window.open(result.url, "_blank");
@@ -415,7 +415,7 @@ export function WorkBlock({
               >
                 <SiteBadge hostname={hostname} small />
                 <span className="min-w-0 truncate">{result.title}</span>
-                <span className="ms-auto max-w-[40%] flex-none truncate ps-2 text-[12px] text-text-tertiary">{hostname}</span>
+                <span className="ms-auto max-w-[40%] flex-none truncate ps-2 text-[0.75rem] text-text-tertiary">{hostname}</span>
               </a>
             </div>
           );
@@ -534,7 +534,7 @@ export function WorkBlock({
   const target = view?.args[0]?.[1];
   const longTarget = Boolean(target && (target.includes("\n") || target.length > 80));
   const fileInfo = openable ? (
-    <div className="flex items-center gap-3 font-mono text-[12px] text-text-tertiary">
+    <div className="flex items-center gap-3 font-mono text-[0.75rem] text-text-tertiary">
       <span className="min-w-0 break-all">{root ? relativePath(root, step.filepath!) : step.filepath}</span>
       <button type="button" onClick={openStep} title={step.filepath} className={`flex-none font-sans ${linkClass}`}>
         {t("openFile")}

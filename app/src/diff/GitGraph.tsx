@@ -107,7 +107,7 @@ export function GitGraph({ workspaceId, t, reloadKey, selected, onSelect }: GitG
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="h-7 px-2 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-text-secondary hover:text-text-primary"
+        className="h-7 px-2 flex items-center gap-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-text-secondary hover:text-text-primary"
       >
         <Icon name={open ? "caret-down" : "caret-right"} size={12} />
         {t("gitGraph")}
@@ -134,12 +134,12 @@ export function GitGraph({ workspaceId, t, reloadKey, selected, onSelect }: GitG
                 >
                   <Lanes row={row} width={width} />
                   {commit.refs?.map((ref) => (
-                    <span key={ref.name} className={`flex-shrink-0 max-w-32 truncate px-1.5 rounded-pill text-[10px] leading-4 ${REF_STYLE[ref.kind]}`}>
+                    <span key={ref.name} className={`flex-shrink-0 max-w-32 truncate px-1.5 rounded-pill text-[0.625rem] leading-4 ${REF_STYLE[ref.kind]}`}>
                       {ref.name}
                     </span>
                   ))}
                   <span className="flex-1 min-w-0 truncate text-text-primary">{commit.subject}</span>
-                  <span className="flex-shrink-0 text-[11px] text-text-tertiary">{commit.author}</span>
+                  <span className="flex-shrink-0 text-[0.6875rem] text-text-tertiary">{commit.author}</span>
                 </button>
               );
             })

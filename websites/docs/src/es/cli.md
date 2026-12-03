@@ -4,6 +4,9 @@ description: "Ejecutar el agente desde una terminal o un script con draggy run: 
 section: reference
 ---
 
+> [!NOTE]
+> El programa de línea de comandos `draggy` todavía no viene en los instaladores. Llegará en una versión posterior; hasta entonces, los comandos de esta página no funcionan con Draggy instalado.
+
 `draggy run` ejecuta el agente con una sola petición en una carpeta de proyecto, con las herramientas de archivos, los comandos y git de solo lectura, y muestra la respuesta. Habla con un proveedor del catálogo incluido usando una clave del entorno. No lee las claves guardadas en la aplicación ni escribe nada en su carpeta de datos.
 
 ```bash
@@ -54,7 +57,7 @@ Draggy pregunta en la terminal. `y` permite la llamada una vez, `a` permite la m
 
 En Windows, `draggy sandbox install` primero instala WSL si falta o si es demasiado antiguo para los contenedores. Te pregunta antes: después Windows pide permisos de administrador, y WSL solo funciona cuando Windows se reinicia. Tras reiniciar, vuelve a ejecutar `draggy sandbox install`. Descarga la imagen (unos 155 MB), comprueba su SHA-256 y la importa en tu propia sesión de WSL, así que ejecútalo con tu usuario, no desde una terminal abierta como administrador. `draggy sandbox` te avisa cuando la virtualización está desactivada o la Plataforma de máquina virtual no está activada, porque entonces WSL no puede arrancar.
 
-Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
+Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. El proxy solo se conecta a los puertos 80 y 443, así que un remoto de git por SSH no funciona; usa su dirección https. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
 
 ## Códigos de salida
 

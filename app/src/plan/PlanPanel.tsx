@@ -50,7 +50,7 @@ function StepText({ item, onCommit, label }: { item: PlanItem; onCommit: (text: 
         }
       }}
       aria-label={label}
-      className={`min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[13px] leading-5 outline-none transition-colors focus:border-rule-control focus:bg-surface-base ${
+      className={`min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[0.8125rem] leading-5 outline-none transition-colors focus:border-rule-control focus:bg-surface-base ${
         item.status === "done"
           ? "text-text-tertiary line-through focus:no-underline"
           : item.status === "doing"
@@ -98,8 +98,8 @@ export default function PlanPanel({
     <div className="flex h-full flex-col bg-surface-canvas">
       {!hideHeader && (
         <div className="flex h-9 items-center justify-between gap-2 border-b border-rule px-3">
-          <span className="text-[12px] font-medium text-text-secondary">{t("plan")}</span>
-          <span className="text-[12px] tabular-nums text-text-tertiary">{planProgress(items, t)}</span>
+          <span className="text-[0.75rem] font-medium text-text-secondary">{t("plan")}</span>
+          <span className="text-[0.75rem] tabular-nums text-text-tertiary">{planProgress(items, t)}</span>
         </div>
       )}
 
@@ -130,7 +130,7 @@ export default function PlanPanel({
               />
 
               {item.status === "doing" && (
-                <span className="flex-shrink-0 pe-1 text-[11px] text-text-tertiary group-hover/step:hidden group-focus-within/step:hidden">
+                <span className="flex-shrink-0 pe-1 text-[0.6875rem] text-text-tertiary group-hover/step:hidden group-focus-within/step:hidden">
                   {t(status.label)}
                 </span>
               )}
@@ -166,14 +166,14 @@ export default function PlanPanel({
           }}
           placeholder={t("addStep")}
           aria-label={t("addStep")}
-          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] text-text-primary outline-none placeholder:text-text-tertiary focus:border-rule-control focus:bg-surface-base"
+          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary focus:border-rule-control focus:bg-surface-base"
         />
         <IconButton name="plus" size="dense" label={t("addStep")} onClick={submit} />
       </div>
 
       {reviewing && (
         <div className="flex flex-col gap-2 border-t border-rule bg-surface-base p-3">
-          <p className="text-[12px] leading-5 text-text-secondary">{t("planReviewHint")}</p>
+          <p className="text-[0.75rem] leading-5 text-text-secondary">{t("planReviewHint")}</p>
           <textarea
             value={comment}
             onChange={(event) => setComment(event.target.value)}
@@ -183,7 +183,7 @@ export default function PlanPanel({
             rows={2}
             placeholder={t("planComment")}
             aria-label={t("planComment")}
-            className="w-full resize-none rounded-md border border-rule-control bg-surface-canvas px-2 py-1.5 text-[13px] text-text-primary outline-none placeholder:text-text-tertiary focus:border-focus"
+            className="w-full resize-none rounded-md border border-rule-control bg-surface-canvas px-2 py-1.5 text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary focus:border-focus"
           />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="dense" disabled={!comment.trim()} onClick={sendComment}>

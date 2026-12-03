@@ -39,7 +39,7 @@ export default function App() {
   const isSplashMode = window.location.search.includes("splash=true");
   // Main loads the page this way only for a new install; finishing drops it, so a reload opens the app.
   const [onboarding, setOnboarding] = useState(() => window.location.search.includes("onboarding=true"));
-  const [settings, setSettings] = useSettings(isSplashMode, onboarding);
+  const [settings, setSettings, settingsLoaded] = useSettings(isSplashMode, onboarding);
 
   // A cloud model opens the app as well: the Tauri app has no splash to hand it over.
   const [model, setModel] = useState<string | null>(isSplashMode ? null : settings.modelName);
@@ -98,7 +98,6 @@ export default function App() {
   const [landed, setLanded] = useState<string | null>(null);
   const [landingPath, setLandingPath] = useState<"local" | "both">("local");
   const [seedPrompt, setSeedPrompt] = useState<string | undefined>();
-  const [noModelChosen, setNoModelChosen] = useState(false);
   const usable = firstDownload.model.phase === "done" && firstDownload.engine.phase === "done";
 
   // The model the app opened on has arrived: remembered, then recorded and warmed below.
@@ -134,11 +133,8 @@ export default function App() {
         writeLocalStorage(MODE_KEY, "chat");
         setSeedPrompt(outcome.prompt);
       }
-      if (outcome.path === "skipped" && !selectedModel) {
-        // Skip chooses nothing: the app opens with no model and the picker asks for one.
-        setNoModelChosen(true);
-        return;
-      }
+      // Skip chooses nothing: the app opens with no model and the picker asks for one.
+      if (outcome.path === "skipped" && !selectedModel) return;
       if (outcome.path === "skipped" || outcome.path === "provider") {
         handleModelReady(selectedModel);
         return;
@@ -181,15 +177,16 @@ export default function App() {
     );
   }
 
-  if (!model && !openSettingsOn && !noModelChosen) {
-    if (window.draggy) {
-      return (
-        <div
-          className="w-screen h-screen overflow-hidden flex items-center justify-center bg-[var(--bg-base)] text-[var(--text-main)]"
-        />
-      );
-    }
+  // Settings still on their way from sqlite may name a model; with none, the app opens without one.
+  if (!model && window.draggy && !settingsLoaded) {
+    return (
+      <div
+        className="w-screen h-screen overflow-hidden flex items-center justify-center bg-[var(--bg-base)] text-[var(--text-main)]"
+      />
+    );
+  }
 
+  if (!model && !window.draggy) {
     return (
       <WindowFrame language={settings.language}>
         <div

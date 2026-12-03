@@ -9,7 +9,7 @@ import { MermaidStreamingContext } from "./mermaidStreaming";
 /** A ```mermaid block: a diagram by default, the source on request. Failures keep the source visible. */
 
 const TOOLBAR_BUTTON =
-  "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-50 disabled:pointer-events-none";
+  "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-50 disabled:pointer-events-none";
 
 function useDarkTheme(): boolean {
   const [dark, setDark] = useState(isDarkTheme);
@@ -62,7 +62,7 @@ export function MermaidBlock({ source }: { source: string }) {
   if (streaming) {
     return (
       <div dir="ltr" data-mermaid="streaming" className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
-        <pre className="m-0 p-4 overflow-x-auto font-mono text-[13px] text-text-secondary whitespace-pre">{source}</pre>
+        <pre className="m-0 p-4 overflow-x-auto font-mono text-[0.8125rem] text-text-secondary whitespace-pre">{source}</pre>
       </div>
     );
   }
@@ -90,7 +90,7 @@ export function MermaidBlock({ source }: { source: string }) {
   return (
     <div dir="ltr" data-mermaid={current === null ? "loading" : current.ok ? "diagram" : "error"} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
       <div data-copy-skip className="flex items-center justify-between h-9 ps-4 pe-2 border-b border-rule">
-        <span className="font-mono text-[12px] text-text-secondary">mermaid</span>
+        <span className="font-mono text-[0.75rem] text-text-secondary">mermaid</span>
         <div className="flex items-center gap-1">
           <button type="button" aria-pressed={view === "source"} disabled={!ok} onClick={() => setView(view === "diagram" ? "source" : "diagram")} className={TOOLBAR_BUTTON}>
             <Icon name={view === "diagram" ? "code" : "eye"} size={14} />
@@ -111,19 +111,19 @@ export function MermaidBlock({ source }: { source: string }) {
         </div>
       </div>
       {current === null ? (
-        <div role="status" className="flex items-center min-h-[120px] p-4 text-[13px] text-text-secondary">{t("mermaidLoading")}</div>
+        <div role="status" className="flex items-center min-h-[120px] p-4 text-[0.8125rem] text-text-secondary">{t("mermaidLoading")}</div>
       ) : null}
       {failed ? (
-        <div role="status" className="px-4 pt-3 text-[13px] text-text-secondary">{t("mermaidActionFailed")}</div>
+        <div role="status" className="px-4 pt-3 text-[0.8125rem] text-text-secondary">{t("mermaidActionFailed")}</div>
       ) : null}
       {current !== null && !current.ok ? (
-        <div role="alert" className="flex items-center gap-2 px-4 pt-3 text-[13px] text-text-secondary">
+        <div role="alert" className="flex items-center gap-2 px-4 pt-3 text-[0.8125rem] text-text-secondary">
           <Icon name="warning" size={14} />
           <span>{t("mermaidError")}: {current.error}</span>
         </div>
       ) : null}
       {showSource && current !== null ? (
-        <pre className="m-0 p-4 overflow-x-auto font-mono text-[13px] text-text-primary whitespace-pre">{source}</pre>
+        <pre className="m-0 p-4 overflow-x-auto font-mono text-[0.8125rem] text-text-primary whitespace-pre">{source}</pre>
       ) : null}
       {current?.ok && view === "diagram" ? (
         <div className="p-4 flex justify-center overflow-x-auto">

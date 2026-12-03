@@ -67,11 +67,11 @@ export function ResearchPage({ sessions, onFollowUp, t }: Props) {
         }}
         placeholder={t("researchSearchPlaceholder")}
         aria-label={t("researchSearchPlaceholder")}
-        className="h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
         spellCheck={false}
       />
       {shown.length === 0 ? (
-        <p className="text-[13px] text-text-secondary">{t(query.trim() ? "researchNoMatch" : "researchEmpty")}</p>
+        <p className="text-[0.8125rem] text-text-secondary">{t(query.trim() ? "researchNoMatch" : "researchEmpty")}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-rule">
           {shown.map((run) => (
@@ -81,11 +81,11 @@ export function ResearchPage({ sessions, onFollowUp, t }: Props) {
                 onClick={() => show(run.id)}
                 className="flex w-full flex-col gap-0.5 rounded-sm px-2 py-2 text-start outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
               >
-                <span className="truncate text-[14px] text-text-primary">{run.question}</span>
-                <span className="text-[12px] text-text-tertiary">
+                <span className="truncate text-[0.875rem] text-text-primary">{run.question}</span>
+                <span className="text-[0.75rem] text-text-tertiary">
                   {[new Date(run.startedAt).toLocaleDateString(uiLocale()), t(DEPTH_LABEL[run.depth]), t("researchRunSources").replace("{n}", String(run.sourceCount))].join(" · ")}
                 </span>
-                {snippetOf(run.id) && <span className="line-clamp-2 text-[12px] text-text-secondary">{snippetOf(run.id)}</span>}
+                {snippetOf(run.id) && <span className="line-clamp-2 text-[0.75rem] text-text-secondary">{snippetOf(run.id)}</span>}
               </button>
             </li>
           ))}
@@ -103,7 +103,7 @@ function RunDetail({ run, sessions, onBack, onFollowUp, t }: { run: SavedRun; se
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1 rounded-sm text-[13px] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex items-center gap-1 rounded-sm text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
         >
           <Icon name="arrow-left" size={14} />
           {t("researchBack")}
@@ -114,16 +114,16 @@ function RunDetail({ run, sessions, onBack, onFollowUp, t }: { run: SavedRun; se
       </div>
 
       <section aria-label={t("researchReport")}>
-        <h3 className="mb-1 text-[13px] font-medium text-text-secondary">{t("researchReport")}</h3>
+        <h3 className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("researchReport")}</h3>
         {report ? (
           <StreamingMarkdown source={report} streaming={false} animateOnMount={false} />
         ) : (
-          <p className="text-[13px] text-text-secondary">{t("researchReportGone")}</p>
+          <p className="text-[0.8125rem] text-text-secondary">{t("researchReportGone")}</p>
         )}
       </section>
 
       <section aria-label={t("researchSourceList")}>
-        <h3 className="mb-1 text-[13px] font-medium text-text-secondary">{t("researchSourceList")}</h3>
+        <h3 className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("researchSourceList")}</h3>
         <ul className="flex flex-col">
           {run.sources.map((source) => (
             <li key={source.id}>
@@ -132,8 +132,8 @@ function RunDetail({ run, sessions, onBack, onFollowUp, t }: { run: SavedRun; se
                 onClick={() => window.open(source.url, "_blank")}
                 className="flex w-full flex-col rounded-sm px-1 py-1 text-start outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
               >
-                <span className="truncate text-[13px] text-text-primary">{source.title || source.url}</span>
-                <span className="truncate text-[12px] text-text-tertiary">{source.site || hostnameOf(source.url)}</span>
+                <span className="truncate text-[0.8125rem] text-text-primary">{source.title || source.url}</span>
+                <span className="truncate text-[0.75rem] text-text-tertiary">{source.site || hostnameOf(source.url)}</span>
               </button>
             </li>
           ))}
@@ -141,13 +141,13 @@ function RunDetail({ run, sessions, onBack, onFollowUp, t }: { run: SavedRun; se
       </section>
 
       <section aria-label={t("researchNotesTitle")}>
-        <h3 className="mb-1 text-[13px] font-medium text-text-secondary">{t("researchNotesTitle")}</h3>
+        <h3 className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("researchNotesTitle")}</h3>
         <ul className="flex flex-col gap-2">
           {run.notes.map((note) => (
-            <li key={note.id} className="text-[13px] leading-5">
+            <li key={note.id} className="text-[0.8125rem] leading-5">
               <span className="text-text-primary">{note.claim}</span>
-              {note.verified && <span className="ms-2 text-[12px] text-text-tertiary">{t("researchVerified")}</span>}
-              <blockquote className="border-s-2 border-rule ps-2 text-[12px] text-text-secondary">{note.quote}</blockquote>
+              {note.verified && <span className="ms-2 text-[0.75rem] text-text-tertiary">{t("researchVerified")}</span>}
+              <blockquote className="border-s-2 border-rule ps-2 text-[0.75rem] text-text-secondary">{note.quote}</blockquote>
             </li>
           ))}
         </ul>

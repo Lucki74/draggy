@@ -30,7 +30,7 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-Outside **YOLO**, commands run in a sandbox that sees only the project folder: a Debian virtual machine on Linux, a WSL container on Windows (see [Permissions](doc:permissions#sandbox)). None of your environment variables reach it. Microsoft does not treat WSL as a security boundary, so on Windows the container keeps commands away from the rest of the computer, but a flaw in WSL itself is not something Microsoft promises to fix as a security issue. Where there is no sandbox, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
+On Windows and Linux, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. None of your environment variables reach it. Where there is no sandbox, as on macOS, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
 
 ## Remote servers and what they reach
 

@@ -39,8 +39,6 @@ use crate::{RunOptions, USAGE_EXIT, sandbox};
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
-const VM_OFFLINE_NOTE: &str = " The VM has no network, so installs from the internet fail.";
-const VM_PROXY_NOTE: &str = " The VM reaches the public internet only through the proxy in HTTP_PROXY and HTTPS_PROXY: tools that ignore those variables get no network, and nothing on the local network or this computer is reachable.";
 /// The CLI finds no shell on a stock Windows, so there commands run only in the sandbox.
 const NO_HOST_COMMANDS: &str =
     "commands are left out: on Windows the CLI runs them only in the sandbox";
@@ -452,12 +450,7 @@ fn turn_request(
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
     if runs_commands && in_vm {
-        let offline = if options.network {
-            VM_PROXY_NOTE
-        } else {
-            VM_OFFLINE_NOTE
-        };
-        instructions.push(format!("{VM_NOTE}{offline}"));
+        instructions.push(VM_NOTE.to_owned());
     } else if runs_commands {
         instructions.push(UNBOXED_NOTE.to_owned());
     }
@@ -497,6 +490,7 @@ fn turn_request(
             } else {
                 CommandSandbox::Host
             },
+            sandbox_network: in_vm && options.network,
         },
         tools: offered.iter().map(|tool| tool.definition.clone()).collect(),
         prompt_tools: Vec::new(),
@@ -691,6 +685,39 @@ mod tests {
         let tools = tools::catalog();
         assert!(!wants_vm(PermissionMode::Auto, &tools));
         assert!(wants_vm(PermissionMode::Ask, &tools));
+    }
+
+    #[test]
+    fn only_commands_in_the_vm_follow_the_network_flag() {
+        for (network, in_vm, told) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let mut args = vec!["run", "hi", "-m", "q"];
+            if network {
+                args.push("--network");
+            }
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            let Ok(crate::Command::Run(options)) =
+                crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
+            else {
+                panic!("expected a run");
+            };
+            let request = turn_request(
+                &options,
+                &tools::catalog(),
+                Path::new("/p"),
+                &[],
+                "hi",
+                Vec::new(),
+                in_vm,
+            );
+            assert_eq!(
+                request.environment.sandbox_network, told,
+                "network {network}, in VM {in_vm}"
+            );
+        }
     }
 
     #[test]

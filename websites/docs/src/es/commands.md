@@ -4,11 +4,11 @@ description: "Qué puede ejecutar el modelo, en qué shell y qué cubre un permi
 section: control
 ---
 
-En Code, el modelo ejecuta comandos en la carpeta del proyecto: git, gh, gestores de paquetes, pruebas, compilaciones. **Preguntar antes** y **Aceptar cambios** ejecutan solos los comandos de solo lectura y preguntan por el resto, con el comando completo mostrado antes. **Turbo** y **YOLO** los ejecutan sin preguntar. **Solo planificar** rechaza los comandos. En Windows se ejecutan en un [entorno aislado](doc:permissions#sandbox).
+En Code, el modelo ejecuta comandos en la carpeta del proyecto: git, gh, gestores de paquetes, pruebas, compilaciones. **Preguntar antes** y **Aceptar cambios** ejecutan solos los comandos de solo lectura y preguntan por el resto, con el comando completo mostrado antes. **Turbo** y **YOLO** los ejecutan sin preguntar. **Solo planificar** rechaza los comandos. En Windows y Linux se ejecutan en un [entorno aislado](doc:permissions#sandbox).
 
 ## Qué shell
 
-El modelo puede elegir `pwsh`, `powershell`, `cmd`, `bash` o `sh`. Para un comando en tu ordenador, si no elige ninguno en Windows, Draggy usa `bash` cuando Git para Windows está instalado, luego PowerShell 7 y después Windows PowerShell; ese `bash` viene de Git para Windows, no de WSL. En el [entorno aislado](doc:permissions#sandbox), los comandos se ejecutan en el `bash` de Debian, o en `sh` cuando el modelo lo elige. Cualquier otro shell se rechaza allí, y el resultado lo indica.
+El modelo puede elegir `pwsh`, `powershell`, `cmd`, `bash` o `sh`. Si no elige ninguno en Windows, Draggy usa `bash` cuando Git para Windows está instalado, luego PowerShell 7 y después Windows PowerShell. `bash` viene de Git para Windows, no de WSL. Dentro del [entorno aislado](doc:permissions#sandbox) los comandos se ejecutan en `bash`, o en `sh` si el modelo lo elige. Los demás shells no arrancan allí.
 
 ## Comandos de herramientas en segundo plano
 

@@ -55,6 +55,8 @@ impl Resolve for SystemResolver {
 pub struct Policy {
     /// Exact addresses exempt from the address rules but not from the own-address check. Empty in the app.
     pub allow: Vec<IpAddr>,
+    /// The only ports the proxy connects to, for every request.
+    pub ports: Vec<u16>,
     pub head_timeout: Duration,
     /// Covers resolving the name and connecting.
     pub connect_timeout: Duration,
@@ -68,6 +70,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             allow: Vec::new(),
+            ports: vec![80, 443],
             head_timeout: Duration::from_secs(10),
             connect_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(5 * 60),
@@ -212,6 +215,15 @@ async fn reach(
     resolver: &impl Resolve,
     policy: &Policy,
 ) -> Result<TcpStream, Reject> {
+    if !policy.ports.contains(&port) {
+        return Err(Reject::new(
+            FORBIDDEN,
+            format!(
+                "{host} is on port {port}, not one of the proxy's ports {:?}",
+                policy.ports
+            ),
+        ));
+    }
     let ips = match host {
         Host::Ip(ip) => vec![*ip],
         Host::Name(name) => resolver.resolve(name).await.map_err(|error| {
@@ -543,9 +555,11 @@ mod tests {
         text.parse().expect("an address")
     }
 
-    fn allowing(addresses: &[&str]) -> Policy {
+    /// A policy that lets the test's local server through: its addresses and its random port.
+    fn allowing(addresses: &[&str], port: u16) -> Policy {
         Policy {
             allow: addresses.iter().map(|text| ip(text)).collect(),
+            ports: vec![port],
             ..Policy::default()
         }
     }
@@ -723,7 +737,10 @@ mod tests {
         let answer = exchange(
             format!("CONNECT example.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
             &resolver,
-            &Policy::default(),
+            &Policy {
+                ports: vec![port],
+                ..Policy::default()
+            },
         )
         .await;
         assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
@@ -735,6 +752,73 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn a_port_outside_the_list_gets_403_and_no_connection_over_connect_and_plain_http() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            ports: vec![80, 443],
+            ..allowing(&["127.0.0.2"], port)
+        };
+        for request in [
+            format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n"),
+            format!("GET http://public.test:{port}/ HTTP/1.1\r\n\r\n"),
+        ] {
+            let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+            assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+            assert!(
+                answer.ends_with(&format!(
+                    "public.test is on port {port}, not one of the proxy's ports [80, 443]\n"
+                )),
+                "{answer}"
+            );
+        }
+        assert_no_connection(&listener).await;
+    }
+
+    #[tokio::test]
+    async fn ports_80_and_443_and_a_plain_request_without_a_port_pass_the_port_rule() {
+        // A private address is checked after the port, so passing the port rule shows as the address refusal.
+        let resolver = Fixed(vec![ip("10.0.0.1")]);
+        for request in [
+            "CONNECT public.test:443 HTTP/1.1\r\n\r\n",
+            "CONNECT public.test:80 HTTP/1.1\r\n\r\n",
+            "GET http://public.test:443/ HTTP/1.1\r\n\r\n",
+            "GET http://public.test/ HTTP/1.1\r\n\r\n",
+        ] {
+            let answer = exchange(request.as_bytes(), &resolver, &Policy::default()).await;
+            assert!(
+                answer.ends_with("public.test is 10.0.0.1, a private or local address\n"),
+                "{request:?} got {answer}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has only 127.0.0.1 on its loopback interface"
+    )]
+    async fn a_port_added_to_the_list_is_reached() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+        let port = listener.local_addr().expect("has an address").port();
+        let resolver = Fixed(vec![ip("127.0.0.2")]);
+        let policy = Policy {
+            ports: vec![80, 443, port],
+            ..allowing(&["127.0.0.2"], port)
+        };
+        let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+        let server = tokio::spawn(async move { listener.accept().await.map(drop) });
+        let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        assert!(server.await.expect("joins").is_ok());
+    }
+
+    #[tokio::test]
     async fn a_name_with_one_private_address_is_refused_even_when_another_is_allowed() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
         let port = listener.local_addr().expect("has an address").port();
@@ -742,7 +826,7 @@ mod tests {
         let answer = exchange(
             format!("CONNECT mixed.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
             &resolver,
-            &allowing(&["127.0.0.1"]),
+            &allowing(&["127.0.0.1"], port),
         )
         .await;
         assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
@@ -756,7 +840,7 @@ mod tests {
         let port = listener.local_addr().expect("has an address").port();
         // Were a form taken as a name, this resolver and policy would connect it to the listener.
         let resolver = Fixed(vec![ip("127.0.0.1")]);
-        let policy = allowing(&["127.0.0.1"]);
+        let policy = allowing(&["127.0.0.1"], port);
         let hosts = [
             "2130706433",
             "0x7f000001",
@@ -796,7 +880,7 @@ mod tests {
         let answer = exchange(
             format!("CONNECT self.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
             &resolver,
-            &allowing(&["127.0.0.1"]),
+            &allowing(&["127.0.0.1"], port),
         )
         .await;
         assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
@@ -818,10 +902,6 @@ mod tests {
     async fn this_computers_lan_address_gets_the_same_403_open_or_closed_and_no_connection() {
         let lan = lan_address();
         let resolver = Fixed(vec![lan]);
-        let policy = Policy {
-            allow: vec![lan],
-            ..Policy::default()
-        };
         let listener = TcpListener::bind((lan, 0)).await.expect("binds");
         let open_port = listener.local_addr().expect("has an address").port();
         let closed_port = TcpListener::bind((lan, 0))
@@ -830,6 +910,11 @@ mod tests {
             .local_addr()
             .expect("has an address")
             .port();
+        let policy = Policy {
+            allow: vec![lan],
+            ports: vec![open_port, closed_port],
+            ..Policy::default()
+        };
         for port in [open_port, closed_port] {
             let request = format!("CONNECT lan.test:{port} HTTP/1.1\r\n\r\n");
             let answer = exchange(request.as_bytes(), &resolver, &policy).await;
@@ -889,7 +974,7 @@ mod tests {
                 drop(listener.accept().await.expect("accepts"));
             }
         });
-        let policy = allowing(&["127.0.0.2"]);
+        let policy = allowing(&["127.0.0.2"], port);
         for request in [
             format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n"),
             format!("GET http://public.test:{port}/ HTTP/1.1\r\n\r\n"),
@@ -912,9 +997,9 @@ mod tests {
         let resolver = Fixed(vec![ip("127.0.0.2")]);
         let full = Policy {
             connections: Arc::new(Semaphore::new(1)),
-            ..allowing(&["127.0.0.2"])
+            ..allowing(&["127.0.0.2"], port)
         };
-        let other = allowing(&["127.0.0.2"]);
+        let other = allowing(&["127.0.0.2"], port);
         let start = |guest, policy: &Policy| {
             let (resolver, policy) = (resolver.clone(), policy.clone());
             tokio::spawn(async move { serve(guest, &resolver, &policy).await })
@@ -954,7 +1039,7 @@ mod tests {
         let resolver = Fixed(vec![ip("127.0.0.2")]);
         let policy = Policy {
             idle_timeout: Duration::from_millis(200),
-            ..allowing(&["127.0.0.2"])
+            ..allowing(&["127.0.0.2"], port)
         };
         let (mut guest, host) = tokio::io::duplex(1024);
         let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
@@ -986,7 +1071,7 @@ mod tests {
         let resolver = Fixed(vec![ip("127.0.0.2")]);
         let policy = Policy {
             idle_timeout: Duration::from_millis(300),
-            ..allowing(&["127.0.0.2"])
+            ..allowing(&["127.0.0.2"], port)
         };
         let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
         // The guest sends nothing after its head, so only the upstream's bytes keep the tunnel open.
@@ -1028,7 +1113,7 @@ mod tests {
                 .expect("echoes");
         });
         let resolver = Fixed(vec![ip("127.0.0.2")]);
-        let policy = allowing(&["127.0.0.2"]);
+        let policy = allowing(&["127.0.0.2"], port);
         let request = format!(
             "CONNECT public.test:{port} HTTP/1.1\r\nHost: public.test:{port}\r\n\r\nearly "
         );
@@ -1072,7 +1157,12 @@ mod tests {
             "POST http://public.test:{port}/path?q=1 HTTP/1.1\r\nHost: elsewhere.test\r\nProxy-Connection: keep-alive\r\n\
              Content-Length: 4\r\nconnection: keep-alive\r\nAccept:  */* \r\n\r\nbody"
         );
-        let answer = exchange(request.as_bytes(), &resolver, &allowing(&["127.0.0.2"])).await;
+        let answer = exchange(
+            request.as_bytes(),
+            &resolver,
+            &allowing(&["127.0.0.2"], port),
+        )
+        .await;
         assert_eq!(answer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         assert_eq!(
             origin.await.expect("joins"),

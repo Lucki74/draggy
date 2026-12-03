@@ -389,6 +389,7 @@ export default function AppShell({
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
+    sandboxNetwork: effectiveSettings.sandboxNetwork === true,
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
@@ -1544,7 +1545,7 @@ export default function AppShell({
           open={Boolean(store.chatStorageProblem)}
           onClose={store.dismissChatStorageProblem}
           tone="danger"
-          title={store.chatStorageProblem ? t(store.chatStorageProblem.key).replace("{reason}", store.chatStorageProblem.reason) : undefined}
+          title={store.chatStorageProblem ? Object.entries(store.chatStorageProblem.values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(store.chatStorageProblem.key)) : undefined}
         />
 
         <Toast

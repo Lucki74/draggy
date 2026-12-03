@@ -1570,7 +1570,8 @@ export interface AppSettings {
   theme: "light" | "dark" | "system";
   /** One of the seven accents in src/app/accent.ts. */
   accent: string;
-  fontSize: "sm" | "base" | "lg";
+  /** Interface text size in pixels, 7 to 16. All other text keeps its proportion to it. */
+  textSize: number;
   language: Language;
   modelName: string;
   customInstructions: string[];
@@ -1913,6 +1914,7 @@ declare global {
 
       db: {
         loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
+        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;
@@ -2184,7 +2186,8 @@ declare global {
       hooks: {
         /** Ends a running hook by its run id. */
         cancel: (runId: string) => Promise<{ cancelled: boolean }>;
-        /** Runs one hook command on the host, in every mode, with its JSON payload on stdin. Never throws; a refusal comes back as `error`. */
+        /** Runs one hook command on the host, in every mode, with its JSON payload on stdin. Never throws; a hook that
+         * could not start comes back as `error`, naming the cause. */
         run: (
           workspaceId: string,
           runId: string,
@@ -2197,7 +2200,14 @@ declare global {
             shell?: string;
             defaultShell?: string;
           },
-        ) => Promise<{ success: boolean; exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean; error?: string }>;
+        ) => Promise<{
+          success: boolean;
+          exitCode?: number | null;
+          stdout?: string;
+          stderr?: string;
+          timedOut?: boolean;
+          error?: string;
+        }>;
       };
 
       sandbox: {

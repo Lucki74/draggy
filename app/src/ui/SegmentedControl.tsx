@@ -50,8 +50,8 @@ export function SegmentedControl<T extends string | number>({
 
     const padClasses = size === "dense" ? "p-0.5" : "p-1";
     const itemClasses = size === "dense"
-        ? "h-6 px-2.5 text-[11px] gap-1"
-        : "h-7 px-3 text-[12px] gap-1.5";
+        ? "h-6 px-2.5 text-[0.6875rem] gap-1"
+        : "h-7 px-3 text-[0.75rem] gap-1.5";
 
     return (
         <div

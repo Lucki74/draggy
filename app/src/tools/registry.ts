@@ -57,6 +57,8 @@ export interface ToolEnvironment {
   canElevate?: boolean;
   /** Where commands run; left out, as in tests, it counts as `none`. */
   commandSandbox?: CommandSandbox;
+  /** Whether the VM gets the network through the proxy, as the setting says. */
+  sandboxNetwork?: boolean;
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;
   /** Whether the chat model can read pictures, which is what lets it look at one of the chat's images. */

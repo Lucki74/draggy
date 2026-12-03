@@ -164,6 +164,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     db: {
       loadChats: () => ipc.invoke("db:load-chats"),
+      openNotice: () => ipc.invoke("db:open-notice"),
       saveChat: (session) => ipc.invoke("db:save-chat", session),
       deleteChat: (id) => ipc.invoke("db:delete-chat", id),
       clearChats: () => ipc.invoke("db:clear-chats"),

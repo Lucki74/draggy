@@ -17,7 +17,24 @@
       "binaries/npm/": "npm/",
       "binaries/krun/": "sandbox/krun/"
     },
-    "windows": null
+    "windows": null,
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
+      "deb": {
+        "depends": [
+          "zstd"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "zstd",
+          "gstreamer1(element-appsink)()(64bit)",
+          "gstreamer1(element-autoaudiosink)()(64bit)"
+        ]
+      }
+    }
   },
   "plugins": {
     "updater": {

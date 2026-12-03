@@ -30,7 +30,7 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-Fuera de **YOLO**, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto: una máquina virtual Debian en Linux, un contenedor WSL en Windows (mira [Permisos](doc:permissions#sandbox)). No le llega ninguna de tus variables de entorno. Microsoft no considera WSL una frontera de seguridad, así que en Windows el contenedor mantiene los comandos lejos del resto del equipo, pero Microsoft no promete corregir un fallo del propio WSL como problema de seguridad. Donde no hay entorno aislado, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
+En Windows y Linux, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. Donde no hay entorno aislado, como en macOS, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
 
 ## Servidores remotos y lo que alcanzan
 

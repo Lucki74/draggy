@@ -56,7 +56,7 @@ Draggy's spoken conversation mode, in the Chat sidebar. It listens, works out wh
 
 ### Sandbox {#sandbox}
 
-A restricted space that commands run in: a Debian virtual machine on Linux, a WSL container on Windows. It sees the project folder and nothing else, and has no network unless you turn it on. **YOLO** has none. See [Permissions](doc:permissions#sandbox).
+A restricted space that commands run in. On Windows and Linux it sees only the project folder and has no network unless **Network in the sandbox** is on. **YOLO** has none. See [Permissions](doc:permissions#sandbox).
 
 ### Turbo (permission mode) {#turbo}
 

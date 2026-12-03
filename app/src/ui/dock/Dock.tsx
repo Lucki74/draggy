@@ -175,7 +175,7 @@ export function Dock({
                       tablist?.querySelectorAll<HTMLElement>('[role="tab"]')[last]?.focus();
                     }
                   }}
-                  className={`group h-7 px-2.5 rounded-pill flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer select-none border outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                  className={`group h-7 px-2.5 rounded-pill flex items-center gap-1.5 text-[0.75rem] font-medium transition-colors cursor-pointer select-none border outline-none focus-visible:ring-2 focus-visible:ring-focus ${
                     isActive
                       ? "bg-surface-canvas text-text-primary border-rule-control shadow-xs"
                       : "text-text-secondary hover:text-text-primary hover:bg-surface-raised border-transparent"
@@ -206,7 +206,7 @@ export function Dock({
                 <button
                   key={entry.id}
                   type="button"
-                  className="h-6 px-2 rounded-pill text-[12px] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+                  className="h-6 px-2 rounded-pill text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
                   onClick={() => {
                     setChoosing(false);
                     onNewPane?.(entry.id);

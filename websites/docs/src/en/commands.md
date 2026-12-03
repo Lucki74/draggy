@@ -4,11 +4,11 @@ description: "What the model may run, in which shell, and what an allowance cove
 section: control
 ---
 
-In Code the model runs commands in the project folder: git, gh, package managers, tests, builds. **Ask first** and **Accept edits** run read-only commands on their own and ask for the rest, with the full command shown first. **Turbo** and **YOLO** run them without asking. Plan only refuses commands. On Windows they run in a [sandbox](doc:permissions#sandbox).
+In Code the model runs commands in the project folder: git, gh, package managers, tests, builds. **Ask first** and **Accept edits** run read-only commands on their own and ask for the rest, with the full command shown first. **Turbo** and **YOLO** run them without asking. Plan only refuses commands. On Windows and Linux they run in a [sandbox](doc:permissions#sandbox).
 
 ## Which shell
 
-The model can pick `pwsh`, `powershell`, `cmd`, `bash` or `sh`. For a command on your computer, if it picks none on Windows, Draggy uses `bash` when Git for Windows is installed, then PowerShell 7, then Windows PowerShell; that `bash` comes from Git for Windows, not WSL. In the [sandbox](doc:permissions#sandbox), commands run in Debian's `bash`, or in `sh` when the model picks it. Any other shell is refused there, and the result says so.
+The model can pick `pwsh`, `powershell`, `cmd`, `bash` or `sh`. If it picks none on Windows, Draggy uses `bash` when Git for Windows is installed, then PowerShell 7, then Windows PowerShell. `bash` comes from Git for Windows, not WSL. In the [sandbox](doc:permissions#sandbox) commands run in `bash`, or in `sh` when the model picks it. Other shells do not start there.
 
 ## Background tool commands
 
