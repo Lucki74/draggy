@@ -252,7 +252,7 @@ fn tools_pattern(text: &str) -> bool {
     static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     matches(
         &CELL,
-        r"tool.?choice|tools? param|not support.{0,30}(tools|tool use|tool call|function.?call)|(tools|tool use|tool call\w*|function.?call\w*).{0,30}not (supported|enabled)",
+        r"tool.?choice|tools param requires|not support.{0,30}(tools|tool use|tool call|function.?call)|(tools|tool use|tool call\w*|function.?call\w*).{0,30}not (supported|enabled)",
         text,
     )
 }
