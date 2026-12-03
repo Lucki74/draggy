@@ -1,4 +1,5 @@
 import { logSwallow } from "./logger";
+import { ShownFailure } from "./shownFailure";
 
 const SAMPLE_RATE = 16000;
 
@@ -18,11 +19,11 @@ export interface SpeechLibrary {
 export type SpeechStage = "download" | "tokenizer" | "processor" | "warm-up" | "transcribe";
 
 /** An error that names the step it came from, so the screen can say what broke. */
-export class SpeechStageError extends Error {
+export class SpeechStageError extends ShownFailure {
   readonly stage: SpeechStage;
 
   constructor(stage: SpeechStage, cause: unknown) {
-    super(`Speech recognition failed at ${stage}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    super("speechStageFailed", { stage, reason: cause instanceof Error ? cause.message : String(cause) });
     this.stage = stage;
     this.name = "SpeechStageError";
   }

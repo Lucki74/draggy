@@ -662,7 +662,7 @@ fn kill_tree(pid: u32) {
         }
     }
     #[cfg(windows)]
-    {
+    if !crate::spawn::end_job(pid) {
         let args = [
             "/pid".to_string(),
             pid.to_string(),

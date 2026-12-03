@@ -548,7 +548,8 @@ mod tests {
             default_shell: None,
             root,
         };
-        run_in(env, "", &hook, "{}", Duration::from_secs(20)).await
+        // A first PowerShell start on a busy Windows runner took over 20 s, so the limit is far above any real run.
+        run_in(env, "", &hook, "{}", Duration::from_secs(120)).await
     }
 
     #[tokio::test]

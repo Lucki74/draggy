@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { workerThreads } from "./threads";
 import * as ort from "onnxruntime-web";
+import { ShownFailure, failureReply } from "../shownFailure";
 
 /** Silero VAD off the main thread: a 2 MB classifier scoring each 32 ms frame. Energy thresholds
  * missed quiet speech and answered the room instead. */
@@ -47,7 +48,7 @@ async function load(request: InitRequest): Promise<void> {
 
   const response = await fetch(request.modelUrl);
   if (!response.ok) {
-    throw new Error(`Could not download the speech detector (${response.status})`);
+    throw new ShownFailure("vadDownloadFailed", { status: String(response.status) });
   }
 
   session = await ort.InferenceSession.create(
@@ -90,7 +91,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       self.postMessage({
         type: "error",
         id: request.id,
-        message: error instanceof Error ? error.message : String(error),
+        ...failureReply(error),
       });
     }
     return;

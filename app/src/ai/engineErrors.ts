@@ -36,6 +36,7 @@ const BY_KIND: Record<string, { slug: string; key: string }> = {
   "provider-no-credit": { slug: "provider-no-credit", key: "providerNoCredit" },
   "provider-rate-limited": { slug: "provider-rate-limited", key: "providerRateLimited" },
   "provider-model-not-found": { slug: "provider-model-not-found", key: "providerModelNotFound" },
+  "provider-tools-unsupported": { slug: "provider-tools-unsupported", key: "providerToolsUnsupported" },
   "provider-context-too-long": { slug: "provider-context-too-long", key: "providerContextTooLong" },
   "provider-refused": { slug: "provider-refused", key: "providerRefused" },
   "provider-region-unavailable": { slug: "provider-region-unavailable", key: "providerRegionUnavailable" },

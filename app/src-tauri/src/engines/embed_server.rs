@@ -299,10 +299,12 @@ impl EmbedServer {
                 *locked(&self.served) = Some((file.to_owned(), port));
                 Ok(port)
             }
-            StartResult::Failed { output } => Err(match failure_reason(&output) {
-                Some(reason) => format!("The embedding engine did not start: {reason}"),
-                None => "The embedding engine did not start.".to_owned(),
-            }),
+            StartResult::Failed { output } | StartResult::TimedOut { output } => {
+                Err(match failure_reason(&output) {
+                    Some(reason) => format!("The embedding engine did not start: {reason}"),
+                    None => "The embedding engine did not start.".to_owned(),
+                })
+            }
         }
     }
 

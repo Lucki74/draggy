@@ -2178,7 +2178,7 @@
       ]
     },
     {
-      "name": "an import keeps neither the plan nor the summary of a session",
+      "name": "an import keeps the plan and the summary of a session",
       "input": {
         "ops": [
           {
@@ -2230,10 +2230,20 @@
             "title": "Chat a",
             "updatedAt": 1000,
             "workspaceId": "default",
-            "plan": null,
+            "plan": [
+              {
+                "id": "s",
+                "text": "t",
+                "status": "doing"
+              }
+            ],
             "isOutOfContext": false,
             "isGenerating": false,
-            "compaction": null,
+            "compaction": {
+              "throughIndex": 0,
+              "summary": "x",
+              "updatedAt": 1
+            },
             "messages": [
               {
                 "id": "m1",
