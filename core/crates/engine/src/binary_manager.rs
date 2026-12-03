@@ -1174,24 +1174,28 @@ where
     outcome
 }
 
-/// The server a model start runs. A missing engine is installed as on first run; one already there is used without any
-/// request, unless it is a Windows ROCm build, which is set up again and kept when that fails.
+/// The server a model start runs: a missing engine, or a Windows ROCm one while no server is `serving`, is installed
+/// first; `install` gets the reason, and when it fails the engine found is kept.
 pub async fn server_for_start<F>(
     platform: &Platform,
     user_data: &Path,
-    install: impl FnOnce() -> F,
+    serving: bool,
+    install: impl FnOnce(&'static str) -> F,
 ) -> Result<PathBuf, SetupFailure>
 where
     F: Future<Output = SetupOutcome>,
 {
     let found = find_llama_binary(platform, Some(user_data));
     let own = platform.engine_dir(user_data);
-    if let Some(binary) = &found
-        && !(binary.starts_with(&own) && is_windows_rocm(platform, &own))
-    {
-        return Ok(binary.clone());
-    }
-    match install().await {
+    let reason = match &found {
+        None => "found no engine",
+        // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
+        Some(binary) if !serving && binary.starts_with(&own) && is_windows_rocm(platform, &own) => {
+            "found a Windows ROCm engine, which runs on the CPU"
+        }
+        Some(binary) => return Ok(binary.clone()),
+    };
+    match install(reason).await {
         SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
         SetupOutcome::NotReady(failure) => found.ok_or(failure),
     }

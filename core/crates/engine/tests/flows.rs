@@ -1223,7 +1223,7 @@ async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFai
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(&runner, net, &extract, &policy, &clock);
-    server_for_start(&platform, user_data, || {
+    server_for_start(&platform, user_data, false, |_| {
         ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress)
     })
     .await
@@ -1347,7 +1347,7 @@ async fn a_model_start_cut_off_mid_download_leaves_nothing_installed_and_the_nex
     assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
 }
 
-/// A model start on a Windows PC with an AMD card and no NVIDIA driver, as the app runs it.
+/// A model start on a Windows PC with an AMD card and no NVIDIA driver, as the app runs it, with no server running.
 async fn start_on_windows(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFailure> {
     let local = tempfile::tempdir().expect("temp dir");
     let platform = windows_with(local.path(), "");
@@ -1358,7 +1358,7 @@ async fn start_on_windows(net: &FakeNet, user_data: &Path) -> Result<PathBuf, Se
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(&runner, net, &extract, &policy, &clock);
-    server_for_start(&platform, user_data, || {
+    server_for_start(&platform, user_data, false, |_| {
         ensure_engine_ready(&kit, &platform, user_data, 20.0, false, &no_progress)
     })
     .await
@@ -1449,10 +1449,64 @@ async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request
     let llama = linux().engine_dir(user_data.path());
     engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
 
-    let started = server_for_start(&linux(), user_data.path(), || async {
+    let started = server_for_start(&linux(), user_data.path(), false, |_| async {
         panic!("a Linux ROCm engine was set up again")
     })
     .await;
 
     assert_eq!(started, Ok(llama.join("llama-server")));
+}
+
+#[tokio::test]
+async fn a_rocm_engine_is_not_replaced_while_its_server_runs() {
+    // Windows refuses to move a folder whose server is running, so a repair then would download for nothing.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+
+    let started = server_for_start(&platform, user_data.path(), true, |_| async {
+        panic!("a repair started while the server runs")
+    })
+    .await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+}
+
+#[tokio::test]
+async fn a_model_start_says_why_it_installs() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let reason = |user_data: PathBuf| {
+        let platform = &platform;
+        async move {
+            let seen = Mutex::new("");
+            let _ = server_for_start(platform, &user_data, false, |why| {
+                *seen.lock().expect("lock") = why;
+                async {
+                    SetupOutcome::NotReady(SetupFailure {
+                        error: "offline".to_owned(),
+                        cause: "unreachable",
+                    })
+                }
+            })
+            .await;
+            seen.into_inner().expect("lock")
+        }
+    };
+
+    let empty = tempfile::tempdir().expect("temp dir");
+    assert_eq!(reason(empty.path().to_path_buf()).await, "found no engine");
+    let rocm = tempfile::tempdir().expect("temp dir");
+    engine_left_by(
+        &platform.engine_dir(rocm.path()),
+        "llama-server.exe",
+        "ggml-hip.dll",
+        "rocm-10.0",
+    );
+    assert_eq!(
+        reason(rocm.path().to_path_buf()).await,
+        "found a Windows ROCm engine, which runs on the CPU"
+    );
 }

@@ -297,10 +297,11 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     }
     let platform = host_platform();
     // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
-    let installed = server_for_start(&platform, &engines.user_data, || {
+    let serving = engines.llama().await.status().running;
+    let installed = server_for_start(&platform, &engines.user_data, serving, |reason| {
         state
             .diag
-            .info("gguf", "gguf:start found no engine; installing it", None);
+            .info("gguf", &format!("gguf:start {reason}; installing it"), None);
         install_engine(&app)
     })
     .await;
