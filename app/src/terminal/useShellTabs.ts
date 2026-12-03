@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { openPane, terminalPane, type DockLayout } from "../app/dockLayout";
 import { onPrefill, onShowTasks, takePrefill, type PrefillRequest } from "./terminalBus";
 import type { ShellId } from "./shells";
+import { swallowed } from "../logger";
 import { activeSessionId, openSession, prefillSession, selectSession, sessionsFor, shellName } from "./terminalSessions";
 
 interface ShellTabsOptions {
@@ -53,7 +54,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
         return outcome.id;
       };
       const next = opening.current.then(open);
-      opening.current = next.catch(() => {});
+      opening.current = next.catch(swallowed("terminal", "the caller of openShell gets this rejection"));
       return next;
     },
     [workspaceId, showTab],
