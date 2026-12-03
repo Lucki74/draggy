@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
 import StreamingMarkdown from "./StreamingMarkdown";
@@ -10,14 +10,13 @@ import WorkingStatus from "./WorkingStatus";
 import WorkBlock from "./WorkBlock";
 import Rail, { type RailEntry } from "./Rail";
 import { TaskChip } from "./TaskChip";
-import { isWorkStep, processFoldLength, touchedFiles } from "./workSummary";
+import { isWorkStep, processFoldLength } from "./workSummary";
 import ProcessFold from "./ProcessFold";
-import { OpenFileContext, OpenOutsideContext } from "./openFileContext";
 import { CitationContext, runOf } from "./citationContext";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import TurnActions from "./TurnActions";
-import { Button, Chip, Icon, Lightbox, Spark } from "../ui";
+import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { normalizeMath, sanitizeContent } from "../utils";
 import { continuesBody } from "./continuation";
@@ -141,10 +140,6 @@ export function AssistantTurn({
   const view = useTranscriptView();
   // Changes put back this session, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
-  // In a project the file opens in the canvas; elsewhere it lives in the output folder.
-  const openInCanvas = useContext(OpenFileContext);
-  const openOutside = useContext(OpenOutsideContext);
-  const openTouched = (path: string) => (openInCanvas ? openInCanvas(path) : openOutside(path));
 
   const revert = async (checkpointId: number) => {
     if (!onRevert || reverted.has(checkpointId)) return;
@@ -238,8 +233,6 @@ export function AssistantTurn({
       />
     );
   };
-
-  const files = touchedFiles(steps);
 
   // Steps that draw nothing never split a group.
   const invisible = (step: SearchStep) =>
@@ -490,29 +483,6 @@ export function AssistantTurn({
 
         {showsTailMark(steps, isGenerating, isLast) && <WorkingStatus language={settings.language} />}
       </div>
-
-      {!isGenerating && files.length > 0 && (
-        <div
-          className="mt-3 flex flex-wrap items-center gap-1.5"
-          aria-label={t("filesTouched")}
-          role="group"
-        >
-          {files.map((file) => (
-            <Chip
-              key={file.path}
-              label={file.name}
-              title={file.path}
-              icon={
-                <Icon
-                  name={file.created ? "file-arrow-up" : "pencil-simple"}
-                  size={14}
-                />
-              }
-              onClick={() => openTouched(file.path)}
-            />
-          ))}
-        </div>
-      )}
 
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
 
