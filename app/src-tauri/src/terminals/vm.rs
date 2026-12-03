@@ -85,6 +85,14 @@ mod host {
         return setup.status().await;
     }
 
+    /// For a command: on Windows the last answer, so WSL that hangs refuses at once; the renderer and the button check again.
+    async fn last(setup: &Setup) -> Status {
+        #[cfg(target_os = "linux")]
+        return setup.status();
+        #[cfg(windows)]
+        return setup.last().await;
+    }
+
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
     /// the restart WSL needs, so the renderer goes on with it. `fresh` asks WSL again at once, for the notice's button.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
@@ -170,7 +178,7 @@ mod host {
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
         let vms = vms(data_dir, resource_dir);
-        let status = current(&vms.setup).await;
+        let status = last(&vms.setup).await;
         if status != Status::Ready {
             return refusal(&status);
         }

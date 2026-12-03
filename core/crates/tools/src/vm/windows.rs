@@ -125,6 +125,16 @@ impl Setup {
         status
     }
 
+    /// For a command: the last answer, a failure even once it is RECHECK old, so WSL that hangs refuses the command
+    /// at once instead of holding it and its Stop for a whole check. Checks only when nothing is known yet.
+    pub async fn last(&self) -> Status {
+        let known = self.status.lock().ok().and_then(|cached| cached.clone());
+        match known {
+            Some((status, _)) => status,
+            None => self.status().await,
+        }
+    }
+
     fn cached(&self) -> Option<Status> {
         match self.status.lock().ok()?.clone()? {
             (Status::Failed { .. }, at) if at.elapsed() >= RECHECK => None,
@@ -562,6 +572,21 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         machine.program("wsl/wslc.exe", "exit 1");
         tokio::time::sleep(RECHECK).await;
         assert_eq!(setup.status().await, Status::Ready, "a ready sandbox stays");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_is_refused_at_once_while_wsl_still_hangs() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wslc.exe", "exec sleep 30");
+        let setup = machine.setup();
+        assert!(matches!(setup.status().await, Status::Failed { .. }));
+        tokio::time::sleep(RECHECK).await;
+        let answer = tokio::time::timeout(Duration::from_secs(2), setup.last()).await;
+        assert!(
+            matches!(answer, Ok(Status::Failed { .. })),
+            "waited for WSL again: {answer:?}"
+        );
     }
 
     #[cfg(unix)]
