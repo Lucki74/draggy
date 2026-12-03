@@ -374,8 +374,7 @@ async fn check(app: &AppHandle, forced: bool) {
     }
 }
 
-/// Asks the engine updater in the background, which stages a newer llama.cpp build for the next launch. Only with
-/// auto-update on: with it off nothing downloads an engine, and the tab shows only a build staged before.
+/// Asks the engine updater in the background, only with auto-update on; with it off the tab shows a build staged before.
 /// `force` is the user's own check, which skips the updater's three-day pause.
 fn check_engine(app: &AppHandle, force: bool) {
     let auto = app
