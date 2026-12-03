@@ -110,6 +110,9 @@ function stripRuntimeFields(session: ChatSession) {
     plan: session.plan ?? null,
     generation: session.generation ?? null,
     isOutOfContext: Boolean(session.isOutOfContext),
+    pinned: Boolean(session.pinned),
+    compaction: session.compaction ?? null,
+    view: session.view ?? null,
     messages: session.messages,
   };
 }
