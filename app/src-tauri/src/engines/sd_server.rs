@@ -395,7 +395,13 @@ mod tests {
     async fn start_script(script: &str) -> SdError {
         let args = ["-c".to_owned(), script.to_owned()];
         SdServer::new()
-            .start(Path::new("sh"), &args, "m", Duration::from_millis(800), &[])
+            .start(
+                Path::new("/bin/sh"),
+                &args,
+                "m",
+                Duration::from_millis(800),
+                &[],
+            )
             .await
             .expect_err("the script never serves")
     }
