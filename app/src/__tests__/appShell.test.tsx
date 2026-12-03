@@ -302,3 +302,38 @@ describe("the update indicator in the title bar", () => {
     expect(indicator()).toBeNull();
   });
 });
+
+describe("an engine install a local model's start began", () => {
+  let api: FakeApi;
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("shows in the download bar while the composer stays usable, and goes when it ends", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+
+    await act(async () => api.ggufProgress.emit({ label: "AI Engine", phase: "downloading", percent: 40 }));
+    expect(screen.getByText("Setting up the AI engine")).toBeTruthy();
+    expect(screen.queryByText(/still downloading/i)).toBeNull();
+
+    await act(async () => api.ggufProgress.emit({ label: "AI Engine", phase: "done", percent: 100 }));
+    expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+  });
+
+  it("leaves a model's own download to its screen", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => api.ggufProgress.emit({ label: "model.gguf", phase: "downloading", percent: 40 }));
+    expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+  });
+});

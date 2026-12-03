@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 draggy-agent = { path = "../agent" }
+draggy-diagnostics = { path = "../diagnostics" }
 draggy-providers = { path = "../providers" }
 draggy-tools = { path = "../tools" }
 draggy-web = { path = "../web" }

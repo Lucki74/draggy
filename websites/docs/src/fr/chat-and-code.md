@@ -59,6 +59,8 @@ Les modifications de fichiers faites après le message sont annulées, et sa ré
 
 Un fichier modifié hors de la conversation depuis est marqué **Modifié hors de la conversation**, et le bouton devient **Écraser et revenir en arrière**, car le retour remplace votre modification. Si une modification ne peut plus être annulée, le retour est refusé et rien ne change. Le bouton est désactivé pendant qu'une réponse s'écrit.
 
+Enregistrer la modification d'un message que vous avez envoyé revient aussi à ce message : les modifications de fichiers faites après lui sont annulées, puis le message modifié est envoyé. S'il y a des modifications à annuler, le même aperçu s'ouvre d'abord et rien ne change tant que vous ne l'avez pas confirmé. L'ancienne formulation et tout ce qui suit restent derrière les flèches de version du message. La modification est désactivée pendant qu'une réponse s'écrit.
+
 **Ouvrir une conversation à partir d'ici** copie plutôt la conversation jusqu'à un message dans une nouvelle. Les modifications faites dans la conversation d'origine ne peuvent pas être annulées depuis la copie.
 
 ## Exporter les discussions

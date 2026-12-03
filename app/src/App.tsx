@@ -212,6 +212,7 @@ export default function App() {
       onSelectModel={handleModelReady}
       startDownloads={takeOver}
       arrivingModel={waitingFor ? firstDownload : undefined}
+      engineInstall={!waitingFor && firstDownload.engine.phase === "running" ? firstDownload : undefined}
       seedPrompt={seedPrompt}
       onSeedUsed={() => setSeedPrompt(undefined)}
     />

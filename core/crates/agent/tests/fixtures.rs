@@ -508,6 +508,7 @@ fn prompts(input: &Value) -> Value {
                     Some("vm") => Some(CommandSandbox::Vm),
                     Some("none") => Some(CommandSandbox::None),
                     Some("host") => Some(CommandSandbox::Host),
+                    Some("mac") => Some(CommandSandbox::Mac),
                     _ => None,
                 },
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),

@@ -32,6 +32,7 @@ import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
+import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
@@ -43,7 +44,7 @@ import type { Utterance } from "../voice/conversation";
 import { listInstalledModels, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
-import { isCloudModel, startCompare } from "../compare/startCompare";
+import { startCompare } from "../compare/startCompare";
 import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
@@ -118,6 +119,8 @@ interface AppShellProps {
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
+  /** An engine install a local model's start began, shown in the same bar without blocking the composer. */
+  engineInstall?: FirstDownload;
   seedPrompt?: string;
   onSeedUsed?: () => void;
   openSettingsOn?: SettingsTab;
@@ -131,6 +134,7 @@ export default function AppShell({
   onSelectModel,
   startDownloads,
   arrivingModel,
+  engineInstall,
   seedPrompt,
   onSeedUsed,
   openSettingsOn,
@@ -563,6 +567,16 @@ export default function AppShell({
     [store, t],
   );
 
+  // The backend finds the project from the workspace; a refusal shows in the same notice as a failed undo.
+  const openOutside = useCallback(
+    async (path: string, workspaceId?: string) => {
+      const answer = await window.draggy?.openFile?.(path, workspaceId ?? active.id);
+      const problem = openFileProblem(t, path, answer);
+      if (problem) store.setStorageWarning(problem);
+    },
+    [active.id, store, t],
+  );
+
   const handleNewChat = useCallback(() => {
     setSelectedChatId(generateId());
     setViewMode("chat");
@@ -761,7 +775,7 @@ export default function AppShell({
     watchingRef.current = viewMode === "chat" ? currentChatId : null;
   });
 
-  const { regenerate, switchVersion, editMessage } = runs;
+  const { regenerate, switchVersion } = runs;
   const chatId = currentChatId ?? "";
 
   useVmBoot({
@@ -812,14 +826,12 @@ export default function AppShell({
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
-    const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
     const entries = startCompare({
       from: chatId ? store.getSession(chatId) : undefined,
       workspaceId: active.id,
       environment,
       models,
       prompt,
-      isCloud: (model) => isCloudModel(model, instances),
       rules: rulesFor(settings.permissionRules, active),
       label: modelLabel,
       newId: generateId,
@@ -843,11 +855,12 @@ export default function AppShell({
     },
     [chatId, store],
   );
+  // Saving an edit is a rewind to that message that sends the new wording once the files are back.
   const onEditMessageChat = useCallback(
     (mIdx: number, content: string) => {
-      if (chatId) editMessage(chatId, mIdx, content);
+      if (chatId) setRewind({ chatId, messages: () => store.getSession(chatId)?.messages ?? [], index: mIdx, edit: content });
     },
-    [chatId, editMessage],
+    [chatId, store],
   );
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
@@ -1348,7 +1361,7 @@ export default function AppShell({
         id: `model-${m.name}`,
         label: m.name,
         category: t("paletteSectionModels"),
-        icon: "cpu",
+        icon: "logo",
         onSelect: () => {
           setPaletteOpen(false);
           selectModelHere(m.name);
@@ -1384,6 +1397,7 @@ export default function AppShell({
 
   return (
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
+    <OpenOutsideContext.Provider value={openOutside}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
@@ -1436,7 +1450,7 @@ export default function AppShell({
             busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
             onRewound={(cutAt) => {
-              const cut = runs.rewindTo(rewind.chatId, cutAt);
+              const cut = rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit);
               if (cut) setRewind(null);
               return cut;
             }}
@@ -1562,6 +1576,7 @@ export default function AppShell({
 
         <MainColumn
           arrivingModel={arrivingModel}
+          engineInstall={engineInstall}
           settings={settings}
           t={t}
           viewMode={viewMode}
@@ -1716,6 +1731,7 @@ export default function AppShell({
         t={t}
       />
     </div>
+    </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
   );
 }
