@@ -1,5 +1,5 @@
 //! The model's commands in a sandbox: one per project from core's pool, a libkrun VM on Linux and a WSL container on
-//! Windows, set up only after the user agrees. macOS answers `none` and keeps running commands as it does.
+//! Windows, set up only after the user agrees. macOS has no sandbox and answers `macos`.
 
 use std::path::Path;
 
