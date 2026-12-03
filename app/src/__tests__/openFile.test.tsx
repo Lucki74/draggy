@@ -37,6 +37,18 @@ describe("the notice for an Open that did nothing", () => {
     expect(shown).toContain("invoicetxt.exe");
     expect(shown).not.toContain("\u202E");
   });
+
+  it("keeps dollar signs in the name as written", () => {
+    expect(openFileProblem(t, "/p/a$`b.txt", { success: false, reason: "failed" })).toBe("Your system could not open a$`b.txt.");
+    expect(openFileProblem(t, "/p/$&.txt", { success: false, reason: "failed" })).toBe("Your system could not open $&.txt.");
+  });
+
+  it("drops line separators and never cuts a character in half", () => {
+    const shown = openFileProblem(t, "/p/a\u2028b\u2029c.txt", { success: false, reason: "failed" });
+    expect(shown).toBe("Your system could not open abc.txt.");
+    const long = openFileProblem(t, `/p/${"a".repeat(78)}😀😀.txt`, { success: false, reason: "failed" }) ?? "";
+    expect(long).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
 });
 
 describe("the Open button on a written file", () => {
