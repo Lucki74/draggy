@@ -57,12 +57,12 @@ describe("the notice when no VM can run commands", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says nothing when the VM is ready or the system has its own sandbox", async () => {
+  it("says nothing when the VM is ready or the system is a Mac, which has no sandbox", async () => {
     await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
     expect(container.textContent).toBe("");
     unmount();
-    await withStatus({ state: "none" });
+    await withStatus({ state: "macos" });
     expect(render(<SandboxNotice t={t} />).container.textContent).toBe("");
   });
 });
@@ -187,8 +187,8 @@ describe("the network setting", () => {
     expect(screen.getByText("sandboxNetworkHint")).toBeTruthy();
   });
 
-  it("is not shown where the system has its own sandbox", async () => {
-    await withStatus({ state: "none" });
+  it("is not shown on a Mac, which has no sandbox", async () => {
+    await withStatus({ state: "macos" });
     expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
   });
 });

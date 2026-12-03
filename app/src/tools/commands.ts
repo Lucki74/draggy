@@ -14,8 +14,13 @@ const MAX_TIMEOUT_SECONDS = 600;
 /** How much of a running command's output the step holds before it ends. */
 const LIVE_OUTPUT_CHARS = 20000;
 
+/** A turn that does not know where commands run gets none, rather than a guess. */
 function canRunCommands(environment: ToolEnvironment): boolean {
-  return Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) && !environment.readOnlyTools;
+  return (
+    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
+    !environment.readOnlyTools &&
+    environment.commandSandbox !== undefined
+  );
 }
 
 const runCommand: ToolSpec = {
@@ -73,9 +78,9 @@ const requestOutsideSandbox: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it on this computer',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  // In YOLO on Linux every command already runs on this computer, so there is nothing to ask for.
+  // In YOLO, and on a Mac, run_command already runs on this computer, so there is nothing to ask for.
   available: (environment) =>
-    canRunCommands(environment) && environment.commandSandbox !== "host",
+    canRunCommands(environment) && environment.commandSandbox !== "host" && environment.commandSandbox !== "mac",
   run: (args, ctx) => runInBox(args, ctx, true),
 };
 
@@ -92,8 +97,7 @@ const runAsAdmin: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → Windows asks, then it runs as administrator',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  available: (environment) =>
-    Boolean(environment.hasFolder && environment.canRunCommands && environment.canElevate) && !environment.readOnlyTools,
+  available: (environment) => canRunCommands(environment) && Boolean(environment.hasFolder && environment.canElevate),
   run: (args, ctx) => runInBox({ ...args, background: false }, ctx, true, true),
 };
 

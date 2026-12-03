@@ -88,7 +88,7 @@ mod host {
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
         let status = serde_json::to_value(current(setup).await)
-            .unwrap_or_else(|_| json!({ "state": "none" }));
+            .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
         #[cfg(windows)]
         if setup.resume_pending() {
             let mut status = status;
@@ -327,14 +327,14 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
-/// the reason, `failed` with WSL's error, or `none` on macOS.
+/// the reason, `failed` with WSL's error, or `macos`, which has no sandbox.
 pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::status(data_dir, resource_dir).await;
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir);
-        json!({ "state": "none" })
+        json!({ "state": "macos" })
     }
 }
 

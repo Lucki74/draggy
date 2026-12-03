@@ -105,7 +105,7 @@ const LIBRARY_PROMPT: &str = r##"The user indexed local documents in a private l
 const COMMANDS_PROMPT: &str = r##"Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success."##;
 
-/// Where commands run, one note per `CommandSandbox`; Windows is the note when the app gives none.
+/// Where commands run, one note per `CommandSandbox`.
 const VM_COMMANDS_PROMPT: &str = r##"Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM."##;
 /// Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage.
 const VM_NETWORK_ON_PROMPT: &str = r##"Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused."##;
@@ -113,8 +113,7 @@ const VM_NETWORK_OFF_PROMPT: &str =
     r##"The VM has no network, so do not try to download or install anything from the internet."##;
 const HOST_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot."##;
 const NONE_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot."##;
-const WINDOWS_COMMANDS_PROMPT: &str = r##"Environment: Windows. Commands run in a sandbox that can reach the project folder and nothing else on this computer. They run in bash (Git for Windows) when it is installed and in PowerShell otherwise; the result names the shell that ran. Write POSIX syntax for bash and PowerShell syntax for pwsh, or pass shell to choose. Commands already start in the project folder, so do not cd into it; in bash, write Windows paths with forward slashes (C:/dir).
-Node tools such as npm, npx, vitest and vite hang in the sandbox, so they always run outside it once the user approves. In a chat with no project the sandbox has no network, so pip and npm installs fail there: write code that needs only the standard library, or ask with request_outside_sandbox for the install."##;
+const MAC_COMMANDS_PROMPT: &str = r##"Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval."##;
 
 const PLAN_PROMPT: &str = r##"For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist."##;
 
@@ -242,18 +241,20 @@ pub struct PromptEnvironment {
     pub library_ready: bool,
     /// Whether the turn may load skills. Off for a model that cannot call tools, as `withoutTools` turns it off.
     pub has_skills: bool,
-    /// Where commands run, as the app's `commandSandbox` says. `None` is Windows, where the app gives no answer.
+    /// Where commands run, as the app's `commandSandbox` says. `None` while unknown, when the app offers no commands.
     pub command_sandbox: Option<CommandSandbox>,
     /// Whether the VM gets the network through the proxy.
     pub sandbox_network: bool,
 }
 
-/// `CommandSandbox`: the Linux VM, this computer after a yes for each command, or this computer without asking.
+/// `CommandSandbox`: the sandbox VM, this computer after a yes for each command, this computer without asking, or a
+/// Mac, which has no sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSandbox {
     Vm,
     None,
     Host,
+    Mac,
 }
 
 impl PromptEnvironment {
@@ -368,15 +369,18 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
 
     if has_tool(tools, "run_command") {
         parts.push(COMMANDS_PROMPT.to_string());
-        parts.push(match environment.command_sandbox {
-            Some(CommandSandbox::Vm) if environment.sandbox_network => {
-                format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_ON_PROMPT}")
-            }
-            Some(CommandSandbox::Vm) => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
-            Some(CommandSandbox::Host) => HOST_COMMANDS_PROMPT.to_string(),
-            Some(CommandSandbox::None) => NONE_COMMANDS_PROMPT.to_string(),
-            None => WINDOWS_COMMANDS_PROMPT.to_string(),
-        });
+        // The app offers no commands until it knows where they run, so an unknown place names none.
+        if let Some(sandbox) = environment.command_sandbox {
+            parts.push(match sandbox {
+                CommandSandbox::Vm if environment.sandbox_network => {
+                    format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_ON_PROMPT}")
+                }
+                CommandSandbox::Vm => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
+                CommandSandbox::Host => HOST_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::None => NONE_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::Mac => MAC_COMMANDS_PROMPT.to_string(),
+            });
+        }
     }
 
     if environment.library_ready {

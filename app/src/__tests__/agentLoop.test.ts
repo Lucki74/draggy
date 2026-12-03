@@ -14,7 +14,7 @@ import { createHookRunner } from "../agent/hookRunner";
 import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
 import { setRun } from "../research/session";
 import { BUILTIN_TOOLS } from "../tools/builtin";
-import type { ToolEnvironment, ToolSpec } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment, ToolSpec } from "../tools/registry";
 import { forgetContextSize, forgetModelInfo, getModelInfo, warmModel } from "../llama";
 import type {
   ApprovalAnswer,
@@ -3260,8 +3260,8 @@ describe("a stopped reply in history", () => {
   });
 });
 
-describe("commands on Linux, with and without the sandbox VM", () => {
-  async function commandTurn(commandSandbox: "vm" | "none", command: string) {
+describe("commands with and without a sandbox", () => {
+  async function commandTurn(commandSandbox: CommandSandbox | undefined, command: string, mode: PermissionMode = "turbo") {
     const ran: string[] = [];
     for (const name of ["run_command", "request_outside_sandbox"]) {
       registerTool({
@@ -3290,7 +3290,7 @@ describe("commands on Linux, with and without the sandbox VM", () => {
         settings: SETTINGS,
         environment: { ...ENVIRONMENT, commandSandbox },
         messages: [userMessage("go")],
-        permission: { mode: "turbo", grants: [] },
+        permission: { mode, grants: [] },
         signal: new AbortController().signal,
       },
       {
@@ -3319,6 +3319,26 @@ describe("commands on Linux, with and without the sandbox VM", () => {
     const { ran, asked } = await commandTurn("none", "make test");
     expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
     expect(ran).toEqual(["request_outside_sandbox"]);
+  });
+
+  it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command once", async (mode) => {
+    const { ran, asked } = await commandTurn("mac", "ls -la", mode);
+    expect(asked).toHaveLength(1);
+    expect(ran).toEqual(["request_outside_sandbox"]);
+    // The user reads the card, so it says nothing of a sandbox the Mac does not have.
+    expect(JSON.stringify(asked).replaceAll("request_outside_sandbox", "")).not.toMatch(/sandbox|\bVM\b/i);
+  });
+
+  it("on macOS in YOLO, runs a command without asking", async () => {
+    const { ran, asked } = await commandTurn("mac", "make test", "auto");
+    expect(ran).toEqual(["run_command"]);
+    expect(asked).toEqual([]);
+  });
+
+  it("runs nothing while the place is unknown", async () => {
+    const { ran, asked } = await commandTurn(undefined, "make test", "auto");
+    expect(ran).toEqual([]);
+    expect(asked).toEqual([]);
   });
 });
 

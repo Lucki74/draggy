@@ -21,7 +21,7 @@ import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
 import { isSlowModel } from "../slowMode";
 import { logRendererError, logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../logger";
-import type { ToolEnvironment } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { Grant } from "./permissions";
 import type {
   ApprovalAnswer,
@@ -90,6 +90,8 @@ export interface TaskHost {
   priceTurn?: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>;
   /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
+  commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
   t: (key: string) => string;
 }
 
@@ -613,6 +615,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         if (stopped) throw new Error(stopped);
       }
 
+      // Where commands run follows this turn's own mode, not the screen's, and is known before the turn starts.
+      const base = context?.environment ?? host.getEnvironment();
+      const environment = host.commandPlace ? { ...base, commandSandbox: await host.commandPlace(permission.mode === "auto") } : base;
+      if (controller.signal.aborted) return;
+
       // Timed from here, so a fold the turn waited on is not counted as the turn.
       const startedAt = Date.now();
       // `after` lets `npm run logs:turn` follow a continue or retry back to the turn it came from.
@@ -624,7 +631,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         correlationId,
         model,
         settings: host.getSettings(),
-        environment: context?.environment ?? host.getEnvironment(),
+        environment,
         messages: history,
         isContinuation: Boolean(options.isContinuation),
         seed,

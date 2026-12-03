@@ -8,7 +8,7 @@ import type { BackgroundTask, TaskInboxItem } from "../types";
 const MAX_WAIT_SECONDS = 120;
 
 const available = (environment: ToolEnvironment) =>
-  Boolean(environment.hasFolder && environment.canRunCommands) && !environment.readOnlyTools;
+  Boolean(environment.hasFolder && environment.canRunCommands && environment.commandSandbox) && !environment.readOnlyTools;
 
 const KEYS: Record<string, string> = {
   enter: "\r",

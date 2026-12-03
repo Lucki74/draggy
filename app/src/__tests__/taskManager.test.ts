@@ -45,6 +45,7 @@ import type { PriceTable } from "../stats/cost";
 import { createTurnPricer } from "../stats/pricing";
 import { NO_LIMITS, checkBudget } from "../stats/budget";
 import type { TaskHost } from "../agent/taskManager";
+import type { CommandSandbox } from "../tools/registry";
 
 const settings = { customInstructions: [] } as unknown as AppSettings;
 
@@ -125,6 +126,33 @@ describe("the task manager", () => {
     expect(sent[0].data.after).toBeUndefined();
     expect(sent[1].data.retry).toBe(true);
     expect(sent[1].data.after).toBe(sent[0].cid);
+  });
+
+  it("starts a turn only once it knows where commands run, read for the turn's own permission mode", async () => {
+    const { host } = createHost();
+    const asked: boolean[] = [];
+    let answer: (place: CommandSandbox | undefined) => void = () => {};
+    host.commandPlace = (yolo) => {
+      asked.push(yolo);
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    };
+    const manager = createTaskManager(host);
+    // A routine in Ask first, while the chat on screen is in YOLO.
+    manager.setChatContext("chat-1", {
+      workspaceId: "default",
+      environment: { ...host.getEnvironment(), commandSandbox: "host" },
+      permission: { mode: "ask", grants: [] },
+    });
+
+    manager.send("chat-1", "question");
+    await Promise.resolve();
+    expect(pending).toHaveLength(0);
+    answer("none");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(asked).toEqual([false]);
+    expect(pending[0].request.environment.commandSandbox).toBe("none");
   });
 
   it("starts a conversation the first message arrives for", () => {

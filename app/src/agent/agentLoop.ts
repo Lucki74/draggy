@@ -1220,15 +1220,17 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
+    const place = environment.commandSandbox;
+    if (name === "run_command" && place === undefined) return "TOOL RESULT (run_command): Commands cannot run here.";
+    // With no sandbox, every command runs on the computer after the user approves it.
+    if (name === "run_command" && (place === "none" || (place === "mac" && mode !== "auto"))) {
+      name = "request_outside_sandbox";
+      args = { ...args, reason: place === "mac" ? "Commands run on this computer after the user approves each one." : "The sandbox VM is not available on this computer." };
+    }
     // Node runners hang in the Windows sandbox, so they go straight to the outside request and its approval.
-    if (name === "run_command" && mode !== "auto" && environment.commandSandbox !== "vm" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
+    if (name === "run_command" && mode !== "auto" && place !== "vm" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
       name = "request_outside_sandbox";
       args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
-    }
-    // With no sandbox, every command runs on the computer after the user approves it.
-    if (name === "run_command" && environment.commandSandbox === "none") {
-      name = "request_outside_sandbox";
-      args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
     toolCalls[name] = (toolCalls[name] ?? 0) + 1;
 

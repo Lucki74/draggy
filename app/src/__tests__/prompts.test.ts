@@ -100,7 +100,7 @@ describe("a project", () => {
   });
 });
 
-describe("where commands run on Linux", () => {
+describe("where commands run", () => {
   beforeAll(() => {
     registerBuiltinTools();
     registerFileTools();
@@ -111,6 +111,7 @@ describe("where commands run on Linux", () => {
     ["vm", commandSandbox({ state: "ready" }, false)],
     ["host", commandSandbox({ state: "ready" }, true)],
     ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
+    ["mac", commandSandbox({ state: "macos" }, false)],
   ];
   // Everything the model reads about tools and commands, with the one tool name that holds the word left out.
   const told = (place: CommandSandbox | undefined, nativeTools: boolean) => {
@@ -130,7 +131,7 @@ describe("where commands run on Linux", () => {
         expect(text).not.toContain(COMMAND_PLACE_PROMPTS.none);
         expect(text).not.toContain("Environment: Windows");
       } else {
-        expect(text).toContain(COMMAND_PLACE_PROMPTS[name as "host" | "none"]);
+        expect(text).toContain(COMMAND_PLACE_PROMPTS[name as "host" | "none" | "mac"]);
         expect(text).not.toMatch(/sandbox|\bVM\b|\/mnt\/project|Environment: Windows/i);
       }
     }
@@ -157,6 +158,26 @@ describe("where commands run on Linux", () => {
       toolDefinitions({ ...PROJECT, canRunCommands: true, commandSandbox: place }).map((tool) => tool.function.name);
     expect(names("host")).not.toContain("request_outside_sandbox");
     expect(names("vm")).toContain("request_outside_sandbox");
+  });
+
+  it("tells the model on macOS that it is on a Mac and that commands run on it, in YOLO too", () => {
+    expect(commandSandbox({ state: "macos" }, true)).toBe("mac");
+    const text = told("mac", true);
+    expect(text).toContain("Environment: macOS.");
+    expect(text).toContain("directly on this computer");
+    expect(text).not.toContain("request_outside_sandbox");
+    expect(toolDefinitions({ ...PROJECT, canRunCommands: true, commandSandbox: "mac" }).map((tool) => tool.function.name)).not.toContain(
+      "request_outside_sandbox",
+    );
+  });
+
+  it("offers no command tools and names no place while the place is unknown", () => {
+    expect(commandSandbox({ state: "loading" }, false)).toBeUndefined();
+    const environment: ToolEnvironment = { ...PROJECT, projectRoot: "/home/ana/app", canRunCommands: true };
+    const names = toolDefinitions(environment).map((tool) => tool.function.name);
+    expect(names.filter((name) => /command|outside_sandbox|^task_/.test(name))).toEqual([]);
+    const prompt = buildSystemPrompt(SETTINGS, MODE, environment);
+    for (const note of Object.values(COMMAND_PLACE_PROMPTS)) expect(prompt).not.toContain(note);
   });
 });
 
