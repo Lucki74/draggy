@@ -1639,7 +1639,7 @@
       ]
     },
     {
-      "name": "import reads a message list that is not a list as empty, and drops plans and summaries",
+      "name": "import reads a message list that is not a list as empty, and keeps plans and summaries",
       "input": {
         "ops": [
           {
@@ -1684,10 +1684,17 @@
               "$any": "now"
             },
             "workspaceId": "default",
-            "plan": null,
+            "plan": [
+              {
+                "id": "t"
+              }
+            ],
             "isOutOfContext": true,
             "isGenerating": false,
-            "compaction": null,
+            "compaction": {
+              "throughIndex": 0,
+              "summary": "s"
+            },
             "messages": []
           }
         ]

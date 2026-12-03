@@ -103,7 +103,7 @@
               "type": "table",
               "name": "chats",
               "tableName": "chats",
-              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT )"
+              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT , pinned INTEGER NOT NULL DEFAULT 0, generation TEXT, view TEXT)"
             },
             {
               "type": "table",
@@ -288,7 +288,7 @@
               "type": "table",
               "name": "chats",
               "tableName": "chats",
-              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT )"
+              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT , pinned INTEGER NOT NULL DEFAULT 0, generation TEXT, view TEXT)"
             },
             {
               "type": "table",
@@ -456,7 +456,7 @@
               "type": "table",
               "name": "chats",
               "tableName": "chats",
-              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT )"
+              "sql": "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT , pinned INTEGER NOT NULL DEFAULT 0, generation TEXT, view TEXT)"
             },
             {
               "type": "table",

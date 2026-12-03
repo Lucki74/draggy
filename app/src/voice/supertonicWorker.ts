@@ -18,6 +18,7 @@ import type {
   TensorFactory,
   VoiceStyle,
 } from "./supertonic";
+import { ShownFailure, failureReply } from "../shownFailure";
 
 /** The natural voice, off the main thread. Speaks the same protocol the Kokoro worker did: init,
  * progress, ready, generate, audio, error. */
@@ -94,7 +95,7 @@ async function fetchAll(paths: string[]): Promise<Map<string, ArrayBuffer>> {
   await Promise.all(
     paths.map(async (path) => {
       const response = await fetch(`${base}${path}`);
-      if (!response.ok || !response.body) throw new Error(`Could not download ${path} (${response.status})`);
+      if (!response.ok || !response.body) throw new ShownFailure("voiceDownloadFailed", { path, status: String(response.status) });
       sizes.set(path, Number(response.headers.get("content-length")) || 0);
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -172,7 +173,7 @@ function styleFor(voice: string): Promise<VoiceStyle> {
   if (!style) {
     style = fetch(`${base}${SUPERTONIC_FILES.voice(voice)}`)
       .then((response) => {
-        if (!response.ok) throw new Error(`Unknown voice ${voice}`);
+        if (!response.ok) throw new ShownFailure("voiceUnknown", { voice });
         return response.json();
       })
       .then((json) => parseVoiceStyle(json, tensor));
@@ -190,7 +191,7 @@ async function generate(
   boundary?: Boundary,
   seed?: number,
 ) {
-  if (!parts) throw new Error("The voice is not ready yet");
+  if (!parts) throw new ShownFailure("voiceNotReady");
   const style = await styleFor(voice);
   const samples = await synthesize(
     text,
@@ -234,7 +235,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     self.postMessage({
       type: "error",
       id: request.id,
-      message: error instanceof Error ? error.message : String(error),
+      ...failureReply(error),
     });
   }
 };

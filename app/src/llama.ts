@@ -4,6 +4,7 @@ import { safeJsonParse } from "./utils";
 import type { PromptProfile } from "./prompts";
 import { logSwallow, newCorrelationId, swallowed } from "./logger";
 import { readTokenUsage, type TokenUsage } from "./stats/tokenUsage";
+import { uiFill } from "./i18n";
 
 /** How long the GGUF engine is asked to keep a model resident. The engine itself has no such
  * setting; kept only so callers built around the idea need no changes. */
@@ -663,10 +664,10 @@ export async function warmModel(
 }
 
 export async function deleteModel(name: string): Promise<void> {
-  if (typeof window === "undefined") throw new Error(`Could not remove ${name}`);
+  if (typeof window === "undefined") throw new Error(uiFill("modelRemoveFailed", { name }));
 
   const removed = await window.draggy?.gguf?.deleteModel(bareModelName(name));
-  if (!removed) throw new Error(`Could not remove ${name}`);
+  if (!removed) throw new Error(uiFill("modelRemoveFailed", { name }));
 
   forgetModelInfo(name);
   forgetContextSize(name);
@@ -719,7 +720,7 @@ export async function pullModel(
   if (!reference.startsWith("http://") && !reference.startsWith("https://")) {
     const resolved = await window.draggy.resolveModelUrl?.(reference, { includeDraft: true });
     // A bare name is not a URL: sent on as one, the downloader refuses it with a message about policy.
-    if (!resolved?.url) throw new Error(`Could not find ${reference} on Hugging Face.`);
+    if (!resolved?.url) throw new Error(uiFill("hfModelNotFound", { reference }));
     parts = resolved.parts?.length ? resolved.parts : [{ url: resolved.url, filename: resolved.filename }];
   }
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -791,7 +792,7 @@ export async function pullModel(
         : await download;
 
       if (result?.cancelled) throw new DOMException("Aborted", "AbortError");
-      if (!result?.success) throw new Error(`Could not download ${part.filename}`);
+      if (!result?.success) throw new Error(uiFill("modelPartDownloadFailed", { part: part.filename }));
     }
   } catch (error) {
     // Parts already on disk are useless without the rest, and would show up as a model that cannot load.
