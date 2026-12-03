@@ -33,7 +33,7 @@ let api: {
   install: ReturnType<typeof vi.fn>;
   restart: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
-  image: string | null;
+  image: { name: string; suite: string } | null;
 };
 
 function base(patch: Partial<UpdaterState>): UpdaterState {
@@ -55,7 +55,7 @@ beforeEach(() => {
     install: vi.fn(async () => api.state),
     restart: vi.fn(async () => null),
     engineBuild: "b11146",
-    image: "trixie-20261130",
+    image: { name: "trixie-20261130", suite: "trixie" },
   };
   Object.assign(window, {
     draggy: {
@@ -182,6 +182,7 @@ describe("the Updates tab", () => {
     expect(screen.getByText("Local engine b11203 is ready")).toBeTruthy();
     expect(screen.getByText("b11146")).toBeTruthy();
     expect(screen.getByText("b11203")).toBeTruthy();
+    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
     await act(async () => screen.getByRole("button", { name: "Restart now" }).click());
     expect(api.restart).toHaveBeenCalledOnce();
   });
@@ -224,9 +225,11 @@ describe("the Updates tab", () => {
     expect(screen.getByText("Releases")).toBeTruthy();
   });
 
-  it("has no description under any row but the status", async () => {
+  it("describes only the engine's build and the image's Debian release", async () => {
     await show({ status: "current" });
-    for (const label of ["Channel", "Auto-update at startup", "Draggy", "Core", "Local engine", "Sandbox image"]) {
+    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
+    expect(screen.getByText("Sandbox image").nextElementSibling?.textContent).toBe("Debian 13");
+    for (const label of ["Channel", "Auto-update at startup", "Draggy", "Core"]) {
       expect(screen.getByText(label).nextElementSibling, label).toBeNull();
     }
   });

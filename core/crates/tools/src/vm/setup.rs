@@ -130,11 +130,11 @@ pub fn pinned(kind: ImageKind) -> Option<Download> {
     })
 }
 
-/// The pinned image's name, its Debian suite and snapshot day, like `trixie-20261130`.
-pub fn image_name() -> Option<String> {
+/// The pinned image's name, like `trixie-20261130`, and its Debian suite.
+pub fn image_name() -> Option<(String, String)> {
     let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
     let day = pin.snapshot.get(..8)?;
-    Some(format!("{}-{day}", pin.suite))
+    Some((format!("{}-{day}", pin.suite), pin.suite))
 }
 
 /// Fetches `download` into `dir` with `fetch` and checks its SHA-256 against the pin. A file that does not match is
@@ -206,7 +206,8 @@ mod tests {
 
     #[test]
     fn the_image_is_named_after_its_suite_and_snapshot_day() {
-        let name = image_name().expect("pinned");
+        let (name, suite) = image_name().expect("pinned");
+        assert!(name.starts_with(&format!("{suite}-")), "{name}");
         assert!(
             pinned(ImageKind::Disk)
                 .expect("pinned")
