@@ -139,8 +139,9 @@ export function UserTurn({
           <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
           <IconButton
             name="pencil-simple"
-            label={t("edit")}
+            label={forkDisabled ? t("editBusy") : t("edit")}
             size="sm"
+            disabled={forkDisabled}
             onClick={() => {
               setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
               setIsEditing(true);

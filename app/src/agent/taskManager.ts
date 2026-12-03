@@ -140,11 +140,8 @@ export interface TaskManager {
   ) => Promise<void>;
   send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   regenerate: (chatId: string, index?: number) => void;
-  editMessage: (
-    chatId: string,
-    messageIndex: number,
-    content: string,
-  ) => void;
+  /** Rewords the user message at `messageIndex` and sends it. False while a turn runs or waits. */
+  editMessage: (chatId: string, messageIndex: number, content: string) => boolean;
   switchVersion: (
     chatId: string,
     messageIndex: number,
@@ -1291,14 +1288,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     void run(chatId, next, { isRetry: true, waitForFold, agent: chatAgent.get(chatId) });
   }
 
-  function editMessage(chatId: string, messageIndex: number, content: string) {
+  function editMessage(chatId: string, messageIndex: number, content: string): boolean {
     const session = host.getSession(chatId);
-    if (!session) return;
+    // Saving an edit rewinds the files first, so like a rewind it waits for the turn to end.
+    if (!session || runs.has(chatId) || parked.has(chatId)) return false;
 
     const msgs = editAt(session.messages, messageIndex, content);
     if (!msgs) {
       logRendererEvent("renderer.agent", "WARN", "edit target not a user message", { index: messageIndex, role: session.messages[messageIndex]?.role ?? "missing" });
-      return;
+      return false;
     }
 
     host.updateSession(chatId, (s) => ({
@@ -1308,6 +1306,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }));
 
     void run(chatId, msgs, { agent: chatAgent.get(chatId) });
+    return true;
   }
 
   function rewindTo(chatId: string, messageIndex: number): boolean {
