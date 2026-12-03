@@ -57,6 +57,18 @@ describe("a model's family", () => {
     expect(familyOf("")).toBeNull();
   });
 
+  it("does not take a checkpoint, a lookalike or a longer word for a family", () => {
+    expect(familyOf("mymodel-step2000-q4")).toBeNull();
+    expect(familyOf("step3")).toBe("stepfun");
+    expect(familyOf("gpt4all-falcon")).toBe("tii");
+    expect(familyOf("gpt4o-mini")).toBe("openai");
+    expect(familyOf("metamath-mistral-7b")).toBe("mistral");
+    expect(familyOf("Yi-1.5-9B-Chat")).toBe("yi");
+    expect(familyOf("yizhao-7b")).toBeNull();
+    expect(familyOf("phind-codellama-34b")).toBe("meta");
+    expect(familyOf("phi3-mini")).toBe("microsoft");
+  });
+
   it("has a logo file for every family", () => {
     for (const [logo] of FAMILIES) {
       expect(existsSync(path.join(__dirname, "../providers/icons", `${logo}.svg`)), logo).toBe(true);
