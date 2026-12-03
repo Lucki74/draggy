@@ -15,7 +15,7 @@ import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
 import { useTranscriptView } from "./transcriptView";
-import { OpenFileContext, ProjectRootContext } from "./openFileContext";
+import { OpenFileContext, OpenOutsideContext, ProjectRootContext } from "./openFileContext";
 import { relativePath } from "../files/tree";
 import DiffBlock from "./DiffBlock";
 import { RailContext, leadingSpaces } from "./railContext";
@@ -47,12 +47,13 @@ function LibraryHits({
   hits: NonNullable<SearchStep["libraryHits"]>;
   t: (key: string) => string;
 }) {
+  const openOutside = useContext(OpenOutsideContext);
   return (
     <div className="-ms-2 flex flex-col">
       {hits.map((hit, index) => (
         <button
           key={index}
-          onClick={() => window.draggy?.openFile?.(hit.path)}
+          onClick={() => openOutside(hit.path)}
           title={hit.path}
           className="flex items-center gap-2 h-8 px-2 rounded-xs hover:bg-surface-raised text-start"
         >
@@ -248,6 +249,7 @@ function FileCard({
   isReverted: boolean;
   t: (key: string) => string;
 }) {
+  const openOutside = useContext(OpenOutsideContext);
   const content = step.fileContent || "";
   const extension = step.filename?.split(".").pop()?.toLowerCase() || "";
   const canToggle = PREVIEWABLE_EXTENSIONS.has(extension);
@@ -299,7 +301,7 @@ function FileCard({
             </button>
           )}
           {step.filepath && !writing && (
-            <button type="button" onClick={() => window.draggy?.openFile?.(step.filepath!)} className={actionClass}>
+            <button type="button" onClick={() => openOutside(step.filepath!)} className={actionClass}>
               {t("openFile")}
             </button>
           )}
@@ -388,6 +390,7 @@ export function WorkBlock({
   t,
 }: WorkBlockProps) {
   const openInCanvas = useContext(OpenFileContext);
+  const openOutside = useContext(OpenOutsideContext);
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
   // null follows the step: details show while it runs and fold once it is done. A click overrides it.
@@ -510,7 +513,7 @@ export function WorkBlock({
   const openable = !isActive && step.filepath && step.type === "reading" && step.filename;
   const view = stepView(step, t);
   const openStep = () =>
-    openInCanvas ? openInCanvas(step.filepath!) : window.draggy?.openFile?.(step.filepath!);
+    openInCanvas ? openInCanvas(step.filepath!) : openOutside(step.filepath!);
 
   const payload =
     step.type === "library" && step.libraryHits?.length ? (

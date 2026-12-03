@@ -1,5 +1,4 @@
-//! Handlers for the app shell channels: quit, boot hand-off, native toast, disk space, connectivity and
-//! opening a created file.
+//! Handlers for the app shell channels: quit, boot hand-off, native toast, disk space and connectivity.
 
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -13,7 +12,6 @@ use draggy_web::http::ReqwestClient;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -35,7 +33,6 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "notify:show" => notify_show);
     register!(registry, "check-disk-space" => check_disk_space);
     register!(registry, "check-internet" => check_internet);
-    register!(registry, "open-file" => open_file);
 }
 
 /// Same handshake as a window close: the window saves first, then the app exits.
@@ -123,31 +120,6 @@ async fn check_internet(_app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
         None => false,
     };
     Ok(Value::Bool(online))
-}
-
-/// Opens only files under the created-files folder. A refusal is returned as text.
-async fn open_file(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let raw = text_arg(args.first());
-    let Some(resolved) =
-        data_folder().and_then(|data| super::files::created_file_path(&data, &raw))
-    else {
-        return Ok(Value::String(refusal()));
-    };
-    // A script or an installer is shown in its folder, so a click never runs it.
-    let opened = if super::files::is_executable(&resolved.to_string_lossy()) {
-        app.opener().reveal_item_in_dir(&resolved)
-    } else {
-        app.opener()
-            .open_path(resolved.to_string_lossy(), None::<&str>)
-    };
-    match opened {
-        Ok(()) => Ok(Value::String(String::new())),
-        Err(error) => Ok(Value::String(error.to_string())),
-    }
-}
-
-fn refusal() -> String {
-    "Refused to open a file outside the Draggy output folder".to_owned()
 }
 
 fn data_folder() -> Option<PathBuf> {

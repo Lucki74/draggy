@@ -106,6 +106,6 @@ describe("a file the reply touched", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Viewer.tsx" }));
 
-    expect(openFile).toHaveBeenCalledWith("C:/project/src/Viewer.tsx");
+    expect(openFile).toHaveBeenCalledWith("C:/project/src/Viewer.tsx", undefined);
   });
 });

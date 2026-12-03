@@ -34,6 +34,7 @@ import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
+import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
@@ -563,6 +564,16 @@ export default function AppShell({
       return false;
     },
     [store, t],
+  );
+
+  // The backend finds the project from the workspace; a refusal shows in the same notice as a failed undo.
+  const openOutside = useCallback(
+    async (path: string, workspaceId?: string) => {
+      const answer = await window.draggy?.openFile?.(path, workspaceId ?? active.id);
+      const problem = openFileProblem(t, path, answer);
+      if (problem) store.setStorageWarning(problem);
+    },
+    [active.id, store, t],
   );
 
   const handleNewChat = useCallback(() => {
@@ -1385,6 +1396,7 @@ export default function AppShell({
 
   return (
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
+    <OpenOutsideContext.Provider value={openOutside}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
@@ -1764,6 +1776,7 @@ export default function AppShell({
         t={t}
       />
     </div>
+    </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
   );
 }

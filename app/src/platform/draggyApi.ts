@@ -136,7 +136,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     browserClose: () => ipc.invoke("browser-close"),
 
     createFile: (filename, content, chatId) => ipc.invoke("create-file", filename, content, chatId),
-    openFile: (filepath) => ipc.invoke("open-file", filepath),
+    openFile: (filepath, workspaceId) => ipc.invoke("open-file", filepath, workspaceId ?? ""),
     openCreatedFiles: () => ipc.invoke("open-created-files"),
     listCreatedFiles: () => ipc.invoke("list-created-files"),
     readCreatedFile: (filepath) => ipc.invoke("read-created-file", filepath),
@@ -188,7 +188,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
-      open: (workspaceId, path) => ipc.invoke("fs:open", workspaceId, path),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
       checkpoints: (workspaceId) =>
         ipc.invoke("checkpoint:list", workspaceId),
