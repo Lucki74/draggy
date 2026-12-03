@@ -28,6 +28,7 @@ const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 /// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 const UPDATE_RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 const FAILED_TAG_LIMIT: usize = 20;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(30000);
 
@@ -255,16 +256,11 @@ where
     let family = installed_family(platform, &llama_dir, &meta, vram_gb, nvidia);
     let release = releases.iter().find(|entry| {
         let picked = pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu);
-        let published = entry
-            .published_at
-            .as_deref()
-            .and_then(ms_from_iso)
-            .unwrap_or(now);
         !entry.draft
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
-            && now - published >= SETTLE_MS
-            && verifiable(&picked)
+            && settled(entry.published_at.as_deref(), now)
+            && verifiable(&picked, now)
             && picked
                 .variant
                 .as_deref()
@@ -343,17 +339,24 @@ where
     }
 }
 
-/// Whether the build has a main file and GitHub published a sha256 for every file it needs.
-/// Nobody watches this download, so a build that cannot be checked is never staged.
-fn verifiable(picked: &Picked<'_>) -> bool {
-    let has_digest = |asset: &&Asset| {
+/// Whether a release or file time is at least three days old. A missing time counts as now.
+fn settled(time: Option<&str>, now: i64) -> bool {
+    now - time.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+}
+
+/// Whether the build has a main file and every file it needs has a published sha256, comes from llama.cpp's own
+/// releases and has not been replaced in the last three days. Nobody watches this download.
+fn verifiable(picked: &Picked<'_>, now: i64) -> bool {
+    let trusted = |asset: &&Asset| {
         asset
             .digest
             .as_deref()
             .and_then(|digest| digest.strip_prefix("sha256:"))
             .is_some_and(|hex| !hex.is_empty())
+            && asset.browser_download_url.starts_with(DOWNLOAD_PREFIX)
+            && settled(asset.updated_at.as_deref(), now)
     };
-    picked.main.is_some() && [picked.main, picked.extra].iter().flatten().all(has_digest)
+    picked.main.is_some() && [picked.main, picked.extra].iter().flatten().all(trusted)
 }
 
 /// Downloads a release into `stage`, checks that it starts, and moves it to the pending folder.

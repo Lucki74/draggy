@@ -60,6 +60,8 @@ pub struct Asset {
     pub browser_download_url: String,
     /// GitHub's published digest, "sha256:<hex>".
     pub digest: Option<String>,
+    /// When the file was last uploaded or replaced, which can be after the release was published.
+    pub updated_at: Option<String>,
     pub size: u64,
 }
 

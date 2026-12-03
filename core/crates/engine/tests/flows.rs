@@ -136,7 +136,7 @@ fn release(tag: &str, age_days: i64, now: i64, assets: &[&str]) -> String {
     let published = chrono_like(now - age_days * 24 * 3600 * 1000);
     let list: Vec<String> = assets
         .iter()
-        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/{name}","digest":"sha256:{ABC_SHA256}","size":3}}"#))
+        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}","digest":"sha256:{ABC_SHA256}","updated_at":"{published}","size":3}}"#))
         .collect();
     format!(
         r#"{{"tag_name":"{tag}","draft":false,"published_at":"{published}","assets":[{}]}}"#,
@@ -618,7 +618,7 @@ async fn a_faster_build_for_the_gpu_is_staged_at_the_same_version() {
         r#"{"tag":"b100","variant":"cuda-12.8"}"#,
     );
     let entry = format!(
-        r#"{{"tag_name":"b100","draft":false,"published_at":"{}","assets":[{{"name":"llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/b","digest":"sha256:{ABC_SHA256}","size":3}},{{"name":"cudart-llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/c","digest":"sha256:{ABC_SHA256}","size":3}}]}}"#,
+        r#"{{"tag_name":"b100","draft":false,"published_at":"{0}","assets":[{{"name":"llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/b100/b","digest":"sha256:{ABC_SHA256}","updated_at":"{0}","size":3}},{{"name":"cudart-llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/b100/c","digest":"sha256:{ABC_SHA256}","updated_at":"{0}","size":3}}]}}"#,
         chrono_like(now() - 5 * 24 * 3600 * 1000)
     );
     let listing = releases(&[entry]);
@@ -710,6 +710,60 @@ async fn a_release_without_the_installed_kind_of_build_is_skipped() {
             variant: "cuda-12.4".to_owned()
         })
     );
+}
+
+#[tokio::test]
+async fn a_file_replaced_on_a_settled_release_waits_three_days_too() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let yesterday = chrono_like(now() - 24 * 3600 * 1000);
+    let entry = release(
+        "b200",
+        9,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    );
+    let replaced = entry.replace(
+        r#""updated_at":"#,
+        &format!(r#""updated_at":"{yesterday}","old_updated_at":"#),
+    );
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[replaced]), b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert!(!PathBuf::from(format!("{}.pending", llama.display())).exists());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_build_served_from_outside_the_llama_cpp_releases_is_never_downloaded() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let elsewhere = release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )
+    .replace(
+        "github.com/ggml-org/llama.cpp/",
+        "github.com/someone/llama.cpp/",
+    );
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[elsewhere]), b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]
