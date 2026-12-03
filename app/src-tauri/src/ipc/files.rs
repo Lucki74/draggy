@@ -388,19 +388,25 @@ mod watcher_tests {
     use super::{ignored_change, is_change};
     use notify::{RecursiveMode, Watcher};
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    /// Events until the stream has been quiet for 500 ms, giving up after 10 s.
-    fn settle(events: &mpsc::Receiver<notify::Event>) -> Vec<notify::Event> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    /// Writes the file `name` and returns the events before its own: an exact edge with no timing guess.
+    fn until_marker(
+        root: &std::path::Path,
+        events: &mpsc::Receiver<notify::Event>,
+        name: &str,
+    ) -> Vec<notify::Event> {
+        std::fs::write(root.join(name), "").unwrap();
         let mut seen = Vec::new();
-        while let Ok(event) = events.recv_timeout(Duration::from_millis(500)) {
-            seen.push(event);
-            if Instant::now() > deadline {
-                break;
+        loop {
+            let event = events
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the marker write was never reported");
+            if event.paths.iter().any(|path| path.ends_with(name)) {
+                return seen;
             }
+            seen.push(event);
         }
-        seen
     }
 
     /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
@@ -440,12 +446,13 @@ mod watcher_tests {
             })
             .unwrap();
         watcher.watch(root, RecursiveMode::Recursive).unwrap();
-        // FSEvents can deliver the setup writes after the watch starts; drop them before acting.
-        settle(&events);
+        // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
+        until_marker(root, &events, "before");
         act(root);
-        settle(&events)
+        until_marker(root, &events, "after")
             .into_iter()
             .flat_map(|event| event.paths)
+            .filter(|path| !path.ends_with("before"))
             .map(|path| {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
                 rel.replace('\\', "/")
