@@ -96,13 +96,20 @@ function Value({ children }: { children: React.ReactNode }) {
   return <div className="whitespace-nowrap text-[0.8125rem] font-medium leading-5 tabular-nums text-text-primary">{children}</div>;
 }
 
+const RUNNERS: Record<string, string> = { cuda: "CUDA", vulkan: "Vulkan", rocm: "ROCm", metal: "Metal", cpu: "CPU" };
+const DEBIAN: Record<string, string> = { trixie: "13", forky: "14" };
+
+export interface EngineInfo {
+  tag: string | null;
+  runner: string | null;
+}
+
 export interface UpdatesViewProps {
   state: UpdaterState | null;
   online: boolean;
   version: string | null;
-  /** The installed llama.cpp build's tag, "" when none is installed, null before it is known. */
-  engine: string | null;
-  image: string | null;
+  engine: EngineInfo | null;
+  image: { name: string; suite: string } | null;
   autoUpdate: boolean;
   t: Translate;
   onAutoUpdate: (on: boolean) => void;
@@ -172,14 +179,17 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
         <Row label={t("updateCore")}>
           <Value>{version && next ? <Change from={buildLabel(version, t)} to={buildLabel(next, t)} /> : buildLabel(version, t) || "…"}</Value>
         </Row>
-        {engine !== null && (
-          <Row label={t("updateLocalEngine")}>
-            <Value>{engine || t("updateNotInstalled")}</Value>
+        {engine && (
+          <Row
+            label={t("updateLocalEngine")}
+            description={engine.runner && RUNNERS[engine.runner] ? t("updateEngineBuild").replace("{runner}", RUNNERS[engine.runner]) : undefined}
+          >
+            <Value>{engine.tag ?? t("updateNotInstalled")}</Value>
           </Row>
         )}
         {image && (
-          <Row label={t("updateSandboxImage")}>
-            <Value>{image}</Value>
+          <Row label={t("updateSandboxImage")} description={DEBIAN[image.suite] ? `Debian ${DEBIAN[image.suite]}` : undefined}>
+            <Value>{image.name}</Value>
           </Row>
         )}
       </Group>
@@ -206,8 +216,8 @@ const logged = () => swallowed("settings", "the main process already logged this
 export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<UpdaterState | null>(null);
-  const [engine, setEngine] = useState<string | null>(null);
-  const [image, setImage] = useState<string | null>(null);
+  const [engine, setEngine] = useState<EngineInfo | null>(null);
+  const [image, setImage] = useState<{ name: string; suite: string } | null>(null);
   const online = useOnline();
 
   useEffect(() => {
@@ -215,7 +225,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
     api?.appInfo().then((info) => setVersion(info.version)).catch(logged());
     api?.gguf
       ?.status()
-      .then((status) => setEngine(status.engineBuild ?? ""))
+      .then((status) => setEngine({ tag: status.engineBuild ?? null, runner: status.hasBinary ? (status.runnerType ?? null) : null }))
       .catch(logged());
     api?.sandbox?.image().then(setImage).catch(logged());
     const updater = api?.updater;

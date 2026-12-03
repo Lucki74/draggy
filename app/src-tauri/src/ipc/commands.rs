@@ -55,9 +55,12 @@ async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
 async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let ready =
         vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await["state"] == "ready";
-    Ok(json!(
-        draggy_tools::vm::setup::image_name().filter(|_| ready)
-    ))
+    Ok(draggy_tools::vm::setup::image_name()
+        .filter(|_| ready)
+        .map_or(
+            Value::Null,
+            |(name, suite)| json!({ "name": name, "suite": suite }),
+        ))
 }
 
 /// Downloads the sandbox. The renderer calls it only after the user agreed to the download.

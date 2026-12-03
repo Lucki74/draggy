@@ -32,7 +32,7 @@ let api: {
   check: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
-  image: string | null;
+  image: { name: string; suite: string } | null;
 };
 
 function base(patch: Partial<UpdaterState>): UpdaterState {
@@ -53,7 +53,7 @@ beforeEach(() => {
     check: vi.fn(async () => api.state),
     install: vi.fn(async () => api.state),
     engineBuild: "b11146",
-    image: "trixie-20261130",
+    image: { name: "trixie-20261130", suite: "trixie" },
   };
   Object.assign(window, {
     draggy: {
@@ -212,9 +212,11 @@ describe("the Updates tab", () => {
     expect(screen.getByText("Releases")).toBeTruthy();
   });
 
-  it("has no description under any row but the status", async () => {
+  it("describes only the engine's build and the image's Debian release", async () => {
     await show({ status: "current" });
-    for (const label of ["Channel", "Auto-update at startup", "Draggy", "Core", "Local engine", "Sandbox image"]) {
+    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
+    expect(screen.getByText("Sandbox image").nextElementSibling?.textContent).toBe("Debian 13");
+    for (const label of ["Channel", "Auto-update at startup", "Draggy", "Core"]) {
       expect(screen.getByText(label).nextElementSibling, label).toBeNull();
     }
   });

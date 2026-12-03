@@ -49,8 +49,8 @@ export function UpdatesPreview() {
               state={state}
               online={online}
               version="3.0.18"
-              engine="b11146"
-              image="trixie-20261130"
+              engine={{ tag: "b11146", runner: "vulkan" }}
+              image={{ name: "trixie-20261130", suite: "trixie" }}
               autoUpdate
               t={t}
               onAutoUpdate={noop}
