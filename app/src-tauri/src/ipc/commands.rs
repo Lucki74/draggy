@@ -46,8 +46,9 @@ fn data_dir(app: &AppHandle) -> PathBuf {
     app.state::<AppState>().storage.data_dir().to_path_buf()
 }
 
-async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await)
+async fn sandbox_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let fresh = flag(args.first(), "fresh");
+    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref(), fresh).await)
 }
 
 /// Downloads the sandbox. The renderer calls it only after the user agreed to the download.

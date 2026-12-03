@@ -39,6 +39,8 @@ mod host {
     const STALL: Duration = Duration::from_secs(30);
     /// Told to the model when no VM can run its command, so it asks the user instead.
     const NOT_READY: &str = "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
+    /// For a sandbox that is set up but did not answer, which Draggy checks again.
+    const NOT_ANSWERING: &str = "The sandbox did not answer, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval.";
 
     struct Vms {
         setup: Arc<Setup>,
@@ -84,9 +86,15 @@ mod host {
     }
 
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it.
-    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    /// the restart WSL needs, so the renderer goes on with it. `fresh` asks WSL again at once, for the notice's button.
+    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
+        #[cfg(windows)]
+        if fresh {
+            setup.forget();
+        }
+        #[cfg(not(windows))]
+        let _ = fresh;
         let status = serde_json::to_value(current(setup).await)
             .unwrap_or_else(|_| json!({ "state": "none" }));
         #[cfg(windows)]
@@ -162,8 +170,9 @@ mod host {
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
         let vms = vms(data_dir, resource_dir);
-        if current(&vms.setup).await != Status::Ready {
-            return json!({ "success": false, "error": NOT_READY });
+        let status = current(&vms.setup).await;
+        if status != Status::Ready {
+            return refusal(&status);
         }
         let cancel = CancelToken::new();
         if let Ok(mut runs) = RUNS.lock() {
@@ -210,6 +219,15 @@ mod host {
         }
     }
 
+    /// Why a command was not run, for the model, with the status the renderer words it from for the user.
+    fn refusal(status: &Status) -> Value {
+        let error = match status {
+            Status::Failed { .. } => NOT_ANSWERING,
+            _ => NOT_READY,
+        };
+        json!({ "success": false, "error": error, "sandbox": status })
+    }
+
     pub fn cancel(run_id: &str) -> bool {
         let token = RUNS.lock().ok().and_then(|mut runs| runs.remove(run_id));
         token.map(|token| token.cancel()).is_some()
@@ -235,6 +253,19 @@ mod host {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::time::Instant;
+
+        #[test]
+        fn a_sandbox_that_did_not_answer_is_not_called_missing() {
+            let failed = Status::Failed {
+                error: r"C:\Program Files\WSL\wslc.exe did not answer in 90 s".into(),
+            };
+            let refused = refusal(&failed);
+            assert_eq!(refused["error"], NOT_ANSWERING);
+            assert_eq!(refused["sandbox"]["state"], "failed");
+            let missing = refusal(&Status::Missing { bytes: 1 });
+            assert_eq!(missing["error"], NOT_READY);
+            assert_eq!(missing["sandbox"]["state"], "missing");
+        }
 
         #[tokio::test]
         async fn stopping_cancels_every_vm_command() {
@@ -328,12 +359,12 @@ fn notice_json(notice: Notice) -> Value {
 
 /// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
 /// the reason, `failed` with WSL's error, or `none` on macOS.
-pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
     #[cfg(any(target_os = "linux", windows))]
-    return host::status(data_dir, resource_dir).await;
+    return host::status(data_dir, resource_dir, fresh).await;
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = (data_dir, resource_dir);
+        let _ = (data_dir, resource_dir, fresh);
         json!({ "state": "none" })
     }
 }

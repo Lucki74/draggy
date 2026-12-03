@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::VmConfig;
 use super::git_guard::Guarded;
@@ -18,6 +18,8 @@ pub type WindowsPool = Pool<Guarded<WslcSandbox>>;
 
 /// How long the checks wait for a Windows program.
 const PROBE: Duration = Duration::from_secs(90);
+/// How long a failed check stands. WSL's VM that failed to boot or answer came back within tens of seconds when tested.
+const RECHECK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// The import of the 153 MB tarball took 100 s on a test machine.
 const IMPORT: Duration = Duration::from_secs(30 * 60);
 /// Windows keeps this key while an enabled feature, such as Virtual Machine Platform, waits for a restart.
@@ -44,7 +46,9 @@ pub struct Setup {
     system: PathBuf,
     /// The pinned tarball, or for tests another file.
     pin: Option<Download>,
-    status: Mutex<Option<Status>>,
+    status: Mutex<Option<(Status, Instant)>>,
+    /// One check at a time, so a command sent during the first check waits for it instead of booting WSL twice.
+    checking: tokio::sync::Mutex<()>,
 }
 
 impl Setup {
@@ -62,6 +66,7 @@ impl Setup {
             system,
             pin: pinned(ImageKind::Tarball),
             status: Mutex::new(None),
+            checking: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -106,20 +111,25 @@ impl Setup {
         ))
     }
 
-    /// What is set up, checked once per process; `forget` makes the next call check again.
+    /// What is set up, checked once per process, or again once a failure is RECHECK old; `forget` makes the next
+    /// call check again.
     pub async fn status(&self) -> Status {
+        let _one_at_a_time = self.checking.lock().await;
         if let Some(status) = self.cached() {
             return status;
         }
         let status = self.check().await;
         if let Ok(mut cached) = self.status.lock() {
-            *cached = Some(status.clone());
+            *cached = Some((status.clone(), Instant::now()));
         }
         status
     }
 
     fn cached(&self) -> Option<Status> {
-        self.status.lock().ok().and_then(|cached| cached.clone())
+        match self.status.lock().ok()?.clone()? {
+            (Status::Failed { .. }, at) if at.elapsed() >= RECHECK => None,
+            (status, _) => Some(status),
+        }
     }
 
     pub fn forget(&self) {
@@ -530,6 +540,44 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
                 Setup::with_dirs(self.path("data"), self.path("wsl"), self.path("system"))
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_that_timed_out_is_looked_at_again_after_a_pause() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wslc.exe", "exec sleep 30");
+        let setup = machine.setup();
+        let Status::Failed { error } = setup.status().await else {
+            panic!("not failed");
+        };
+        assert!(error.contains("did not answer"), "{error}");
+        machine.program("wsl/wslc.exe", "exit 0");
+        assert!(
+            matches!(setup.status().await, Status::Failed { .. }),
+            "looked again at once"
+        );
+        tokio::time::sleep(RECHECK).await;
+        assert_eq!(setup.status().await, Status::Ready);
+        machine.program("wsl/wslc.exe", "exit 1");
+        tokio::time::sleep(RECHECK).await;
+        assert_eq!(setup.status().await, Status::Ready, "a ready sandbox stays");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn checks_at_the_same_time_ask_wsl_once() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wslc.exe", "sleep 1; exit 0");
+        let setup = machine.setup();
+        let (first, second) = tokio::join!(setup.status(), setup.status());
+        assert_eq!((first, second), (Status::Ready, Status::Ready));
+        assert_eq!(
+            machine.calls().matches("wslc").count(),
+            1,
+            "{}",
+            machine.calls()
+        );
     }
 
     #[cfg(unix)]

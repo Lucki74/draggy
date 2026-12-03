@@ -127,6 +127,18 @@ describe("the task manager", () => {
     expect(sent[1].data.after).toBe(sent[0].cid);
   });
 
+  it("lets the host look again at what the next turn depends on when a turn starts", () => {
+    const { host } = createHost();
+    const started: number[] = [];
+    host.onTurnStart = () => started.push(pending.length);
+    const manager = createTaskManager(host);
+
+    manager.send("chat-1", "hello");
+
+    expect(started).toEqual([0]);
+    expect(pending).toHaveLength(1);
+  });
+
   it("starts a conversation the first message arrives for", () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);

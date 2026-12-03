@@ -70,6 +70,8 @@ export interface TaskHost {
   onFinished?: (chatId: string) => void;
   /** Every turn is over, so nothing is still driving the Browser pane. */
   onIdle?: () => void;
+  /** A turn starts with the environment as known now; this may look again in the background for the next one. */
+  onTurnStart?: () => void;
   /** One model answers one chat at a time, so a second chat's message waits its turn. */
   oneTurnAtATime?: boolean;
   getSession: (chatId: string) => ChatSession | undefined;
@@ -620,6 +622,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       lastTurn.set(chatId, correlationId);
       logRendererEvent("chat", "INFO", "turn sent", { chatId, model, messages: history.length, continuation: Boolean(options.isContinuation), retry: Boolean(options.isRetry), after }, correlationId);
 
+      host.onTurnStart?.();
       const request = {
         correlationId,
         model,
