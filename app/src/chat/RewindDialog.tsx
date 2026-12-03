@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Button, Dialog } from "../ui";
 import { logSwallow } from "../logger";
 import { applyRewind, buildRewindPlan, rewindCheckpointIds, rewindCut, rewindFiles, samePlan, type RewindPlan } from "./rewind";
@@ -8,6 +8,8 @@ export interface RewindRequest {
   /** The chat as it is now. A turn can still change it while the dialog is open, by a background task waking it. */
   messages: () => Message[];
   index: number;
+  /** Set when saving an edit: the new wording, sent once the files are back. */
+  edit?: string;
 }
 
 interface RewindDialogProps {
@@ -56,14 +58,23 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
   const [busy, setBusy] = useState(false);
   const plan = preview?.plan ?? null;
   const shown = preview?.messages ?? request.messages();
-  const uncuttable = rewindCut(shown, request.index) !== null ? null : shown[request.index + 1]?.role === "assistant" ? "rewindTooManyVersions" : "rewindNoReply";
+  const editing = request.edit !== undefined;
+  // An edit keeps what followed behind the message's own version arrows, so the reply needs no room.
+  const uncuttable =
+    editing || rewindCut(shown, request.index) !== null ? null : shown[request.index + 1]?.role === "assistant" ? "rewindTooManyVersions" : "rewindNoReply";
 
   const movedAway = t("rewindMovedAway");
+  // An edit with nothing to undo is sent without asking, as every edit was before.
+  const sendQuietly = useEffectEvent((loaded: Preview) => {
+    if (editing && loaded.plan?.operations.length === 0) void apply(loaded);
+  });
   useEffect(() => {
     let live = true;
     loadPreview(request, movedAway)
       .then((loaded) => {
-        if (live) setPreview(loaded);
+        if (!live) return;
+        setPreview(loaded);
+        sendQuietly(loaded);
       })
       .catch((error: unknown) => {
         logSwallow("chat", error, "the rewind preview shows a failure instead of a plan");
@@ -78,7 +89,8 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
   const overwrites = files.some((file) => file.changedOutside);
   const blocked = files.some((file) => file.blocked !== null);
 
-  const apply = async () => {
+  async function apply(confirmed: Preview) {
+    const plan = confirmed.plan;
     if (!plan) return;
     setBusy(true);
     setFailed(null);
@@ -90,7 +102,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
       // The disk may have changed since the preview; the user confirms the plan that will actually run.
       // A turn that ran meanwhile is behind the cut too, so the user sees the chat that will actually be cut.
       const fresh = await loadPreview(request, movedAway);
-      if (fresh.messages !== preview?.messages || !samePlan(plan, fresh.plan)) {
+      if (fresh.messages !== confirmed.messages || !samePlan(plan, fresh.plan)) {
         setPreview(fresh);
         setFailed({ kind: "changed" });
         return;
@@ -99,7 +111,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
       if (outcome.success && onRewound(plan.cutAt)) return;
       setFailed(
         outcome.success
-          ? { kind: "apply", error: t("rewindBusy"), restored: files.map((file) => file.path) }
+          ? { kind: "apply", error: t("rewindBusy"), restored: rewindFiles(plan).map((file) => file.path) }
           : { kind: "apply", error: outcome.busy ? t("rewindBusy") : outcome.error, restored: outcome.restored },
       );
     } catch (error: unknown) {
@@ -108,7 +120,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   const message = failed && {
     check: "rewindCheckFailed",
@@ -117,13 +129,14 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
     apply: "rewindFailed",
   }[failed.kind];
   const done = failed?.kind === "apply" || failed?.kind === "check";
+  if (editing && !failed && (!preview || plan?.operations.length === 0)) return null;
 
   return (
     <Dialog
       open
       onClose={busy ? () => {} : onClose}
       title={t("rewindChat")}
-      description={t("rewindDescription")}
+      description={t(editing ? "rewindEditDescription" : "rewindDescription")}
       closeLabel={t("closeDialog")}
       width={520}
       actions={
@@ -134,7 +147,9 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
           <Button
             variant={overwrites ? "danger" : "primary"}
             disabled={!plan || uncuttable !== null || blocked || busy || done}
-            onClick={() => void apply()}
+            onClick={() => {
+              if (preview) void apply(preview);
+            }}
           >
             {overwrites ? t("rewindOverwrite") : t("rewindApply")}
           </Button>
