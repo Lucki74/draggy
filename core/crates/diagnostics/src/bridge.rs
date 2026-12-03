@@ -76,7 +76,10 @@ impl Visit for Fields {
 /// come per request, token or file and would fill the log.
 fn kept(metadata: &Metadata<'_>) -> bool {
     let level = *metadata.level();
-    level <= Level::WARN || (level == Level::INFO && metadata.target() == "tools.vm")
+    let target = metadata.target();
+    // The writer warns while holding its lock, so its own warnings coming back through it would hang.
+    !target.starts_with("diagnostics.")
+        && (level <= Level::WARN || (level == Level::INFO && target == "tools.vm"))
 }
 
 impl Subscriber for TracingBridge {
