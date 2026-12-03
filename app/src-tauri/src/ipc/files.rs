@@ -1293,7 +1293,7 @@ fn in_project(roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<PathBuf, Re
         let asked = lexical(&absolute(&root.join(raw)));
         let inside = is_inside(&lexical(&absolute(root)), &asked)
             || fs::canonicalize(root).is_ok_and(|real| is_inside(&real, &asked));
-        inside.then(|| (root, asked))
+        inside.then_some((root, asked))
     });
     let Some((root, asked)) = named.filter(|_| !raw.is_empty()) else {
         return Err(Refused::Outside);
