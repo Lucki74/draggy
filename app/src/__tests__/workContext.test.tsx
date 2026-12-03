@@ -2,12 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import MessageItem from "../chat/MessageItem";
-import { OpenFileContext } from "../chat/openFileContext";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { defaultSettings } from "../app/settings";
+import { translations } from "../translations";
 import type { Message } from "../types";
 
-/** In a project, the composer says where the turn works, and files a reply touched open in Draggy. */
+/** In a project, the composer says where the turn works. */
 
 afterEach(() => {
   cleanup();
@@ -83,29 +83,17 @@ const reply = () => (
     copyToClipboard={() => {}}
     settings={{ ...defaultSettings, showMetrics: false }}
     onEditMessage={() => {}}
+    onFork={() => {}}
   />
 );
 
-describe("a file the reply touched", () => {
-  it("opens in the canvas inside a project", () => {
-    const openInCanvas = vi.fn();
-    const openFile = vi.fn();
-    vi.stubGlobal("draggy", { openFile });
-    render(<OpenFileContext.Provider value={openInCanvas}>{reply()}</OpenFileContext.Provider>);
-
-    fireEvent.click(screen.getByRole("button", { name: "Viewer.tsx" }));
-
-    expect(openInCanvas).toHaveBeenCalledWith("C:/project/src/Viewer.tsx");
-    expect(openFile).not.toHaveBeenCalled();
-  });
-
-  it("opens in its own app outside one", () => {
-    const openFile = vi.fn();
-    vi.stubGlobal("draggy", { openFile });
+describe("the end of a reply that edited a file", () => {
+  it("has no row of file chips, and keeps copy and branch", () => {
     render(reply());
 
-    fireEvent.click(screen.getByRole("button", { name: "Viewer.tsx" }));
-
-    expect(openFile).toHaveBeenCalledWith("C:/project/src/Viewer.tsx");
+    expect(screen.queryByRole("group", { name: "Files changed in this reply" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Viewer.tsx" })).toBeNull();
+    expect(screen.getByRole("button", { name: translations.en.copyMessage })).toBeTruthy();
+    expect(screen.getByRole("button", { name: translations.en.forkChat })).toBeTruthy();
   });
 });

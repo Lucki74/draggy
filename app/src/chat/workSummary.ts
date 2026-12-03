@@ -131,22 +131,6 @@ export function editTotals(steps: SearchStep[]) {
   return { added, removed };
 }
 
-/** Files the turn wrote or changed, once each, in the order first touched. */
-export function touchedFiles(steps: SearchStep[]): { name: string; path: string; created: boolean }[] {
-  const seen = new Map<string, { name: string; path: string; created: boolean }>();
-  for (const step of steps) {
-    if ((step.type !== "create_file" && step.type !== "edit_file") || !step.filepath || step.change === "deleted") continue;
-    if (!seen.has(step.filepath)) {
-      seen.set(step.filepath, {
-        name: step.filename || step.filepath,
-        path: step.filepath,
-        created: step.type === "create_file" || step.change === "created",
-      });
-    }
-  }
-  return [...seen.values()];
-}
-
 /** How many leading segments of a turn fold under the summary row. Prose still being written,
  * approvals, questions and files stay out, and the first of them ends the fold. */
 export function processFoldLength(segments: SearchStep[][]): number {

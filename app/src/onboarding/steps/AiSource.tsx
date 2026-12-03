@@ -1,4 +1,5 @@
 import { Icon } from "../../ui/icons/Icon";
+import Logo from "../../Logo";
 import type { FirstDownloadPlan } from "../../boot/bootSequence";
 import type { DiscoveredServer } from "../../types";
 import { smallModelsOnly, type SetupPath } from "../flow";
@@ -42,7 +43,7 @@ export default function AiSource({
           onSelect={() => onPath("local")}
           title={t("onbSourceLocal")}
           marker={t("onbRecommended")}
-          icon={<Icon name="cpu" size={20} />}
+          icon={<Logo className="w-5 h-5" />}
         >
           {t("onbSourceLocalBody")}
           {plan && !installed && (

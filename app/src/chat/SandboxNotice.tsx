@@ -63,7 +63,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   if (commands === "vm" && bootFailure !== null) {
     return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
   }
-  if (status.state === "none" || status.state === "ready") return null;
+  if (status.state === "loading" || status.state === "macos" || status.state === "ready") return null;
 
   const reason =
     status.state === "missing"

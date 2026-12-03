@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons/Icon";
 import { Kbd } from "./Kbd";
-import { FLOAT_CLASSES, floatPosition, useDismiss, type PopoverAlign, type PopoverSide } from "./float";
+import { FLOAT_CLASSES, floatPosition, placeInWindow, useDismiss, type PopoverAlign, type PopoverSide } from "./float";
 import type { TriggerProps } from "./Popover";
 
 export type MenuEntry =
@@ -36,6 +36,9 @@ export interface MenuProps {
     /** Lets a keyboard shortcut elsewhere open the menu. */
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Place the menu in the window rather than under the trigger's box, for triggers inside a
+     * scrolling or clipped area: it opens upward when the room is above. */
+    fitWindow?: boolean;
 }
 
 type Item = Extract<MenuEntry, { onSelect: () => void }>;
@@ -43,13 +46,14 @@ const isItem = (entry: MenuEntry): entry is Item => entry.type === undefined || 
 
 /** A list of actions or choices anchored to a trigger. Arrow keys move, Enter picks, digits 1 to 9
  * pick by position as in Claude Code's menus, Escape closes and returns focus to the trigger. */
-export function Menu({ trigger, items, label, align = "start", side = "bottom", className = "", open: controlled, onOpenChange }: MenuProps) {
+export function Menu({ trigger, items, label, align = "start", side = "bottom", className = "", open: controlled, onOpenChange, fitWindow = false }: MenuProps) {
     const [own, setOwn] = useState(false);
     const open = controlled ?? own;
     const id = useId();
     const anchorRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const [active, setActive] = useState(0);
+    const [place, setPlace] = useState<ReturnType<typeof placeInWindow> | null>(null);
 
     const enabled = items.filter(isItem).filter((item) => !item.disabled);
 
@@ -73,6 +77,24 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         setSeenOpen(open);
         if (open) setActive(Math.max(0, enabled.findIndex((item) => item.checked && !item.toggle)));
     }
+
+    useLayoutEffect(() => {
+        if (!open || !fitWindow) return;
+        const measure = (event?: Event) => {
+            const anchor = anchorRef.current;
+            const list = listRef.current;
+            if (!anchor || !list || (event && list.contains(event.target as Node))) return;
+            setPlace(placeInWindow(anchor.getBoundingClientRect(), { width: list.offsetWidth, height: list.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }, align));
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        window.addEventListener("scroll", measure, true);
+        return () => {
+            setPlace(null);
+            window.removeEventListener("resize", measure);
+            window.removeEventListener("scroll", measure, true);
+        };
+    }, [open, fitWindow, align]);
 
     useEffect(() => {
         if (!open) return;
@@ -119,7 +141,8 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                     role="menu"
                     aria-label={label}
                     onKeyDown={onKeyDown}
-                    className={`${FLOAT_CLASSES} ${floatPosition(align, side)} py-1 max-h-96 overflow-y-auto ${className}`}
+                    style={fitWindow ? (place ?? { top: 0, left: 0 }) : undefined}
+                    className={`${FLOAT_CLASSES} ${fitWindow ? "!fixed max-w-[calc(100vw-16px)]" : `${floatPosition(align, side)} max-h-96`} py-1 overflow-y-auto ${className}`}
                 >
                     {items.map((entry) => {
                         if (entry.type === "separator") return <div key={entry.id} role="separator" className="my-1 border-t border-rule" />;
@@ -150,7 +173,9 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                             >
                                 {item.icon && <span className="mt-0.5 flex-shrink-0 text-text-secondary">{item.icon}</span>}
                                 <span className="min-w-0 flex-1">
-                                    <span className="block truncate">{item.label}</span>
+                                    {/* A fixed menu grows to its longest label and wraps only in a narrower window; an
+                                        absolute one takes its width from its labels on one line. */}
+                                    <span className={fitWindow ? "block" : "block truncate"}>{item.label}</span>
                                     {item.description && (
                                         <span className="block text-[0.75rem] leading-4 text-text-secondary">{item.description}</span>
                                     )}

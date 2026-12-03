@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { isValidElement, useState } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { SYNTAX_THEME } from "./syntaxTheme";
@@ -100,16 +100,26 @@ function normalizePrismLanguage(raw: string): string {
   return LANGUAGE_ALIASES[lower] ?? lower;
 }
 
-export function MarkdownCode({ className, children }: CodeProps) {
-  const match = /language-([A-Za-z0-9_#-]+)/.exec(className || "");
-  if (match?.[1] === "mermaid") return <MermaidBlock source={String(children).replace(/\n$/, "")} />;
+/** Markdown puts every block of code in a <pre>: fenced with or without a language, or indented.
+ * So the <pre> makes the block, and a <code> outside one is inline. */
+export function MarkdownPre({ children }: CodeProps) {
+  const code = isValidElement<CodeProps>(children) ? children.props : null;
+  const text = code?.children ?? "";
+  // A <pre> written in HTML with markup inside stays as written.
+  if (!code || typeof text !== "string") return <pre>{children}</pre>;
 
-  return match ? (
-    <CodeBlock
-      language={normalizePrismLanguage(match[1])}
-      value={String(children).replace(/\n$/, "")}
-    />
-  ) : (
+  const value = text.replace(/\n$/, "");
+  const match = /language-([A-Za-z0-9_#-]+)/.exec(code.className || "");
+  if (match?.[1] === "mermaid") return <pre><MermaidBlock source={value} /></pre>;
+  return (
+    <pre>
+      <CodeBlock language={match ? normalizePrismLanguage(match[1]) : "text"} value={value} />
+    </pre>
+  );
+}
+
+export function MarkdownCode({ children }: CodeProps) {
+  return (
     <code className="bg-surface-raised px-1.5 py-0.5 rounded-xs text-[0.875em] font-mono">
       {children}
     </code>
