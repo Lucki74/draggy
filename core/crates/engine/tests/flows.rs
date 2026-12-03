@@ -830,6 +830,73 @@ async fn a_change_to_engine_json_during_the_check_is_kept() {
     assert!(meta.get("lastCheck").is_some());
 }
 
+/// A runner that write-protects the engine's parent folder for a moment when the staged build is probed, as
+/// antivirus holding the new files does on Windows.
+#[cfg(unix)]
+struct HeldFolderRunner {
+    inner: ScriptedRunner,
+    folder: PathBuf,
+}
+
+#[cfg(unix)]
+impl CommandRunner for HeldFolderRunner {
+    async fn run(&self, spec: ProcessSpec) -> Option<CommandOutput> {
+        use std::os::unix::fs::PermissionsExt;
+        if spec.program.to_string_lossy().contains("update-staging") {
+            fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o555)).expect("hold");
+            let folder = self.folder.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(60));
+                fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("release");
+            });
+        }
+        self.inner.run(spec).await
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_staged_build_still_moves_into_place_when_its_folder_is_briefly_held() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    let runner = HeldFolderRunner {
+        inner: ScriptedRunner::new(STARTS.to_vec()),
+        folder: llama.parent().expect("parent").to_path_buf(),
+    };
+    let net = FakeNet::new(&listing, b"abc");
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-vulkan.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = Toolkit {
+        runner: &runner,
+        downloader: &net,
+        extractor: &extract,
+        policy: &policy,
+        clock: &clock,
+    };
+    let status = check_for_update(&kit, &platform, user_data.path(), 8.0, false, true, now()).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Staged {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+}
+
 #[tokio::test]
 async fn an_update_check_without_an_engine_does_nothing() {
     let user_data = tempfile::tempdir().expect("temp dir");

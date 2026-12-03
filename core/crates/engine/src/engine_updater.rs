@@ -424,7 +424,7 @@ where
     write_engine_meta(&out_dir, &record);
 
     remove_tree(&pending_dir(llama_dir))?;
-    fs::rename(&out_dir, pending_dir(llama_dir))?;
+    safe_rename(&out_dir, &pending_dir(llama_dir))?;
     tracing::info!(target: "engine.update", tag = downloaded.tag.as_str(), "engine staged for the next launch");
     Ok((downloaded.tag, downloaded.variant))
 }
