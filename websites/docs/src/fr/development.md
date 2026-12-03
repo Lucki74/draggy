@@ -53,7 +53,7 @@ Les journaux tournent à 5 Mio et gardent trois archives. Pour les voir, ouvrez 
 
 Draggy exécute des modèles locaux avec un moteur intégré :
 
-- **GGUF (llama.cpp)** : Exécute des fichiers de modèles `.gguf` dans un processus enfant masqué `llama-server` sur le port `11435`. Sous Windows, la version CUDA est choisie lorsqu'une carte graphique disposant de mémoire est détectée, sinon Vulkan. Les cartes AMD utilisent la version ROCm avant Vulkan lorsqu'elle est publiée. Un seul moteur local tourne à la fois.
+- **GGUF (llama.cpp)** : Exécute des fichiers de modèles `.gguf` dans un processus enfant masqué `llama-server` sur le port `11435`. Sous Windows et Linux, une carte NVIDIA avec son pilote reçoit la version CUDA, et toute autre carte graphique reçoit la version Vulkan. Si aucune mémoire graphique n'est détectée, comme avec une puce Intel sous Linux, c'est la version CPU. Un seul moteur local tourne à la fois.
 
 [CONTRIBUTING.md](https://github.com/Lucki74/draggy/blob/main/CONTRIBUTING.md) a le reste, et [SECURITY.md](https://github.com/Lucki74/draggy/blob/main/SECURITY.md) couvre le signalement d'une faille.
 

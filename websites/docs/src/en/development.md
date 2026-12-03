@@ -53,7 +53,7 @@ Logs rotate at 5 MiB and keep three archives. To see them, open `Settings → Di
 
 Draggy runs local models with an embedded engine:
 
-- **GGUF (llama.cpp)**: Runs `.gguf` model files in a hidden `llama-server` child process on port `11435`. On Windows, the CUDA build is chosen when a graphics card with memory is found, and Vulkan otherwise. AMD cards use the ROCm build ahead of Vulkan when one is published. Only one local engine runs at a time.
+- **GGUF (llama.cpp)**: Runs `.gguf` model files in a hidden `llama-server` child process on port `11435`. On Windows and Linux, an NVIDIA card with its driver gets the CUDA build and any other graphics card gets the Vulkan build. When no graphics memory is found, as with Intel graphics on Linux, it gets the CPU build. Only one local engine runs at a time.
 
 [CONTRIBUTING.md](https://github.com/Lucki74/draggy/blob/main/CONTRIBUTING.md) has the rest, and [SECURITY.md](https://github.com/Lucki74/draggy/blob/main/SECURITY.md) covers reporting a vulnerability.
 

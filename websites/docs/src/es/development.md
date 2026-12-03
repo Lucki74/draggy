@@ -53,7 +53,7 @@ Los registros rotan al llegar a 5 MiB y conservan tres archivos. Para verlos, ab
 
 Draggy ejecuta modelos locales con un motor integrado:
 
-- **GGUF (llama.cpp)**: ejecuta archivos de modelo `.gguf` en un proceso hijo oculto `llama-server` en el puerto `11435`. En Windows se elige la versión CUDA cuando se encuentra una tarjeta gráfica con memoria, y Vulkan en otro caso. Las tarjetas AMD usan la versión ROCm antes que Vulkan cuando hay una publicada. Solo se ejecuta un motor local a la vez.
+- **GGUF (llama.cpp)**: ejecuta archivos de modelo `.gguf` en un proceso hijo oculto `llama-server` en el puerto `11435`. En Windows y Linux, una tarjeta NVIDIA con su controlador recibe la versión CUDA, y cualquier otra tarjeta gráfica recibe la versión Vulkan. Si no se encuentra memoria gráfica, como con una gráfica Intel en Linux, recibe la versión CPU. Solo se ejecuta un motor local a la vez.
 
 Lo demás está en [CONTRIBUTING.md](https://github.com/Lucki74/draggy/blob/main/CONTRIBUTING.md), y [SECURITY.md](https://github.com/Lucki74/draggy/blob/main/SECURITY.md) explica cómo informar de una vulnerabilidad.
 

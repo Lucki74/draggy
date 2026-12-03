@@ -425,9 +425,9 @@ pub struct RunnerOptions {
 }
 
 impl RunnerOptions {
-    /// ROCm and HIP are always allowed, ahead of Vulkan.
+    /// ROCm and HIP stay off: llama.cpp's ROCm builds need AMD's runtime libraries, and without them they run on the CPU.
     pub fn current() -> Self {
-        Self { rocm: true }
+        Self::default()
     }
 }
 
@@ -1326,6 +1326,34 @@ mod tests {
         };
         let picked = pick_release_assets(Os::Windows, Arch::X64, &assets, &without);
         assert!(picked.main.is_some_and(|a| a.name.contains("vulkan")));
+    }
+
+    #[test]
+    fn a_card_without_an_nvidia_driver_takes_vulkan_over_rocm() {
+        let assets: Vec<Asset> = [
+            "llama-b1-bin-win-vulkan-x64.zip",
+            "llama-b1-bin-win-rocm-10.0-x64.zip",
+            "llama-b1-bin-ubuntu-vulkan-x64.tar.gz",
+            "llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let amd = GpuProfile {
+            vram_gb: 20.0,
+            nvidia: false,
+            cuda13: false,
+        };
+        let name = |os| {
+            pick_release_assets(os, Arch::X64, &assets, &amd)
+                .main
+                .map(|a| a.name.as_str())
+        };
+        assert_eq!(name(Os::Windows), Some("llama-b1-bin-win-vulkan-x64.zip"));
+        assert_eq!(
+            name(Os::Linux),
+            Some("llama-b1-bin-ubuntu-vulkan-x64.tar.gz")
+        );
     }
 
     #[test]
