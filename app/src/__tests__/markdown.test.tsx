@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import {
   DOCUMENT_REMARK_PLUGINS,
   MARKDOWN_COMPONENTS,
   REHYPE_PLUGINS,
+  REMARK_PLUGINS,
 } from "../chat/markdown";
 
 /** Exercises markdown rendering: GitHub alert callouts, document remark plugins, and sanitization. */
@@ -71,5 +72,54 @@ describe("Markdown alert callouts", () => {
     expect(container.querySelector("blockquote")).toBeTruthy();
     expect(screen.queryByText("Warning")).toBeNull();
     expect(screen.queryByText("Note")).toBeNull();
+  });
+});
+
+describe("Code in a reply", () => {
+  const show = (md: string) =>
+    render(
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        {md}
+      </ReactMarkdown>,
+    ).container;
+  const blocks = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[data-code]")];
+
+  it("makes a fence with no language and an indented block a code block that copies its text and scrolls inside the column", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const root = show("```\nnpm ci\nnpm run check\n```\n\nThen:\n\n    cargo test\n    cargo fmt");
+
+    const found = blocks(root);
+    expect(found.map((block) => block.dataset.code)).toEqual(["text", "text"]);
+    for (const block of found) {
+      expect(block.className).toContain("max-w-full");
+      expect(block.querySelector<HTMLElement>(":scope > div:last-child")?.style.overflowX).toBe("auto");
+    }
+    expect(root.querySelector("code:not([data-code] code)")).toBeNull();
+
+    fireEvent.click(within(found[0]).getByText("Copy"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("npm ci\nnpm run check"));
+    fireEvent.click(within(found[1]).getByText("Copy"));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("cargo test\ncargo fmt"));
+  });
+
+  it("keeps a fence with a language, an empty fence and one inside a list as code blocks", () => {
+    const root = show("```ts\nconst a = 1;\n```\n\n```\n```\n\n1. Run:\n\n   ```\n   npm ci\n   ```");
+    expect(blocks(root).map((block) => block.dataset.code)).toEqual(["typescript", "text", "text"]);
+  });
+
+  it("keeps inline code inline, long or short, with no copy button", () => {
+    const root = show(`Run \`npm run check\` or \`${"x".repeat(300)}\` first.`);
+    expect(blocks(root)).toEqual([]);
+    const pills = [...root.querySelectorAll("p > code")];
+    expect(pills).toHaveLength(2);
+    for (const pill of pills) expect(pill.className).toContain("bg-surface-raised");
+    expect(screen.queryByText("Copy")).toBeNull();
+  });
+
+  it("shows a fence still being written as a code block", () => {
+    const root = show("Copy this:\n\n```\nnpm ci\nnpm run");
+    expect(blocks(root).map((block) => block.dataset.code)).toEqual(["text"]);
+    expect(root.querySelector("code:not([data-code] code)")).toBeNull();
   });
 });
