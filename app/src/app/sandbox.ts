@@ -95,7 +95,7 @@ export async function installWsl(): Promise<void> {
 export async function installSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api || state.installing) return;
-  publish({ installing: true, failure: null });
+  publish({ installing: true, failure: null, wslOffline: false });
   try {
     const answer = await api.install();
     publish({ failure: answer.success ? null : (answer.error ?? "") });
