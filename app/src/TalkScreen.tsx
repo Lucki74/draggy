@@ -47,7 +47,6 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
   const [failure, setFailure] = useState<Failure>(null);
   const [history, setHistory] = useState(false);
   const [installed, setInstalled] = useState<InstalledModel[] | null>(null);
-  const [vram, setVram] = useState<number | null>(() => (window.draggy ? null : 0));
 
   const talkRef = useRef<Conversation | null>(null);
   /** Preparation can take a minute and the user may leave mid-way. The token says whether the
@@ -76,13 +75,6 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
         logSwallow("talk", error, "installed models unreadable: none shown");
         setInstalled([]);
       });
-    window.draggy
-      ?.getSystemSpecs()
-      .then((specs) => setVram(specs?.vram ?? 0))
-      .catch((error: unknown) => {
-        logSwallow("talk", error, "system specs unreadable: memory treated as unknown");
-        setVram(0);
-      });
   }, []);
 
   useEffect(
@@ -104,7 +96,6 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       preferredModel: settings.voiceModel,
       chatModel: settings.modelName,
       installed: names,
-      vram: vram ?? 0,
       engine:
         settings.voiceEngine === "cloud" && settings.cloudProvider
           ? ("cloud" as const)
@@ -120,7 +111,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       searchEnabled: settings.webMode !== "off",
       sounds: settings.voiceSounds !== false,
     }),
-    [names, rate, settings, vram],
+    [names, rate, settings],
   );
 
   const plan = useMemo(() => planFor(config), [config]);
@@ -133,7 +124,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     cancelRef.current = cancel;
 
     setFailure(null);
-    setView({ ...emptyConversationView(), stage: "starting", model: plan.model });
+    setView({ ...emptyConversationView(), stage: "starting", model: plan });
 
     try {
       const conversation = await openConversation(
@@ -144,7 +135,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
           onTurn: (turn) => onTurnRef.current(turn),
           strings: {
             preparing: t("preparingVoice"),
-            downloadingModel: t("downloadingVoiceModel"),
+            noModel: t("noModelSelected"),
             warmingUp: t("warmingUpModel"),
             loadingSpeechModel: t("loadingSpeechModel"),
             loadingNeuralVoice: t("loadingNeuralVoice"),
@@ -170,7 +161,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       );
       setView({ ...emptyConversationView(), stage: "failed" });
     }
-  }, [config, plan.model, t]);
+  }, [config, plan, t]);
 
   // Chimes are off unless the user turned them on; the context exists only while one may sound.
   const chimes = useRef<{ context: AudioContext; player: EarconPlayer } | null>(null);
@@ -219,9 +210,8 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     wasLive.current = view.stage === "live";
   }, [view.stage, chime]);
 
-  // Talk starts on arrival, once it is known what is installed, so the plan never asks for a
-  // download of a model that is already on disk.
-  const ready = installed !== null && vram !== null;
+  // Talk starts on arrival, once it is known what is installed, so the chat model is found on disk.
+  const ready = installed !== null;
   const startedRef = useRef(false);
   useEffect(() => {
     if (!ready || startedRef.current) return;
@@ -285,7 +275,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     : useNeural
     ? (NEURAL_VOICES.find((voice) => voice.id === resolveNeuralVoice(settings.neuralVoice))?.name ?? t("naturalVoice"))
     : settings.voiceName || t("systemVoice");
-  const modelLabel = live ? view.model : plan.source === "sized" ? (plan.tier?.label ?? plan.model) : plan.model;
+  const modelLabel = live ? view.model : plan;
   const unsupported = !isSystemVoiceSupported() && !neuralPossible;
   const errorText = failure?.kind === "error" ? failure.message : live ? view.error : "";
 

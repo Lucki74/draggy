@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BootError, downloadModel, type BootBridge } from "../boot/bootSequence";
 import { createSpeedMeter } from "../downloadSpeed";
 import { pullImageModel } from "../images/pullImageModel";
+import { fetchVoiceParts, type VoicePart } from "../voice/voiceParts";
 import { logRendererError } from "../logger";
 
 /** The engine and the first model, downloading while the user carries on through the setup. Held
@@ -30,8 +31,10 @@ export interface ModelDownload {
 export interface ExtraDownload {
   reference: string;
   label: string;
-  /** An image model goes to the image folder with its encoder and VAE; the rest are chat GGUFs. */
-  kind: "model" | "image";
+  /** An image model goes to the image folder with its encoder and VAE; voice is the recognizer and
+   * Supertonic files in `parts`; the rest are GGUFs. */
+  kind: "model" | "image" | "voice";
+  parts?: VoicePart[];
   phase: "queued" | "downloading" | "done" | "error";
   percent: number;
 }
@@ -52,7 +55,7 @@ export interface FirstDownload {
   /** Settles once no engine setup is running, so Skip never starts a second one beside it. */
   engineIdle(): Promise<void>;
   /** Waits for the model, then runs one at a time: never beside the model, which matters most. */
-  queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"]): void;
+  queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"], parts?: VoicePart[]): void;
   /** Takes an extra out of the queue, or stops it and removes what it wrote. */
   dropExtra(reference: string): void;
 }
@@ -100,7 +103,9 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     };
     (next.kind === "image"
       ? pullImageModel(next.reference, onProgress, controller.signal)
-      : downloadModel(api, next.reference, onProgress, controller.signal)
+      : next.kind === "voice"
+        ? fetchVoiceParts(next.parts ?? [], onProgress, controller.signal)
+        : downloadModel(api, next.reference, onProgress, controller.signal)
     )
       .then(
         () => {
@@ -273,12 +278,12 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
   const engineIdle = useCallback(() => engineRef.current ?? Promise.resolve(), []);
 
   const queueExtra = useCallback(
-    (reference: string, label: string, kind: ExtraDownload["kind"] = "model") => {
+    (reference: string, label: string, kind: ExtraDownload["kind"] = "model", parts?: VoicePart[]) => {
       const existing = extrasRef.current.find((extra) => extra.reference === reference);
       if (existing && existing.phase !== "error") return;
       updateExtras((list) => [
         ...list.filter((extra) => extra.reference !== reference),
-        { reference, label, kind, phase: "queued", percent: 0 },
+        { reference, label, kind, parts, phase: "queued", percent: 0 },
       ]);
       pumpRef.current();
     },
