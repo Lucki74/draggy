@@ -131,6 +131,10 @@ impl SdServer {
                     message,
                 })
             }
+            StartResult::TimedOut { .. } => Err(SdError {
+                code: "E_LOAD_TIMEOUT",
+                message: "The image model did not load in time".into(),
+            }),
         }
     }
 
@@ -381,5 +385,28 @@ fn engine_error(message: &str) -> SdError {
     SdError {
         code: "E_FAILED",
         message: message.to_owned(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    async fn start_script(script: &str) -> SdError {
+        let args = ["-c".to_owned(), script.to_owned()];
+        SdServer::new()
+            .start(Path::new("sh"), &args, "m", Duration::from_millis(800), &[])
+            .await
+            .expect_err("the script never serves")
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_never_answers_ran_out_of_time() {
+        assert_eq!(start_script("sleep 30").await.code, "E_LOAD_TIMEOUT");
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_exits_did_not_start() {
+        assert_eq!(start_script("exit 3").await.code, "E_ENGINE_START");
     }
 }
