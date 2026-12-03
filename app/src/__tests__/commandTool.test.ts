@@ -13,6 +13,7 @@ const CODE: ToolEnvironment = {
   libraryReady: false,
   hasFolder: true,
   canRunCommands: true,
+  commandSandbox: "vm",
   projectRoot: "C:\\projects\\thing",
 };
 

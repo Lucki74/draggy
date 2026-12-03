@@ -28,8 +28,9 @@ export interface ToolParameter {
   enum?: string[];
 }
 
-/** Linux and Windows: `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO. */
-export type CommandSandbox = "vm" | "none" | "host";
+/** `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO, `mac` on
+ * macOS, which has no sandbox: on this computer, after a yes except in YOLO. */
+export type CommandSandbox = "vm" | "none" | "host" | "mac";
 
 export interface ToolEnvironment {
   webMode: AppSettings["webMode"];
@@ -55,7 +56,7 @@ export interface ToolEnvironment {
   canRunCommands?: boolean;
   /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
   canElevate?: boolean;
-  /** Linux and Windows: where commands run. */
+  /** Where commands run. Without it no command tools are offered. */
   commandSandbox?: CommandSandbox;
   /** Whether the VM gets the network through the proxy, as the setting says. */
   sandboxNetwork?: boolean;
