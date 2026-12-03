@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { articleUrl, engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf } from "../ai/llamaStream";
@@ -66,6 +68,14 @@ describe("engineFailure", () => {
       expect(text).toMatch(pattern);
       expect(text).toContain("/error#colibri-");
     }
+  });
+
+  it("words every kind a provider can fail with", () => {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../core/crates/providers/src/types.rs"), "utf8");
+    const block = source.slice(source.indexOf("pub enum ErrorKind"));
+    const kinds = [...block.slice(0, block.indexOf("}")).matchAll(/rename = "([^"]+)"/g)].map((match) => match[1]);
+    expect(kinds.length).toBeGreaterThan(10);
+    for (const kind of kinds) expect(engineFailure({ error: "x", kind }), kind).not.toContain("unknown-engine-error");
   });
 
   it("uses what the main process says about its own failures, not its English", () => {
