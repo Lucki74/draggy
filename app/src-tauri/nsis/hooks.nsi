@@ -39,6 +39,20 @@ Var DraggyInstallOver
   ${AndIf} $UpdateMode <> 1
     RMDir /r "$APPDATA\Draggy"
   ${EndIf}
+  ${If} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+    !insertmacro DRAGGY_WHAT_STAYS "$APPDATA\Draggy" "$PROGRAMFILES64\WSL"
+    ${IfThen} $0 != "" ${|} MessageBox MB_ICONINFORMATION|MB_OK "$(draggyStays)$0" /SD IDOK ${|}
+  ${EndIf}
+!macroend
+
+; Sets $0 to the list of what an uninstall leaves behind, or to "" when nothing is left.
+; Takes the folders as arguments so a test can stand in for them.
+!macro DRAGGY_WHAT_STAYS DATA_DIR WSL_DIR
+  StrCpy $0 ""
+  ${IfThen} ${FileExists} "${DATA_DIR}\*.*" ${|} StrCpy $0 "$0$\r$\n- $(draggyStaysData)${DATA_DIR}" ${|}
+  ${IfThen} ${FileExists} "${WSL_DIR}\wsl.exe" ${|} StrCpy $0 "$0$\r$\n- WSL" ${|}
+  ${IfThen} ${FileExists} "${WSL_DIR}\wslc.exe" ${|} StrCpy $0 "$0$\r$\n- $(draggyStaysImage)" ${|}
 !macroend
 
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
@@ -75,6 +89,25 @@ Var DraggyInstallOver
   ${EndIf}
 !macroend
 
-; English is the installer's only language; 1033 is its id, since LANG_ENGLISH is defined only further down.
+; The installer speaks the app's four languages. Hooks are read before the LANG_ defines, so the ids are numbers:
+; 1033 English, 1036 French, 1034 Spanish, 1049 Russian.
 LangString draggyWslInstalling 1033 "Setting up WSL for the command sandbox. Windows asks for administrator rights."
+LangString draggyWslInstalling 1036 "Installation de WSL pour le bac à sable des commandes. Windows demande les droits administrateur."
+LangString draggyWslInstalling 1034 "Preparando WSL para el entorno aislado de comandos. Windows te pedirá permisos de administrador."
+LangString draggyWslInstalling 1049 "Настройка WSL для изолированной среды команд. Windows запросит права администратора."
 LangString draggyWslNotSetUp 1033 "The command sandbox was not set up, because WSL could not be installed or updated. Draggy still works and asks before each command it runs. To set up the sandbox later, run this installer again."
+LangString draggyWslNotSetUp 1036 "Le bac à sable des commandes n'a pas été installé, car WSL n'a pas pu être installé ou mis à jour. Draggy fonctionne quand même et demande avant chaque commande qu'il exécute. Pour installer le bac à sable plus tard, relancez cet installateur."
+LangString draggyWslNotSetUp 1034 "El entorno aislado de comandos no se preparó porque WSL no se pudo instalar ni actualizar. Draggy sigue funcionando y pregunta antes de cada comando que ejecuta. Para prepararlo más tarde, vuelve a ejecutar este instalador."
+LangString draggyWslNotSetUp 1049 "Изолированная среда для команд не настроена: WSL не удалось установить или обновить. Draggy работает и спрашивает перед каждой командой, которую выполняет. Чтобы настроить её позже, запустите этот установщик ещё раз."
+LangString draggyStays 1033 "Draggy is uninstalled. These stay on this computer:"
+LangString draggyStays 1036 "Draggy est désinstallé. Ces éléments restent sur cet ordinateur :"
+LangString draggyStays 1034 "Draggy se ha desinstalado. Esto sigue en tu equipo:"
+LangString draggyStays 1049 "Draggy удалён. На компьютере остаются:"
+LangString draggyStaysData 1033 "Your data folder: "
+LangString draggyStaysData 1036 "Votre dossier de données : "
+LangString draggyStaysData 1034 "Tu carpeta de datos: "
+LangString draggyStaysData 1049 "Ваша папка с данными: "
+LangString draggyStaysImage 1033 "The command sandbox image in WSL, about 154 MB"
+LangString draggyStaysImage 1036 "L'image du bac à sable des commandes dans WSL, environ 154 Mo"
+LangString draggyStaysImage 1034 "La imagen del entorno aislado de comandos en WSL, unos 154 MB"
+LangString draggyStaysImage 1049 "Образ изолированной среды для команд в WSL, около 154 МБ"
