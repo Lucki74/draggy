@@ -217,6 +217,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     metrics: {
       record: (row) => ipc.invoke("metrics:record", row),
       list: (since) => ipc.invoke("metrics:list", since),
+      summary: (since, until) => ipc.invoke("metrics:summary", since, until),
       clear: () => ipc.invoke("metrics:clear"),
     },
 

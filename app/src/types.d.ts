@@ -921,6 +921,43 @@ export interface ApiCompletionResult {
 }
 
 /** One finished turn, as the statistics page counts it. Never leaves this machine. */
+/** How finely the store sums turns: hours until a week of data, days up to a month, months beyond. */
+export type MetricUnit = "hour" | "day" | "month";
+
+/** One model's turns in one local time bucket, summed by the store. */
+export interface MetricGroup {
+  /** "2026-12-02 14", "2026-12-02" or "2026-12". */
+  bucket: string;
+  model: string;
+  providerId: string | null;
+  kind: string | null;
+  replies: number;
+  promptTokens: number;
+  responseTokens: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  /** The sum of the known costs, over `priced` turns. */
+  costMicros: number | null;
+  priced: number;
+  estimated: boolean;
+  responseMs: number;
+  firstTokenMs: number;
+  firstTokenCount: number;
+}
+
+export interface MetricSummary {
+  unit: MetricUnit;
+  /** The first turn in the range. */
+  firstAt: number | null;
+  /** The first turn ever kept. */
+  recordedSince: number | null;
+  chats: number;
+  groups: MetricGroup[];
+}
+
 export interface MetricRow {
   recordedAt: number;
   workspaceId?: string | null;
@@ -2040,6 +2077,8 @@ declare global {
         record: (row: MetricRow) => Promise<{ success: boolean }>;
         /** Turns recorded since a time, newest first. */
         list: (since?: number) => Promise<{ success: boolean; rows?: MetricRow[] }>;
+        /** Turns in `[since, until)` summed per model and local time bucket. */
+        summary: (since: number, until: number) => Promise<{ success: boolean; summary?: MetricSummary | null }>;
         clear: () => Promise<{ success: boolean; removed?: number }>;
       };
 
