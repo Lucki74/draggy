@@ -50,3 +50,26 @@ export function floatPosition(align: PopoverAlign, side: PopoverSide) {
     return `${align === "end" ? "end-0" : "start-0"} ${side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"}`;
 }
 
+
+export interface Box {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+}
+
+const GAP = 6;
+const MARGIN = 8;
+
+/** Where a fixed menu goes in the window: under its anchor when the whole menu fits there, else
+ * above, else shifted to fit. It scrolls only when the window is shorter than the menu. */
+export function placeInWindow(anchor: Box, size: { width: number; height: number }, view: { width: number; height: number }, align: PopoverAlign) {
+    const maxHeight = view.height - 2 * MARGIN;
+    const height = Math.min(size.height, maxHeight);
+    let top = anchor.bottom + GAP;
+    if (top + height > view.height - MARGIN) top = anchor.top - GAP - height;
+    top = Math.max(MARGIN, Math.min(top, view.height - MARGIN - height));
+    const wanted = align === "end" ? anchor.right - size.width : anchor.left;
+    const left = Math.max(MARGIN, Math.min(wanted, view.width - MARGIN - size.width));
+    return { top, left, maxHeight };
+}
