@@ -3,6 +3,8 @@ import StatisticsTab from "../../stats/StatisticsTab";
 import { bucketKey } from "../../stats/statistics";
 import { SegmentedControl } from "../SegmentedControl";
 import { translations } from "../../translations";
+import { setUiLanguage } from "../../i18n";
+import { rootFontSize } from "../../app/settings";
 import type { AccountLimit, AccountStatus, MetricGroup, MetricSummary, MetricUnit, ProviderInstance } from "../../types";
 
 /** The Statistics tab on fake data, one state per concept screen: pick one here or with `&stats=<state>`. */
@@ -205,7 +207,9 @@ function StatisticsPreview() {
     install(list[state], now);
     setInstalled(state);
   }
-  const t = (key: string) => translations.en[key] || key;
+  const lang = new URLSearchParams(window.location.search).get("lang") ?? "en";
+  setUiLanguage(lang);
+  const t = (key: string) => translations[lang]?.[key] || translations.en[key] || key;
   return (
     <div className="space-y-4">
       <SegmentedControl size="dense" ariaLabel="State" value={state} onChange={setState} options={Object.entries(list).map(([id, entry]) => ({ value: id, label: entry.label }))} />
@@ -216,10 +220,12 @@ function StatisticsPreview() {
   );
 }
 
-/** The preview on a page of its own, light or dark by `&theme=`. */
+/** The preview on a page of its own: light or dark by `&theme=`, language by `&lang=`, text size in px by `&size=`. */
 export function StatisticsPage() {
-  const dark = new URLSearchParams(window.location.search).get("theme") === "dark";
+  const query = new URLSearchParams(window.location.search);
+  const dark = query.get("theme") === "dark";
   document.body.classList.toggle("dark", dark);
+  document.documentElement.style.setProperty("font-size", rootFontSize(Number(query.get("size") ?? 13)));
   return (
     <div data-theme={dark ? "dark" : "light"} className={`${dark ? "dark " : ""}min-h-screen bg-surface-canvas p-8 text-text-primary`}>
       <StatisticsPreview />
