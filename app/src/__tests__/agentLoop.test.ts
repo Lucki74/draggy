@@ -29,6 +29,21 @@ import type {
 
 const MODEL = "test-model";
 
+// Whether the app runs on a Mac, where commands have no sandbox; read from the user agent in the app.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../app/sandbox", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../app/sandbox")>();
+  return {
+    ...actual,
+    get NO_SANDBOX() {
+      return platform.mac;
+    },
+  };
+});
+afterEach(() => {
+  platform.mac = false;
+});
+
 // Main lists a provider's models with what they can do; these stand in, one with tools and one thinking.
 const TOOL_PROVIDER_MODEL = "@anthropic/claude-tools";
 vi.mock("../llama", async (importOriginal) => {
@@ -3341,11 +3356,33 @@ describe("commands with and without a sandbox", () => {
     expect(asked).toEqual([]);
   });
 
-  it("offers no command tools and runs nothing while the place is unknown", async () => {
-    const { options, asked, offered } = await commandTurn(undefined, "make test", "auto");
+  it.each(["ask", "turbo", "auto"] as const)("on macOS in %s, offers no command tools and runs nothing while the place is unknown", async (mode) => {
+    platform.mac = true;
+    const { options, asked, offered } = await commandTurn(undefined, "make test", mode);
     expect(offered.filter((name) => name.includes("command") || name.startsWith("task_") || name.includes("sandbox"))).toEqual([]);
     expect(options).toEqual([]);
     expect(asked).toEqual([]);
+  });
+
+  // The WSL probe can take a minute after a restart, so a turn that starts first behaves as it did before the status existed.
+  it.each([
+    ["make test", "turbo", [], ["sandbox"]],
+    ["make test", "ask", ["run_command"], ["sandbox"]],
+    ["npm test", "turbo", ["request_outside_sandbox"], ["outside"]],
+    ["make test", "auto", [], ["outside"]],
+  ] as const)("on Linux and Windows while the status loads, runs %s in %s as it did before", async (command, mode, asks, route) => {
+    const { options, asked, offered } = await commandTurn(undefined, command, mode);
+    expect(offered.filter((name) => name.includes("command") || name.includes("sandbox") || name.startsWith("task_"))).toEqual([
+      "run_command",
+      "request_outside_sandbox",
+      "task_output",
+      "task_list",
+      "task_stop",
+      "task_wait",
+      "task_input",
+    ]);
+    expect(asked.map((request) => request.tool)).toEqual(asks);
+    expect(options.map((place) => ("sandbox" in place ? "sandbox" : "outside"))).toEqual(route);
   });
 });
 

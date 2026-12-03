@@ -98,8 +98,9 @@ export function useGitNotice(): SandboxGitNotice | null {
 }
 
 /** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
- * computer without asking in YOLO, or on a Mac. Undefined only until the status is read, and then no command tools
- * are offered. The prompt, the notice and the boot all read this. */
+ * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
+ * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
+ * the boot all read this. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
   if (status.state === "loading") return undefined;
   if (status.state === "macos") return "mac";
@@ -107,9 +108,10 @@ export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSan
   return status.state === "ready" ? "vm" : "none";
 }
 
-/** Where a turn's commands run, read when the turn starts so it never runs before the status is known. */
+/** Where a turn's commands run, read when the turn starts. Only a Mac waits for the status: elsewhere the WSL probe can
+ * take a minute, and a turn that starts first goes on as it did before the status existed. */
 export async function commandPlace(yolo: boolean): Promise<CommandSandbox | undefined> {
-  if (state.status.state === "loading") await refreshSandbox();
+  if (state.status.state === "loading" && NO_SANDBOX) await refreshSandbox();
   return commandSandbox(state.status, yolo);
 }
 

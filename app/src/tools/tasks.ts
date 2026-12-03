@@ -1,6 +1,7 @@
 import { registerTools } from "./registry";
 import type { ToolEnvironment, ToolSpec } from "./registry";
 import type { BackgroundTask, TaskInboxItem } from "../types";
+import { NO_SANDBOX } from "../app/sandbox";
 
 /** The tools for commands that keep running in the background: read their output, wait for them, end
  * them, and type into one. A task belongs to the chat that started it. */
@@ -8,7 +9,7 @@ import type { BackgroundTask, TaskInboxItem } from "../types";
 const MAX_WAIT_SECONDS = 120;
 
 const available = (environment: ToolEnvironment) =>
-  Boolean(environment.hasFolder && environment.canRunCommands && environment.commandSandbox) && !environment.readOnlyTools;
+  Boolean(environment.hasFolder && environment.canRunCommands) && !environment.readOnlyTools && !(NO_SANDBOX && environment.commandSandbox === undefined);
 
 const KEYS: Record<string, string> = {
   enter: "\r",

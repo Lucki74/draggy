@@ -5,7 +5,7 @@ import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
-import { publishGitNotice } from "../app/sandbox";
+import { NO_SANDBOX, publishGitNotice } from "../app/sandbox";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
  * tests and builds. Every call goes through the permission engine as a command. */
@@ -14,12 +14,12 @@ const MAX_TIMEOUT_SECONDS = 600;
 /** How much of a running command's output the step holds before it ends. */
 const LIVE_OUTPUT_CHARS = 20000;
 
-/** A turn that does not know where commands run gets none, rather than a guess. */
+/** On a Mac, a turn that does not know where commands run gets none, since they would run on the computer. */
 function canRunCommands(environment: ToolEnvironment): boolean {
   return (
     Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
     !environment.readOnlyTools &&
-    environment.commandSandbox !== undefined
+    !(NO_SANDBOX && environment.commandSandbox === undefined)
   );
 }
 

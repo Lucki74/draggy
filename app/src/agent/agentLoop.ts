@@ -158,6 +158,7 @@ import type {
   UserReply,
 } from "../types";
 import { uiFill, uiText } from "../i18n";
+import { NO_SANDBOX } from "../app/sandbox";
 
 // Re-exported for the screens that warm the model with the same value.
 export { KEEP_ALIVE };
@@ -1222,7 +1223,7 @@ async function runTurn(
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
     const place = environment.commandSandbox;
-    if (name === "run_command" && place === undefined) return "TOOL RESULT (run_command): Commands cannot run here.";
+    if (name === "run_command" && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
     // With no sandbox, every command runs on the computer after the user approves it.
     if (name === "run_command" && place === "none") {
       name = "request_outside_sandbox";

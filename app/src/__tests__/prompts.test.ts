@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { commandSandbox } from "../app/sandbox";
 import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, modelIdentityNote, VM_NETWORK_PROMPTS } from "../prompts";
 import { registerBuiltinTools } from "../tools/builtin";
@@ -8,6 +8,18 @@ import { registerGitTools } from "../tools/git";
 import { toolDefinitions } from "../tools/registry";
 import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { AppSettings } from "../types";
+
+// Whether the app runs on a Mac, where commands have no sandbox; read from the user agent in the app.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../app/sandbox", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../app/sandbox")>()),
+  get NO_SANDBOX() {
+    return platform.mac;
+  },
+}));
+afterEach(() => {
+  platform.mac = false;
+});
 
 /** What the model is told before a turn: the project's own file is present when it exists, absent
  * when not, and never outranked by Draggy's. */
@@ -171,11 +183,15 @@ describe("where commands run", () => {
     );
   });
 
-  it("offers no command tools and names no place while the place is unknown", () => {
+  it.each([
+    [true, []],
+    [false, ["run_command", "request_outside_sandbox", "task_output", "task_list", "task_stop", "task_wait", "task_input"]],
+  ])("on a Mac (%s) offers these command tools and names no place while the place is unknown", (mac, tools) => {
+    platform.mac = mac;
     expect(commandSandbox({ state: "loading" }, false)).toBeUndefined();
     const environment: ToolEnvironment = { ...PROJECT, projectRoot: "/home/ana/app", canRunCommands: true };
     const names = toolDefinitions(environment).map((tool) => tool.function.name);
-    expect(names.filter((name) => /command|outside_sandbox|^task_/.test(name))).toEqual([]);
+    expect(names.filter((name) => /command|outside_sandbox|^task_/.test(name))).toEqual(tools);
     const prompt = buildSystemPrompt(SETTINGS, MODE, environment);
     for (const note of Object.values(COMMAND_PLACE_PROMPTS)) expect(prompt).not.toContain(note);
   });

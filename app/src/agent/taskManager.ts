@@ -619,7 +619,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       }
 
       // Where commands run follows this turn's own mode, narrowed by its agent, and is known before the turn starts.
-      // A status that never comes leaves the turn without command tools, and the next turn asks again.
+      // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
       const base = context?.environment ?? host.getEnvironment();
       const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
       const environment = host.commandPlace
