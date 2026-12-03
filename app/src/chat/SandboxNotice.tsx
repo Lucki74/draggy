@@ -87,7 +87,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           </button>
         </>
       )}
-      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${wslOffline ? t("sandboxWslOffline") : failure}`}</span>}
+      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}${wslOffline ? ` ${t("sandboxWslOffline")}` : ""}`}</span>}
       {asking && status.state === "needsWsl" && (
         <ConfirmDialog
           title={t("sandboxWslConfirmTitle")}

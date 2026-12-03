@@ -114,8 +114,8 @@ mod host {
                 Err(WslSetupError::Declined) => {
                     return json!({ "success": false, "declined": true });
                 }
-                Err(error @ WslSetupError::Offline) => {
-                    return json!({ "success": false, "offline": true, "error": error.to_string() });
+                Err(WslSetupError::Offline(error)) => {
+                    return json!({ "success": false, "offline": true, "error": error });
                 }
                 other => other.map_err(|error| error.to_string()),
             }

@@ -143,15 +143,33 @@ describe("setting up the sandbox on Windows", () => {
     expect(api.installWsl).toHaveBeenCalledTimes(2);
   });
 
-  it("says Windows reports no internet in place of the exit code, and keeps the button", async () => {
+  it("shows the failure, then that Windows reports no internet, and keeps the button", async () => {
     const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
     render(<SandboxNotice t={t} />);
-    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed while offline" });
+    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed: exit code 0x1" });
     await setUpWsl();
     const text = screen.getByRole("status").textContent;
-    expect(text).toContain("sandboxSetupFailed sandboxWslOffline");
-    expect(text).not.toContain("WSL's installer failed");
+    expect(text).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1 sandboxWslOffline");
     expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+  });
+
+  it("does not blame the internet for a download that fails after WSL's step did", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed: exit code 0x1" });
+    await setUpWsl();
+    api.status.mockResolvedValue({ state: "missing", bytes: 154_000_000 });
+    await act(async () => {
+      await refreshSandbox();
+    });
+    api.install.mockResolvedValue({ success: false, error: "the image hash did not match" } as { success: boolean });
+    fireEvent.click(screen.getByRole("button", { name: "sandboxSetUp" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxConfirmDownload" }));
+    });
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("sandboxSetupFailed the image hash did not match");
+    expect(text).not.toContain("sandboxWslOffline");
   });
 
   it("offers WSL's step nowhere else: not on Linux or macOS, not once WSL is there", async () => {

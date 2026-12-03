@@ -253,14 +253,15 @@ impl Setup {
         }
         let _ = std::fs::remove_file(self.requested());
         let code = ended.as_ref().ok().and_then(|(code, _)| *code);
-        // The elevated wsl.exe's own words cannot be read back, so Windows' connectivity names the usual cause.
-        if !matches!(code, Some(0 | DECLINED)) && self.offline().await {
-            return Err(WslSetupError::Offline);
-        }
-        Err(match ended {
+        let failure = match ended {
             Ok((code, said)) => install_failure(code, &said),
             Err(error) => WslSetupError::Failed(error),
-        })
+        };
+        // The elevated wsl.exe's own words cannot be read back, so Windows' connectivity names the usual cause.
+        if !matches!(code, Some(0 | DECLINED)) && self.offline().await {
+            return Err(WslSetupError::Offline(failure.to_string()));
+        }
+        Err(failure)
     }
 
     /// Whether Windows reports no internet on any network, which WSL's installer needs. A failed reading is not offline.
@@ -424,8 +425,8 @@ fn elevate_script(wsl: &Path, args: &str) -> String {
 pub enum WslSetupError {
     /// The user answered No at the UAC prompt.
     Declined,
-    /// It failed while Windows reported no internet, which WSL's installer downloads WSL from.
-    Offline,
+    /// It failed, with this error, while Windows reported no internet, which WSL's installer downloads WSL from.
+    Offline(String),
     Failed(String),
 }
 
@@ -435,8 +436,9 @@ impl std::fmt::Display for WslSetupError {
             Self::Declined => {
                 f.write_str("Windows did not get administrator rights, so WSL was not installed.")
             }
-            Self::Offline => f.write_str(
-                "WSL's installer failed while Windows reports no internet connection, which it needs to download WSL.",
+            Self::Offline(error) => write!(
+                f,
+                "{error} Windows reports no internet connection, which WSL's installer needs to download WSL."
             ),
             Self::Failed(error) => f.write_str(error),
         }
@@ -948,7 +950,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
                 panic!("installed");
             };
             assert_eq!(
-                error == WslSetupError::Offline,
+                matches!(error, WslSetupError::Offline(_)),
                 offline,
                 "{connectivity}: {error}"
             );
@@ -960,6 +962,29 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             result,
             Err(WslSetupError::Declined),
             "a No is not called offline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_install_that_fails_while_windows_reports_no_internet_keeps_its_own_failure() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            "echo LocalNetwork; echo NoTraffic",
+        );
+        let result = machine
+            .setup()
+            .install_wsl_with(|_, _| async { Ok((Some(1), "Le service ne répond pas.".into())) })
+            .await;
+        let Err(error) = result else {
+            panic!("installed");
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("WSL's installer failed: Le service ne répond pas."),
+            "{error}"
         );
     }
 
