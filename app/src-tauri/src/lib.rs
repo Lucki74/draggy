@@ -360,6 +360,16 @@ pub fn run() {
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
             let auto_update = ipc::updater::auto_update(&storage);
+            // Before anything can start the engine: a staged llama.cpp build is swapped in, an interrupted swap undone.
+            let swap = ipc::updater::swap_engine_at_launch(
+                &engines::host_platform(),
+                &data_dir,
+                auto_update,
+                engines::now_ms(),
+            );
+            if swap.applied || swap.error.is_some() {
+                diag.info("engine", &format!("staged engine: {swap:?}"), None);
+            }
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
                 app.handle().clone(),
@@ -415,7 +425,7 @@ pub fn run() {
                     let _ = window.hide();
                     return;
                 }
-                begin_quit(window.app_handle());
+                begin_quit(window.app_handle(), false);
             }
         })
         .build(context)
@@ -427,7 +437,7 @@ pub fn run() {
             } => {
                 if app.get_webview_window("main").is_some() {
                     api.prevent_exit();
-                    begin_quit(app);
+                    begin_quit(app, false);
                 }
             }
             // A click on the Dock icon brings the hidden window back.
@@ -442,8 +452,8 @@ pub fn run() {
         });
 }
 
-/// Holds the quit until the window has saved, or the timeout passes, then exits.
-pub(crate) fn begin_quit(app: &tauri::AppHandle) {
+/// Holds the quit until the window has saved, or the timeout passes, then exits or restarts.
+pub(crate) fn begin_quit(app: &tauri::AppHandle, restart: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -455,6 +465,9 @@ pub(crate) fn begin_quit(app: &tauri::AppHandle) {
             quit.flush(&app).await;
             // The window's last saves have landed by now, so nothing writes after this.
             db.close();
+            if restart {
+                app.restart();
+            }
             app.exit(0);
         });
     }

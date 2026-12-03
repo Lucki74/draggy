@@ -108,10 +108,11 @@ export interface UpdatesViewProps {
   onAutoUpdate: (on: boolean) => void;
   onCheck: () => void;
   onInstall: () => void;
+  onRestart: () => void;
 }
 
 /** The tab itself, on plain values, so every state can be drawn without the main process. */
-export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall }: UpdatesViewProps) {
+export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall, onRestart }: UpdatesViewProps) {
   const later = useLaterVersion();
   const kind = updatesKind(state, online);
   const status = statusText(kind, state, t);
@@ -156,6 +157,14 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
             </div>
           )}
         </div>
+        {state?.engine && (
+          <Row
+            label={t("updateEngineReady").replace("{tag}", state.engine)}
+            icon={<Icon name="download-simple" size={20} className="text-accent-ink" />}
+          >
+            <Button onClick={onRestart}>{t("updateRestartNow")}</Button>
+          </Row>
+        )}
         <Row label={t("updateChannel")}>
           <Value>{t("updateChannelReleases")}</Value>
         </Row>
@@ -174,7 +183,7 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
         </Row>
         {engine !== null && (
           <Row label={t("updateLocalEngine")}>
-            <Value>{engine || t("updateNotInstalled")}</Value>
+            <Value>{engine && state?.engine ? <Change from={engine} to={state.engine} /> : engine || t("updateNotInstalled")}</Value>
           </Row>
         )}
         {image && (
@@ -224,8 +233,9 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       .state()
       .then((current) => {
         setState(current);
-        // Nothing has been asked since launch, so the tab asks rather than show an old answer.
-        if (current.status === "idle" && navigator.onLine) updater.check().then(setState).catch(logged());
+        // Nothing has been asked since launch, so the tab asks rather than show an old answer. The user did not
+        // ask, so the engine keeps its own pace.
+        if (current.status === "idle" && navigator.onLine) updater.check({ auto: true }).then(setState).catch(logged());
       })
       .catch(logged());
     return updater.onState(setState);
@@ -244,6 +254,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
       onCheck={() => updater?.check().then(setState).catch(logged())}
       onInstall={() => updater?.install().then(setState).catch(logged())}
+      onRestart={() => updater?.restart().catch(logged())}
     />
   );
 }

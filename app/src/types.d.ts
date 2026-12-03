@@ -361,6 +361,8 @@ export interface UpdaterState {
   failed?: "check" | "download" | "install" | null;
   /** Why, as a code: timeout, unreachable, server, feed or other. */
   reason?: string | null;
+  /** A local engine build staged for the next launch. */
+  engine?: string | null;
   /** When a check last got an answer, in milliseconds. */
   checkedAt?: number | null;
 }
@@ -1666,7 +1668,7 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
-  /** Install a found update at startup. Checks run either way. */
+  /** Install a found update at startup, and let the engine updater download and swap builds. Checks run either way. */
   autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
@@ -2319,9 +2321,11 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up. */
+        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up, and the engine keeps its pace. */
         check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
+        /** Restarts Draggy, which swaps a staged engine in. */
+        restart: () => Promise<null>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };
 

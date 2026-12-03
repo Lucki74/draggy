@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::binary_manager::{
-    BinaryError, Downloader, Extractor, GpuProfile, Release, Toolkit, build_number,
+    Asset, BinaryError, Downloader, Extractor, GpuProfile, Picked, Release, Toolkit, build_number,
     detect_gpu_runner, download_engine, engine_environment, fetch_json, gpu_profile, iso_from_ms,
     make_executable, ms_from_iso, pick_release_assets, read_engine_meta, remove_tree,
     write_engine_meta,
@@ -253,9 +253,12 @@ where
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
             && now - published >= SETTLE_MS
-            && pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu)
-                .main
-                .is_some()
+            && verifiable(&pick_release_assets(
+                platform.os,
+                platform.arch,
+                &entry.assets,
+                &gpu,
+            ))
     });
     let Some(release) = release else {
         return Ok(UpdateStatus::Current { tag: None });
@@ -329,6 +332,19 @@ where
             })
         }
     }
+}
+
+/// Whether the build has a main file and GitHub published a sha256 for every file it needs.
+/// Nobody watches this download, so a build that cannot be checked is never staged.
+fn verifiable(picked: &Picked<'_>) -> bool {
+    let has_digest = |asset: &&Asset| {
+        asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .is_some_and(|hex| !hex.is_empty())
+    };
+    picked.main.is_some() && [picked.main, picked.extra].iter().flatten().all(has_digest)
 }
 
 /// Downloads a release into `stage`, checks that it starts, and moves it to the pending folder.
@@ -438,11 +454,38 @@ pub struct ApplyOutcome {
     pub error: Option<String>,
 }
 
-/// Swaps a staged engine in. Only safe before anything has started llama-server.
-pub fn apply_pending_engine(platform: &Platform, user_data: &Path, now: i64) -> ApplyOutcome {
+/// Runs at every launch before anything has started llama-server. First it puts back an engine that a swap
+/// stopped between its two renames left in `.previous`; then, when `swap` is set, it swaps a staged engine in.
+pub fn apply_pending_engine(
+    platform: &Platform,
+    user_data: &Path,
+    now: i64,
+    swap: bool,
+) -> ApplyOutcome {
     let llama_dir = platform.engine_dir(user_data);
     let pending = pending_dir(&llama_dir);
-    if !pending.join(platform.server_name()).exists() {
+    let previous = previous_dir(&llama_dir);
+    let server = platform.server_name();
+    if !llama_dir.join(server).exists() && previous.join(server).exists() {
+        let restored = remove_tree(&llama_dir).and_then(|()| safe_rename(&previous, &llama_dir));
+        if let Err(error) = restored {
+            tracing::warn!(target: "engine.update", kind = ?error.kind(), "could not restore the engine a swap left aside");
+            return ApplyOutcome {
+                applied: false,
+                tag: None,
+                error: Some(error.to_string()),
+            };
+        }
+        tracing::info!(target: "engine.update", "restored the engine an interrupted swap left aside");
+    }
+    if !swap {
+        return ApplyOutcome {
+            applied: false,
+            tag: None,
+            error: None,
+        };
+    }
+    if !pending.join(server).exists() {
         if let Err(error) = remove_tree(&pending) {
             tracing::warn!(target: "engine.update", kind = ?error.kind(), "pending folder not removed");
         }
@@ -452,7 +495,6 @@ pub fn apply_pending_engine(platform: &Platform, user_data: &Path, now: i64) -> 
             error: None,
         };
     }
-    let previous = previous_dir(&llama_dir);
     let swap = || -> io::Result<()> {
         remove_tree(&previous)?;
         if llama_dir.exists() {
@@ -496,6 +538,18 @@ fn is_truthy(value: &Value) -> bool {
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
+}
+
+/// The tag of a build staged for the next launch, if one waits.
+pub fn pending_tag(platform: &Platform, user_data: &Path) -> Option<String> {
+    let pending = pending_dir(&platform.engine_dir(user_data));
+    if !pending.join(platform.server_name()).exists() {
+        return None;
+    }
+    read_engine_meta(&pending)
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Whether the engine in place was swapped in and has not yet loaded a model.
@@ -617,12 +671,14 @@ mod tests {
         let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
         let llama = platform.engine_dir(root.path());
         write_engine(&llama, r#"{"tag":"b100"}"#);
+        assert_eq!(pending_tag(&platform, root.path()), None);
         write_engine(
             &pending_dir(&llama),
             r#"{"tag":"b200","previousTag":"b100"}"#,
         );
+        assert_eq!(pending_tag(&platform, root.path()).as_deref(), Some("b200"));
 
-        let applied = apply_pending_engine(&platform, root.path(), 0);
+        let applied = apply_pending_engine(&platform, root.path(), 0, true);
         assert_eq!(
             applied,
             ApplyOutcome {
@@ -637,6 +693,7 @@ mod tests {
         );
         assert!(is_unconfirmed(&platform, root.path()));
         assert!(!pending_dir(&llama).exists());
+        assert_eq!(pending_tag(&platform, root.path()), None);
 
         assert!(confirm_engine(&platform, root.path()));
         assert!(!is_unconfirmed(&platform, root.path()));
@@ -650,7 +707,7 @@ mod tests {
         let llama = platform.engine_dir(root.path());
         write_engine(&llama, r#"{"tag":"b100"}"#);
         write_engine(&pending_dir(&llama), r#"{"tag":"b200"}"#);
-        apply_pending_engine(&platform, root.path(), 0);
+        apply_pending_engine(&platform, root.path(), 0, true);
 
         let rolled = rollback_engine(&platform, root.path());
         assert_eq!(
@@ -673,7 +730,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
         write_engine(&platform.engine_dir(root.path()), r#"{"tag":"b100"}"#);
-        assert!(!apply_pending_engine(&platform, root.path(), 0).applied);
+        assert!(!apply_pending_engine(&platform, root.path(), 0, true).applied);
     }
 
     #[test]
@@ -683,6 +740,62 @@ mod tests {
         assert_eq!(cuda_major_in(dir.path()), 13);
         let empty = tempfile::tempdir().expect("temp dir");
         assert_eq!(cuda_major_in(empty.path()), 0);
+    }
+
+    /// The state a swap leaves when it stops between its two renames: the old engine aside, the new one staged.
+    fn interrupted_swap(root: &Path) -> (Platform, PathBuf) {
+        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
+        let llama = platform.engine_dir(root);
+        write_engine(&previous_dir(&llama), r#"{"tag":"b100"}"#);
+        write_engine(
+            &pending_dir(&llama),
+            r#"{"tag":"b200","previousTag":"b100"}"#,
+        );
+        (platform, llama)
+    }
+
+    #[test]
+    fn an_interrupted_swap_gets_its_engine_back_even_when_no_swap_is_asked() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let (platform, llama) = interrupted_swap(root.path());
+        let outcome = apply_pending_engine(&platform, root.path(), 0, false);
+        assert!(!outcome.applied, "{outcome:?}");
+        assert_eq!(outcome.error, None);
+        assert_eq!(
+            read_engine_meta(&llama).get("tag").and_then(Value::as_str),
+            Some("b100")
+        );
+        assert_eq!(pending_tag(&platform, root.path()).as_deref(), Some("b200"));
+    }
+
+    #[test]
+    fn an_interrupted_swap_asked_again_finishes_and_keeps_the_old_engine() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let (platform, llama) = interrupted_swap(root.path());
+        let outcome = apply_pending_engine(&platform, root.path(), 0, true);
+        assert_eq!(outcome.tag.as_deref(), Some("b200"), "{outcome:?}");
+        assert_eq!(
+            read_engine_meta(&previous_dir(&llama))
+                .get("tag")
+                .and_then(Value::as_str),
+            Some("b100")
+        );
+        assert!(is_unconfirmed(&platform, root.path()));
+    }
+
+    #[test]
+    fn a_staged_engine_waits_while_no_swap_is_asked() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
+        let llama = platform.engine_dir(root.path());
+        write_engine(&llama, r#"{"tag":"b100"}"#);
+        write_engine(&pending_dir(&llama), r#"{"tag":"b200"}"#);
+        assert!(!apply_pending_engine(&platform, root.path(), 0, false).applied);
+        assert_eq!(
+            read_engine_meta(&llama).get("tag").and_then(Value::as_str),
+            Some("b100")
+        );
+        assert_eq!(pending_tag(&platform, root.path()).as_deref(), Some("b200"));
     }
 
     fn write_engine(dir: &Path, meta: &str) {

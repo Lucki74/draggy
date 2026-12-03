@@ -268,10 +268,12 @@ describe("the update indicator in the title bar", () => {
     window.history.pushState(null, "", "/");
   });
 
-  it("stays empty with no update", async () => {
+  it("stays empty with no update, and for a local engine build alone", async () => {
     api.updaterState = { status: "current", version: null, percent: 0, notes: null };
     render(<App />);
     await screen.findAllByText("Appearance");
+    expect(indicator()).toBeNull();
+    await act(async () => api.updater.emit({ status: "current", version: null, percent: 0, notes: null, engine: "b11203" }));
     expect(indicator()).toBeNull();
   });
 

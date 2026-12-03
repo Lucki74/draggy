@@ -31,6 +31,7 @@ let api: {
   state: UpdaterState;
   check: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
+  restart: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
   image: string | null;
 };
@@ -52,6 +53,7 @@ beforeEach(() => {
     state: base({}),
     check: vi.fn(async () => api.state),
     install: vi.fn(async () => api.state),
+    restart: vi.fn(async () => null),
     engineBuild: "b11146",
     image: "trixie-20261130",
   };
@@ -64,6 +66,7 @@ beforeEach(() => {
         state: async () => api.state,
         check: api.check,
         install: api.install,
+        restart: api.restart,
         onState: (callback: (state: UpdaterState) => void) => {
           listeners.push(callback);
           return () => {};
@@ -126,9 +129,9 @@ describe("the Updates tab", () => {
     expect(screen.getByRole("button", { name: "Check for updates" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("asks once on opening when nothing was asked since launch", async () => {
+  it("asks once on opening when nothing was asked since launch, leaving the engine to its pace", async () => {
     await show({ status: "idle" });
-    expect(api.check).toHaveBeenCalledOnce();
+    expect(api.check).toHaveBeenCalledExactlyOnceWith({ auto: true });
     expect(screen.getByText("Checking for updates…")).toBeTruthy();
   });
 
@@ -172,6 +175,15 @@ describe("the Updates tab", () => {
     await show({ status: "downloading", version: "3.0.19", percent: 42 });
     expect(screen.getByText("Downloading… 42%")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Install and restart" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("offers the restart for an engine build staged in the background", async () => {
+    await show({ status: "current", engine: "b11203" });
+    expect(screen.getByText("Local engine b11203 is ready")).toBeTruthy();
+    expect(screen.getByText("b11146")).toBeTruthy();
+    expect(screen.getByText("b11203")).toBeTruthy();
+    await act(async () => screen.getByRole("button", { name: "Restart now" }).click());
+    expect(api.restart).toHaveBeenCalledOnce();
   });
 
   it("names the reason a check failed and the last one that worked", async () => {
@@ -253,7 +265,7 @@ describe("the update state", () => {
 });
 
 describe("going back online", () => {
-  it("checks again as a check the user did not ask for", () => {
+  it("checks again as a check the user did not ask for, leaving the engine to its pace", () => {
     renderHook(() => useRecheckOnline());
     window.dispatchEvent(new Event("online"));
     expect(api.check).toHaveBeenCalledWith({ auto: true });

@@ -8,7 +8,9 @@ use draggy_engine::binary_manager::{
     find_llama_binary, has_nvidia_driver, read_engine_meta,
 };
 use draggy_engine::command::ProcessRunner;
-use draggy_engine::engine_updater::{confirm_engine, is_unconfirmed, rollback_engine};
+use draggy_engine::engine_updater::{
+    check_for_update, confirm_engine, is_unconfirmed, pending_tag, rollback_engine,
+};
 use draggy_engine::llama_args::MoeStream;
 use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
@@ -236,6 +238,46 @@ async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
         None,
     );
     Ok(json!({ "success": ready, "runnerType": runner_type, "error": error }))
+}
+
+/// Runs the engine updater, which stages a newer llama.cpp build for the next launch, and returns the tag of
+/// the build waiting there. `force` skips the updater's three-day pause.
+pub(crate) async fn check_engine(app: &AppHandle, force: bool) -> Option<String> {
+    let state = app.state::<AppState>();
+    let engines = &state.engines;
+    let platform = host_platform();
+    if let Some(net) = engines.net.as_ref() {
+        let (_, vram) = engines.specs().await;
+        let runner = ProcessRunner;
+        let extractor = TarExtractor::for_platform(&runner, &platform);
+        let clock = now_ms;
+        let kit = Toolkit {
+            runner: &runner,
+            downloader: net,
+            extractor: &extractor,
+            policy: &engines.policy,
+            clock: &clock,
+        };
+        let user_data = &engines.user_data;
+        match check_for_update(&kit, &platform, user_data, vram, nvidia(), force, now_ms()).await {
+            Ok(status) => {
+                state
+                    .diag
+                    .info("gguf", &format!("engine update check: {status:?}"), None)
+            }
+            Err(error) => state.diag.warn(
+                "gguf",
+                "engine update check failed",
+                Some(json!({ "reason": error.to_string() })),
+            ),
+        }
+    }
+    staged_engine(app)
+}
+
+/// The tag of the engine build waiting for the next launch, without asking the network.
+pub(crate) fn staged_engine(app: &AppHandle) -> Option<String> {
+    pending_tag(&host_platform(), &app.state::<AppState>().engines.user_data)
 }
 
 async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

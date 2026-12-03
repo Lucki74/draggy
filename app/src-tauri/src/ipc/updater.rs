@@ -1,6 +1,7 @@
 //! Updater channels: the state stream, the check on request and the install trigger.
 //! Checks run at launch and every six hours; a download starts only when the user asks to install.
-//! With "Auto-update at startup" off, checks still run but nothing installs at launch.
+//! With "Auto-update at startup" on, each check also asks the local engine's own updater, which stages llama.cpp
+//! builds by itself. With it off, checks still run but nothing installs, downloads an engine or swaps one by itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,11 +22,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CHANNEL: &str = "updater-state";
 /// When a check last got an answer, in milliseconds, kept in the data folder.
 const CHECKED_FILE: &str = "last-update-check.txt";
+/// Left by Restart now, so the next launch swaps in the staged engine even with auto-update off.
+const ENGINE_SWAP_FILE: &str = "engine-swap-requested";
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "updater:state" => state);
     register!(registry, "updater:check" => check_now);
     register!(registry, "updater:install" => install);
+    register!(registry, "updater:restart" => restart);
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,6 +46,8 @@ pub struct State {
     failed: Option<&'static str>,
     /// Why, as a code the window words: timeout, unreachable, server, feed or other.
     reason: Option<&'static str>,
+    /// A local engine build staged for the next launch.
+    engine: Option<String>,
     checked_at: Option<i64>,
 }
 
@@ -56,6 +62,7 @@ impl State {
             size: None,
             failed: None,
             reason: None,
+            engine: None,
             checked_at: None,
         }
     }
@@ -98,12 +105,14 @@ impl State {
                     notes,
                     released_at,
                     size,
+                    engine: self.engine.take(),
                     ..Self::idle()
                 };
             }
             Answer::Current => {
                 *self = Self {
                     status: "current",
+                    engine: self.engine.take(),
                     ..Self::idle()
                 }
             }
@@ -121,6 +130,7 @@ static STATE: Mutex<State> = Mutex::new(State::idle());
 /// Set by the first `start`, so the launch check runs once whichever of boot or setup comes first.
 /// Until then updates are held, and a check on request does nothing.
 static STARTED: AtomicBool = AtomicBool::new(false);
+static ENGINE_CHECKING: AtomicBool = AtomicBool::new(false);
 static FOUND: Mutex<Option<Arc<Update>>> = Mutex::new(None);
 
 async fn state(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -156,6 +166,39 @@ async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
         start_install(&app);
     }
     Ok(json!(published(&app)))
+}
+
+/// Restarts so a staged engine is swapped in before anything starts it.
+async fn restart(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    if let Some(state) = app.try_state::<AppState>()
+        && let Err(error) = std::fs::write(state.storage.data_dir().join(ENGINE_SWAP_FILE), "")
+    {
+        warn(
+            &app,
+            "engine swap request not saved",
+            Some(error.to_string()),
+        );
+    }
+    crate::begin_quit(&app, true);
+    Ok(Value::Null)
+}
+
+/// At launch, before anything starts the engine: puts back an engine an interrupted swap left aside, and swaps
+/// a staged build in with auto-update on or after Restart now. The Restart now request is kept until it is done.
+pub(crate) fn swap_engine_at_launch(
+    platform: &draggy_engine::platform::Platform,
+    data_dir: &Path,
+    auto_update: bool,
+    now: i64,
+) -> draggy_engine::engine_updater::ApplyOutcome {
+    let request = data_dir.join(ENGINE_SWAP_FILE);
+    let swap = auto_update || request.exists();
+    let outcome =
+        draggy_engine::engine_updater::apply_pending_engine(platform, data_dir, now, swap);
+    if outcome.error.is_none() {
+        let _ = std::fs::remove_file(&request);
+    }
+    outcome
 }
 
 /// The "Auto-update at startup" setting, read from the saved settings so the splash has it before any window.
@@ -236,6 +279,8 @@ fn start_with(app: &AppHandle, first_delay: Duration) {
         set(app, |s| s.status = "disabled");
         return;
     }
+    // The engine keeps its own three-day pace, so it is asked at every launch and with every app check.
+    check_engine(app, false);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(first_delay).await;
@@ -307,6 +352,7 @@ async fn check(app: &AppHandle, forced: bool) {
     if !checkable(snapshot().status) {
         return;
     }
+    check_engine(app, forced);
     set(app, |s| s.begin_check(forced));
     let found = match updater_with(app, REQUEST_TIMEOUT) {
         Ok(updater) => updater.check().await,
@@ -326,6 +372,28 @@ async fn check(app: &AppHandle, forced: bool) {
             set(app, |s| s.settle(forced, Answer::Failed(reason_of(&error))));
         }
     }
+}
+
+/// Asks the engine updater in the background, which stages a newer llama.cpp build for the next launch. Only with
+/// auto-update on: with it off nothing downloads an engine, and the tab shows only a build staged before.
+/// `force` is the user's own check, which skips the updater's three-day pause.
+fn check_engine(app: &AppHandle, force: bool) {
+    let auto = app
+        .try_state::<AppState>()
+        .is_some_and(|state| auto_update(&state.storage));
+    if !auto {
+        let staged = super::gguf::staged_engine(app);
+        return set(app, |s| s.engine = staged);
+    }
+    if ENGINE_CHECKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let staged = super::gguf::check_engine(&app, force).await;
+        ENGINE_CHECKING.store(false, Ordering::SeqCst);
+        set(&app, |s| s.engine = staged);
+    });
 }
 
 fn offer(app: &AppHandle, update: Update) {
@@ -593,6 +661,53 @@ mod tests {
         assert!(!auto_update(&db));
     }
 
+    fn swap_setup() -> (
+        tempfile::TempDir,
+        draggy_engine::platform::Platform,
+        PathBuf,
+    ) {
+        use draggy_engine::platform::{Arch, Env, Os, Platform};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
+        let llama = platform.engine_dir(dir.path());
+        for (folder, tag) in [
+            (llama.clone(), "b100"),
+            (llama.with_extension("pending"), "b200"),
+        ] {
+            std::fs::create_dir_all(&folder).expect("folder");
+            std::fs::write(folder.join(platform.server_name()), "x").expect("server");
+            std::fs::write(folder.join("engine.json"), format!(r#"{{"tag":"{tag}"}}"#))
+                .expect("meta");
+        }
+        (dir, platform, llama)
+    }
+
+    fn engine_tag(llama: &Path) -> Option<String> {
+        draggy_engine::binary_manager::read_engine_meta(llama)
+            .get("tag")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn with_auto_update_off_a_staged_engine_waits_for_restart_now() {
+        let (dir, platform, llama) = swap_setup();
+        assert!(!swap_engine_at_launch(&platform, dir.path(), false, 0).applied);
+        assert_eq!(engine_tag(&llama).as_deref(), Some("b100"));
+
+        std::fs::write(dir.path().join(ENGINE_SWAP_FILE), "").expect("request");
+        assert!(swap_engine_at_launch(&platform, dir.path(), false, 0).applied);
+        assert_eq!(engine_tag(&llama).as_deref(), Some("b200"));
+        assert!(!dir.path().join(ENGINE_SWAP_FILE).exists());
+    }
+
+    #[test]
+    fn with_auto_update_on_a_staged_engine_is_swapped_in_at_launch() {
+        let (dir, platform, llama) = swap_setup();
+        assert!(swap_engine_at_launch(&platform, dir.path(), true, 0).applied);
+        assert_eq!(engine_tag(&llama).as_deref(), Some("b200"));
+    }
+
     fn offered() -> State {
         let mut state = State::idle();
         state.settle(
@@ -668,6 +783,7 @@ mod tests {
             "size",
             "failed",
             "reason",
+            "engine",
             "checkedAt",
         ] {
             assert!(value[key].is_null(), "{key}");

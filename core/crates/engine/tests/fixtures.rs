@@ -642,7 +642,7 @@ fn run_updater(input: &Value) -> Value {
                 .iter()
                 .map(|step| match step["op"].as_str().unwrap_or("") {
                     "apply" => {
-                        let outcome = apply_pending_engine(&host, root.path(), NOW);
+                        let outcome = apply_pending_engine(&host, root.path(), NOW, true);
                         let mut out = Map::new();
                         out.insert("applied".to_owned(), Value::from(outcome.applied));
                         if let Some(tag) = outcome.tag {
