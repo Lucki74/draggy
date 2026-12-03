@@ -149,6 +149,11 @@ fn checkable(status: &str) -> bool {
     )
 }
 
+/// A background re-check leaves Install enabled, so its answer can arrive after a download started.
+fn answer_lands(status: &str) -> bool {
+    !matches!(status, "downloading" | "installing")
+}
+
 /// Downloads the found update, installs it and restarts. A download starts only here.
 async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let now = snapshot();
@@ -312,6 +317,9 @@ async fn check(app: &AppHandle, forced: bool) {
         Ok(updater) => updater.check().await,
         Err(error) => Err(error),
     };
+    if !answer_lands(snapshot().status) {
+        return;
+    }
     match found {
         Ok(Some(update)) => {
             record_check(app);
@@ -490,6 +498,19 @@ mod tests {
         }
         for status in ["disabled", "checking", "downloading", "installing"] {
             assert!(!checkable(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_check_answering_during_a_download_leaves_it_alone() {
+        let mut state = offered();
+        state.begin_check(false);
+        state.status = "downloading";
+        assert!(!answer_lands(state.status));
+        state.status = "installing";
+        assert!(!answer_lands(state.status));
+        for status in ["checking", "available"] {
+            assert!(answer_lands(status), "{status}");
         }
     }
 
