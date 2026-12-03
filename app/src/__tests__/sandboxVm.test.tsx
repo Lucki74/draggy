@@ -176,7 +176,7 @@ describe("setting up the sandbox on Windows", () => {
     for (const status of [
       { state: "missing", bytes: 164_000_000 },
       { state: "unavailable", reason: "noKvm" },
-      { state: "none" },
+      { state: "macos" },
       { state: "ready" },
       { state: "unavailable", reason: "noVirtualization" },
       { state: "failed", error: "E_UNEXPECTED" },
