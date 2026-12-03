@@ -72,14 +72,17 @@ impl Visit for Fields {
     }
 }
 
-/// Warnings from every crate, and the sandbox's info lines: a failed boot or a retry. Other info and debug events
-/// come per request, token or file and would fill the log.
+/// Info lines kept: the sandbox's boots and retries, and the engine's install and update steps (release tag,
+/// asset name, checksum). Other info and debug events come per request, token or file and would fill the log.
+const INFO_TARGETS: [&str; 3] = ["tools.vm", "engine.binary", "engine.update"];
+
+/// Warnings from every crate, and info lines from `INFO_TARGETS`.
 fn kept(metadata: &Metadata<'_>) -> bool {
     let level = *metadata.level();
     let target = metadata.target();
     // The writer warns while holding its lock, so its own warnings coming back through it would hang.
     !target.starts_with("diagnostics.")
-        && (level <= Level::WARN || (level == Level::INFO && target == "tools.vm"))
+        && (level <= Level::WARN || (level == Level::INFO && INFO_TARGETS.contains(&target)))
 }
 
 impl Subscriber for TracingBridge {
