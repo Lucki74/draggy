@@ -71,6 +71,12 @@ describe("a model that cannot use tools", () => {
     expect(project()).toEqual({ permissionMode: "auto", planReturn: undefined });
   });
 
+  it("keeps a mode chosen since and only forgets the saved one", () => {
+    const { project } = setup({ active: true, canUseTools: true, project: { permissionMode: "ask", planReturn: "auto" } });
+
+    expect(project()).toEqual({ permissionMode: "ask", planReturn: undefined });
+  });
+
   it("gives back the mode it took after a restart", () => {
     const before = setup({ active: true, canUseTools: false, project: { permissionMode: "auto" } });
     const saved = before.project();

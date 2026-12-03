@@ -22,6 +22,7 @@ export function useToollessPlan({
   useEffect(() => {
     if (!active || canUseTools === undefined || !permissionMode || !onPermissionMode) return;
     if (!canUseTools && permissionMode !== "plan") onPermissionMode("plan", permissionMode);
-    else if (canUseTools && planReturn) onPermissionMode(planReturn);
+    // Only Plan only is given back. A mode the user chose since, even in an older build, is theirs: just forget the saved one.
+    else if (canUseTools && planReturn) onPermissionMode(permissionMode === "plan" ? planReturn : permissionMode);
   }, [active, canUseTools, permissionMode, planReturn, onPermissionMode]);
 }
