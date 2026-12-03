@@ -119,6 +119,8 @@ interface AppShellProps {
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
+  /** An engine install a local model's start began, shown in the same bar without blocking the composer. */
+  engineInstall?: FirstDownload;
   seedPrompt?: string;
   onSeedUsed?: () => void;
   openSettingsOn?: SettingsTab;
@@ -132,6 +134,7 @@ export default function AppShell({
   onSelectModel,
   startDownloads,
   arrivingModel,
+  engineInstall,
   seedPrompt,
   onSeedUsed,
   openSettingsOn,
@@ -1607,6 +1610,7 @@ export default function AppShell({
 
         <MainColumn
           arrivingModel={arrivingModel}
+          engineInstall={engineInstall}
           settings={settings}
           t={t}
           viewMode={viewMode}

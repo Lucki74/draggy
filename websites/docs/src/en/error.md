@@ -31,7 +31,7 @@ Draggy runs a small engine program to run models. Launching it failed and nothin
 
 - Restart Draggy and try again.
 - Look in your security software's quarantine for `llama-server`, and allow it.
-- Reinstall Draggy if the engine is gone. Your chats and models are kept.
+- If the engine is gone, start a local model: Draggy downloads the engine from GitHub first. If that download fails, check that this computer can reach `github.com`, then start the model again.
 
 ### The model took too long to load {#load-timeout}
 

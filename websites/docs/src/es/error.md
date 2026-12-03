@@ -31,7 +31,7 @@ Draggy usa un pequeño programa, el motor, para ejecutar los modelos. Lanzarlo f
 
 - Reinicia Draggy y vuelve a intentarlo.
 - Busca `llama-server` en la cuarentena de tu software de seguridad y permítelo.
-- Reinstala Draggy si el motor ha desaparecido. Tus chats y tus modelos se conservan.
+- Si el motor ha desaparecido, inicia un modelo local: Draggy descarga primero el motor desde GitHub. Si esa descarga falla, comprueba que este ordenador puede acceder a `github.com` y vuelve a iniciar el modelo.
 
 ### El modelo tardó demasiado en cargar {#load-timeout}
 

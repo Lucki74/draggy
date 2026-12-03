@@ -120,16 +120,33 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     pumpRef.current = pump;
   }, [pump]);
 
+  // Every engine install reports here: the setup's own, and one the main process starts for a local model in a chat.
+  useEffect(
+    () =>
+      api?.gguf?.onProgress?.((progress) => {
+        if (progress.label !== ENGINE_LABEL) return;
+        const percent = Number(progress.percent) || 0;
+        // An engine install ends with "done" or "failed", which a model download never sends.
+        const phase: string = progress.phase;
+        // The setup's own install takes its result from the status once it settles.
+        if (engineRef.current) {
+          setEngine((current) => (current.phase === "running" ? { ...current, percent } : current));
+        } else if (phase === "done") {
+          setEngine({ phase: "done", percent: 100 });
+        } else if (phase === "failed") {
+          setEngine({ phase: "idle", percent: 0 });
+        } else {
+          setEngine({ phase: "running", percent });
+        }
+      }),
+    [api],
+  );
+
   const startEngine = useCallback(() => {
     if (!api?.gguf) return;
     if (engineRef.current) return;
 
     const gguf = api.gguf;
-    const stopWatching = gguf.onProgress?.((progress) => {
-      if (progress.label !== ENGINE_LABEL) return;
-      setEngine((current) => (current.phase === "running" ? { ...current, percent: Number(progress.percent) || 0 } : current));
-    });
-
     engineRef.current = (async () => {
       try {
         const before = await gguf.status();
@@ -148,8 +165,6 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
       } catch (error) {
         logRendererError("onboarding", "first download failed", error);
         setEngine({ phase: "error", percent: 0, error: error instanceof Error ? error.message : "missingGgufEngine" });
-      } finally {
-        stopWatching?.();
       }
     })().finally(() => {
       engineRef.current = null;
