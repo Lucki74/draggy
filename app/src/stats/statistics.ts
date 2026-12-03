@@ -137,6 +137,10 @@ export interface ModelLine {
   /** What the page shows: the model id without its provider. */
   name: string;
   providerId: string | null;
+  /** The provider's type, for its logo; filled in by the page, which knows the providers. */
+  providerType: string | null;
+  /** The Hugging Face organization of a local model's base repo, for its avatar. */
+  org: string | null;
   local: boolean;
   figures: Figures;
   /** Index into the series colours, or null for the shared colour of the rest. */
@@ -217,6 +221,8 @@ export function buildStatistics(summary: MetricSummary, period: StatsPeriod, sin
       key: group.model,
       name: displayName(group.model),
       providerId,
+      providerType: null,
+      org: null,
       local: kind === "local",
       figures: ZERO,
       slot: null,

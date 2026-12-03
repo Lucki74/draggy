@@ -1936,6 +1936,8 @@ declare global {
         onIndexProgress: (callback: (state: VideoIndexState) => void) => () => void;
       };
 
+      /** A Hugging Face organization's avatar as a data URL, from the disk cache; `fetch` lets a miss ask the hub once. */
+      orgAvatar: (org: string, fetch: boolean) => Promise<{ success: boolean; url?: string | null }>;
       searchModels: (query: string) => Promise<{
         success: boolean;
         models?: LibraryModel[];

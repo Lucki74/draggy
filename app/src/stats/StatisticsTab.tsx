@@ -9,6 +9,7 @@ import { formatMoney, type PriceTable } from "./cost";
 import { useDisplayMoney } from "./displayMoney";
 import { installedBaseModels } from "./baseModelIndex";
 import { legacyPricer, localPricer } from "./pricing";
+import { orgOf } from "./modelFamily";
 import { useReadout, type ReadoutApi } from "./useReadout";
 import UsageChart from "./UsageChart";
 import PlanUsage, { type PlanState } from "./PlanUsage";
@@ -329,6 +330,10 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
     if (!summaries || summaries.key !== key || !prices || !summaries.summary) return null;
     const pricers: Pricers = { priceLegacy: legacyPricer(prices.table, prices.instances), priceLocal: localPricer(prices.table, installedBaseModels) };
     const stats = buildStatistics(summaries.summary, period, summaries.since, summaries.now, pricers);
+    for (const line of stats.models) {
+      line.providerType = prices.instances.find((instance) => instance.id === line.providerId)?.type ?? null;
+      line.org = line.local && !line.providerId ? orgOf(installedBaseModels.baseModelOf?.(line.key)) : null;
+    }
     const previous = summaries.previous ? buildStatistics(summaries.previous, period, 0, summaries.now, pricers).total : null;
     return { key, now: summaries.now, since: summaries.since, stats, previous };
   }, [summaries, key, prices, period]);

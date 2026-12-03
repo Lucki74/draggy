@@ -17,6 +17,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "largemodel:mirrors-get" => mirrors_get);
     register!(registry, "largemodel:mirrors-set" => mirrors_set);
     register!(registry, "search-models" => search_models);
+    register!(registry, "models:org-avatar" => org_avatar);
     register!(registry, "resolve-model-url" => resolve_model_url);
     register!(registry, "model-size" => model_size);
 }
@@ -161,6 +162,17 @@ async fn search_models(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     };
     let models = hub.search(&query, hub::now_ms()).await;
     Ok(json!({ "success": true, "models": models }))
+}
+
+/// A Hugging Face organization's avatar from the disk cache; the second argument allows asking the hub on a miss.
+async fn org_avatar(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let org = text(args.first());
+    let fetch = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+    let Ok(data_dir) = crate::paths::data_dir(std::env::var_os("APPDATA")) else {
+        return Ok(json!({ "success": false }));
+    };
+    let url = crate::models::avatars::avatar(&data_dir, &org, fetch).await;
+    Ok(json!({ "success": true, "url": url }))
 }
 
 async fn model_size(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
