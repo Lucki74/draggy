@@ -44,6 +44,11 @@ fn pending_dir(llama_dir: &Path) -> PathBuf {
     PathBuf::from(format!("{}.pending", llama_dir.display()))
 }
 
+/// Where a check downloads and probes a build before it is staged.
+fn staging_dir(llama_dir: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.update-staging", llama_dir.display()))
+}
+
 fn previous_dir(llama_dir: &Path) -> PathBuf {
     PathBuf::from(format!("{}.previous", llama_dir.display()))
 }
@@ -321,7 +326,7 @@ where
         better,
         "staging engine update"
     );
-    let stage = PathBuf::from(format!("{}.update-staging", llama_dir.display()));
+    let stage = staging_dir(&llama_dir);
     remove_tree(&stage)?;
     let staged = stage_release(
         kit, platform, user_data, &llama_dir, &stage, release, gpu, vram_gb, nvidia, &meta,
@@ -491,6 +496,10 @@ pub fn apply_pending_engine(
     let pending = pending_dir(&llama_dir);
     let previous = previous_dir(&llama_dir);
     let server = platform.server_name();
+    // A check killed mid-download leaves its folder; with the switch off no later check would remove it.
+    if let Err(error) = remove_tree(&staging_dir(&llama_dir)) {
+        tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+    }
     if !llama_dir.join(server).exists() && previous.join(server).exists() {
         let restored = remove_tree(&llama_dir).and_then(|()| safe_rename(&previous, &llama_dir));
         if let Err(error) = restored {
@@ -784,7 +793,11 @@ mod tests {
     fn nothing_is_applied_without_a_complete_staged_engine() {
         let root = tempfile::tempdir().expect("temp dir");
         let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
-        write_engine(&platform.engine_dir(root.path()), r#"{"tag":"b100"}"#);
+        let llama = platform.engine_dir(root.path());
+        write_engine(&llama, r#"{"tag":"b100"}"#);
+        fs::create_dir_all(staging_dir(&llama).join("engine")).expect("create staging");
+        assert!(!apply_pending_engine(&platform, root.path(), 0, false).applied);
+        assert!(!staging_dir(&llama).exists());
         assert!(!apply_pending_engine(&platform, root.path(), 0, true).applied);
     }
 
