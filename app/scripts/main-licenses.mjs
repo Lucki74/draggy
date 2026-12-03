@@ -31,6 +31,12 @@ const handListed = [
     url: "https://ffmpeg.org/legal.html",
     note: "Ships as the ffmpeg/ffprobe sidecars (ffmpeg.exe and ffprobe.exe)",
   },
+  {
+    name: "Python",
+    license: "PSF-2.0",
+    url: "https://www.python.org/downloads/source/",
+    note: "The embeddable Python 3.14 ships in the Windows installer's python folder",
+  },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>
   [name, `License: ${license}`, `Source: ${url}`, `Note: ${note}`].join("\n"),
