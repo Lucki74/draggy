@@ -1312,6 +1312,31 @@ describe("an engine that serves a smaller window than asked", () => {
   });
 });
 
+describe("a local model whose engine could not be installed", () => {
+  it("tries the start once, not again at a smaller window", async () => {
+    const { starts } = installFetch([{ content: ["ok"] }], []);
+    const draggy = (window as unknown as { draggy: { gguf: { start: unknown } } }).draggy;
+    draggy.gguf.start = async (opts: { modelPath: string; contextSize: number }) => {
+      starts.push(opts);
+      return { success: false, error: "x", kind: "engine-missing", params: { cause: "unreachable" } };
+    };
+
+    const outcome = await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("older ".repeat(12000)), { id: "a1", role: "assistant", content: "noted" }, userMessage("now answer")],
+        signal: new AbortController().signal,
+      },
+      makeHost().host,
+    ).catch((error: unknown) => error);
+
+    expect(starts).toHaveLength(1);
+    expect(String(outcome instanceof Error ? outcome.message : JSON.stringify(outcome))).toContain("could not download the model engine");
+  });
+});
+
 describe("putting attachments on the wire", () => {
   const image = (content: string, name = "photo.jpg") => ({
     id: "u1",

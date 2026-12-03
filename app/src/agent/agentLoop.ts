@@ -1727,7 +1727,8 @@ ${report}` });
         });
         if (!started?.success && !started?.alreadyRunning) {
           // A bigger window that will not start falls back to the one that did, and the prompt is fitted to it.
-          if (autoWindow && numCtx > priorCtx) {
+          // A smaller window cannot help an engine that could not be installed, and trying again downloads it again.
+          if (autoWindow && numCtx > priorCtx && started?.kind !== "engine-missing") {
             limitContextSize(model, priorCtx);
             throw new ContextOverflowError(engineFailure(started, { markdown: true }), null, true);
           }
