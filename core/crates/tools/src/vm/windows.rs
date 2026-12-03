@@ -19,7 +19,7 @@ pub type WindowsPool = Pool<Guarded<WslcSandbox>>;
 /// How long the checks wait for a Windows program.
 const PROBE: Duration = Duration::from_secs(90);
 /// How long a failed check stands. WSL's VM that failed to boot or answer came back within tens of seconds when tested.
-const RECHECK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+const RECHECK: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 30 });
 /// The import of the 153 MB tarball took 100 s on a test machine.
 const IMPORT: Duration = Duration::from_secs(30 * 60);
 /// Windows keeps this key while an enabled feature, such as Virtual Machine Platform, waits for a restart.
