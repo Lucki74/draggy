@@ -373,16 +373,17 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if result.is_ok() {
         confirm_engine(&platform, &engines.user_data);
     } else if let Err(failure) = &result
-        && failure.kind.as_str() == "stopped-loading"
         && is_unconfirmed(&platform, &engines.user_data)
     {
-        // A new engine that crashed on its first load goes back to the one that worked.
-        state.diag.warn(
-            "gguf",
-            "new engine crashed on first load; rolling back",
-            None,
-        );
-        let outcome = rollback_engine(&platform, &engines.user_data);
+        // A new engine that crashed or hung on its first load goes back to the one that worked.
+        let outcome = rollback_engine(&platform, &engines.user_data, failure.kind);
+        if outcome.rolled_back {
+            state.diag.warn(
+                "gguf",
+                "new engine failed its first load; rolled back",
+                Some(json!({ "kind": failure.kind.as_str() })),
+            );
+        }
         if outcome.rolled_back
             && let Some(restored) = find_llama_binary(&platform, Some(&engines.user_data))
         {

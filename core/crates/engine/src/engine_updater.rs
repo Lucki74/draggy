@@ -19,6 +19,7 @@ use crate::binary_manager::{
 };
 use crate::command::{CommandRunner, ProcessSpec};
 use crate::js;
+use crate::llama_process::FailureKind;
 use crate::platform::{Os, Platform};
 
 const CHECK_EVERY_MS: i64 = 3 * 24 * 3600 * 1000;
@@ -584,10 +585,18 @@ pub struct RollbackOutcome {
     pub error: Option<String>,
 }
 
-/// The first load on a new engine crashed: bring the old engine back and never offer that build again.
-pub fn rollback_engine(platform: &Platform, user_data: &Path) -> RollbackOutcome {
+/// The first load on a new engine failed: bring the old engine back and never offer that build again.
+pub fn rollback_engine(
+    platform: &Platform,
+    user_data: &Path,
+    failure: FailureKind,
+) -> RollbackOutcome {
     let llama_dir = platform.engine_dir(user_data);
-    if !is_unconfirmed(platform, user_data) {
+    let engine_failed = matches!(
+        failure,
+        FailureKind::StoppedLoading | FailureKind::LoadTimeout
+    );
+    if !engine_failed || !is_unconfirmed(platform, user_data) {
         return RollbackOutcome {
             rolled_back: false,
             tag: None,
@@ -709,7 +718,7 @@ mod tests {
         write_engine(&pending_dir(&llama), r#"{"tag":"b200"}"#);
         apply_pending_engine(&platform, root.path(), 0, true);
 
-        let rolled = rollback_engine(&platform, root.path());
+        let rolled = rollback_engine(&platform, root.path(), FailureKind::StoppedLoading);
         assert_eq!(
             rolled,
             RollbackOutcome {
@@ -722,7 +731,25 @@ mod tests {
         assert_eq!(meta.get("tag").and_then(Value::as_str), Some("b100"));
         assert_eq!(failed_tags(&meta), vec!["b200".to_owned()]);
         assert!(!is_unconfirmed(&platform, root.path()));
-        assert!(!rollback_engine(&platform, root.path()).rolled_back);
+        assert!(!rollback_engine(&platform, root.path(), FailureKind::StoppedLoading).rolled_back);
+    }
+
+    #[test]
+    fn a_first_load_that_hangs_rolls_back_too_and_other_failures_do_not() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
+        let llama = platform.engine_dir(root.path());
+        write_engine(&llama, r#"{"tag":"b100"}"#);
+        write_engine(&pending_dir(&llama), r#"{"tag":"b200"}"#);
+        apply_pending_engine(&platform, root.path(), 0, true);
+
+        let busy = rollback_engine(&platform, root.path(), FailureKind::PortInUse);
+        assert!(!busy.rolled_back);
+        assert!(is_unconfirmed(&platform, root.path()));
+        let hung = rollback_engine(&platform, root.path(), FailureKind::LoadTimeout);
+        assert_eq!(hung.tag.as_deref(), Some("b200"), "{hung:?}");
+        let meta = read_engine_meta(&llama);
+        assert_eq!(meta.get("tag").and_then(Value::as_str), Some("b100"));
     }
 
     #[test]

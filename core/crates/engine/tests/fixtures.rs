@@ -37,6 +37,7 @@ use draggy_engine::llama_args::{
 };
 use draggy_engine::llama_draft_stats::{draft_settings, record, record_refusal};
 use draggy_engine::llama_output::{Acceptance, failure_reason, parse_acceptance};
+use draggy_engine::llama_process::FailureKind;
 use draggy_engine::platform::{Arch, Env, Files, Os, Platform};
 use draggy_engine::vram_probe::{largest_qword, parse_nvidia_info};
 use draggy_testkit::{cases, files};
@@ -655,7 +656,8 @@ fn run_updater(input: &Value) -> Value {
                     }
                     "confirm" => json!(confirm_engine(&host, root.path())),
                     "rollback" => {
-                        let outcome = rollback_engine(&host, root.path());
+                        let outcome =
+                            rollback_engine(&host, root.path(), FailureKind::StoppedLoading);
                         let mut out = Map::new();
                         out.insert("rolledBack".to_owned(), Value::from(outcome.rolled_back));
                         if let Some(tag) = outcome.tag {
