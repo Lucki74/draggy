@@ -58,6 +58,8 @@ Var DraggyInstallOver
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
 ; silent (/S) and passive (/P) installs never ask, so they stay silent. Without WSL the app says how to install it.
 !macro NSIS_HOOK_POSTINSTALL
+  ; The uninstaller asks for a language unless the installer saved one.
+  !insertmacro MUI_LANGDLL_SAVELANGUAGE
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
   ${AndIfNot} ${Silent}
