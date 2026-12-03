@@ -649,6 +649,69 @@ async fn a_faster_build_for_the_gpu_is_staged_at_the_same_version() {
     );
 }
 
+/// A check against one release list with the vulkan files unpacked, at build 100 on Linux.
+async fn check_once(
+    platform: &Platform,
+    user_data: &Path,
+    runner: &ScriptedRunner,
+    net: &FakeNet,
+    nvidia: bool,
+) -> Result<UpdateStatus, BinaryError> {
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-vulkan.so", "libggml-cuda.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(runner, net, &extract, &policy, &clock);
+    check_for_update(&kit, platform, user_data, 8.0, nvidia, true, now()).await
+}
+
+#[tokio::test]
+async fn a_release_without_the_installed_kind_of_build_is_skipped() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"cuda-12.4"}"#,
+    );
+    // b200's CUDA job failed upstream, so only its Vulkan build exists; b150 still has CUDA.
+    let listing = releases(&[
+        release(
+            "b200",
+            4,
+            now(),
+            &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+        ),
+        release(
+            "b150",
+            5,
+            now(),
+            &[
+                "llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+                "cudart-llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            ],
+        ),
+    ]);
+    let runner = ScriptedRunner::new(vec![
+        ("nvidia-smi", true, "8.6, 550.10\n"),
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 150, commit abc)\n",
+        ),
+    ]);
+    let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, true).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Staged {
+            tag: "b150".to_owned(),
+            variant: "cuda-12.4".to_owned()
+        })
+    );
+}
+
 #[tokio::test]
 async fn an_update_check_without_an_engine_does_nothing() {
     let user_data = tempfile::tempdir().expect("temp dir");

@@ -112,6 +112,14 @@ pub fn same_family(installed: &str, wanted: &str) -> bool {
     installed == family || (!installed.contains('-') && family.split('-').next() == Some(installed))
 }
 
+/// Whether `wanted` keeps the kind of build installed: CUDA stays CUDA and ROCm stays ROCm, so a release whose CUDA
+/// job failed is skipped rather than swapped for Vulkan. Only a Vulkan or CPU build moves up to a GPU build.
+pub fn keeps_kind(installed: &str, wanted: &str) -> bool {
+    let kind = |family: &str| family.split('-').next().unwrap_or("").to_owned();
+    let (have, want) = (kind(installed), kind(wanted));
+    have == want || (matches!(have.as_str(), "vulkan" | "cpu") && want != "cpu")
+}
+
 /// Reads the build number from `--version` output, old ("version: 6789 (abc)") or new ("version: 0.25.1 (build 11146, commit abc)"). 0 when absent.
 pub fn parse_build(output: &str) -> u64 {
     let from_banner = BUILD_FROM_BANNER
@@ -244,7 +252,9 @@ where
     write_engine_meta(&llama_dir, &meta);
 
     let failed = failed_tags(&meta);
+    let family = installed_family(platform, &llama_dir, &meta, vram_gb, nvidia);
     let release = releases.iter().find(|entry| {
+        let picked = pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu);
         let published = entry
             .published_at
             .as_deref()
@@ -254,12 +264,11 @@ where
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
             && now - published >= SETTLE_MS
-            && verifiable(&pick_release_assets(
-                platform.os,
-                platform.arch,
-                &entry.assets,
-                &gpu,
-            ))
+            && verifiable(&picked)
+            && picked
+                .variant
+                .as_deref()
+                .is_some_and(|variant| keeps_kind(&family, variant))
     });
     let Some(release) = release else {
         return Ok(UpdateStatus::Current { tag: None });
@@ -268,7 +277,6 @@ where
     let wanted = pick_release_assets(platform.os, platform.arch, &release.assets, &gpu)
         .variant
         .unwrap_or_default();
-    let family = installed_family(platform, &llama_dir, &meta, vram_gb, nvidia);
     let have_build = match meta
         .get("tag")
         .and_then(Value::as_str)
@@ -662,6 +670,10 @@ mod tests {
         assert!(!same_family("cuda-12", "cuda-13.4"));
         assert!(!same_family("vulkan", "cuda-12.4"));
         assert!(same_family("cuda", "cuda-13.4"));
+        assert!(!keeps_kind("cuda-12", "vulkan"));
+        assert!(!keeps_kind("rocm", "vulkan"));
+        assert!(keeps_kind("vulkan", "cuda-12.4"));
+        assert!(!keeps_kind("vulkan", "cpu"));
     }
 
     #[test]
