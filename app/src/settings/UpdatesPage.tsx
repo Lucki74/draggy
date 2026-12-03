@@ -28,6 +28,12 @@ function checkedLine(key: string, state: UpdaterState | null, t: Translate): str
   return state?.checkedAt ? t(key).replace("{when}", whenText(state.checkedAt, t)) : "";
 }
 
+/** In the download step a "server" failure is the file itself, cut short or refused, not the update information. */
+function reasonKey(state: UpdaterState | null): string {
+  if (state?.failed === "download" && state.reason === "server") return "updateReasonDownload";
+  return REASONS[state?.reason ?? ""] ?? "updateReasonOther";
+}
+
 function joined(...parts: string[]): string {
   return parts.filter(Boolean).join(" ");
 }
@@ -58,7 +64,7 @@ function statusText(kind: UpdatesKind, state: UpdaterState | null, t: Translate)
         icon: "warning-circle",
         tone: "text-danger",
         label: t(FAILED_TITLES[state?.failed ?? ""] ?? "updateCheckFailed"),
-        description: joined(t(REASONS[state?.reason ?? ""] ?? "updateReasonOther"), checkedLine("updateLastSuccess", state, t)),
+        description: joined(t(reasonKey(state)), checkedLine("updateLastSuccess", state, t)),
       };
     case "available":
       return { icon: "download-simple", tone: "text-accent-ink", label: availableTitle(state?.version, t), description: availableLine(state, t) };
