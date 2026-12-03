@@ -18,6 +18,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use draggy_providers::account::env::{account_env, private_home};
+use draggy_providers::account::limits::claude_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
 use draggy_providers::catalog::CatalogEntry;
@@ -56,6 +57,8 @@ fn bump_stop_epoch() {
 }
 /// How long a status read or a listing may take before it is given up on.
 const UTILITY_MS: u64 = 60_000;
+/// How long the plan usage read may take; a status waits for it, so it is shorter than a listing.
+const USAGE_MS: u64 = 20_000;
 
 /// Logins in progress, by instance. A cancel fires the sender, which ends the login and kills its process.
 static LOGINS: OnceLock<Mutex<HashMap<String, oneshot::Sender<()>>>> = OnceLock::new();
@@ -193,14 +196,58 @@ pub(super) async fn status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
             },
         );
     }
-    let auth = match installed_or_previous(&root) {
+    let status = match installed_or_previous(&root) {
         Some(binary) => match Setup::new(&root, &id) {
-            Ok(setup) => auth_status(&binary, &setup).await,
+            Ok(setup) => {
+                let (auth, usage) =
+                    tokio::join!(auth_status(&binary, &setup), plan_usage(&binary, &setup));
+                with_limits(status_of(&auth), usage)
+            }
             Err(message) => return Ok(refused(&app, &message)),
         },
-        None => json!({ "loggedIn": false }),
+        None => status_of(&json!({ "loggedIn": false })),
     };
-    Ok(json!({ "success": true, "status": status_of(&auth) }))
+    Ok(json!({ "success": true, "status": status }))
+}
+
+/// Claude Code's own answer to its usage request, so Draggy never reads the sign-in. None when it gave none.
+async fn plan_usage(binary: &str, setup: &Setup) -> Option<Value> {
+    let mut session = Session::start(
+        binary,
+        &setup.cwd,
+        &setup.env,
+        &process_args(&["--no-session-persistence"]),
+    )
+    .ok()?;
+    let ask = async {
+        session.request("initialize", initialize_params()).await?;
+        session
+            .request("get_usage", json!({ "skip_behaviors": true }))
+            .await
+    };
+    let answer = tokio::time::timeout(Duration::from_millis(USAGE_MS), ask).await;
+    session.stop().await;
+    answer.ok()?.ok()
+}
+
+/// A signed-in status with the plan's limit windows, or `limitsFailed` when they could not be read.
+fn with_limits(mut status: Value, usage: Option<Value>) -> Value {
+    if !signed_in_status(&status) {
+        return status;
+    }
+    let unsupported = usage
+        .as_ref()
+        .is_some_and(|usage| usage["rate_limits_available"] == json!(false));
+    match usage.as_ref().and_then(claude_limits) {
+        Some(limits) => status["limits"] = json!(limits),
+        None if unsupported => {}
+        None => status["limitsFailed"] = json!(true),
+    }
+    status
+}
+
+fn signed_in_status(status: &Value) -> bool {
+    status["signedIn"] == json!(true)
 }
 
 /// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk.
@@ -623,6 +670,26 @@ fn refused_as(kind: &str, message: &str, app: &AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signed_in_status_carries_the_limits_or_says_they_failed() {
+        let signed_in = || json!({ "signedIn": true, "plan": "max" });
+        let usage = json!({
+            "rate_limits_available": true,
+            "rate_limits": { "five_hour": null, "seven_day": { "utilization": 66, "resets_at": null } },
+        });
+        let status = with_limits(signed_in(), Some(usage));
+        assert_eq!(status["limits"][0]["id"], "seven_day");
+        assert_eq!(status["limits"][0]["usedPercent"], 66.0);
+        assert_eq!(status.get("limitsFailed"), None);
+        let failed = with_limits(signed_in(), None);
+        assert_eq!(failed["limitsFailed"], true);
+        assert_eq!(failed.get("limits"), None);
+        let api_account = with_limits(signed_in(), Some(json!({ "rate_limits_available": false })));
+        assert_eq!(api_account, signed_in());
+        let signed_out = with_limits(json!({ "signedIn": false }), None);
+        assert_eq!(signed_out, json!({ "signedIn": false }));
+    }
 
     #[test]
     fn status_hides_everything_but_the_email_and_plan() {

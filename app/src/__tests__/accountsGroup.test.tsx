@@ -5,7 +5,7 @@ import ProvidersPage from "../settings/ProvidersPage";
 import { accountSubtitle } from "../providers/accountSubtitle";
 import { fill } from "../onboarding/text";
 import { translations } from "../translations";
-import type { AccountProgress, AccountStatus, ProviderCatalogEntry, ProviderInstance } from "../types";
+import type { AccountLimit, AccountProgress, AccountStatus, ProviderCatalogEntry, ProviderInstance } from "../types";
 
 const en = (key: string) => translations.en[key];
 
@@ -19,9 +19,13 @@ const account = (over: Partial<ProviderInstance> = {}): ProviderInstance => ({
   pinnedModels: [], promptProfile: "auto", modelOverrides: {}, hasKey: false, keyHint: "", needsKey: false, newModels: [], ...over,
 });
 
+function limit(over: Partial<AccountLimit>): AccountLimit {
+  return { id: "five_hour", kind: "session", model: null, usedPercent: 0, resetsAt: null, windowMins: null, spend: null, ...over };
+}
+
 const PRO: AccountStatus = {
   signedIn: true, email: "me@example.com", plan: "pro",
-  limits: [{ window: 300, usedPercent: 23, resetsAt: null }, { window: 10080, usedPercent: 41.4, resetsAt: null }],
+  limits: [limit({ id: "primary", windowMins: 300, usedPercent: 23 }), limit({ id: "secondary", kind: "weekly", windowMins: 10080, usedPercent: 41.4 })],
 };
 
 /** A fake main for the account calls; `signIn` stays pending until the test settles it. */
@@ -174,7 +178,13 @@ describe("the Accounts group", () => {
 describe("an account's subtitle", () => {
   it("shows the plan and each window, or just that it is signed in", () => {
     expect(accountSubtitle({ signedIn: true }, en)).toBe(en("signedIn"));
-    expect(accountSubtitle({ signedIn: true, limits: [{ window: 1440, usedPercent: 5, resetsAt: null }] }, en)).toBe(`${fill(en("usageDays"), { count: "1" })} 5%`);
+    expect(accountSubtitle({ signedIn: true, limits: [limit({ windowMins: 1440, usedPercent: 5 })] }, en)).toBe(`${fill(en("usageDays"), { count: "1" })} 5%`);
+    const max = [
+      limit({ id: "seven_day", kind: "weekly", windowMins: 10080, usedPercent: 66 }),
+      limit({ id: "seven_day_fable", kind: "weekly", model: "Fable", windowMins: 10080, usedPercent: 47 }),
+      limit({ id: "extra", kind: "monthly", usedPercent: 17 }),
+    ];
+    expect(accountSubtitle({ signedIn: true, plan: "max", limits: max }, en)).toBe(`Max · ${en("usageWeek")} 66%`);
     expect(accountSubtitle(null, en)).toBe(en("notSignedIn"));
   });
 });
