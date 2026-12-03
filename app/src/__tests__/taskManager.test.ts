@@ -155,6 +155,70 @@ describe("the task manager", () => {
     expect(pending[0].request.environment.commandSandbox).toBe("none");
   });
 
+  it("reads where commands run for an agent's narrowed mode, not the chat's", async () => {
+    const { host } = createHost();
+    const asked: boolean[] = [];
+    host.commandPlace = async (yolo) => {
+      asked.push(yolo);
+      return yolo ? "host" : "vm";
+    };
+    const manager = createTaskManager(host);
+    manager.setChatContext("chat-1", { workspaceId: "default", environment: host.getEnvironment(), permission: { mode: "auto", grants: [] } });
+
+    manager.send("chat-1", "question", undefined, undefined, { id: "careful", permissions: "ask", errors: [] });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(asked).toEqual([false]);
+    expect(pending[0].request.environment.commandSandbox).toBe("vm");
+  });
+
+  it("stops a turn still waiting to learn where commands run", async () => {
+    const { host } = createHost();
+    host.commandPlace = () => new Promise(() => {});
+    const manager = createTaskManager(host);
+
+    vi.useFakeTimers();
+    try {
+      manager.send("chat-1", "first");
+      await vi.advanceTimersByTimeAsync(10);
+      manager.stop("chat-1");
+      host.commandPlace = async () => "vm";
+      // The stopped turn has let go, so the next one does not wait out the grace period for it.
+      manager.send("chat-1", "second");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(pending).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes on without command tools when the place never arrives, and asks again next turn", async () => {
+    const { host } = createHost();
+    let asks = 0;
+    host.commandPlace = () => {
+      asks++;
+      return new Promise(() => {});
+    };
+    const manager = createTaskManager(host);
+
+    vi.useFakeTimers();
+    try {
+      manager.send("chat-1", "first");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(pending).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(pending).toHaveLength(1);
+      expect(pending[0].request.environment.commandSandbox).toBeUndefined();
+
+      pending[0].resolve(finished());
+      await vi.advanceTimersByTimeAsync(10);
+      manager.send("chat-1", "second");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asks).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a conversation the first message arrives for", () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);

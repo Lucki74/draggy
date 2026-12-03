@@ -45,7 +45,7 @@ import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
-import type { AgentTurn } from "../chat/agentPolicy";
+import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import type { CheckCommand, ProjectLintConfig } from "./lintLoop";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
@@ -198,6 +198,8 @@ export interface TaskManager {
  * can start from it. */
 /** How long a new turn waits for the one it replaced to let go before going ahead anyway. */
 const UNWIND_WAIT_MS = 3000;
+/** How long a turn waits to learn where commands run before it goes on without them. */
+const PLACE_WAIT_MS = 5000;
 /** How many times in a row a finished background task may start a turn without the user saying anything. */
 const MAX_CONSECUTIVE_WAKES = 3;
 /** Quiet retries of an engine or network failure, before anything was written. */
@@ -615,9 +617,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         if (stopped) throw new Error(stopped);
       }
 
-      // Where commands run follows this turn's own mode, not the screen's, and is known before the turn starts.
+      // Where commands run follows this turn's own mode, narrowed by its agent, and is known before the turn starts.
+      // A status that never comes leaves the turn without command tools, and the next turn asks again.
       const base = context?.environment ?? host.getEnvironment();
-      const environment = host.commandPlace ? { ...base, commandSandbox: await host.commandPlace(permission.mode === "auto") } : base;
+      const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
+      const environment = host.commandPlace
+        ? { ...base, commandSandbox: await Promise.race([host.commandPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
+        : base;
       if (controller.signal.aborted) return;
 
       // Timed from here, so a fold the turn waited on is not counted as the turn.
