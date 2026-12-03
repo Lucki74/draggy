@@ -610,7 +610,6 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
     #[cfg(unix)]
     mod fake {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         pub struct Machine {
             pub root: tempfile::TempDir,
@@ -634,7 +633,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             }
 
             /// Makes `name` a script that logs `name args` to `calls`, then runs `body`. The script is written once and
-            /// sources the body, since running a file just written can fail with "Text file busy" in parallel tests.
+            /// sources the body, which can change.
             pub fn program(&self, name: &str, body: &str) {
                 let path = self.path(name);
                 let source = path.with_extension("body");
@@ -648,9 +647,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
                     log.display(),
                     source.display()
                 );
-                std::fs::write(&path, script).expect("writes");
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                    .expect("chmod");
+                spawn::write_program(&path, &script);
             }
 
             pub fn calls(&self) -> String {
