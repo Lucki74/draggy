@@ -65,6 +65,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
 tauri-plugin-updater = "2.14"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_SystemInformation"] }

@@ -13,6 +13,7 @@ pub mod key_file;
 pub mod legacy_local_storage;
 pub mod mcp;
 pub mod models;
+pub mod page_crash;
 pub mod paths;
 pub mod pricing;
 pub mod proc_log;
@@ -199,7 +200,10 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     if let Some(script) = &import {
         window = window.initialization_script(script);
     }
-    window.build().map(|_| ())
+    let _window = window.build()?;
+    #[cfg(any(target_os = "linux", windows))]
+    page_crash::watch(&_window);
+    Ok(())
 }
 
 /// Points the open main window at first-run setup: a reload with the setup query, then shown and focused.
@@ -306,7 +310,7 @@ pub fn run() {
             "The local chat gateway could not be set up: {error}"
         ));
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must come first so a second launch is caught before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
@@ -340,7 +344,14 @@ pub fn run() {
             ipc::ipc_send,
             ipc::ipc_stage,
             chat_gateway::gateway_info
-        ])
+        ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        if webview.label() == "main" {
+            page_crash::ended(webview.app_handle(), "web content process terminated", true);
+        }
+    });
+    builder
         .setup(move |app| {
             let data_dir = paths::data_dir(std::env::var_os("APPDATA"))?;
             // Before anything writes, so a legacy folder moves into an empty one.
