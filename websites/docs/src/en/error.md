@@ -432,6 +432,20 @@ The provider did not recognise the model name. Providers retire models and renam
 - In `Settings → Providers`, open the provider and press **Test** to fetch its current list.
 - Untick the model there so it stops appearing in the menus.
 
+### The model cannot use tools {#provider-tools-unsupported}
+
+Why a server refuses a request that offers tools, and where to turn tools off for a model.
+
+#### What it means
+
+Draggy sent the model its tools, such as web search and running commands, and the server refused them. Some models were never trained to call tools, and some servers need tool calling switched on, such as vLLM with `--enable-auto-tool-choice` or llama.cpp with `--jinja`.
+
+#### What to do
+
+- If the server can call tools, switch that on and send the message again.
+- If the model cannot, open `Settings → Providers`, open the provider, and turn off **Tools** next to the model. Code then works on **Plan only** with that model.
+- Or choose a model that can use tools.
+
 ### The conversation is too long for this model {#provider-context-too-long}
 
 Why a provider refuses a conversation past the model's limit, and how to carry on.

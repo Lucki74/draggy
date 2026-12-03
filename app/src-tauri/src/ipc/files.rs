@@ -390,6 +390,25 @@ mod watcher_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    /// Writes the file `name` and returns the events before its own: an exact edge with no timing guess.
+    fn until_marker(
+        root: &std::path::Path,
+        events: &mpsc::Receiver<notify::Event>,
+        name: &str,
+    ) -> Vec<notify::Event> {
+        std::fs::write(root.join(name), "").unwrap();
+        let mut seen = Vec::new();
+        loop {
+            let event = events
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the marker write was never reported");
+            if event.paths.iter().any(|path| path.ends_with(name)) {
+                return seen;
+            }
+            seen.push(event);
+        }
+    }
+
     /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
     fn reported(act: impl FnOnce(&std::path::Path)) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
@@ -427,11 +446,13 @@ mod watcher_tests {
             })
             .unwrap();
         watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
+        until_marker(root, &events, "before");
         act(root);
-        std::thread::sleep(Duration::from_millis(300));
-        events
-            .try_iter()
+        until_marker(root, &events, "after")
+            .into_iter()
             .flat_map(|event| event.paths)
+            .filter(|path| !path.ends_with("before"))
             .map(|path| {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
                 rel.replace('\\', "/")

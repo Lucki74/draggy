@@ -1,0 +1,545 @@
+{
+  "area": "storage",
+  "description": "Chat state the user sets (pin, model choice, summary, transcript view) through the renderer's save payload, the storage crate and a restart, the import of build 18's localStorage chats, and databases shared with build 18 and older main. `session` and `localStorage` are what the vitest runner turns into the payloads in the ops.",
+  "cases": [
+    {
+      "name": "a chat keeps its pin, model choice, summary and view through a save and a restart",
+      "input": {
+        "session": {
+          "id": "kept",
+          "title": "Release notes",
+          "updatedAt": 1700000001000,
+          "workspaceId": "default",
+          "plan": null,
+          "generation": {
+            "model": "qwen3-8b-q4_k_m",
+            "effort": "high"
+          },
+          "isGenerating": false,
+          "isOutOfContext": false,
+          "outOfContextInfo": {
+            "loaded": 8192,
+            "modelMax": 32768,
+            "used": 9000,
+            "canGrow": true
+          },
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "The user asked for the release notes.",
+            "updatedAt": 1700000000500
+          },
+          "pinned": true,
+          "unread": true,
+          "view": "verbose",
+          "dock": {
+            "panes": [
+              "terminal:t1",
+              "file:/work/notes.md"
+            ],
+            "active": "terminal:t1",
+            "width": 500
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "role": "user",
+              "content": "Summarise the release notes"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "content": "Build 19 keeps chats in the database."
+            },
+            {
+              "id": "m3",
+              "role": "user",
+              "content": "And the pinned chats?"
+            }
+          ]
+        },
+        "ops": [
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "kept",
+                "title": "Release notes",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "plan": null,
+                "generation": {
+                  "model": "qwen3-8b-q4_k_m",
+                  "effort": "high"
+                },
+                "isOutOfContext": false,
+                "pinned": true,
+                "compaction": {
+                  "throughIndex": 2,
+                  "summary": "The user asked for the release notes.",
+                  "updatedAt": 1700000000500
+                },
+                "view": "verbose",
+                "messages": [
+                  {
+                    "id": "m1",
+                    "role": "user",
+                    "content": "Summarise the release notes"
+                  },
+                  {
+                    "id": "m2",
+                    "role": "assistant",
+                    "content": "Build 19 keeps chats in the database."
+                  },
+                  {
+                    "id": "m3",
+                    "role": "user",
+                    "content": "And the pinned chats?"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true
+        },
+        null,
+        [
+          {
+            "id": "kept",
+            "title": "Release notes",
+            "updatedAt": 1700000001000,
+            "workspaceId": "default",
+            "plan": null,
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": {
+              "throughIndex": 2,
+              "summary": "The user asked for the release notes.",
+              "updatedAt": 1700000000500
+            },
+            "pinned": true,
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "view": "verbose",
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              },
+              {
+                "id": "m3",
+                "role": "user",
+                "content": "And the pinned chats?"
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a build 18 chat moved from localStorage keeps its model choice and plan",
+      "input": {
+        "localStorage": [
+          {
+            "id": "from-18",
+            "title": "Chat from build 18",
+            "updatedAt": 1700000002000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Read the notes",
+                "status": "doing"
+              }
+            ],
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "isOutOfContext": false,
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              }
+            ]
+          }
+        ],
+        "ops": [
+          {
+            "call": "importSessions",
+            "args": [
+              [
+                {
+                  "id": "from-18",
+                  "title": "Chat from build 18",
+                  "updatedAt": 1700000002000,
+                  "workspaceId": "default",
+                  "plan": [
+                    {
+                      "id": "p1",
+                      "text": "Read the notes",
+                      "status": "doing"
+                    }
+                  ],
+                  "generation": {
+                    "model": "qwen3-8b-q4_k_m",
+                    "effort": "high"
+                  },
+                  "isOutOfContext": false,
+                  "messages": [
+                    {
+                      "id": "m1",
+                      "role": "user",
+                      "content": "Summarise the release notes"
+                    },
+                    {
+                      "id": "m2",
+                      "role": "assistant",
+                      "content": "Build 19 keeps chats in the database."
+                    }
+                  ],
+                  "pinned": false,
+                  "compaction": null,
+                  "view": null
+                }
+              ]
+            ]
+          },
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true,
+          "imported": 1
+        },
+        [
+          {
+            "id": "from-18",
+            "title": "Chat from build 18",
+            "updatedAt": 1700000002000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Read the notes",
+                "status": "doing"
+              }
+            ],
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": null,
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "name": "an import keeps a chat whose model choice is malformed and drops only that choice",
+      "input": {
+        "localStorage": [
+          {
+            "id": "bad-model",
+            "title": "Chat from build 18",
+            "updatedAt": 1700000002000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Read the notes",
+                "status": "doing"
+              }
+            ],
+            "generation": "qwen3-8b-q4_k_m",
+            "isOutOfContext": false,
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              }
+            ]
+          }
+        ],
+        "ops": [
+          {
+            "call": "importSessions",
+            "args": [
+              [
+                {
+                  "id": "bad-model",
+                  "title": "Chat from build 18",
+                  "updatedAt": 1700000002000,
+                  "workspaceId": "default",
+                  "plan": [
+                    {
+                      "id": "p1",
+                      "text": "Read the notes",
+                      "status": "doing"
+                    }
+                  ],
+                  "generation": "qwen3-8b-q4_k_m",
+                  "isOutOfContext": false,
+                  "messages": [
+                    {
+                      "id": "m1",
+                      "role": "user",
+                      "content": "Summarise the release notes"
+                    },
+                    {
+                      "id": "m2",
+                      "role": "assistant",
+                      "content": "Build 19 keeps chats in the database."
+                    }
+                  ],
+                  "pinned": false,
+                  "compaction": null,
+                  "view": null
+                }
+              ]
+            ]
+          },
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true,
+          "imported": 1
+        },
+        [
+          {
+            "id": "bad-model",
+            "title": "Chat from build 18",
+            "updatedAt": 1700000002000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Read the notes",
+                "status": "doing"
+              }
+            ],
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": null,
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a re-save by build 18 or main keeps the pin model choice and view, and their read query still works",
+      "input": {
+        "ops": [
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "kept",
+                "title": "Release notes",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "plan": null,
+                "generation": {
+                  "model": "qwen3-8b-q4_k_m",
+                  "effort": "high"
+                },
+                "isOutOfContext": false,
+                "pinned": true,
+                "compaction": {
+                  "throughIndex": 2,
+                  "summary": "The user asked for the release notes.",
+                  "updatedAt": 1700000000500
+                },
+                "view": "verbose",
+                "messages": [
+                  {
+                    "id": "m1",
+                    "role": "user",
+                    "content": "Summarise the release notes"
+                  },
+                  {
+                    "id": "m2",
+                    "role": "assistant",
+                    "content": "Build 19 keeps chats in the database."
+                  },
+                  {
+                    "id": "m3",
+                    "role": "user",
+                    "content": "And the pinned chats?"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "sql",
+            "args": [
+              [
+                "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan) VALUES ('kept', 'Renamed in build 18', 1700000003000, 0, NULL, 'default', NULL) ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, is_out_of_context = excluded.is_out_of_context, compaction = excluded.compaction, workspace_id = excluded.workspace_id, plan = excluded.plan"
+              ]
+            ]
+          },
+          {
+            "call": "query",
+            "args": [
+              "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan FROM chats ORDER BY updated_at DESC"
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true
+        },
+        null,
+        [
+          [
+            "kept",
+            "Renamed in build 18",
+            1700000003000,
+            0,
+            null,
+            "default",
+            null
+          ]
+        ],
+        null,
+        [
+          {
+            "id": "kept",
+            "title": "Renamed in build 18",
+            "updatedAt": 1700000003000,
+            "workspaceId": "default",
+            "plan": null,
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": null,
+            "pinned": true,
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "view": "verbose",
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Summarise the release notes"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Build 19 keeps chats in the database."
+              },
+              {
+                "id": "m3",
+                "role": "user",
+                "content": "And the pinned chats?"
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a database written by build 18 or main opens with every chat, unpinned and with no model choice",
+      "input": {
+        "database": {
+          "sql": [
+            "CREATE TABLE chats ( id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_out_of_context INTEGER NOT NULL DEFAULT 0, compaction TEXT, workspace_id TEXT, plan TEXT )",
+            "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan) VALUES ('old', 'Old chat', 1700000000000, 0, NULL, 'default', NULL)",
+            "CREATE TABLE kv ( key TEXT PRIMARY KEY, value TEXT NOT NULL )",
+            "INSERT INTO kv (key, value) VALUES ('schema_version', '4')"
+          ]
+        },
+        "ops": [
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        [
+          {
+            "id": "old",
+            "title": "Old chat",
+            "updatedAt": 1700000000000,
+            "workspaceId": "default",
+            "plan": null,
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": null,
+            "messages": []
+          }
+        ]
+      ]
+    }
+  ]
+}

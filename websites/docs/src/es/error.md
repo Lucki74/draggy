@@ -432,6 +432,20 @@ El proveedor no reconoció el nombre del modelo. Los proveedores retiran y renom
 - En `Ajustes → Proveedores`, abre el proveedor y pulsa **Probar** para traer su lista actual.
 - Desmarca ahí el modelo para que deje de salir en los menús.
 
+### El modelo no puede usar herramientas {#provider-tools-unsupported}
+
+Por qué un servidor rechaza una petición que ofrece herramientas, y dónde desactivarlas para un modelo.
+
+#### Qué significa
+
+Draggy envió al modelo sus herramientas, como la búsqueda web y la ejecución de comandos, y el servidor las rechazó. Algunos modelos nunca aprendieron a llamar herramientas, y algunos servidores necesitan que actives la llamada a herramientas, como vLLM con `--enable-auto-tool-choice` o llama.cpp con `--jinja`.
+
+#### Qué hacer
+
+- Si el servidor puede llamar herramientas, actívalo y vuelve a enviar el mensaje.
+- Si no, abre `Ajustes → Proveedores`, abre el proveedor y desactiva **Herramientas** junto al modelo. Code funciona entonces en **Solo planificar** con ese modelo.
+- O elige un modelo que sepa usar herramientas.
+
 ### La conversación es demasiado larga para este modelo {#provider-context-too-long}
 
 Por qué un proveedor rechaza una conversación que pasa del límite del modelo, y cómo seguir.

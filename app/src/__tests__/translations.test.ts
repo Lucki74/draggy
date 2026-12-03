@@ -24,7 +24,8 @@ function sourceFiles(dir: string, collected: string[] = []): string[] {
 
 function usedKeys(): Map<string, string> {
   const found = new Map<string, string>();
-  const pattern = /\bt\(\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*\)/g;
+  // uiText, uiFill and ShownFailure name keys too, for code that is not handed `t`.
+  const pattern = /\b(?:t|uiText|uiFill|ShownFailure)\(\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*[,)]/g;
 
   for (const file of sourceFiles(SOURCE_DIR)) {
     const source = fs.readFileSync(file, "utf8");

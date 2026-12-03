@@ -1,6 +1,7 @@
 /** Auto memory: short notes the agent saves on its own. User notes live in this browser, project
  * notes in `.draggy/memory.md` inside a folder the user trusted. Both load into the prompt each turn. */
 import { logSwallow, swallowed } from "../logger";
+import { uiFill, uiText } from "../i18n";
 
 export type MemoryScope = "user" | "project";
 
@@ -67,12 +68,14 @@ export function nextId(notes: MemoryNote[]): string {
 
 /** Flattens a note to one line and refuses it when it is too long or looks like a secret. Angle
  * brackets go, so a note cannot close the prompt fence early. */
-export function cleanNoteText(text: string): { text: string; error?: string } {
+export function cleanNoteText(text: string): { text: string; error?: string; key?: string } {
   const flat = text.replace(/\s+/g, " ").trim();
-  if (!flat) return { text: "", error: "The note was empty." };
-  if (flat.length > MAX_NOTE_CHARS) return { text: "", error: `A note holds at most ${MAX_NOTE_CHARS} characters. Shorten it.` };
+  if (!flat) return { text: "", error: "The note was empty.", key: "noteEmpty" };
+  if (flat.length > MAX_NOTE_CHARS) {
+    return { text: "", error: `A note holds at most ${MAX_NOTE_CHARS} characters. Shorten it.`, key: "noteTooLong" };
+  }
   if (SECRET_PATTERNS.some((pattern) => pattern.test(flat))) {
-    return { text: "", error: "That looks like a secret. Notes must not hold passwords, keys or tokens." };
+    return { text: "", error: "That looks like a secret. Notes must not hold passwords, keys or tokens.", key: "noteSecret" };
   }
   return { text: flat.replace(/[<>]/g, "") };
 }
@@ -105,23 +108,26 @@ export function parseEditedNotes(text: string): { notes: MemoryNote[]; error?: s
     const trimmed = lines[index].trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const match = EDIT_LINE.exec(trimmed);
-    if (!match) return { notes: [], error: `Line ${index + 1} is not a note. Start it with a dash.` };
+    if (!match) return { notes: [], error: uiFill("noteLineNotNote", { line: index + 1 }) };
     matches.push({ id: match[1] ?? "", body: match[2], line: index + 1 });
   }
   if (matches.length > MAX_NOTES_PER_SCOPE) {
-    return { notes: [], error: `A scope holds at most ${MAX_NOTES_PER_SCOPE} notes.` };
+    return { notes: [], error: uiFill("noteScopeMax", { max: MAX_NOTES_PER_SCOPE }) };
   }
   let highest = matches.reduce((max, match) => Math.max(max, Number(match.id.slice(1) || 0)), 0);
   const seen = new Set<string>();
   for (const match of matches) {
     const cleaned = cleanNoteText(match.body);
-    if (cleaned.error) return { notes: [], error: `Line ${match.line}: ${cleaned.error}` };
+    if (cleaned.key) {
+      const reason = uiFill(cleaned.key, { max: MAX_NOTE_CHARS });
+      return { notes: [], error: uiFill("noteLineError", { line: match.line, reason }) };
+    }
     let id = match.id;
     if (!id || seen.has(id)) id = `m${++highest}`;
     seen.add(id);
     notes.push({ id, text: cleaned.text });
   }
-  if (hiddenCount(notes) > 0) return { notes: [], error: "This scope is full. Remove or merge a note first." };
+  if (hiddenCount(notes) > 0) return { notes: [], error: uiText("noteScopeFull") };
   return { notes };
 }
 

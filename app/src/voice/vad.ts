@@ -1,6 +1,7 @@
 import { draggyUrl } from "../appUrl";
 import { VAD_FRAME } from "./constants";
 import { logRendererEvent } from "../logger";
+import { uiText, workerFailure } from "../i18n";
 
 /** Speech detection, neural where possible and energy-based otherwise: a conversation that will not
  * start is worse than one that mishears a fan. */
@@ -103,7 +104,7 @@ export async function createDetector(onScore: ScoreHandler): Promise<Detector> {
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error("The speech detector took too long to start")),
+        () => reject(new Error(uiText("vadSlow"))),
         30000,
       );
 
@@ -114,12 +115,12 @@ export async function createDetector(onScore: ScoreHandler): Promise<Detector> {
       };
 
       worker!.onerror = (event) =>
-        settle(new Error(event.message || "The speech detector failed to start"));
+        settle(new Error(event.message || uiText("vadFailed")));
 
       worker!.onmessage = (event: MessageEvent) => {
-        const reply = event.data as { type: string; message?: string };
+        const reply = event.data as { type: string; message?: string; key?: string; values?: Record<string, string> };
         if (reply.type === "ready") settle();
-        else if (reply.type === "error") settle(new Error(reply.message));
+        else if (reply.type === "error") settle(workerFailure(reply));
       };
 
       worker!.postMessage({
