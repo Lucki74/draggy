@@ -2,6 +2,7 @@ import { workerThreads } from "./voice/threads";
 import { createFileProgressTracker } from "./utils";
 import { logSwallow } from "./logger";
 import { atStage, completePipeline, type SpeechLibrary } from "./speechPipeline";
+import { ShownFailure, failureReply } from "./shownFailure";
 
 const SAMPLE_RATE = 16000;
 const CHUNKING_THRESHOLD = SAMPLE_RATE * 28;
@@ -99,7 +100,7 @@ async function load(request: InitRequest): Promise<void> {
     loadJson: async (model: string, file: string) => {
       const path = env.remotePathTemplate.replace("{model}", model).replace("{revision}", "main");
       const response = await fetch(`${env.remoteHost}${path}${file}`);
-      if (!response.ok) throw new Error(`${file} could not be read (${response.status})`);
+      if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
       return response.json();
     },
   } as SpeechLibrary;
@@ -119,7 +120,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       return;
     }
 
-    if (!transcriber) throw new Error("Speech engine is not ready");
+    if (!transcriber) throw new ShownFailure("speechNotReady");
 
     const samples = request.samples;
 
@@ -148,7 +149,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     self.postMessage({
       type: "error",
       id: request.id,
-      message: error instanceof Error ? error.message : String(error),
+      ...failureReply(error),
     });
   }
 };

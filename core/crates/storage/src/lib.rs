@@ -220,13 +220,7 @@ fn open_existing(db_path: &Path) -> Result<Opened, StorageError> {
     conn.execute_batch(schema::SCHEMA)?;
     let schema_before = migrate::schema_version(&conn)?;
     migrate::migrate(&mut conn)?;
-    migrate::ensure_column(&conn, "chats", "compaction", "TEXT")?;
-    migrate::ensure_column(&conn, "chats", "workspace_id", "TEXT")?;
-    migrate::ensure_column(&conn, "chats", "plan", "TEXT")?;
-    migrate::ensure_column(&conn, "workspaces", "grants", "TEXT")?;
-    for (name, definition) in metrics::COST_COLUMNS {
-        migrate::ensure_column(&conn, "metrics", name, definition)?;
-    }
+    migrate::ensure_columns(&conn)?;
     let usable = recovery::is_usable(&conn)?;
     Ok(Opened {
         conn,

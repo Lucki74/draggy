@@ -858,7 +858,14 @@
     "baseUrl": "",
     "keyUrl": "",
     "auth": "bearer",
-    "capabilityPatterns": [],
+    "capabilityPatterns": [
+      {
+        "match": "",
+        "capabilities": [
+          "tools"
+        ]
+      }
+    ],
     "defaultModels": [],
     "quirks": {},
     "keyOptional": true

@@ -31,6 +31,7 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    pid: Option<u32>,
     closed: Arc<AtomicBool>,
 }
 
@@ -139,6 +140,11 @@ fn take_text(carry: &mut Vec<u8>) -> String {
     text
 }
 
+/// A stop ends everything the shell started, through its job; killing the shell alone leaves hidden children.
+fn end_job(pid: Option<u32>) -> bool {
+    pid.is_some_and(draggy_tools::spawn::end_job)
+}
+
 fn failed(error: impl std::fmt::Display) -> OpenError {
     OpenError::Failed(error.to_string())
 }
@@ -207,6 +213,7 @@ impl Host {
                 master: pair.master,
                 writer,
                 killer,
+                pid,
                 closed: Arc::clone(&closed),
             },
         );
@@ -288,7 +295,7 @@ impl Host {
     pub fn kill(&self, id: &str) -> bool {
         lock(&self.sessions)
             .get_mut(id)
-            .is_some_and(|session| session.killer.kill().is_ok())
+            .is_some_and(|session| end_job(session.pid) || session.killer.kill().is_ok())
     }
 
     /// Ends one session. Its exit is not reported to the caller.
@@ -297,6 +304,7 @@ impl Host {
             return false;
         };
         session.closed.store(true, Ordering::Relaxed);
+        // Closing a tab ends the shell only, as before, so a program started from it keeps running.
         let mut killer = session.killer;
         let _ = killer.kill();
         true
