@@ -264,6 +264,23 @@ describe("the task manager", () => {
     expect(pending[1].request.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
   });
 
+  it("refuses an edit while a turn runs, since saving an edit rewinds", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    manager.send("chat-1", "question");
+    const during = sessions.get("chat-1")!.messages;
+    expect(manager.editMessage("chat-1", 0, "better question")).toBe(false);
+    expect(sessions.get("chat-1")!.messages).toBe(during);
+    expect(pending).toHaveLength(1);
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+
+    expect(manager.editMessage("chat-1", 0, "better question")).toBe(true);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(sessions.get("chat-1")!.messages[0]).toMatchObject({ content: "better question" });
+    expect(sessions.get("chat-1")!.messages[0].versions?.[0]).toMatchObject({ content: "question" });
+  });
+
   it("refuses a rewind that would drop the reply's oldest version", () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);

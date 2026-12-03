@@ -57,7 +57,7 @@ export interface AgentRuns {
   running: string[];
   send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   regenerate: (chatId: string, index?: number) => void;
-  editMessage: (chatId: string, messageIndex: number, content: string) => void;
+  editMessage: TaskManager["editMessage"];
   switchVersion: (
     chatId: string,
     messageIndex: number,
