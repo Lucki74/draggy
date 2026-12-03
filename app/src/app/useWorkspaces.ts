@@ -26,8 +26,8 @@ export interface WorkspaceStore {
   remove: (id: string) => Promise<{ removed: boolean }>;
   rename: (id: string, name: string) => Promise<void>;
   setLintLoop: (id: string, config: ProjectLintConfig) => void;
-  /** Changes a workspace's permission mode, and saves it. */
-  setPermissionMode: (id: string, mode: PermissionMode) => void;
+  /** Changes a workspace's permission mode, and saves it with the mode to go back to, if any. */
+  setPermissionMode: (id: string, mode: PermissionMode, planReturn?: PermissionMode) => void;
   /** Takes back something the user had always allowed in a workspace. */
   revokeGrant: (id: string, grant: Grant) => void;
   /** Keeps a permission the user granted for good, on the open workspace. */
@@ -151,9 +151,12 @@ export function useWorkspaces(): WorkspaceStore {
   );
 
   const setPermissionMode = useCallback(
-    (id: string, mode: PermissionMode) =>
-      void change(id, { permissionMode: mode }),
-    [change],
+    (id: string, mode: PermissionMode, planReturn?: PermissionMode) => {
+      const current = workspaces.find((one) => one.id === id);
+      if (!current) return;
+      void change(id, { permissionMode: mode, settings: { ...current.settings, planReturn } });
+    },
+    [workspaces, change],
   );
 
   const revokeGrant = useCallback(

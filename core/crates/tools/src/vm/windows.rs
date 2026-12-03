@@ -16,7 +16,7 @@ use crate::spawn;
 
 pub type WindowsPool = Pool<Guarded<WslcSandbox>>;
 
-/// How long a status check waits for WSL. Its first call after a boot starts WSL's VM, about 9 s.
+/// How long the checks wait for a Windows program.
 const PROBE: Duration = Duration::from_secs(90);
 /// The import of the 153 MB tarball took 100 s on a test machine.
 const IMPORT: Duration = Duration::from_secs(30 * 60);
@@ -69,6 +69,11 @@ impl Setup {
 
     fn wslc(&self) -> PathBuf {
         self.wsl.join("wslc.exe")
+    }
+
+    /// Every call here is safe to repeat: a check, a removal, or an import that only replaces the image's tag.
+    async fn wslc_call(&self, args: &[&str], limit: Duration) -> Result<Ran, String> {
+        wslc::call(&self.wslc(), args, limit).await.map(Ran::from)
     }
 
     fn powershell(&self) -> PathBuf {
@@ -147,9 +152,13 @@ impl Setup {
                 bytes: download.size,
             };
         }
-        let answer = run(&self.wslc(), &["image", "inspect", &image], PROBE).await;
+        let answer = self
+            .wslc_call(&["image", "inspect", &image], wslc::ANSWER)
+            .await;
         match answer {
             Ok(output) if output.success => Status::Ready,
+            // The list would only wait for the same boot again.
+            Ok(output) if wslc::boot_failed(&output.text) => self.failed(output.text).await,
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
             Ok(output) => match self.has_image(&image).await {
                 Some(false) => Status::Missing {
@@ -164,7 +173,7 @@ impl Setup {
     /// Whether WSL lists `image`, or None when its list cannot be read.
     async fn has_image(&self, image: &str) -> Option<bool> {
         let args = ["image", "list", "--format", "json"];
-        let output = run(&self.wslc(), &args, PROBE).await.ok()?;
+        let output = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
         if !output.success {
             return None;
         }
@@ -291,7 +300,7 @@ impl Setup {
         let result = match std::fs::rename(&part, &tarball) {
             Ok(()) => {
                 let path = tarball.to_string_lossy();
-                run(&self.wslc(), &["import", &path, &image], IMPORT).await
+                self.wslc_call(&["import", &path, &image], IMPORT).await
             }
             Err(error) => Err(error.to_string()),
         };
@@ -314,7 +323,7 @@ impl Setup {
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
     pub async fn sweep_runs(&self) {
         let args = ["list", "--all", "--format", "json"];
-        let listed = match run(&self.wslc(), &args, PROBE).await {
+        let listed = match self.wslc_call(&args, wslc::ANSWER).await {
             Ok(listed) if listed.success => listed,
             _ => return,
         };
@@ -329,7 +338,9 @@ impl Setup {
         for (name, pid) in names {
             if !alive.contains(&pid) {
                 tracing::info!(target: "tools.vm", %name, "leftover container removed");
-                let _ = run(&self.wslc(), &["remove", "--force", &name], PROBE).await;
+                let _ = self
+                    .wslc_call(&["remove", "--force", &name], wslc::ANSWER)
+                    .await;
             }
         }
     }
@@ -375,29 +386,25 @@ struct Ran {
     text: String,
 }
 
+impl From<spawn::Finished> for Ran {
+    fn from(output: spawn::Finished) -> Self {
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let text = format!("{} {}", stderr.trim(), stdout.trim())
+            .trim()
+            .to_string();
+        Self {
+            success: output.status.success(),
+            code: output.status.code(),
+            stdout,
+            text,
+        }
+    }
+}
+
 /// Runs `program` to the end, or gives up after `limit`.
 async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Ran, String> {
-    match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
-        Ok(Ok(output)) => {
-            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let text = format!("{} {}", stderr.trim(), stdout.trim())
-                .trim()
-                .to_string();
-            Ok(Ran {
-                success: output.status.success(),
-                code: output.status.code(),
-                stdout,
-                text,
-            })
-        }
-        Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
-        Err(_) => Err(format!(
-            "{} did not answer in {} s",
-            program.display(),
-            limit.as_secs()
-        )),
-    }
+    wslc::run_within(program, args, limit).await.map(Ran::from)
 }
 
 /// PowerShell that starts WSL's install elevated and hidden, so Windows shows its UAC prompt and no console, and passes
@@ -695,6 +702,43 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
                 "{line}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_first_call_whose_vm_failed_to_boot_still_finds_the_image() {
+        let machine = fake::Machine::new();
+        let first = machine.path("first");
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(
+                "[ -f '{0}' ] && exit 0; : > '{0}'; echo 'Unspecified error' >&2; echo 'Error code: E_FAIL' >&2; exit 1",
+                first.display()
+            ),
+        );
+        assert_eq!(machine.setup().status().await, Status::Ready);
+        assert_eq!(machine.calls().lines().count(), 2, "{}", machine.calls());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vm_that_never_boots_fails_the_check_without_a_list() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "wsl/wslc.exe",
+            "echo 'Unspecified error' >&2; echo 'Error code: E_FAIL' >&2; exit 1",
+        );
+        let Status::Failed { error } = machine.setup().status().await else {
+            panic!("not failed");
+        };
+        assert!(error.contains("E_FAIL"), "{error}");
+        let calls = machine.calls();
+        let wslc: Vec<&str> = calls.lines().filter(|line| line.contains("wslc")).collect();
+        assert_eq!(wslc.len(), wslc::TRIES as usize, "{calls}");
+        assert!(
+            wslc.iter().all(|line| line.contains(" image inspect ")),
+            "{calls}"
+        );
     }
 
     /// wslc as on French Windows: `image inspect` fails in French, `image list` prints what `list` prints.

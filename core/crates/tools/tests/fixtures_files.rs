@@ -868,6 +868,7 @@ impl Scripted {
             stdout,
             stderr: str_at(response, "stderr").to_owned(),
             missing: flag(response, "missing"),
+            unfinished: false,
         }
     }
 }

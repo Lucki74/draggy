@@ -159,7 +159,10 @@ pub async fn start(
     }
     match supervisor.start(spawn_plan(python, model_dir, port)).await {
         crate::supervisor::StartResult::Ready => Ok(()),
-        crate::supervisor::StartResult::Failed { output } => Err(failure_key(&output).to_owned()),
+        crate::supervisor::StartResult::Failed { output }
+        | crate::supervisor::StartResult::TimedOut { output } => {
+            Err(failure_key(&output).to_owned())
+        }
     }
 }
 
