@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SpeechStageError } from "../speechPipeline";
+import { failureReply } from "../shownFailure";
+import { workerFailure } from "../i18n";
 import type { ConversationConfig, ConversationView } from "../voice/conversation";
 import type { GateEvents } from "../voice/gate";
 
@@ -126,7 +128,7 @@ describe("talk turn", () => {
   });
 
   it("reports a recognition failure and starts no reply", async () => {
-    transcribeSamples.mockRejectedValue(new SpeechStageError("tokenizer", new Error("no tokenizer.json")));
+    transcribeSamples.mockRejectedValue(workerFailure(failureReply(new SpeechStageError("tokenizer", new Error("no tokenizer.json")))));
     const views = await open();
 
     events.onSpeechEnd(sample, 1000);

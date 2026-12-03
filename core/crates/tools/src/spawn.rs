@@ -20,18 +20,72 @@ const READ_CHUNK: usize = 8_192;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-static ADOPTER: std::sync::OnceLock<fn(u32)> = std::sync::OnceLock::new();
+#[cfg(windows)]
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
-/// Lets the app take every child this module starts, for example into a Windows job that ends them when the app
-/// process ends however it ends. Core cannot hold unsafe code, so the app brings the platform part. Set once.
-pub fn set_adopter(adopter: fn(u32)) {
+static ADOPTER: std::sync::OnceLock<Adopter> = std::sync::OnceLock::new();
+
+/// What the app does with every child this module starts. Core cannot hold unsafe code, so the app brings the
+/// platform part, for example a Windows job per child inside one that ends when the app process ends.
+#[derive(Clone, Copy, Debug)]
+pub struct Adopter {
+    /// Takes a started child. A child started suspended must be resumed by it, once it is in its job.
+    pub adopt: fn(pid: u32, suspended: bool),
+    /// Ends a child and everything it started, even what it starts meanwhile. False when the child has no job.
+    pub end: fn(pid: u32) -> bool,
+}
+
+/// Set once, by the app.
+pub fn set_adopter(adopter: Adopter) {
     let _ = ADOPTER.set(adopter);
 }
 
-/// Hands a started child to the adopter, when the app set one.
+/// Hands a child that is already running to the adopter, when the app set one.
 pub fn adopt(pid: Option<u32>) {
     if let (Some(adopter), Some(pid)) = (ADOPTER.get(), pid) {
-        adopter(pid);
+        (adopter.adopt)(pid, false);
+    }
+}
+
+/// Ends the job the adopter made for this child, with everything in it. False when there is none.
+pub fn end_job(pid: u32) -> bool {
+    ADOPTER.get().is_some_and(|adopter| (adopter.end)(pid))
+}
+
+/// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended
+/// and runs only once it is in its job, so nothing it starts can escape the job.
+pub fn spawn_command(mut command: Command) -> io::Result<Child> {
+    let suspended = cfg!(windows) && ADOPTER.get().is_some();
+    #[cfg(windows)]
+    if suspended {
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+    let child = command.spawn()?;
+    adopt_started(child.id(), suspended);
+    Ok(child)
+}
+
+/// `spawn_command` for the blocking callers.
+fn spawn_std(mut command: std::process::Command) -> io::Result<StdChild> {
+    let suspended = cfg!(windows) && ADOPTER.get().is_some();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let flags = if suspended {
+            CREATE_NO_WINDOW | CREATE_SUSPENDED
+        } else {
+            CREATE_NO_WINDOW
+        };
+        command.creation_flags(flags);
+    }
+    let child = command.spawn()?;
+    adopt_started(Some(child.id()), suspended);
+    Ok(child)
+}
+
+fn adopt_started(pid: Option<u32>, suspended: bool) {
+    if let (Some(adopter), Some(pid)) = (ADOPTER.get(), pid) {
+        (adopter.adopt)(pid, suspended);
     }
 }
 
@@ -103,9 +157,7 @@ pub fn spawn_hidden<S: AsRef<OsStr>>(
     args: &[S],
     setup: impl FnOnce(&mut Command),
 ) -> io::Result<Child> {
-    let child = hidden_command(program, args, setup).spawn()?;
-    adopt(child.id());
-    Ok(child)
+    spawn_command(hidden_command(program, args, setup))
 }
 
 /// Starts a hidden process whose input the caller writes to, for servers that read requests from stdin.
@@ -116,9 +168,7 @@ pub fn spawn_hidden_with_input<S: AsRef<OsStr>>(
 ) -> io::Result<Child> {
     let mut command = hidden_command(program, args, setup);
     command.stdin(Stdio::piped());
-    let child = command.spawn()?;
-    adopt(child.id());
-    Ok(child)
+    spawn_command(command)
 }
 
 /// What `exec_hidden` returns, so callers can name it without naming the process APIs.
@@ -449,6 +499,10 @@ pub async fn kill_tree(pid: u32, exited: bool) {
     }
     #[cfg(windows)]
     {
+        // Taskkill only sees the processes that exist when it runs, so it is the fallback for a child with no job.
+        if end_job(pid) {
+            return;
+        }
         let pid = pid.to_string();
         let args = ["/pid", pid.as_str(), "/T", "/F"];
         if let Err(error) = exec_hidden("taskkill", &args, |_| {}).await {
@@ -511,35 +565,26 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) -> nix::Result<()> {
 
 /// Kills the group if the run is dropped before it finishes, so no child outlives the tool that started it.
 struct GroupGuard {
-    #[cfg(unix)]
     pid: Option<u32>,
 }
 
 impl GroupGuard {
-    #[cfg(unix)]
     fn new(pid: Option<u32>) -> Self {
         Self { pid }
     }
 
-    #[cfg(not(unix))]
-    fn new(_pid: Option<u32>) -> Self {
-        Self {}
-    }
-
     fn disarm(&mut self) {
-        #[cfg(unix)]
-        {
-            self.pid = None;
-        }
+        self.pid = None;
     }
 }
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
+        let Some(pid) = self.pid else { return };
         #[cfg(unix)]
-        if let Some(pid) = self.pid {
-            let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
-        }
+        let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        #[cfg(windows)]
+        end_job(pid);
     }
 }
 
@@ -576,14 +621,7 @@ pub fn spawn_piped_blocking(
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let child = command.spawn()?;
-    adopt(Some(child.id()));
-    Ok(child)
+    spawn_std(command)
 }
 
 /// Starts a hidden child in its own process group with all three streams piped and exactly `env`, for background
@@ -608,14 +646,7 @@ pub fn spawn_task_blocking(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let child = command.spawn()?;
-    adopt(Some(child.id()));
-    Ok(child)
+    spawn_std(command)
 }
 
 /// Runs a short command to the end on the calling thread and returns its output.

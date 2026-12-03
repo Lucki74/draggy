@@ -1293,6 +1293,8 @@ export type WorkspaceOverrides = Partial<
 > & {
   /** Checks run after edits. Off unless the user confirmed the exact commands. */
   lintLoop?: ProjectLintConfig;
+  /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
+  planReturn?: PermissionMode;
 };
 
 /** What a permission rule names: the start of a command, a file or folder, a tool by name, or a website. */

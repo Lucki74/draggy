@@ -257,6 +257,18 @@ describe("a server somewhere else", () => {
     expect(calls).toContainEqual({ method: "signIn", args: ["tickets"] });
   });
 
+  it("says so when the sign-in fails, with the server's reason", async () => {
+    stubBridge({ signIn: async () => ({ success: false, error: "The sign-in timed out." }) });
+    render(<RemoteServers config={config} enabled={[]} t={t} onChanged={() => {}} />);
+
+    await act(async () => screen.getByRole("button", { name: /Actions for .*Tickets/ }).click());
+    await act(async () => screen.getByRole("menuitem", { name: "Sign in" }).click());
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Tickets");
+    expect(alert.textContent).toContain("The sign-in timed out.");
+  });
+
   it("saves a new one with the address the user typed", async () => {
     const calls = stubBridge();
     render(

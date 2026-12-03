@@ -48,7 +48,9 @@ interface ChatScreenProps {
   onPatchSettings: (patch: Partial<AppSettings>) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
-  onPermissionMode?: (mode: PermissionMode) => void;
+  /** Where Code goes back to from Plan only once the model can use tools again. */
+  planReturn?: PermissionMode;
+  onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
   onProjectMemory?: () => void;
@@ -87,6 +89,7 @@ export default function ChatScreen({
   settings,
   onPatchSettings,
   permissionMode,
+  planReturn,
   onPermissionMode,
   onApproval,
   onRevert,
@@ -131,8 +134,9 @@ export default function ChatScreen({
 
   useToollessPlan({
     active: surface === "code",
-    toolsUnavailable: session.toolsUnavailable,
+    canUseTools: session.modelInfo ? !session.toolsUnavailable : undefined,
     permissionMode,
+    planReturn,
     onPermissionMode,
   });
 
