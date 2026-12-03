@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import { swallowed } from "../logger";
 import { turnPricer } from "../stats/pricing";
+import { commandPlace } from "./sandbox";
 import { budgetStop } from "../stats/budgetGuard";
 
 interface AgentRunsInput {
@@ -112,6 +113,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     },
     priceTurn: (model, metrics) => turnPricer.price(model, metrics),
     checkBudget: (model) => budgetStop(model, input.settings.budgets),
+    commandPlace,
     t: input.t,
   };
 
