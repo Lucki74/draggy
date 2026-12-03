@@ -343,7 +343,7 @@ impl Storage {
     }
 
     /// Turns in `[since, until)` summed per model and local time bucket; the bucket size follows how much data
-    /// the range holds, counted up to `until`.
+    /// the range holds, counted up to `until`, and hours need less than a week recorded in all.
     pub fn summarize_metrics(&self, since: f64, until: f64) -> Result<MetricSummary, StorageError> {
         let (since, until) = (measure(since).floor(), measure(until).floor());
         let conn = self.lock()?;
@@ -353,7 +353,13 @@ impl Storage {
         let recorded_since: Option<f64> = conn
             .prepare_cached("SELECT MIN(recorded_at) FROM metrics")?
             .query_row([], |row| row.get(0))?;
-        let unit = MetricUnit::for_span(until - first_at.unwrap_or(until));
+        // Hours only until a week has been recorded at all, then by how much of the range holds data.
+        let unit = match MetricUnit::for_span(until - first_at.unwrap_or(until)) {
+            MetricUnit::Hour if until - recorded_since.unwrap_or(until) >= 7.0 * DAY_MS => {
+                MetricUnit::Day
+            }
+            unit => unit,
+        };
         let groups = conn
             .prepare_cached(GROUPS)?
             .query_map(params![since, until, unit.format()], group_from_row)?

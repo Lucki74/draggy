@@ -167,6 +167,35 @@ fn the_end_of_a_range_is_left_out_and_long_ranges_group_by_month() {
     );
 }
 
+#[test]
+fn the_last_seven_days_are_hourly_only_until_a_week_of_data_is_recorded() {
+    let (_dir, storage) = store();
+    for day in [3, 1] {
+        let at = NOON - f64::from(day) * DAY;
+        storage
+            .record_metric(&turn(at, "m", "c"))
+            .expect("recorded");
+    }
+    let week = |storage: &Storage| {
+        storage
+            .summarize_metrics(NOON - 7.0 * DAY, NOON)
+            .expect("summary")
+    };
+    assert_eq!(week(&storage).unit, MetricUnit::Hour);
+
+    storage
+        .record_metric(&turn(NOON - 30.0 * DAY, "m", "c"))
+        .expect("recorded");
+    let summary = week(&storage);
+    assert_eq!(summary.unit, MetricUnit::Day);
+    assert!(
+        summary
+            .groups
+            .iter()
+            .all(|group| group.bucket.len() == "2026-07-15".len())
+    );
+}
+
 /// The page's "All time" before and after: every row through `metrics:list`, or the summary. Run with --ignored.
 #[test]
 #[ignore]
