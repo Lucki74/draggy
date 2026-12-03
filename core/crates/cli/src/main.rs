@@ -13,8 +13,10 @@ mod tools;
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use draggy_agent::permissions::PermissionMode;
+use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
 use draggy_tools::app_data;
 use draggy_tools::vm::git_guard::{GitGuard, STATE_FILE};
 
@@ -350,6 +352,24 @@ fn load_git_state() -> Result<(), String> {
     Ok(())
 }
 
+/// Core's warnings and the sandbox's retries go to `logs/cli` in the app's data folder, apart from the app's own files.
+fn start_log() {
+    let Ok(dir) = app_data::data_dir(std::env::var_os("APPDATA")) else {
+        return;
+    };
+    let pid = std::process::id();
+    let config = Config::from_env(
+        |key| std::env::var(key).ok(),
+        format!("{pid:08x}"),
+        pid,
+        true,
+        None,
+    );
+    let clock = Arc::new(SystemClock::default());
+    let log = Diagnostics::open(dir.join("logs").join("cli"), config, clock);
+    TracingBridge::new(Arc::new(log)).install();
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let env = |name: &str| std::env::var(name).ok();
@@ -364,6 +384,9 @@ fn main() -> ExitCode {
     {
         eprintln!("draggy: {message}");
         return ExitCode::FAILURE;
+    }
+    if let Ok(Command::Run(_) | Command::Acp(_) | Command::Sandbox { .. }) = &command {
+        start_log();
     }
     match command {
         Ok(Command::Help) => {

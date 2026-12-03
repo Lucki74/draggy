@@ -72,13 +72,20 @@ impl Visit for Fields {
     }
 }
 
+/// Warnings from every crate, and the sandbox's info lines: a failed boot or a retry. Other info and debug events
+/// come per request, token or file and would fill the log.
+fn kept(metadata: &Metadata<'_>) -> bool {
+    let level = *metadata.level();
+    level <= Level::WARN || (level == Level::INFO && metadata.target() == "tools.vm")
+}
+
 impl Subscriber for TracingBridge {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= Level::DEBUG
+        kept(metadata)
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::DEBUG)
+        Some(LevelFilter::INFO)
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -114,9 +121,7 @@ mod tests {
     use super::*;
     use crate::{Config, Level as LogLevel, LogFile, SystemClock};
 
-    #[test]
-    fn events_reach_the_debug_log_with_their_fields() {
-        let dir = tempfile::tempdir().unwrap();
+    fn open(dir: &std::path::Path) -> Arc<Diagnostics> {
         let config = Config {
             app_level: LogLevel::Info,
             debug_level: LogLevel::Debug,
@@ -125,11 +130,17 @@ mod tests {
             pid: 1,
             max_bytes: crate::DEFAULT_MAX_BYTES,
         };
-        let diagnostics = Arc::new(Diagnostics::open(
-            dir.path(),
+        Arc::new(Diagnostics::open(
+            dir,
             config,
             Arc::new(SystemClock::default()),
-        ));
+        ))
+    }
+
+    #[test]
+    fn events_reach_the_debug_log_with_their_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let diagnostics = open(dir.path());
         let bridge = TracingBridge::new(Arc::clone(&diagnostics));
 
         tracing::subscriber::with_default(bridge, || {
@@ -140,5 +151,24 @@ mod tests {
         assert!(tail.contains("[tools.shell] command refused"), "{tail}");
         assert!(tail.contains("\"reason\":\"too-long\""), "{tail}");
         assert!(tail.contains("\"chars\":9000"), "{tail}");
+    }
+
+    #[test]
+    fn only_warnings_and_the_sandbox_info_lines_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let diagnostics = open(dir.path());
+        let bridge = TracingBridge::new(Arc::clone(&diagnostics));
+
+        tracing::subscriber::with_default(bridge, || {
+            tracing::info!(target: "tools.vm", "vm starting");
+            tracing::info!(target: "engine.llama", "server ready");
+            tracing::debug!(target: "tools.vm", "container listed");
+        });
+
+        let tail = diagnostics.read_tail(LogFile::App, None);
+        assert!(tail.contains("[tools.vm] vm starting"), "{tail}");
+        let debug = diagnostics.read_tail(LogFile::Debug, None);
+        assert!(!debug.contains("server ready"), "{debug}");
+        assert!(!debug.contains("container listed"), "{debug}");
     }
 }

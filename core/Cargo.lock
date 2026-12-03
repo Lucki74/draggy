@@ -571,6 +571,7 @@ name = "draggy-cli"
 version = "0.1.0"
 dependencies = [
  "draggy-agent",
+ "draggy-diagnostics",
  "draggy-providers",
  "draggy-testkit",
  "draggy-tools",
@@ -733,6 +734,7 @@ name = "draggy-tools"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "draggy-diagnostics",
  "draggy-testkit",
  "hex",
  "icu_collator",
