@@ -46,6 +46,7 @@ static RUNNER_FOLDER: LazyLock<Option<Regex>> =
 static MACOS_ARCHIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-bin-macos-").ok());
 static VARIANT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-bin-(?:win|ubuntu)-(.+?)-(?:x64|arm64)\.").ok());
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static BUILD_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^b([0-9]+)$").ok());
 static CUDA_ARCHIVE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^llama-(b[0-9]+)-bin-\w+-cuda-([0-9.]+)-x64").ok());
@@ -143,9 +144,29 @@ pub enum SetupOutcome {
         binary_path: PathBuf,
         runner_type: &'static str,
     },
-    NotReady {
-        error: String,
-    },
+    NotReady(SetupFailure),
+}
+
+/// Why an install failed. `cause` is "unreachable", "checksum", "no-release" or "other", so the app can say which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    pub error: String,
+    pub cause: &'static str,
+}
+
+impl From<&BinaryError> for SetupFailure {
+    fn from(error: &BinaryError) -> Self {
+        let cause = match error {
+            BinaryError::Transfer(_) | BinaryError::Parse(_) => "unreachable",
+            BinaryError::Checksum(_) => "checksum",
+            BinaryError::NoRelease => "no-release",
+            _ => "other",
+        };
+        Self {
+            error: error.to_string(),
+            cause,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1110,6 +1131,8 @@ where
     D: Downloader,
     X: Extractor,
 {
+    // One install at a time: a second caller waits, then finds the first one's engine in place.
+    let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
@@ -1122,9 +1145,7 @@ where
 
     let stage_dir = PathBuf::from(format!("{}.staging", llama_dir.display()));
     if let Err(error) = remove_tree(&stage_dir) {
-        return SetupOutcome::NotReady {
-            error: error.to_string(),
-        };
+        return SetupOutcome::NotReady(SetupFailure::from(&BinaryError::Io(error)));
     }
     let result = run_setup(
         kit, platform, &llama_dir, &stage_dir, vram_gb, nvidia, progress,
@@ -1143,9 +1164,7 @@ where
             if state.present {
                 ready(state)
             } else {
-                SetupOutcome::NotReady {
-                    error: error.to_string(),
-                }
+                SetupOutcome::NotReady(SetupFailure::from(&error))
             }
         }
     };
@@ -1153,6 +1172,25 @@ where
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "staging folder not removed");
     }
     outcome
+}
+
+/// The server a model start runs. A missing engine is installed as on first run; one already there is used without any
+/// request.
+pub async fn server_for_start<F>(
+    platform: &Platform,
+    user_data: &Path,
+    install: impl FnOnce() -> F,
+) -> Result<PathBuf, SetupFailure>
+where
+    F: Future<Output = SetupOutcome>,
+{
+    if let Some(binary) = find_llama_binary(platform, Some(user_data)) {
+        return Ok(binary);
+    }
+    match install().await {
+        SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
+        SetupOutcome::NotReady(failure) => Err(failure),
+    }
 }
 
 async fn run_setup<R, D, X>(
