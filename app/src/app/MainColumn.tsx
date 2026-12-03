@@ -82,7 +82,7 @@ export interface MainColumnProps {
     onLeaveTalk: () => void;
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
-    onPermissionMode?: (next: PermissionMode) => void;
+    onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
 }
@@ -228,6 +228,7 @@ export function MainColumn({
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
                             permissionMode={mode === "code" ? active.permissionMode : undefined}
+                            planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}
                             workContext={
                                 mode === "code" && active.rootPath
