@@ -47,12 +47,17 @@ Var DraggyInstallOver
 !macroend
 
 ; Sets $0 to the list of what an uninstall leaves behind, or to "" when nothing is left.
-; Takes the folders as arguments so a test can stand in for them.
+; Takes the folders as arguments so a test can stand in for them. Uses $1.
 !macro DRAGGY_WHAT_STAYS DATA_DIR WSL_DIR
   StrCpy $0 ""
   ${IfThen} ${FileExists} "${DATA_DIR}\*.*" ${|} StrCpy $0 "$0$\r$\n- $(draggyStaysData)${DATA_DIR}" ${|}
   ${IfThen} ${FileExists} "${WSL_DIR}\wsl.exe" ${|} StrCpy $0 "$0$\r$\n- WSL" ${|}
-  ${IfThen} ${FileExists} "${WSL_DIR}\wslc.exe" ${|} StrCpy $0 "$0$\r$\n- $(draggyStaysImage)" ${|}
+  ${If} ${FileExists} "${WSL_DIR}\wslc.exe"
+    ; Each user has their own image store, so only this user's list tells. findstr exits 0 when a line names it.
+    nsExec::Exec /TIMEOUT=30000 '"$SYSDIR\cmd.exe" /c ""${WSL_DIR}\wslc.exe" image list | findstr /c:draggy-sandbox"'
+    Pop $1
+    ${IfThen} $1 == 0 ${|} StrCpy $0 "$0$\r$\n- $(draggyStaysImage)" ${|}
+  ${EndIf}
 !macroend
 
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
@@ -109,7 +114,7 @@ LangString draggyStaysData 1033 "Your data folder: "
 LangString draggyStaysData 1036 "Votre dossier de données : "
 LangString draggyStaysData 1034 "Tu carpeta de datos: "
 LangString draggyStaysData 1049 "Ваша папка с данными: "
-LangString draggyStaysImage 1033 "The command sandbox image in WSL, about 154 MB"
-LangString draggyStaysImage 1036 "L'image du bac à sable des commandes dans WSL, environ 154 Mo"
-LangString draggyStaysImage 1034 "La imagen del entorno aislado de comandos en WSL, unos 154 MB"
-LangString draggyStaysImage 1049 "Образ изолированной среды для команд в WSL, около 154 МБ"
+LangString draggyStaysImage 1033 "The command sandbox image in WSL"
+LangString draggyStaysImage 1036 "L'image du bac à sable des commandes dans WSL"
+LangString draggyStaysImage 1034 "La imagen del entorno aislado de comandos en WSL"
+LangString draggyStaysImage 1049 "Образ изолированной среды для команд в WSL"
