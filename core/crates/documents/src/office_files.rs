@@ -85,6 +85,80 @@ pub const EXECUTABLE_EXTENSIONS: &[&str] = &[
     ".jnlp",
     ".ps1xml",
     ".psc1",
+    // Windows: installers, launchers and settings files that run or load code when opened.
+    ".appinstaller",
+    ".appxbundle",
+    ".msixbundle",
+    ".wsb",
+    ".rdp",
+    ".theme",
+    ".themepack",
+    ".deskthemepack",
+    ".diagcfg",
+    ".diagpkg",
+    ".job",
+    ".ins",
+    ".isp",
+    ".shb",
+    ".shs",
+    ".sys",
+    ".ocx",
+    ".mde",
+    ".accde",
+    ".ade",
+    ".adp",
+    ".msh",
+    ".msh1",
+    ".msh2",
+    ".mshxml",
+    ".msh1xml",
+    ".msh2xml",
+    ".ps2",
+    ".ps2xml",
+    ".psc2",
+    ".xnk",
+    ".xla",
+    ".xlam",
+    ".ppa",
+    ".ppam",
+    // Scripts an installed interpreter runs on a double-click.
+    ".pl",
+    ".rb",
+    ".rbw",
+    ".tcl",
+    ".pyz",
+    ".pyzw",
+    ".pyc",
+    ".pyo",
+    ".ahk",
+    ".au3",
+    // macOS: launchers, installers and bundles.
+    ".terminal",
+    ".tool",
+    ".fileloc",
+    ".webloc",
+    ".inetloc",
+    ".afploc",
+    ".ftploc",
+    ".vncloc",
+    ".mailloc",
+    ".term",
+    ".mobileconfig",
+    ".mpkg",
+    ".workflow",
+    ".prefpane",
+    ".kext",
+    // Linux: shells, packages and software-centre installers.
+    ".csh",
+    ".tcsh",
+    ".ksh",
+    ".fish",
+    ".deb",
+    ".rpm",
+    ".snap",
+    ".flatpak",
+    ".flatpakref",
+    ".flatpakrepo",
 ];
 
 /// The lowercase extension with its dot, or an empty string when there is none.
@@ -162,6 +236,16 @@ mod tests {
         assert!(is_executable_name("invoice.pdf.exe"));
         assert!(!is_executable_name("executive-summary.docx"));
         assert!(!is_executable_name("Makefile"));
+    }
+
+    #[test]
+    fn launchers_of_each_system_count_as_executable() {
+        let names = "a.lnk a.url a.scf a.library-ms a.settingcontent-ms a.wsb a.rdp a.theme a.appinstaller \
+            a.command a.terminal a.fileloc a.webloc a.app a.desktop a.AppImage a.deb a.flatpakref a.rb a.pl a.pyz \
+            a.afploc a.ftploc a.vncloc a.mailloc a.ahk a.au3 a.term";
+        for name in names.split_whitespace() {
+            assert!(is_executable_name(name), "{name}");
+        }
     }
 
     #[test]
