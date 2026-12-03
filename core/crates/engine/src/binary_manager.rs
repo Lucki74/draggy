@@ -21,8 +21,11 @@ use crate::platform::{Arch, Os, Platform};
 use crate::vram_probe::parse_nvidia_info;
 use draggy_web::policy::UrlPolicy;
 
+/// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+/// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
+const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
 pub const META_FILE: &str = "engine.json";
 const NVIDIA_LINUX_DRIVER: [&str; 5] = [
@@ -961,20 +964,25 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let pick = |release: &Release| {
-        pick_release_assets(platform.os, platform.arch, &release.assets, &profile)
-            .main
-            .is_some()
-    };
     let release = match wanted {
         Some(release) => release.clone(),
         None => {
             let releases: Vec<Release> =
                 fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
+            let now = (kit.clock)();
             // llama.cpp flags every build a prerelease, so only drafts are skipped.
             releases
                 .into_iter()
-                .find(|entry| !entry.draft && pick(entry))
+                .find(|entry| {
+                    !entry.draft
+                        && settled(entry.published_at.as_deref(), now)
+                        && verifiable(&pick_release_assets(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                        ))
+                })
                 .ok_or(BinaryError::NoRelease)?
         }
     };
@@ -1050,17 +1058,35 @@ where
     })
 }
 
-/// Checks the archive against GitHub's published digest when there is one.
-fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
-    let expected = asset
+/// Whether a release was published at least three days ago. A missing time counts as now.
+pub fn settled(published_at: Option<&str>, now: i64) -> bool {
+    now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+}
+
+/// GitHub's published sha256 of a file, without its prefix.
+fn published_sha256(asset: &Asset) -> Option<&str> {
+    asset
         .digest
         .as_deref()
-        .unwrap_or("")
-        .trim_start_matches("sha256:");
-    if expected.is_empty() {
-        tracing::info!(target: "engine.binary", asset = asset.name.as_str(), "no published checksum");
-        return Ok(());
-    }
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .filter(|hex| !hex.is_empty())
+}
+
+/// Whether the build has a main file and every file it needs has a published sha256.
+pub fn verifiable(picked: &Picked<'_>) -> bool {
+    picked.main.is_some()
+        && [picked.main, picked.extra]
+            .iter()
+            .flatten()
+            .all(|asset| published_sha256(asset).is_some())
+}
+
+/// Checks the archive against GitHub's published digest and refuses a file without one.
+fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
+    let Some(expected) = published_sha256(asset) else {
+        tracing::error!(target: "engine.binary", asset = asset.name.as_str(), "no published checksum");
+        return Err(BinaryError::Checksum(asset.name.clone()));
+    };
     if sha256_hex(archive)? != expected {
         tracing::error!(target: "engine.binary", asset = asset.name.as_str(), "checksum mismatch");
         return Err(BinaryError::Checksum(asset.name.clone()));
