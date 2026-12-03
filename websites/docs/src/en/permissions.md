@@ -33,7 +33,19 @@ On Linux, commands run in a Debian virtual machine that sees only the project fo
 
 On macOS, commands do not run in a sandbox yet. Each one asks you first and then runs directly on your computer, except in **YOLO**, which asks for none.
 
-Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later. If a hook cannot start, times out or fails, the tool call goes ahead and the chat names the hook and the error.
+Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later.
+
+A PreToolUse hook that gives no answer stops the tool call it checks, in every mode. The model is told why each time, and the chat shows the cause and where to fix or turn off the hook once per chat. These block:
+
+- The hook cannot start: its shell is not installed, the shell cannot find or run its command, or the project folder is missing. A hook script whose own command is not installed counts too, because the shell reports both cases the same way.
+- The hook runs past its timeout, 60 seconds unless you set another, at most 600.
+- The hook's own process is stopped before it finishes. When a program the hook started is stopped instead, the hook ends with an exit code and counts as a failed hook. Stopping the chat yourself does not count. On Windows a stopped hook ends with an exit code, so there it counts as a failed hook.
+- In a project whose hooks you trusted, `.draggy/hooks.json` is no longer a JSON object, or its `hooks` value is not an object. Every tool call in that project stops until you fix the file in an editor or remove it.
+
+These do not block:
+
+- A hook that exits with a code other than 0 and 2. The tool call goes ahead and the chat names the hook and the error.
+- Stop, PostToolUse and SessionStart hooks. They only show the notice.
 
 ## Reading never asks
 

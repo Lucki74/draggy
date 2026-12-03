@@ -2,17 +2,28 @@
 
 import { logRendererError } from "../logger";
 import { buildHookPayload, decideFromExit, hooksFor, type HookDecision, type HookEntry, type HookEvent } from "./hooks";
+import { PROJECT_HOOKS_PATH } from "./projectHooks";
 
 /** Shown in the chat, so a skipped or failed hook is never silent. */
-export type HookNotice = { kind: "untrusted" } | { kind: "error"; event: HookEvent; message: string };
+export type HookNotice =
+  | { kind: "untrusted" }
+  | { kind: "error"; event: HookEvent; message: string }
+  | { kind: "unanswered"; event: HookEvent; command: string; cause: Unanswered["cause"]; message: string; seconds: number; project: boolean }
+  | { kind: "unreadable"; message: string };
+
+type Unanswered = Extract<HookDecision, { action: "unanswered" }>;
+
+/** Hooks that never answered and hooks files that cannot be read, which the chat was already told about. */
+const shownOnce = new Set<string>();
 
 export interface HookRunContext {
   /** User hooks. Config order is run order. */
   entries: HookEntry[];
-  /** Project hooks, read on the first hook call of the turn so the turn starts at once. Untrusted ones are not returned. */
-  loadProject?: () => Promise<{ entries: HookEntry[]; untrusted: boolean }>;
-  /** Shows a notice in the chat. */
-  onNotice?: (notice: HookNotice) => void;
+  /** Project hooks, read on the first hook call of the turn so the turn starts at once. Untrusted ones are not returned;
+   * `unreadable` says why a trusted project's file cannot be read. */
+  loadProject?: () => Promise<{ entries: HookEntry[]; untrusted: boolean; unreadable?: string | null }>;
+  /** Shows a notice in the chat and says whether it was shown; a replaced turn drops it. */
+  onNotice?: (notice: HookNotice) => boolean;
   /** The project folder, or "" for a chat with none. */
   workspaceId: string;
   chatId: string;
@@ -57,32 +68,42 @@ export function createHookRunner(context: HookRunContext): HookRunner {
         payload: JSON.stringify(payload),
         timeoutMs: entry.timeout * 1000,
       });
-      if (result.error) return { action: "error", message: result.error };
+      if (result.error) return { action: "unanswered", cause: "cannotStart", message: result.error };
+      // Stopping the chat ends the hook; that is a cancel, not a hook that failed.
+      if (context.signal?.aborted) return { action: "continue" };
       return decideFromExit(event, result.exitCode ?? null, result.stdout ?? "", result.stderr ?? "", result.timedOut === true);
     } catch (error) {
       logRendererError("agent", "hook run failed", error, { event, entryKind: entry.event });
-      return { action: "error", message: error instanceof Error ? error.message : String(error) };
+      return { action: "unanswered", cause: "cannotStart", message: error instanceof Error ? error.message : String(error) };
     } finally {
       context.signal?.removeEventListener("abort", cancel);
     }
   };
 
-  let allEntries: Promise<HookEntry[]> | null = null;
-  const entriesNow = (): Promise<HookEntry[]> => {
+  /** Shows a notice once per chat and key, marking the key only when the chat took the notice. */
+  const noticeOnce = (key: string, notice: HookNotice) => {
+    const scoped = `${context.chatId}\n${key}`;
+    if (!shownOnce.has(scoped) && context.onNotice?.(notice)) shownOnce.add(scoped);
+  };
+
+  let allEntries: Promise<{ entries: HookEntry[]; unreadable: string | null }> | null = null;
+  const entriesNow = () => {
     allEntries ??= (async () => {
-      let project: { entries: HookEntry[]; untrusted: boolean } = { entries: [], untrusted: false };
+      let project: { entries: HookEntry[]; untrusted: boolean; unreadable?: string | null } = { entries: [], untrusted: false };
       try {
         project = context.loadProject ? await context.loadProject() : project;
       } catch (error) {
         context.onNotice?.({ kind: "error", event: "SessionStart", message: error instanceof Error ? error.message : String(error) });
       }
       if (project.untrusted) context.onNotice?.({ kind: "untrusted" });
-      return [...context.entries, ...project.entries];
+      return { entries: [...context.entries, ...project.entries], unreadable: project.unreadable ?? null };
     })();
     return allEntries;
   };
 
-  /** The first deny wins; errors never block but each one is shown in the chat; SessionStart output is joined. */
+  /** The first deny wins. A hook that never answered, or a trusted project hooks file that cannot be read, blocks the
+   * tool calls it guards and is shown once per chat; other errors never block but each is shown. SessionStart output is
+   * joined. */
   const runAll = async (
     event: HookEvent,
     toolName: string | undefined,
@@ -92,9 +113,25 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     let firstError: HookDecision | null = null;
     // A cancelled chat does not start Stop or Post hooks; a running one was already ended.
     if (context.signal?.aborted && event !== "PreToolUse" && event !== "SessionStart") return { action: "continue" };
-    for (const entry of hooksFor(await entriesNow(), event, toolName)) {
+    const { entries, unreadable } = await entriesNow();
+    if (unreadable) {
+      noticeOnce(PROJECT_HOOKS_PATH, { kind: "unreadable", message: unreadable });
+      const why = `the project's hooks file ${PROJECT_HOOKS_PATH} cannot be read: ${unreadable}`;
+      if (event === "PreToolUse") return { action: "deny", message: `This call was blocked because ${why}. Tell the user; it stays blocked until they fix or remove the file.` };
+    }
+    for (const entry of hooksFor(entries, event, toolName)) {
       const decision = await runOne(entry, event, input);
       if (decision.action === "deny") return decision;
+      if (decision.action === "unanswered") {
+        const { cause, message } = decision;
+        const project = !context.entries.includes(entry);
+        const notice = { kind: "unanswered", event, command: entry.command, cause, message, seconds: entry.timeout, project } as const;
+        noticeOnce([event, entry.matcher, entry.command, cause].join("\n"), notice);
+        const what = cause === "cannotStart" ? `could not start: ${message}` : cause === "timedOut" ? `timed out after ${entry.timeout} s` : "was stopped before it finished";
+        if (event === "PreToolUse") return { action: "deny", message: `This call was blocked because the hook "${entry.command}" ${what}. Tell the user; it stays blocked until they fix or turn off the hook.` };
+        firstError ??= { action: "error", message: `${entry.command}: ${decision.message}` };
+        continue;
+      }
       if (decision.action === "error") {
         const named = { action: "error" as const, message: `${entry.command}: ${decision.message}` };
         firstError ??= named;
@@ -113,4 +150,15 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     runLifecycleHook: (event, stopHookActive) =>
       runAll(event, undefined, { stopHookActive }),
   };
+}
+
+/** The chat line for a hook notice. A hook that never answered is named with its cause and where to fix it. */
+export function hookNoticeText(notice: HookNotice, t: (key: string) => string): string {
+  if (notice.kind === "untrusted") return t("hooksUntrustedNotice");
+  if (notice.kind === "error") return `${t("hookFailedNotice")} ${notice.event}: ${notice.message}`;
+  if (notice.kind === "unreadable") return t("hooksFileUnreadable").replace("{error}", notice.message);
+  const what = notice.cause === "cannotStart" ? "hookCannotStart" : notice.cause === "timedOut" ? "hookTimedOut" : "hookKilled";
+  const error = notice.message.trim().replace(/\.$/, "");
+  const where = t(notice.project ? "hookFixInProject" : "hookFixInSettings");
+  return `${t(what).replace("{command}", () => notice.command).replace("{error}", () => error).replace("{seconds}", String(notice.seconds))} ${where}`;
 }
