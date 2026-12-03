@@ -1171,7 +1171,8 @@ where
         return Err(BinaryError::Incomplete);
     }
     write_engine_meta(&staged_root, &meta);
-    install_staged(platform, &staged_root, llama_dir, false)?;
+    // Replace, not merge: a backend left from the old build, such as ggml-hip.dll, would load beside the new one.
+    install_staged(platform, &staged_root, llama_dir, true)?;
     Ok(())
 }
 

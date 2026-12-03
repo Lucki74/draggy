@@ -204,6 +204,50 @@ async fn an_engine_already_inside_is_ready_without_a_download() {
 }
 
 #[tokio::test]
+async fn a_rocm_install_on_windows_is_replaced_by_the_vulkan_build() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(root.path(), "");
+    let llama = platform.engine_dir(root.path());
+    for file in ["llama-server.exe", "ggml-hip.dll", "amdhip64_7.dll"] {
+        write(&llama.join(file), "x");
+    }
+
+    let runner = ScriptedRunner::new(vec![]);
+    let list = releases(&[release(
+        "b2",
+        5,
+        now(),
+        &[
+            "llama-b2-bin-win-rocm-10.0-x64.zip",
+            "llama-b2-bin-win-vulkan-x64.zip",
+        ],
+    )]);
+    let net = FakeNet::new(&list, b"zip");
+    let extract = FakeExtract {
+        files: vec!["llama-server.exe", "ggml-vulkan.dll"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
+    let outcome =
+        ensure_engine_ready(&kit, &platform, root.path(), 20.0, false, &no_progress).await;
+
+    assert!(
+        matches!(
+            outcome,
+            SetupOutcome::Ready {
+                runner_type: "vulkan",
+                ..
+            }
+        ),
+        "got {outcome:?}"
+    );
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    // A HIP backend left beside Vulkan loads too when AMD's runtime is on PATH, and splits the model across both.
+    assert!(!llama.join("ggml-hip.dll").exists());
+}
+
+#[tokio::test]
 async fn a_local_ollama_install_is_adopted_into_the_app_folder() {
     let local = tempfile::tempdir().expect("temp dir");
     let ollama = local
