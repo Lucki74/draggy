@@ -57,7 +57,7 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
  * download, or on Windows first WSL, with the installer's step behind its administrator prompt. Until then every
  * command asks first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
-  const { status, installing, failure, bootFailure } = useSandbox();
+  const { status, installing, failure, wslOffline, bootFailure } = useSandbox();
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
@@ -87,7 +87,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           </button>
         </>
       )}
-      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>}
+      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${wslOffline ? t("sandboxWslOffline") : failure}`}</span>}
       {asking && status.state === "needsWsl" && (
         <ConfirmDialog
           title={t("sandboxWslConfirmTitle")}

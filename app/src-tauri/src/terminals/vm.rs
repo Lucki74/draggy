@@ -114,6 +114,9 @@ mod host {
                 Err(WslSetupError::Declined) => {
                     return json!({ "success": false, "declined": true });
                 }
+                Err(error @ WslSetupError::Offline) => {
+                    return json!({ "success": false, "offline": true, "error": error.to_string() });
+                }
                 other => other.map_err(|error| error.to_string()),
             }
         };
@@ -380,8 +383,8 @@ pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     }
 }
 
-/// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt. The renderer calls it only
-/// after the user agreed. Answers `declined` when the user said No at the prompt.
+/// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt, only after the user agreed.
+/// Answers `declined` when the user said No at the prompt, `offline` when Windows reported no internet.
 pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::install_wsl(data_dir, resource_dir).await;

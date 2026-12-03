@@ -11,6 +11,8 @@ export interface SandboxState {
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
+  /** WSL's step failed while Windows reported no internet, which the notice says in place of the exit code. */
+  wslOffline: boolean;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
   bootFailure: string | null;
   /** The open chat's project, whose git notice shows. */
@@ -23,6 +25,7 @@ let state: SandboxState = {
   status: { state: "none" },
   installing: false,
   failure: null,
+  wslOffline: false,
   bootFailure: null,
   workspaceId: null,
   gitNotices: {},
@@ -68,12 +71,15 @@ export async function refreshSandbox(): Promise<void> {
 export async function installWsl(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api || state.installing) return;
-  publish({ installing: true, failure: null });
+  publish({ installing: true, failure: null, wslOffline: false });
   let installed = false;
   try {
     const answer = await api.installWsl();
     installed = answer.success;
-    publish({ failure: answer.success || answer.declined === true ? null : (answer.error ?? "") });
+    publish({
+      failure: answer.success || answer.declined === true ? null : (answer.error ?? ""),
+      wslOffline: answer.offline === true,
+    });
   } catch (error) {
     logRendererError("sandbox", "WSL install failed", error);
     publish({ failure: String(error) });

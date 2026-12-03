@@ -2216,7 +2216,7 @@ declare global {
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
-        installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean }>;
+        installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

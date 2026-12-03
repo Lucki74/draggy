@@ -243,10 +243,26 @@ impl Setup {
             return Ok(());
         }
         let _ = std::fs::remove_file(self.requested());
+        let code = ended.as_ref().ok().and_then(|(code, _)| *code);
+        // The elevated wsl.exe's own words cannot be read back, so Windows' connectivity names the usual cause.
+        if !matches!(code, Some(0 | DECLINED)) && self.offline().await {
+            return Err(WslSetupError::Offline);
+        }
         Err(match ended {
             Ok((code, said)) => install_failure(code, &said),
             Err(error) => WslSetupError::Failed(error),
         })
+    }
+
+    /// Whether Windows reports no internet on any network, which WSL's installer needs. A failed reading is not offline.
+    async fn offline(&self) -> bool {
+        let script = "Get-NetConnectionProfile | ForEach-Object { $_.IPv4Connectivity; $_.IPv6Connectivity }";
+        let args = ["-NoProfile", "-NonInteractive", "-Command", script];
+        run(&self.powershell(), &args, PROBE)
+            .await
+            .is_ok_and(|output| {
+                output.success && !output.stdout.lines().any(|line| line.trim() == "Internet")
+            })
     }
 
     /// Downloads the image with `fetch`, checks its SHA-256 against the pin and imports it into the user's WSL
@@ -401,6 +417,8 @@ fn elevate_script(wsl: &Path, args: &str) -> String {
 pub enum WslSetupError {
     /// The user answered No at the UAC prompt.
     Declined,
+    /// It failed while Windows reported no internet, which WSL's installer downloads WSL from.
+    Offline,
     Failed(String),
 }
 
@@ -410,6 +428,9 @@ impl std::fmt::Display for WslSetupError {
             Self::Declined => {
                 f.write_str("Windows did not get administrator rights, so WSL was not installed.")
             }
+            Self::Offline => f.write_str(
+                "WSL's installer failed while Windows reports no internet connection, which it needs to download WSL.",
+            ),
             Self::Failed(error) => f.write_str(error),
         }
     }
@@ -861,6 +882,41 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let (calls, result) = elevated_once(&machine, 0, true).await;
         assert!(calls.is_empty(), "WSL is set up, so nothing is elevated");
         assert_eq!(result, Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_install_while_windows_reports_no_internet_says_so() {
+        let machine = fake::Machine::new();
+        let powershell = "system/WindowsPowerShell/v1.0/powershell.exe";
+        for (connectivity, offline) in [
+            ("echo LocalNetwork; echo NoTraffic", true),
+            ("exit 0", true),
+            ("echo NoTraffic; echo Internet", false),
+            (
+                "echo 'Get-NetConnectionProfile : introuvable' >&2; exit 1",
+                false,
+            ),
+        ] {
+            machine.program(powershell, connectivity);
+            let (_, result) = elevated_once(&machine, 1, false).await;
+            let Err(error) = result else {
+                panic!("installed");
+            };
+            assert_eq!(
+                error == WslSetupError::Offline,
+                offline,
+                "{connectivity}: {error}"
+            );
+        }
+        assert!(machine.calls().contains("Get-NetConnectionProfile"));
+        machine.program(powershell, "exit 0");
+        let (_, result) = elevated_once(&machine, DECLINED, false).await;
+        assert_eq!(
+            result,
+            Err(WslSetupError::Declined),
+            "a No is not called offline"
+        );
     }
 
     /// The containers `sweep_runs` removed when Get-Process answers with `processes`.

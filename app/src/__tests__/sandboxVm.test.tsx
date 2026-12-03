@@ -15,7 +15,9 @@ async function withStatus(status: SandboxStatus) {
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true })),
-    installWsl: vi.fn(async (): Promise<{ success: boolean; error?: string; declined?: boolean }> => ({ success: true })),
+    installWsl: vi.fn(
+      async (): Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }> => ({ success: true }),
+    ),
     prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
     gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
@@ -139,6 +141,17 @@ describe("setting up the sandbox on Windows", () => {
     expect(screen.getByRole("status").textContent).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1");
     expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
     expect(api.installWsl).toHaveBeenCalledTimes(2);
+  });
+
+  it("says Windows reports no internet in place of the exit code, and keeps the button", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed while offline" });
+    await setUpWsl();
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("sandboxSetupFailed sandboxWslOffline");
+    expect(text).not.toContain("WSL's installer failed");
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
   });
 
   it("offers WSL's step nowhere else: not on Linux or macOS, not once WSL is there", async () => {
