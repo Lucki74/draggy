@@ -228,50 +228,6 @@ async fn an_engine_already_inside_is_ready_without_a_download() {
 }
 
 #[tokio::test]
-async fn a_rocm_install_on_windows_is_replaced_by_the_vulkan_build() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let platform = windows_with(root.path(), "");
-    let llama = platform.engine_dir(root.path());
-    for file in ["llama-server.exe", "ggml-hip.dll", "amdhip64_7.dll"] {
-        write(&llama.join(file), "x");
-    }
-
-    let runner = ScriptedRunner::new(vec![]);
-    let list = releases(&[release(
-        "b2",
-        5,
-        now(),
-        &[
-            "llama-b2-bin-win-rocm-10.0-x64.zip",
-            "llama-b2-bin-win-vulkan-x64.zip",
-        ],
-    )]);
-    let net = FakeNet::new(&list, b"zip");
-    let extract = FakeExtract {
-        files: vec!["llama-server.exe", "ggml-vulkan.dll"],
-    };
-    let policy = Mutex::new(UrlPolicy::new());
-    let clock = || now();
-    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
-    let outcome =
-        ensure_engine_ready(&kit, &platform, root.path(), 20.0, false, &no_progress).await;
-
-    assert!(
-        matches!(
-            outcome,
-            SetupOutcome::Ready {
-                runner_type: "vulkan",
-                ..
-            }
-        ),
-        "got {outcome:?}"
-    );
-    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
-    // A HIP backend left beside Vulkan loads too when AMD's runtime is on PATH, and splits the model across both.
-    assert!(!llama.join("ggml-hip.dll").exists());
-}
-
-#[tokio::test]
 async fn a_local_ollama_install_is_adopted_into_the_app_folder() {
     let local = tempfile::tempdir().expect("temp dir");
     let ollama = local
@@ -1389,4 +1345,114 @@ async fn a_model_start_cut_off_mid_download_leaves_nothing_installed_and_the_nex
         Some("b500")
     );
     assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
+}
+
+/// A model start on a Windows PC with an AMD card and no NVIDIA driver, as the app runs it.
+async fn start_on_windows(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFailure> {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let runner = ScriptedRunner::new(vec![]);
+    let extract = FakeExtract {
+        files: vec!["llama-server.exe", "ggml-vulkan.dll"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(&runner, net, &extract, &policy, &clock);
+    server_for_start(&platform, user_data, || {
+        ensure_engine_ready(&kit, &platform, user_data, 20.0, false, &no_progress)
+    })
+    .await
+}
+
+/// The app's engine folder as an earlier install left it: the server, one backend and `engine.json`.
+fn engine_left_by(llama: &Path, server: &str, backend: &str, variant: &str) {
+    write(&llama.join(server), "x");
+    write(&llama.join(backend), "x");
+    write(
+        &llama.join("engine.json"),
+        &format!(r#"{{"tag":"b400","variant":"{variant}"}}"#),
+    );
+}
+
+fn windows_listing(age_days: i64) -> String {
+    releases(&[release(
+        "b500",
+        age_days,
+        now(),
+        &[
+            "llama-b500-bin-win-rocm-10.0-x64.zip",
+            "llama-b500-bin-win-vulkan-x64.zip",
+        ],
+    )])
+}
+
+#[tokio::test]
+async fn a_model_start_replaces_a_rocm_engine_on_windows_with_vulkan() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+
+    let started = start_on_windows(&net, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    let meta = read_engine_meta(&llama);
+    assert_eq!(meta.get("variant").and_then(|v| v.as_str()), Some("vulkan"));
+    assert!(llama.join("ggml-vulkan.dll").exists());
+    assert!(!llama.join("ggml-hip.dll").exists());
+}
+
+#[tokio::test]
+async fn a_model_start_keeps_the_rocm_engine_when_vulkan_cannot_be_fetched() {
+    // Offline, then a release younger than three days.
+    for listing in [String::new(), windows_listing(1)] {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+        let net = FakeNet::new(&listing, b"abc");
+
+        let started = start_on_windows(&net, user_data.path()).await;
+
+        assert_eq!(started, Ok(llama.join("llama-server.exe")));
+        assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+        assert!(llama.join("ggml-hip.dll").exists());
+        let meta = read_engine_meta(&llama);
+        assert_eq!(
+            meta.get("variant").and_then(|v| v.as_str()),
+            Some("rocm-10.0")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request() {
+    let cases = [
+        ("vulkan", "ggml-vulkan.dll"),
+        ("cuda-12.4", "ggml-cuda.dll"),
+        ("cpu", "ggml-cpu.dll"),
+    ];
+    for (variant, backend) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", backend, variant);
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+
+        let started = start_on_windows(&net, user_data.path()).await;
+
+        assert_eq!(started, Ok(llama.join("llama-server.exe")), "{variant}");
+        assert_eq!(net.texts.load(Ordering::Relaxed), 0, "{variant}");
+    }
+
+    // Linux ROCm builds use the card when AMD's runtime is installed, so they stay.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
+
+    let started = server_for_start(&linux(), user_data.path(), || async {
+        panic!("a Linux ROCm engine was set up again")
+    })
+    .await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
 }

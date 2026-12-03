@@ -1175,7 +1175,7 @@ where
 }
 
 /// The server a model start runs. A missing engine is installed as on first run; one already there is used without any
-/// request.
+/// request, unless it is a Windows ROCm build, which is set up again and kept when that fails.
 pub async fn server_for_start<F>(
     platform: &Platform,
     user_data: &Path,
@@ -1184,13 +1184,24 @@ pub async fn server_for_start<F>(
 where
     F: Future<Output = SetupOutcome>,
 {
-    if let Some(binary) = find_llama_binary(platform, Some(user_data)) {
-        return Ok(binary);
+    let found = find_llama_binary(platform, Some(user_data));
+    let own = platform.engine_dir(user_data);
+    if let Some(binary) = &found
+        && !(binary.starts_with(&own) && is_windows_rocm(platform, &own))
+    {
+        return Ok(binary.clone());
     }
     match install().await {
         SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
-        SetupOutcome::NotReady(failure) => Err(failure),
+        SetupOutcome::NotReady(failure) => found.ok_or(failure),
     }
+}
+
+/// Windows ROCm builds lack hipBLAS and run on the CPU, and the Windows runner table skips them.
+fn is_windows_rocm(platform: &Platform, llama_dir: &Path) -> bool {
+    let meta = read_engine_meta(llama_dir);
+    let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
+    platform.os == Os::Windows && (variant.starts_with("rocm") || variant.starts_with("hip"))
 }
 
 async fn run_setup<R, D, X>(
