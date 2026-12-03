@@ -79,6 +79,7 @@ export const defaultSettings: AppSettings = {
   telegramMode: "chat",
   hookTrust: {},
   priceRefresh: true,
+  autoUpdate: true,
   displayCurrency: "USD",
 };
 
@@ -145,11 +146,6 @@ export function loadSettings(): AppSettings {
   }
   if (parsed.telegramMode !== undefined && parsed.telegramMode !== "chat" && parsed.telegramMode !== "code") {
     delete parsed.telegramMode;
-    migrated = true;
-  }
-  // Updating is always on now, with no setting.
-  if ("autoUpdate" in parsed) {
-    delete (parsed as { autoUpdate?: unknown }).autoUpdate;
     migrated = true;
   }
   // Auto memory is always on now, with no setting.

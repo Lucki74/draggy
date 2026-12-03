@@ -4,11 +4,12 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { allTools } from "../tools/registry";
+import { translations } from "../translations";
+import { putOff } from "../updates/offer";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
 
-/** The shell around every screen: the settings overlay that has to stay mounted and opaque, and the
- * dialog offering an update that finished downloading. */
+/** The shell around every screen: the settings overlay that has to stay mounted and opaque. */
 
 describe("the app shell", () => {
   let api: FakeApi;
@@ -81,68 +82,6 @@ describe("the app shell", () => {
     fireEvent.keyDown(composer!, { key: ",", code: "Comma", ...modifier });
 
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
-  });
-
-  it("offers an update that was already downloaded when the window opened", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(screen.getByText(/9\.9\.9/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /install now/i })).toBeTruthy();
-  });
-
-  it("shows the build number and the release notes in the dialog", async () => {
-    api.updaterState = { status: "ready", version: "3.0.7", notes: "Faster start." };
-    render(<App />);
-
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(screen.getByText(/build 7/)).toBeTruthy();
-    expect(screen.getByText("What's new")).toBeTruthy();
-    expect(screen.getByText("Faster start.")).toBeTruthy();
-  });
-
-  it("offers one that finishes while the window is open", async () => {
-    render(<App />);
-    await screen.findAllByText("Appearance");
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    await act(async () => api.updater.emit({ status: "ready", version: "9.9.9" }));
-
-    expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("stays quiet for a check that found nothing", async () => {
-    render(<App />);
-    await screen.findAllByText("Appearance");
-
-    await act(async () => api.updater.emit({ status: "current" }));
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("asks the main process to install when told to", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    const install = await screen.findByRole("button", { name: /install now/i });
-    await act(async () => install.click());
-
-    expect(api.install).toHaveBeenCalled();
-  });
-
-  it("puts the dialog away for the rest of the session", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    const later = await screen.findByRole("button", { name: /maybe later/i });
-    await act(async () => later.click());
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    // A later state change must not bring it back and interrupt the user again.
-    await act(async () => api.updater.emit({ status: "ready", version: "9.9.9" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("registers MCP tools when a server is switched on", async () => {
@@ -308,5 +247,58 @@ describe("the chat and code switch", () => {
     await act(async () => screen.getByRole("radio", { name: "Chat" }).click());
     expect(screen.queryByText("Open a project")).toBeNull();
     expect(localStorage.getItem("draggy_mode")).toBe("chat");
+  });
+});
+
+describe("the update indicator in the title bar", () => {
+  let api: FakeApi;
+  const indicator = () => screen.queryByRole("button", { name: "Update to latest version" });
+  const available = (version: string) => ({ status: "available", version, percent: 0, notes: null });
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+    putOff(null);
+    window.history.pushState(null, "", "/");
+  });
+
+  it("stays empty with no update", async () => {
+    api.updaterState = { status: "current", version: null, percent: 0, notes: null };
+    render(<App />);
+    await screen.findAllByText("Appearance");
+    expect(indicator()).toBeNull();
+  });
+
+  it("shows an available update and opens Settings on the Updates tab", async () => {
+    api.updaterState = available("3.0.19");
+    render(<App />);
+    const button = await screen.findByRole("button", { name: "Update to latest version" });
+    await act(async () => button.click());
+    expect(await screen.findByRole("switch", { name: "Auto-update at startup" })).toBeTruthy();
+  });
+
+  it("hides after Later for that version, and comes back for a newer one", async () => {
+    api.updaterState = available("3.0.19");
+    render(<App />);
+    const button = await screen.findByRole("button", { name: "Update to latest version" });
+    await act(async () => button.click());
+    await act(async () => screen.getByRole("button", { name: "Later" }).click());
+    expect(indicator()).toBeNull();
+    await act(async () => api.updater.emit(available("3.0.20")));
+    expect(indicator()).toBeTruthy();
+  });
+
+  it("is not there during first-run setup", async () => {
+    api.updaterState = available("3.0.19");
+    window.history.pushState(null, "", "/?onboarding=true");
+    render(<App />);
+    await screen.findByRole("heading", { name: translations.en.onbWelcomeTitle });
+    expect(indicator()).toBeNull();
   });
 });

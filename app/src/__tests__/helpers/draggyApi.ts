@@ -83,6 +83,10 @@ export function installFakeDraggyApi(): FakeApi {
   };
 
   const api = {
+    // No sandbox image is set up; the rest of the sandbox bridge answers like any other stub.
+    sandbox: new Proxy({ image: async () => null } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
     providers: {
       list: async () => [],
       catalog: async () => [],

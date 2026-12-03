@@ -127,8 +127,8 @@ describe("the settings menu", () => {
     const allButtons = [...menu.querySelectorAll("button")].map((b) => b.textContent);
     expect(allButtons).toContain("Updates");
 
-    expect(screen.getByText("Current version")).toBeTruthy();
-    expect(await screen.findByText("v1.2.4")).toBeTruthy();
+    expect(screen.getByText("Versions")).toBeTruthy();
+    expect((await screen.findAllByText("v1.2.4")).length).toBeGreaterThan(0);
   });
 });
 
