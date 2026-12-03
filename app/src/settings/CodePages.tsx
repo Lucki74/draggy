@@ -169,7 +169,7 @@ interface ProjectsPageProps {
 /** Linux and Windows: whether commands in the sandbox reach the public internet, through Draggy's proxy. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status } = useSandbox();
-  if (status.state === "none") return null;
+  if (status.state === "loading" || status.state === "macos") return null;
   return (
     <Group title={t("sandboxTitle")}>
       <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>

@@ -1520,8 +1520,10 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-/** Where the model's commands can run on Linux. */
+/** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
+  | { state: "loading" }
+  | { state: "macos" }
   | { state: "ready" }
   /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
   | { state: "missing"; bytes: number; resume?: boolean }
@@ -1542,8 +1544,7 @@ export type SandboxStatus =
         | "restartPending";
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string }
-  | { state: "none" };
+  | { state: "failed"; error: string };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -1825,7 +1826,14 @@ declare global {
       browserClose: () => Promise<{ ok: true }>;
 
       createFile: (filename: string, content: string, chatId?: string) => Promise<{ success: boolean; filepath?: string; filename?: string; error?: string }>;
-      openFile: (filepath: string) => Promise<string>;
+      /** Opens a file Draggy made, or one in that workspace's project; scripts and folders are only shown. */
+      openFile: (
+        filepath: string,
+        workspaceId?: string,
+      ) => Promise<
+        | { success: true; revealed: boolean }
+        | { success: false; reason: "missing" | "refused" | "notFile" | "failed"; error?: string }
+      >;
       openCreatedFiles: () => Promise<string>;
       listCreatedFiles: () => Promise<{
         success: boolean;
@@ -1995,7 +2003,6 @@ declare global {
           error?: string;
         }>;
         /** Opens a project file in its default app; a runnable file is revealed instead. */
-        open: (workspaceId: string, path: string) => Promise<{ success: boolean; revealed?: boolean; error?: string }>;
         reveal: (workspaceId: string, path: string) => Promise<{ success: boolean; error?: string }>;
         checkpoints: (workspaceId: string) => Promise<{
           success: boolean;

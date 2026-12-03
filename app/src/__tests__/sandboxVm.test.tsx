@@ -58,12 +58,12 @@ describe("the notice when no VM can run commands", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says nothing when the VM is ready or the system has its own sandbox", async () => {
+  it("says nothing when the VM is ready or the system is a Mac, which has no sandbox", async () => {
     await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
     expect(container.textContent).toBe("");
     unmount();
-    await withStatus({ state: "none" });
+    await withStatus({ state: "macos" });
     expect(render(<SandboxNotice t={t} />).container.textContent).toBe("");
   });
 });
@@ -243,8 +243,8 @@ describe("the network setting", () => {
     expect(screen.getByText("sandboxNetworkHint")).toBeTruthy();
   });
 
-  it("is not shown where the system has its own sandbox", async () => {
-    await withStatus({ state: "none" });
+  it("is not shown on a Mac, which has no sandbox", async () => {
+    await withStatus({ state: "macos" });
     expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
   });
 });
@@ -313,5 +313,54 @@ describe("what a sandbox did to git", () => {
     expect(container.textContent).toBe("");
     act(() => publishGitNotice("project-9", { ...none, planted: ["/p/.git"] }));
     expect(container.textContent).toContain("sandboxGitPlanted /p/.git");
+  });
+});
+
+describe("where a turn's commands run while the status loads", () => {
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36";
+  const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+
+  // A fresh module, so the status starts out loading, with a status probe that answers only when told to.
+  async function loadingOn(userAgent: string) {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent });
+    let answer: (status: SandboxStatus) => void = () => {};
+    const status = vi.fn(() => new Promise<SandboxStatus>((resolve) => (answer = resolve)));
+    vi.stubGlobal("draggy", { sandbox: { status } });
+    const sandbox = await import("../app/sandbox");
+    return { sandbox, status, answer: (next: SandboxStatus) => answer(next) };
+  }
+  const soon = <T,>(promise: Promise<T>) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 50))]);
+
+  it("on Windows does not hold a turn for the WSL probe", async () => {
+    const { sandbox, status } = await loadingOn(WINDOWS);
+    expect(await soon(sandbox.commandPlace(false))).toBeUndefined();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("on a Mac waits for the status before a turn starts", async () => {
+    const { sandbox, answer } = await loadingOn(MAC);
+    const place = sandbox.commandPlace(false);
+    expect(await soon(place)).toBe("still waiting");
+    answer({ state: "macos" });
+    expect(await place).toBe("mac");
+  });
+
+  it("on a Mac whose status cannot be read, offers no place to run commands, in YOLO either", async () => {
+    const { sandbox } = await loadingOn(MAC);
+    vi.stubGlobal("draggy", { sandbox: { status: vi.fn(async () => Promise.reject(new Error("no answer"))) } });
+    expect(await sandbox.commandPlace(false)).toBeUndefined();
+    expect(await sandbox.commandPlace(true)).toBeUndefined();
+  });
+
+  it.each([
+    { state: "failed", error: "E_UNEXPECTED" },
+    { state: "missing", bytes: 154_000_000 },
+  ] as const)("on Windows with the sandbox $state, every command asks first", async (failed) => {
+    const { sandbox, answer } = await loadingOn(WINDOWS);
+    const read = sandbox.refreshSandbox();
+    answer(failed);
+    await read;
+    expect(await sandbox.commandPlace(false)).toBe("none");
   });
 });

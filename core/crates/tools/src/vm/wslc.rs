@@ -605,7 +605,6 @@ mod tests {
     /// A wslc that runs `body` and counts its calls in `calls`, as a shell script.
     #[cfg(unix)]
     fn fake_wslc(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("wslc.exe");
         let count = dir.join("calls");
         let script = format!(
@@ -613,8 +612,7 @@ mod tests {
             count.display(),
             count.display()
         );
-        std::fs::write(&path, script).expect("writes");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::spawn::write_program(&path, &script);
         path
     }
 

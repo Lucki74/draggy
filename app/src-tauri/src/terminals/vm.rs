@@ -104,7 +104,7 @@ mod host {
         #[cfg(not(windows))]
         let _ = fresh;
         let status = serde_json::to_value(current(setup).await)
-            .unwrap_or_else(|_| json!({ "state": "none" }));
+            .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
         #[cfg(windows)]
         if setup.resume_pending() {
             let mut status = status;
@@ -241,8 +241,8 @@ mod host {
         token.map(|token| token.cancel()).is_some()
     }
 
-    /// Cancels every command, since the pool waits for running ones, then stops every VM, so none outlives the app.
-    pub async fn stop_all() {
+    /// Cancels every command and leaves the VMs running.
+    pub fn cancel_all() {
         let runs: Vec<CancelToken> = RUNS
             .lock()
             .map(|mut runs| runs.drain().map(|(_, token)| token).collect())
@@ -250,6 +250,11 @@ mod host {
         for token in runs {
             token.cancel();
         }
+    }
+
+    /// Cancels every command, since the pool waits for running ones, then stops every VM, so none outlives the app.
+    pub async fn stop_all() {
+        cancel_all();
         if let Some(vms) = VMS.get() {
             vms.pool.stop_all().await;
         }
@@ -366,14 +371,14 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
-/// the reason, `failed` with WSL's error, or `none` on macOS.
+/// the reason, `failed` with WSL's error, or `macos`, which has no sandbox. `fresh` asks WSL again at once.
 pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::status(data_dir, resource_dir, fresh).await;
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir, fresh);
-        json!({ "state": "none" })
+        json!({ "state": "macos" })
     }
 }
 
@@ -406,12 +411,15 @@ pub async fn prepare(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use host::{VmRun, cancel, run, stop_all};
+pub use host::{VmRun, cancel, cancel_all, run, stop_all};
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {
     false
 }
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn cancel_all() {}
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub async fn stop_all() {}

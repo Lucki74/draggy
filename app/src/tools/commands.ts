@@ -5,7 +5,7 @@ import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
-import { publishGitNotice, recheckSandbox, refreshSandbox } from "../app/sandbox";
+import { NO_SANDBOX, publishGitNotice, recheckSandbox, refreshSandbox } from "../app/sandbox";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
  * tests and builds. Every call goes through the permission engine as a command. */
@@ -14,8 +14,13 @@ const MAX_TIMEOUT_SECONDS = 600;
 /** How much of a running command's output the step holds before it ends. */
 const LIVE_OUTPUT_CHARS = 20000;
 
+/** On a Mac, a turn that does not know where commands run gets none, since they would run on the computer. */
 function canRunCommands(environment: ToolEnvironment): boolean {
-  return Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) && !environment.readOnlyTools;
+  return (
+    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
+    !environment.readOnlyTools &&
+    !(NO_SANDBOX && environment.commandSandbox === undefined)
+  );
 }
 
 const runCommand: ToolSpec = {
@@ -73,9 +78,9 @@ const requestOutsideSandbox: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it on this computer',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  // In YOLO on Linux every command already runs on this computer, so there is nothing to ask for.
+  // In YOLO, and on a Mac, run_command already runs on this computer, so there is nothing to ask for.
   available: (environment) =>
-    canRunCommands(environment) && environment.commandSandbox !== "host",
+    canRunCommands(environment) && environment.commandSandbox !== "host" && environment.commandSandbox !== "mac",
   run: (args, ctx) => runInBox(args, ctx, true),
 };
 
@@ -92,8 +97,7 @@ const runAsAdmin: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → Windows asks, then it runs as administrator',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  available: (environment) =>
-    Boolean(environment.hasFolder && environment.canRunCommands && environment.canElevate) && !environment.readOnlyTools,
+  available: (environment) => canRunCommands(environment) && Boolean(environment.hasFolder && environment.canElevate),
   run: (args, ctx) => runInBox({ ...args, background: false }, ctx, true, true),
 };
 
@@ -110,7 +114,7 @@ async function runInBox(
     const background = args.background === true;
     const stepId = ctx.newId();
     const api = window.draggy?.commands;
-    const place = sandboxOptions(ctx.permissionMode, outside);
+    const place = sandboxOptions(ctx.permissionMode, outside || ctx.environment?.commandSandbox === "mac");
     const sandboxed = "sandbox" in place;
     recheckSandbox();
 

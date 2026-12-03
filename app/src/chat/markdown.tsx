@@ -10,7 +10,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { visit } from "unist-util-visit";
 import type { Node as UnistNode, Parent as UnistParent } from "unist";
 import { MarkdownBlockquote } from "./MarkdownAlert";
-import { MarkdownCode } from "./CodeBlock";
+import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
 
@@ -121,6 +121,7 @@ export const INLINE_COMPONENTS = {
 };
 
 export const MARKDOWN_COMPONENTS = {
+  pre: MarkdownPre,
   code: MarkdownCode,
   blockquote: MarkdownBlockquote,
   "draggy-cite": CiteChip,

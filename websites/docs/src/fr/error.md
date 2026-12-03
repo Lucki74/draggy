@@ -31,7 +31,7 @@ Draggy utilise un petit programme, le moteur, pour exécuter les modèles. Son l
 
 - Redémarrez Draggy et réessayez.
 - Cherchez `llama-server` dans la quarantaine de votre logiciel de sécurité, et autorisez-le.
-- Réinstallez Draggy si le moteur a disparu. Vos discussions et vos modèles sont conservés.
+- Si le moteur a disparu, lancez un modèle local : Draggy télécharge d'abord le moteur depuis GitHub. Si ce téléchargement échoue, vérifiez que cet ordinateur peut joindre `github.com`, puis relancez le modèle.
 
 ### Le modèle a mis trop de temps à charger {#load-timeout}
 
