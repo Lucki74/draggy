@@ -1,35 +1,27 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { PermissionMode } from "../types";
 
 /** A model that cannot use tools can only plan, so the project's permission mode follows it to Plan only
  * and, once a model with tools is chosen again, goes back to what it was. A mode the user picked in the
- * meantime is left alone. Code only: Chat has no permission modes. */
+ * meantime clears the way back. Code only: Chat has no permission modes. */
 export function useToollessPlan({
   active,
-  toolsUnavailable,
+  canUseTools,
   permissionMode,
+  planReturn,
   onPermissionMode,
 }: {
   active: boolean;
-  toolsUnavailable: boolean;
+  /** Undefined while the model is still being probed. */
+  canUseTools: boolean | undefined;
   permissionMode?: PermissionMode;
-  onPermissionMode?: (mode: PermissionMode) => void;
+  /** Saved with the project, so it outlives a restart and never reaches another project. */
+  planReturn?: PermissionMode;
+  onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
 }) {
-  const before = useRef<PermissionMode | null>(null);
-
   useEffect(() => {
-    if (!active || !permissionMode || !onPermissionMode) return;
-
-    if (toolsUnavailable) {
-      if (permissionMode !== "plan") {
-        before.current = permissionMode;
-        onPermissionMode("plan");
-      }
-      return;
-    }
-
-    const previous = before.current;
-    before.current = null;
-    if (previous && permissionMode === "plan") onPermissionMode(previous);
-  }, [active, toolsUnavailable, permissionMode, onPermissionMode]);
+    if (!active || canUseTools === undefined || !permissionMode || !onPermissionMode) return;
+    if (!canUseTools && permissionMode !== "plan") onPermissionMode("plan", permissionMode);
+    else if (canUseTools && planReturn) onPermissionMode(planReturn);
+  }, [active, canUseTools, permissionMode, planReturn, onPermissionMode]);
 }
