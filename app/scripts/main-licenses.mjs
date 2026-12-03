@@ -23,13 +23,17 @@ const npmBlocks = Object.entries(found)
     return lines.join("\n");
   });
 
-// Bundled binaries that npm does not describe, listed by hand.
+// Bundled binaries that npm does not describe, listed by hand. The build runs on the system it packages.
+const ffmpeg =
+  process.platform === "darwin"
+    ? { license: "GPL-3.0-or-later", url: "https://git.martin-riedl.de/ffmpeg/build-script", build: "9.0.2 from ffmpeg.martin-riedl.de" }
+    : { license: "LGPL-3.0-or-later", url: "https://github.com/BtbN/FFmpeg-Builds", build: "n9.1-7-gb19b76de55, BtbN lgpl build" };
 const handListed = [
   {
     name: "FFmpeg",
-    license: "LGPL-2.1-or-later",
-    url: "https://ffmpeg.org/legal.html",
-    note: "Ships as the ffmpeg/ffprobe sidecars (ffmpeg.exe and ffprobe.exe)",
+    license: ffmpeg.license,
+    url: ffmpeg.url,
+    note: `Ships as the ffmpeg and ffprobe sidecars (${ffmpeg.build}); FFmpeg source at https://github.com/FFmpeg/FFmpeg`,
   },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>
