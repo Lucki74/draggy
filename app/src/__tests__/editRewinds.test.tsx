@@ -44,14 +44,60 @@ describe("saving an edit in the app", () => {
     localStorage.clear();
   });
 
-  it("rewinds the files through the rewind preview, then sends the new wording", async () => {
+  async function saveEdit() {
     render(<App />);
     fireEvent.click(await screen.findByText("Refactor"));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Edit" }), { target: { value: "rename it better" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    return screen.findByRole("dialog");
+  }
 
-    const dialog = await screen.findByRole("dialog");
+  async function expectEditKept() {
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const box = screen.getByRole("textbox", { name: "Edit" }) as HTMLTextAreaElement;
+    expect(box.value).toBe("rename it better");
+    expect(box.disabled).toBe(false);
+    expect(screen.getByText("renamed")).toBeTruthy();
+  }
+
+  it("keeps the typed edit when the rewind is cancelled", async () => {
+    const dialog = await saveEdit();
+    await within(dialog).findByText("/p/new.ts");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await expectEditKept();
+    expect(revert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the typed edit when the rewind is dismissed with Escape", async () => {
+    const dialog = await saveEdit();
+    await within(dialog).findByText("/p/new.ts");
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+    await expectEditKept();
+    expect(revert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the typed edit when the rewind is refused", async () => {
+    revert.mockImplementation(async () => ({ success: false, error: "denied" }));
+    const dialog = await saveEdit();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Rewind" }));
+    await within(dialog).findByText("denied");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await expectEditKept();
+  });
+
+  it("keeps the typed edit when the rewind stops partway", async () => {
+    revert.mockImplementation(async (id: number) => (id === 3 ? { success: true, id } : { success: false, error: "denied" }));
+    const dialog = await saveEdit();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Rewind" }));
+    await within(dialog).findByText("denied");
+    expect(within(dialog).getByText("Already restored: /p/new.ts")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await expectEditKept();
+  });
+
+  it("rewinds the files through the rewind preview, then sends the new wording", async () => {
+    const dialog = await saveEdit();
     expect(within(dialog).getByText("/p/new.ts")).toBeTruthy();
     expect(revert).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
@@ -60,5 +106,7 @@ describe("saving an edit in the app", () => {
     expect(revert.mock.calls).toEqual([[3], [2], [1]]);
     expect(await screen.findByText("rename it better")).toBeTruthy();
     expect(screen.queryByText("renamed")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Edit" })).toBeNull();
+    expect(screen.getAllByText("rename it better")).toHaveLength(1);
   });
 });
