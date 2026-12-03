@@ -7,6 +7,7 @@ import type { AgentHost, ApprovalRequest, OutOfContextInfo } from "../agent/agen
 import type { Grant } from "../agent/permissions";
 import { parsePlan } from "../plan/plan";
 import { registerPlanTools } from "../tools/plan";
+import { registerCommandTools } from "../tools/commands";
 import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
@@ -3261,34 +3262,29 @@ describe("a stopped reply in history", () => {
 });
 
 describe("commands with and without a sandbox", () => {
-  async function commandTurn(commandSandbox: CommandSandbox | undefined, command: string, mode: PermissionMode = "turbo") {
-    const ran: string[] = [];
-    for (const name of ["run_command", "request_outside_sandbox"]) {
-      registerTool({
-        name,
-        group: "shell",
-        description: name,
-        parameters: { command: { type: "string", description: "Command." } },
-        required: ["command"],
-        usage: "",
-        annotations: { executes: true, outsideSandbox: name === "request_outside_sandbox" },
-        run: async () => {
-          ran.push(name);
-          return `TOOL RESULT (${name}): Exit code 0.`;
-        },
-      });
-    }
-    installFetch(
+  // The real command tools, so a tool the loop routes to but the environment hides shows up as nothing run.
+  async function commandTurn(
+    commandSandbox: CommandSandbox | undefined,
+    command: string,
+    mode: PermissionMode = "turbo",
+    answer: ApprovalAnswer = "once",
+  ) {
+    registerCommandTools();
+    const run = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    const { requests } = installFetch(
       [{ toolCalls: [{ function: { name: "run_command", arguments: { command } } }] }, { content: ["Done."] }],
       ["tools"],
     );
+    // installFetch stubs window, so the command bridge goes in after it.
+    (window.draggy as Record<string, unknown>).commands = { run, cancel: vi.fn(), onOutput: () => () => {} };
     const base = makeHost();
     const asked: ApprovalRequest[] = [];
     await runAgentTurn(
       {
         model: MODEL,
         settings: SETTINGS,
-        environment: { ...ENVIRONMENT, commandSandbox },
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox },
         messages: [userMessage("go")],
         permission: { mode, grants: [] },
         signal: new AbortController().signal,
@@ -3297,47 +3293,58 @@ describe("commands with and without a sandbox", () => {
         ...base.host,
         requestApproval: async (request) => {
           asked.push(request);
-          return "once";
+          return answer;
         },
       },
     );
-    return { ran, asked };
+    const offered = ((requests[0].tools as { function: { name: string } }[] | undefined) ?? []).map((tool) => tool.function.name);
+    const options = run.mock.calls.map((call) => (call as unknown[])[3] as Record<string, unknown>);
+    return { options, asked, offered };
   }
 
   it("runs a command in the VM without asking in Turbo", async () => {
-    const { ran, asked } = await commandTurn("vm", "make test");
-    expect(ran).toEqual(["run_command"]);
+    const { options, asked } = await commandTurn("vm", "make test");
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
     expect(asked).toEqual([]);
   });
 
   it("keeps Node tools in the VM, where they do not hang", async () => {
-    const { ran } = await commandTurn("vm", "npm test");
-    expect(ran).toEqual(["run_command"]);
+    const { options } = await commandTurn("vm", "npm test");
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
   });
 
   it("asks before each command when no VM can start", async () => {
-    const { ran, asked } = await commandTurn("none", "make test");
+    const { options, asked } = await commandTurn("none", "make test");
     expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
-    expect(ran).toEqual(["request_outside_sandbox"]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
   });
 
-  it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command once", async (mode) => {
-    const { ran, asked } = await commandTurn("mac", "ls -la", mode);
-    expect(asked).toHaveLength(1);
-    expect(ran).toEqual(["request_outside_sandbox"]);
+  it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command on the computer", async (mode) => {
+    const { options, asked, offered } = await commandTurn("mac", "ls -la", mode);
+    expect(asked.map((request) => request.tool)).toEqual(["run_command"]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+    expect(offered).toContain("run_command");
+    expect(offered).not.toContain("request_outside_sandbox");
     // The user reads the card, so it says nothing of a sandbox the Mac does not have.
-    expect(JSON.stringify(asked).replaceAll("request_outside_sandbox", "")).not.toMatch(/sandbox|\bVM\b/i);
+    expect(JSON.stringify(asked)).not.toMatch(/sandbox|\bVM\b/i);
   });
 
-  it("on macOS in YOLO, runs a command without asking", async () => {
-    const { ran, asked } = await commandTurn("mac", "make test", "auto");
-    expect(ran).toEqual(["run_command"]);
+  it("on macOS runs nothing the user denies", async () => {
+    const { options, asked } = await commandTurn("mac", "make test", "ask", "no");
+    expect(asked).toHaveLength(1);
+    expect(options).toEqual([]);
+  });
+
+  it("on macOS in YOLO, runs a command on the computer without asking", async () => {
+    const { options, asked } = await commandTurn("mac", "make test", "auto");
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
     expect(asked).toEqual([]);
   });
 
-  it("runs nothing while the place is unknown", async () => {
-    const { ran, asked } = await commandTurn(undefined, "make test", "auto");
-    expect(ran).toEqual([]);
+  it("offers no command tools and runs nothing while the place is unknown", async () => {
+    const { options, asked, offered } = await commandTurn(undefined, "make test", "auto");
+    expect(offered.filter((name) => name.includes("command") || name.startsWith("task_") || name.includes("sandbox"))).toEqual([]);
+    expect(options).toEqual([]);
     expect(asked).toEqual([]);
   });
 });

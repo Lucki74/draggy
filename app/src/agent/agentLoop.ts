@@ -1223,12 +1223,12 @@ async function runTurn(
     const place = environment.commandSandbox;
     if (name === "run_command" && place === undefined) return "TOOL RESULT (run_command): Commands cannot run here.";
     // With no sandbox, every command runs on the computer after the user approves it.
-    if (name === "run_command" && (place === "none" || (place === "mac" && mode !== "auto"))) {
+    if (name === "run_command" && place === "none") {
       name = "request_outside_sandbox";
-      args = { ...args, reason: place === "mac" ? "Commands run on this computer after the user approves each one." : "The sandbox VM is not available on this computer." };
+      args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
     // Node runners hang in the Windows sandbox, so they go straight to the outside request and its approval.
-    if (name === "run_command" && mode !== "auto" && place !== "vm" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
+    if (name === "run_command" && mode !== "auto" && place !== "vm" && place !== "mac" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
       name = "request_outside_sandbox";
       args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
     }
@@ -1238,7 +1238,8 @@ async function runTurn(
     // a plain y/n or a key press is let through.
     const typing = name === "task_input";
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(args);
-    const annotations = annotationsFor(name);
+    // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
+    const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const shell = typeof args.shell === "string" ? args.shell : null;
     const verdict =
       typing && isHarmlessInput(args)

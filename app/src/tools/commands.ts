@@ -114,7 +114,7 @@ async function runInBox(
     const background = args.background === true;
     const stepId = ctx.newId();
     const api = window.draggy?.commands;
-    const place = sandboxOptions(ctx.permissionMode, outside);
+    const place = sandboxOptions(ctx.permissionMode, outside || ctx.environment?.commandSandbox === "mac");
     const sandboxed = "sandbox" in place;
 
     ctx.pushStep({
