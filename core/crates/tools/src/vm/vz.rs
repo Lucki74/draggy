@@ -193,16 +193,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_boot_reports_the_launchers_last_words() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp dir");
         let launcher = dir.path().join("launcher");
         // The message lands after the exit, as when the drain has not read it yet.
-        std::fs::write(
+        crate::spawn::write_program(
             &launcher,
             "#!/bin/sh\n(sleep 0.3; echo last words >&2) &\nexit 65\n",
-        )
-        .expect("script");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        );
         let config = VzConfig {
             vm: VmConfig {
                 project: dir.path().into(),
@@ -222,7 +219,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_agent_gets_its_arguments_in_its_share() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp dir");
         let project = dir.path().join("project");
         std::fs::create_dir_all(project.join(".git")).expect("git folder");
@@ -234,8 +230,7 @@ mod tests {
             copy.display()
         );
         let launcher = dir.path().join("launcher");
-        std::fs::write(&launcher, script).expect("script");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::spawn::write_program(&launcher, &script);
         let config = VzConfig {
             vm: VmConfig {
                 project,

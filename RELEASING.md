@@ -65,7 +65,7 @@ The app is signed ad hoc (`codesign --force --deep --sign -`) and not notarized,
 
 The Linux job runs on `ubuntu-24.04` in `app/`. `scripts/fetch-sidecars-unix.sh linux` fetches `node`, `ffmpeg` and `ffprobe` and checks them against `scripts/node-pin-linux.json` and `scripts/ffmpeg-pin-linux.json`. `scripts/stage-sidecars-linux.sh` stages them, and `npx tauri build` with the same two release configs builds the `.deb`, `.rpm` and AppImage, each with a `.sig` for the updater. The job renames them to `draggy_3.0.N_amd64.deb`, `draggy-3.0.N-1.x86_64.rpm` and `draggy_3.0.N_amd64.AppImage`, the names draggy.org looks for.
 
-The ffmpeg builds for macOS and Linux come from ffmpeg.martin-riedl.de, pinned to a versioned URL and the SHA-256 of each archive. Its Intel macOS builds stop in January 2027, so a later ffmpeg bump on Intel needs another source.
+The ffmpeg builds for Windows and Linux are BtbN's `lgpl` builds (LGPL, no x264 or x265), pinned to a month-end `autobuild-*` release, which BtbN keeps for two years, and to the SHA-256 of each archive or executable. A later bump takes another month-end release; the daily ones are deleted after 14 days. The macOS builds come from ffmpeg.martin-riedl.de, pinned the same way. They include x264 and x265, so they are GPL, and no LGPL build for macOS is published. Its Intel macOS builds stop in January 2027, so a later ffmpeg bump on Intel needs another source.
 
 ## Signing the updater
 

@@ -23,6 +23,7 @@
 
 **Fixes**
 
+* The engine downloaded on first use now comes from a llama.cpp release at least three days old, and a file without a published checksum is refused.
 * Chats are saved in Draggy's database again, and a database that cannot be opened is left as it is instead of being set aside. Chats that build 18 kept in the window's own storage move into it on the first launch.
 * Escape on an open image or on Settings no longer stops the agent.
 * A message you queue during a reply now waits for the whole reply.

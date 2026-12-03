@@ -195,6 +195,17 @@ describe("shell tabs", () => {
     expect(messages).toEqual(["Bash is not installed, so the terminal opened Pwsh. Default shell is now Automatic."]);
   });
 
+  it("says a Default shell is not installed once when new shell is double-clicked", async () => {
+    shell.open = vi.fn(async () => ({ success: true, id: `pty-${++counter}`, shell: "powershell" }));
+    render(<Harness savedShell="bash" />);
+    fireEvent.click(screen.getByText("new shell"));
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(screen.getAllByTestId("tab")).toHaveLength(2));
+
+    expect(shell.open).toHaveBeenLastCalledWith("w1", { shell: undefined, defaultShell: undefined });
+    expect(messages).toEqual(["Bash is not installed, so the terminal opened Pwsh. Default shell is now Automatic."]);
+  });
+
   it("puts a command on the prompt without pressing Enter", async () => {
     render(<Harness />);
     fireEvent.click(screen.getByText("new shell"));

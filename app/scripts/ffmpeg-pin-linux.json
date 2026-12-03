@@ -1,8 +1,8 @@
 {
-  "version": "9.0.2",
-  "source": "https://ffmpeg.martin-riedl.de",
+  "version": "n9.1-7-gb19b76de55",
+  "source": "https://github.com/BtbN/FFmpeg-Builds",
   "x64": {
-    "ffmpeg": { "url": "https://ffmpeg.martin-riedl.de/download/linux/amd64/1789931100_9.0.2/ffmpeg.zip", "sha256": "fa8ecf4abbd290d98f7d188b8649cc6b391ae209a98452be955a15aab1909d7f" },
-    "ffprobe": { "url": "https://ffmpeg.martin-riedl.de/download/linux/amd64/1789931100_9.0.2/ffprobe.zip", "sha256": "3f428c49070be3d24ec338602b76d412e401ffcb8a5641ef0e729181a232fc32" }
+    "ffmpeg": { "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1.tar.xz", "sha256": "bf268ec74d429d326b1aabcce78012d463f383ada0a2d1c438f9343a753cb1d6" },
+    "ffprobe": { "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1.tar.xz", "sha256": "bf268ec74d429d326b1aabcce78012d463f383ada0a2d1c438f9343a753cb1d6" }
   }
 }

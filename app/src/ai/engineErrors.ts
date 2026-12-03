@@ -36,6 +36,7 @@ const BY_KIND: Record<string, { slug: string; key: string }> = {
   "provider-no-credit": { slug: "provider-no-credit", key: "providerNoCredit" },
   "provider-rate-limited": { slug: "provider-rate-limited", key: "providerRateLimited" },
   "provider-model-not-found": { slug: "provider-model-not-found", key: "providerModelNotFound" },
+  "provider-tools-unsupported": { slug: "provider-tools-unsupported", key: "providerToolsUnsupported" },
   "provider-context-too-long": { slug: "provider-context-too-long", key: "providerContextTooLong" },
   "provider-refused": { slug: "provider-refused", key: "providerRefused" },
   "provider-region-unavailable": { slug: "provider-region-unavailable", key: "providerRegionUnavailable" },
@@ -43,6 +44,13 @@ const BY_KIND: Record<string, { slug: string; key: string }> = {
   "account-signed-out": { slug: "account-signed-out", key: "accountSignedOut" },
   "account-limit-reached": { slug: "account-limit-reached", key: "accountLimitReached" },
   "account-runtime-unavailable": { slug: "account-runtime-unavailable", key: "accountRuntimeUnavailable" },
+};
+
+/** Why a model start could not install the missing engine, as the main process names it. */
+const ENGINE_INSTALL_CAUSES: Record<string, string> = {
+  unreachable: "engineDownloadUnreachable",
+  checksum: "engineDownloadChecksum",
+  "no-release": "engineDownloadNoRelease",
 };
 
 /** A plan's reset in the reader's own clock; a day name only when it is not today. */
@@ -112,6 +120,7 @@ export function engineFailure(source: string | EngineResult | null | undefined, 
     const provider = params.provider || say(language, "providerFallbackName");
     const time = result.kind === "account-limit-reached" ? resetTime(language, params.resetsAt) : null;
     if (time) key = "accountLimitReachedUntil";
+    if (result.kind === "engine-missing") key = ENGINE_INSTALL_CAUSES[params.cause] ?? key;
     return withArticle(say(language, key, { ...params, detail, provider, text, time: time ?? "" }), slug, language, options);
   }
 

@@ -1,5 +1,5 @@
 import { draggyUrl } from "./appUrl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Button, Icon, IconButton, Lightbox, type IconName } from "./ui";
 import { translations } from "./translations";
 import { formatSize, groupFiles, kindOf, matchesQuery } from "./fileList";
@@ -8,6 +8,7 @@ import type { AppSettings, CreatedFile } from "./types";
 import { FilePreview } from "./chat/FilePreview";
 import { WordPreview } from "./chat/WordPreview";
 import { logRendererError, swallowed } from "./logger";
+import { OpenOutsideContext } from "./chat/openFileContext";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
@@ -36,6 +37,7 @@ interface Preview {
 }
 
 export default function CreatedFiles({ settings }: CreatedFilesProps) {
+  const openOutside = useContext(OpenOutsideContext);
   const t = useCallback(
     (key: string) =>
       translations[settings.language]?.[key] || translations["en"][key] || key,
@@ -229,7 +231,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                           name="arrow-square-out"
                           size="dense"
                           label={t("openFile")}
-                          onClick={() => window.draggy?.openFile(file.path)}
+                          onClick={() => openOutside(file.path)}
                         />
                         <IconButton
                           name="folder-open"

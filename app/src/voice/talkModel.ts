@@ -2,6 +2,7 @@ import { pullModel, warmModel } from "../llama";
 import { installedMatch } from "../embedModel";
 import { KEEP_ALIVE } from "./constants";
 import { logSwallow } from "../logger";
+import { uiFill } from "../i18n";
 
 export { installedMatch };
 
@@ -138,7 +139,7 @@ export async function provideTalkModel(
     // The file keeps the name its repository gave it, so it is looked up again once it has landed.
     const files = (await window.draggy?.gguf?.listModels()) ?? [];
     const landed = installedMatch(plan.download.model, files.map((file) => file.filename));
-    if (!landed) throw new Error(`${plan.download.label} was downloaded but is not in the models folder.`);
+    if (!landed) throw new Error(uiFill("talkModelNotInFolder", { label: plan.download.label }));
     return { model: landed, substituted: false };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;

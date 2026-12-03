@@ -31,7 +31,7 @@ Draggy utilise un petit programme, le moteur, pour exécuter les modèles. Son l
 
 - Redémarrez Draggy et réessayez.
 - Cherchez `llama-server` dans la quarantaine de votre logiciel de sécurité, et autorisez-le.
-- Réinstallez Draggy si le moteur a disparu. Vos discussions et vos modèles sont conservés.
+- Si le moteur a disparu, lancez un modèle local : Draggy télécharge d'abord le moteur depuis GitHub. Si ce téléchargement échoue, vérifiez que cet ordinateur peut joindre `github.com`, puis relancez le modèle.
 
 ### Le modèle a mis trop de temps à charger {#load-timeout}
 
@@ -431,6 +431,20 @@ Le fournisseur n'a pas reconnu le nom du modèle. Les fournisseurs retirent et r
 - Choisissez un autre modèle dans le menu des modèles.
 - Dans `Paramètres → Fournisseurs`, ouvrez le fournisseur et appuyez sur **Tester** pour récupérer sa liste actuelle.
 - Décochez-y le modèle pour qu'il n'apparaisse plus dans les menus.
+
+### Le modèle ne peut pas utiliser d'outils {#provider-tools-unsupported}
+
+Pourquoi un serveur refuse une demande qui propose des outils, et où désactiver les outils pour un modèle.
+
+#### Ce que cela veut dire
+
+Draggy a envoyé ses outils au modèle, comme la recherche web et l'exécution de commandes, et le serveur les a refusés. Certains modèles n'ont jamais appris à appeler des outils, et certains serveurs demandent d'activer l'appel d'outils, comme vLLM avec `--enable-auto-tool-choice` ou llama.cpp avec `--jinja`.
+
+#### Que faire
+
+- Si le serveur sait appeler des outils, activez cette option et renvoyez le message.
+- Sinon, ouvrez `Paramètres → Fournisseurs`, ouvrez le fournisseur et désactivez **Outils** à côté du modèle. Code fonctionne alors en **Plan seulement** avec ce modèle.
+- Ou choisissez un modèle qui sait utiliser des outils.
 
 ### La conversation est trop longue pour ce modèle {#provider-context-too-long}
 

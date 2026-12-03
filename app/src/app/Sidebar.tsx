@@ -307,7 +307,6 @@ export function Sidebar({
             {
               id: "export-session",
               label: t("exportSession"),
-              description: t("exportSessionHint"),
               icon: <Icon name="archive" size={16} />,
               onSelect: () => onExportChat(session.id, "session"),
             },
@@ -400,8 +399,7 @@ export function Sidebar({
         <Menu
           label={t("sessionActions")}
           align="end"
-          // The sidebar keeps its width when the text grows, so long labels truncate instead of leaving the window.
-          className="max-w-[calc(var(--sidebar-width)-1rem-8px)]"
+          fitWindow
           items={items}
           open={menuFor === session.id}
           onOpenChange={(next) => setMenuFor(next ? session.id : null)}

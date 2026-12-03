@@ -3,6 +3,7 @@ import { contextSizeFor, forgetContextSize } from "../llama";
 import type { AgentHost, AgentRequest, AgentResult } from "../agent/agentLoop";
 import type { AppSettings, ChatSession, MessageVersion } from "../types";
 import type { Grant } from "../agent/permissions";
+import type { AgentTurn } from "../chat/agentPolicy";
 
 /** Turns belong to conversations, not the screen: two chats can generate at once, a turn survives
  * looking away, and stopping one spares the other. */
@@ -45,6 +46,7 @@ import type { PriceTable } from "../stats/cost";
 import { createTurnPricer } from "../stats/pricing";
 import { NO_LIMITS, checkBudget } from "../stats/budget";
 import type { TaskHost } from "../agent/taskManager";
+import type { CommandSandbox } from "../tools/registry";
 
 const settings = { customInstructions: [] } as unknown as AppSettings;
 
@@ -127,6 +129,97 @@ describe("the task manager", () => {
     expect(sent[1].data.after).toBe(sent[0].cid);
   });
 
+  it("starts a turn only once it knows where commands run, read for the turn's own permission mode", async () => {
+    const { host } = createHost();
+    const asked: boolean[] = [];
+    let answer: (place: CommandSandbox | undefined) => void = () => {};
+    host.commandPlace = (yolo) => {
+      asked.push(yolo);
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    };
+    const manager = createTaskManager(host);
+    // A routine in Ask first, while the chat on screen is in YOLO.
+    manager.setChatContext("chat-1", {
+      workspaceId: "default",
+      environment: { ...host.getEnvironment(), commandSandbox: "host" },
+      permission: { mode: "ask", grants: [] },
+    });
+
+    manager.send("chat-1", "question");
+    await Promise.resolve();
+    expect(pending).toHaveLength(0);
+    answer("none");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(asked).toEqual([false]);
+    expect(pending[0].request.environment.commandSandbox).toBe("none");
+  });
+
+  it("reads where commands run for an agent's narrowed mode, not the chat's", async () => {
+    const { host } = createHost();
+    const asked: boolean[] = [];
+    host.commandPlace = async (yolo) => {
+      asked.push(yolo);
+      return yolo ? "host" : "vm";
+    };
+    const manager = createTaskManager(host);
+    manager.setChatContext("chat-1", { workspaceId: "default", environment: host.getEnvironment(), permission: { mode: "auto", grants: [] } });
+
+    manager.send("chat-1", "question", undefined, undefined, { id: "careful", permissions: "ask", errors: [] });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(asked).toEqual([false]);
+    expect(pending[0].request.environment.commandSandbox).toBe("vm");
+  });
+
+  it("stops a turn still waiting to learn where commands run", async () => {
+    const { host } = createHost();
+    host.commandPlace = () => new Promise(() => {});
+    const manager = createTaskManager(host);
+
+    vi.useFakeTimers();
+    try {
+      manager.send("chat-1", "first");
+      await vi.advanceTimersByTimeAsync(10);
+      manager.stop("chat-1");
+      host.commandPlace = async () => "vm";
+      // The stopped turn has let go, so the next one does not wait out the grace period for it.
+      manager.send("chat-1", "second");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(pending).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes on without command tools when the place never arrives, and asks again next turn", async () => {
+    const { host } = createHost();
+    let asks = 0;
+    host.commandPlace = () => {
+      asks++;
+      return new Promise(() => {});
+    };
+    const manager = createTaskManager(host);
+
+    vi.useFakeTimers();
+    try {
+      manager.send("chat-1", "first");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(pending).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(pending).toHaveLength(1);
+      expect(pending[0].request.environment.commandSandbox).toBeUndefined();
+
+      pending[0].resolve(finished());
+      await vi.advanceTimersByTimeAsync(10);
+      manager.send("chat-1", "second");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asks).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a conversation the first message arrives for", () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);
@@ -169,6 +262,23 @@ describe("the task manager", () => {
     manager.send("chat-1", "again");
     await vi.waitFor(() => expect(pending).toHaveLength(2));
     expect(pending[1].request.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+  });
+
+  it("refuses an edit while a turn runs, since saving an edit rewinds", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+    manager.send("chat-1", "question");
+    const during = sessions.get("chat-1")!.messages;
+    expect(manager.editMessage("chat-1", 0, "better question")).toBe(false);
+    expect(sessions.get("chat-1")!.messages).toBe(during);
+    expect(pending).toHaveLength(1);
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+
+    expect(manager.editMessage("chat-1", 0, "better question")).toBe(true);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(sessions.get("chat-1")!.messages[0]).toMatchObject({ content: "better question" });
+    expect(sessions.get("chat-1")!.messages[0].versions?.[0]).toMatchObject({ content: "question" });
   });
 
   it("refuses a rewind that would drop the reply's oldest version", () => {
@@ -1232,47 +1342,178 @@ describe("notes handed to a running turn", () => {
 describe("the line for the local engine", () => {
   beforeEach(() => {
     pending.length = 0;
+    localStorage.clear();
   });
 
-  // Compare puts each model in a chat of its own; only local models wait for each other.
-  function lined(models: Record<string, "cloud" | "local">) {
-    const { host } = createHost();
-    const manager = createTaskManager({ ...host, oneTurnAtATime: true });
-    for (const [chatId, where] of Object.entries(models)) {
-      manager.setChatContext(chatId, { model: `${where}-${chatId}`, cloud: where === "cloud" });
-      manager.send(chatId, "same prompt");
-    }
-    return manager;
+  // Ordinary chats name no model of their own: a turn runs the model on screen when it starts.
+  function lined(first = "local") {
+    const made = createHost();
+    let active = first;
+    const host: TaskHost = {
+      ...made.host,
+      getModel: () => active,
+      oneTurnAtATime: true,
+      isCloud: (model) => model.startsWith("@cloud/"),
+      t: (key) => (key === "messageQueued" ? "Message queued ({position}/{total})…" : key),
+    };
+    const manager = createTaskManager(host);
+    const pick = (model: string) => {
+      active = model;
+    };
+    return { manager, sessions: made.sessions, pick };
   }
-  const turnOf = (chatId: string) => pending.find((turn) => turn.request.chatId === chatId)!;
+  const turnOf = (chatId: string) => pending.filter((turn) => turn.request.chatId === chatId).at(-1)!;
+  const statusOf = (session: ChatSession | undefined) => {
+    const step = session?.messages.at(-1)?.steps?.[0];
+    return step?.type === "loading" ? step.content : undefined;
+  };
 
-  it("starts two cloud models at once", () => {
-    const manager = lined({ a: "cloud", b: "cloud" });
+  it("starts a cloud message while another chat's cloud turn runs", () => {
+    const { manager, sessions, pick } = lined("@cloud/a");
+    manager.send("a", "first");
+    pick("@cloud/b");
+    manager.send("b", "second");
     expect(manager.running()).toEqual(["a", "b"]);
-    expect(pending.map((turn) => turn.request.model)).toEqual(["cloud-a", "cloud-b"]);
+    expect(statusOf(sessions.get("b"))).toBeUndefined();
   });
 
-  it("runs two local models one after the other", async () => {
-    const manager = lined({ a: "local", b: "local" });
+  it("starts a cloud message while another chat's local turn runs", () => {
+    const { manager, sessions, pick } = lined("local");
+    manager.send("a", "first");
+    pick("@cloud/b");
+    manager.send("b", "second");
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(statusOf(sessions.get("b"))).toBeUndefined();
+  });
+
+  it("starts a local message while only a cloud turn runs", () => {
+    const { manager, sessions, pick } = lined("@cloud/a");
+    manager.send("a", "first");
+    pick("local");
+    manager.send("b", "second");
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(statusOf(sessions.get("b"))).toBeUndefined();
+  });
+
+  it("queues a local message behind another chat's local turn and starts it when that ends", async () => {
+    const { manager, sessions } = lined("local");
+    manager.send("a", "first");
+    manager.send("b", "second");
     expect(manager.running()).toEqual(["a"]);
+    expect(statusOf(sessions.get("b"))).toBe("Message queued (1/1)…");
 
     turnOf("a").resolve(finished());
     await vi.waitFor(() => expect(manager.running()).toEqual(["b"]));
   });
 
-  it("starts a local and a cloud model together", () => {
-    const manager = lined({ a: "local", b: "cloud" });
+  it("counts a local server's model as local", () => {
+    const { manager, sessions, pick } = lined("local");
+    manager.send("a", "first");
+    pick("@ollama/qwen3");
+    manager.send("b", "second");
+    expect(manager.running()).toEqual(["a"]);
+    expect(statusOf(sessions.get("b"))).toBe("Message queued (1/1)…");
+  });
+
+  it("judges a running turn by the model it started on, not the one picked since", () => {
+    const { manager, pick } = lined("@cloud/a");
+    manager.send("a", "first");
+    pick("local");
+    manager.send("b", "second");
+    pick("local-2");
+    manager.send("c", "third");
     expect(manager.running()).toEqual(["a", "b"]);
   });
 
+  it("judges an agent turn by the agent's model", () => {
+    const { manager } = lined("local");
+    manager.send("a", "first");
+    manager.send("b", "second", undefined, undefined, { model: "@cloud/agent" } as AgentTurn);
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(turnOf("b").request.model).toBe("@cloud/agent");
+  });
+
+  it("holds the engine while a cloud turn's child runs on a local model", async () => {
+    const { manager, sessions, pick } = lined("@cloud/a");
+    manager.send("a", "first");
+    const ended = turnOf("a").host.onChildRun!("@ollama/qwen3");
+    pick("local");
+    manager.send("b", "second");
+    expect(manager.running()).toEqual(["a"]);
+    expect(statusOf(sessions.get("b"))).toBe("Message queued (1/1)…");
+
+    ended();
+    await vi.waitFor(() => expect(manager.running()).toEqual(["a", "b"]));
+  });
+
+  it("does not hold the engine while a cloud turn's child runs on a cloud model", () => {
+    const { manager, pick } = lined("@cloud/a");
+    manager.send("a", "first");
+    turnOf("a").host.onChildRun!("@cloud/child");
+    pick("local");
+    manager.send("b", "second");
+    expect(manager.running()).toEqual(["a", "b"]);
+  });
+
+  it("runs a cloud chat's own queue at once even while a local chat waits", async () => {
+    const { manager, sessions, pick } = lined("local");
+    manager.send("a", "first");
+    manager.send("c", "waits");
+    pick("@cloud/b");
+    manager.send("b", "second");
+    manager.enqueue("b", "follow-up");
+    expect(statusOf(sessions.get("c"))).toBe("Message queued (1/1)…");
+
+    turnOf("b").resolve(finished());
+    await vi.waitFor(() => expect(pending.filter((turn) => turn.request.chatId === "b")).toHaveLength(2));
+    expect(manager.running()).toEqual(["a", "b"]);
+    expect(statusOf(sessions.get("c"))).toBe("Message queued (1/1)…");
+  });
+
+  it("starts a routine on a cloud model while a local turn runs", () => {
+    const { manager, pick } = lined("local");
+    manager.send("a", "first");
+    pick("@cloud/b");
+    manager.setChatContext("routine", { permission: { mode: "plan", grants: [] }, unattended: true });
+    manager.send("routine", "daily report");
+    expect(manager.running()).toEqual(["a", "routine"]);
+  });
+
+  it("wakes a cloud chat for an ended background task while a local turn runs", async () => {
+    let emit: (event: { type: string; chatId: string; wake?: boolean }) => void = () => {};
+    const item = { id: "t1", command: "npm test", status: "exited", exitCode: 0, durationMs: 1000, tail: "" };
+    const tasks = { onEvent: (callback: typeof emit) => (emit = callback), takeInbox: async () => ({ success: true, items: [item] }) };
+    vi.stubGlobal("window", { addEventListener: () => {}, draggy: { tasks } });
+    try {
+      const { manager, sessions } = lined("local");
+      seed(sessions, "b");
+      manager.setChatContext("b", { model: "@cloud/b" });
+      manager.send("a", "first");
+      emit({ type: "ended", chatId: "b", wake: true });
+      await vi.waitFor(() => expect(manager.running()).toEqual(["a", "b"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the other columns running when one is stopped", () => {
-    const manager = lined({ a: "cloud", b: "cloud", c: "local" });
+    const { manager, pick } = lined("@cloud/a");
+    manager.send("a", "same prompt");
+    pick("@cloud/b");
+    manager.send("b", "same prompt");
+    pick("local");
+    manager.send("c", "same prompt");
     manager.stop("b");
     expect(manager.running()).toEqual(["a", "c"]);
   });
 
   it("lets the next local model go when the running one is stopped", async () => {
-    const manager = lined({ a: "local", b: "cloud", c: "local" });
+    const { manager, pick } = lined("local");
+    manager.send("a", "same prompt");
+    pick("@cloud/b");
+    manager.send("b", "same prompt");
+    pick("local");
+    manager.send("c", "same prompt");
     expect(manager.running()).toEqual(["a", "b"]);
 
     manager.stop("a");
@@ -1289,14 +1530,13 @@ describe("a compare column", () => {
   async function columns(screen: Partial<TaskHost>, models = ["local-a", "local-b"]) {
     const { startCompare } = await import("../compare/startCompare");
     const { sessions, host } = createHost();
-    const manager = createTaskManager({ ...host, ...screen, oneTurnAtATime: true });
+    const manager = createTaskManager({ ...host, ...screen, oneTurnAtATime: true, isCloud: (model) => model.startsWith("cloud") });
     const entries = startCompare({
       from: undefined,
       workspaceId: "default",
       environment: host.getEnvironment(),
       models,
       prompt: "same prompt",
-      isCloud: (model) => model.startsWith("cloud"),
       rules: [],
       label: (model) => model,
       newId: generateIdForTest(),

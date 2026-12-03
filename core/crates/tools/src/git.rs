@@ -633,8 +633,6 @@ pub fn to_pathspec(root: &Path, absolute: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     use crate::fs_guard::Guard;
@@ -936,10 +934,10 @@ mod tests {
         // The shell reads backslashes as escapes, so hand it forward slashes on Windows.
         let shell_path = |path: &Path| path.display().to_string().replace('\\', "/");
         let body = format!("#!/bin/sh\necho ran > \"{}\"\ncat\n", shell_path(&marker));
-        fs::write(&script, body).expect("script writes");
         #[cfg(unix)]
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .expect("script is executable");
+        spawn::write_program(&script, &body);
+        #[cfg(not(unix))]
+        fs::write(&script, body).expect("script writes");
         (marker, shell_path(&script))
     }
 

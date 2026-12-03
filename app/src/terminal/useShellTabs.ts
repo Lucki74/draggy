@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { openPane, terminalPane, type DockLayout } from "../app/dockLayout";
 import { onPrefill, onShowTasks, takePrefill, type PrefillRequest } from "./terminalBus";
 import type { ShellId } from "./shells";
+import { swallowed } from "../logger";
 import { activeSessionId, openSession, prefillSession, selectSession, sessionsFor, shellName } from "./terminalSessions";
 
 interface ShellTabsOptions {
@@ -32,21 +33,29 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
     change(next);
   }, []);
 
+  // Opens run one at a time so a second open reads the Default shell the first one may have reset.
+  const opening = useRef<Promise<unknown>>(Promise.resolve());
   const openShell = useCallback(
-    async (shell?: ShellId): Promise<string | null> => {
-      const { defaultShell: setting, onMessage: say, onDefaultShellGone: reset, t: text } = latest.current;
-      const preferred = setting === "auto" ? undefined : setting;
-      const outcome = await openSession(workspaceId, shell, preferred);
-      if (!outcome.success || !outcome.id) {
-        say(outcome.unavailable ? text("terminalUnavailable") : (outcome.error ?? text("terminalFailed")));
-        return null;
-      }
-      if (!shell && preferred && outcome.shell !== preferred) {
-        say(text("defaultShellGone").replace("{shell}", shellName(preferred)).replace("{fallback}", shellName(outcome.shell ?? "")));
-        reset?.();
-      } else if (outcome.notice) say(outcome.notice);
-      showTab(outcome.id);
-      return outcome.id;
+    (shell?: ShellId): Promise<string | null> => {
+      const open = async () => {
+        const { defaultShell: setting, onMessage: say, onDefaultShellGone: reset, t: text } = latest.current;
+        const preferred = setting === "auto" ? undefined : setting;
+        const outcome = await openSession(workspaceId, shell, preferred);
+        if (!outcome.success || !outcome.id) {
+          say(outcome.unavailable ? text("terminalUnavailable") : (outcome.error ?? text("terminalFailed")));
+          return null;
+        }
+        if (!shell && preferred && outcome.shell !== preferred) {
+          say(text("defaultShellGone").replace("{shell}", shellName(preferred)).replace("{fallback}", shellName(outcome.shell ?? "")));
+          latest.current.defaultShell = undefined;
+          reset?.();
+        } else if (outcome.notice) say(outcome.notice);
+        showTab(outcome.id);
+        return outcome.id;
+      };
+      const next = opening.current.then(open);
+      opening.current = next.catch(swallowed("terminal", "the caller of openShell gets this rejection"));
+      return next;
     },
     [workspaceId, showTab],
   );

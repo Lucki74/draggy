@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use draggy_tools::spawn::{CancelToken, hidden_command, kill_tree};
+use draggy_tools::spawn::{CancelToken, hidden_command, kill_tree, spawn_command};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// What to start. `verbatim` arguments reach the program as written (cmd's quoted command line).
@@ -59,9 +59,8 @@ pub fn spawn(
     };
     command.current_dir(launch.cwd).env_clear().envs(launch.env);
     crate::proc_log::spawned(&launch.file.to_string_lossy(), launch.args);
-    let mut child = command.spawn()?;
+    let mut child = spawn_command(command)?;
     let pid = child.id();
-    draggy_tools::spawn::adopt(pid);
     let stop = CancelToken::new();
     let on_chunk = Arc::new(on_chunk);
     let readers = [
@@ -221,9 +220,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn kill_stops_a_long_command_and_still_reports_it() {
-        let (file, args) = cmd("ping -n 30 127.0.0.1 > nul");
+    /// Starts `line` in cmd, stops it after `wait` and returns how long the stop took to report, end of file included.
+    fn stop_after(line: &str, wait: Duration) -> (PipeExit, Duration) {
+        crate::child_job::install();
+        let (file, args) = cmd(line);
         let env: BTreeMap<String, String> = std::env::vars().collect();
         let cwd = std::env::temp_dir();
         let launch = PipeLaunch {
@@ -235,8 +235,70 @@ mod tests {
         };
         let (tx, rx) = mpsc::channel();
         let pipe = spawn(&launch, |_| {}, move |exit| drop(tx.send(exit))).expect("spawn");
+        std::thread::sleep(wait);
+        let stopped = std::time::Instant::now();
         pipe.kill();
-        let exit = rx.recv_timeout(Duration::from_secs(20)).expect("exit");
+        let exit = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the stop reports within 10 s, so nothing holds the output pipe");
+        (exit, stopped.elapsed())
+    }
+
+    /// A ping argument that marks this test's pings, so the count below sees no other test's.
+    fn marker(offset: u32) -> u32 {
+        1_000 + (std::process::id() % 20_000) * 4 + offset
+    }
+
+    fn pings_left(marker: u32) -> usize {
+        let query = format!(
+            "@(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object CommandLine -like '*-w {marker} *').Count"
+        );
+        let args = ["-NoProfile", "-Command", query.as_str()];
+        let output = tauri::async_runtime::block_on(draggy_tools::spawn::exec_hidden(
+            "powershell",
+            &args,
+            |_| {},
+        ))
+        .expect("powershell runs");
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("count: {text:?}"))
+    }
+
+    #[test]
+    fn kill_stops_a_long_command_and_still_reports_it() {
+        let mark = marker(0);
+        let (exit, _) = stop_after(
+            &format!("ping -n 30 -w {mark} 127.0.0.1 > nul"),
+            Duration::ZERO,
+        );
         assert_ne!(exit.code, Some(0));
+        assert_eq!(pings_left(mark), 0);
+    }
+
+    #[test]
+    fn kill_ends_the_child_a_command_started() {
+        let mark = marker(1);
+        let (exit, took) = stop_after(
+            &format!("ping -n 60 -w {mark} 127.0.0.1 > nul"),
+            Duration::from_millis(500),
+        );
+        assert_ne!(exit.code, Some(0));
+        assert_eq!(pings_left(mark), 0);
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn kill_ends_children_started_while_it_runs() {
+        // Taskkill only sees the processes that exist when it runs, so a command that keeps starting children beats it.
+        let mark = marker(2);
+        let (exit, took) = stop_after(
+            &format!("for /L %i in (1,1,300) do @start /b ping -n 60 -w {mark} 127.0.0.1 > nul"),
+            Duration::from_millis(300),
+        );
+        assert_ne!(exit.code, Some(0));
+        assert_eq!(pings_left(mark), 0);
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 }
