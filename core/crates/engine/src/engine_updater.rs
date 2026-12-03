@@ -248,8 +248,7 @@ where
         return Ok(UpdateStatus::Unconfirmed);
     }
 
-    let mut meta = read_engine_meta(&llama_dir);
-    let last_check = meta
+    let last_check = read_engine_meta(&llama_dir)
         .get("lastCheck")
         .and_then(Value::as_str)
         .and_then(ms_from_iso)
@@ -261,6 +260,8 @@ where
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
     let releases: Vec<Release> =
         fetch_json(kit.downloader, kit.policy, UPDATE_RELEASES_URL).await?;
+    // Read after the fetch: a rollback or a refused build may have rewritten it meanwhile.
+    let mut meta = read_engine_meta(&llama_dir);
     meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
     write_engine_meta(&llama_dir, &meta);
 
@@ -339,7 +340,7 @@ where
                 BinaryError::NoGpuBackend(_) | BinaryError::DoesNotStart(_)
             ) {
                 let mut latest = read_engine_meta(&llama_dir);
-                let mut list = failed_tags(&meta);
+                let mut list = failed_tags(&latest);
                 list.push(release.tag_name.clone());
                 latest.insert("failedTags".to_owned(), tags_value(&list));
                 write_engine_meta(&llama_dir, &latest);

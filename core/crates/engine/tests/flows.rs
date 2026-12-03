@@ -61,6 +61,8 @@ struct FakeNet {
     releases: String,
     body: Vec<u8>,
     downloads: AtomicUsize,
+    /// Runs while the release list is being fetched, as another writer would.
+    on_list: Option<Box<dyn Fn() + Sync>>,
 }
 
 impl FakeNet {
@@ -69,6 +71,7 @@ impl FakeNet {
             releases: releases.to_owned(),
             body: body.to_vec(),
             downloads: AtomicUsize::new(0),
+            on_list: None,
         }
     }
 }
@@ -77,6 +80,9 @@ impl Downloader for FakeNet {
     async fn get_text(&self, _url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
         if self.releases.is_empty() {
             return Err(BinaryError::Transfer("offline".to_owned()));
+        }
+        if let Some(hook) = &self.on_list {
+            hook();
         }
         Ok(self.releases.clone())
     }
@@ -791,6 +797,37 @@ async fn no_update_is_staged_before_the_last_one_has_loaded_a_model() {
     assert_eq!(status.ok(), Some(UpdateStatus::Unconfirmed));
     assert!(!PathBuf::from(format!("{}.pending", llama.display())).exists());
     assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_change_to_engine_json_during_the_check_is_kept() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let mut net = FakeNet::new(&listing, b"abc");
+    let meta_file = llama.join("engine.json");
+    net.on_list = Some(Box::new(move || {
+        write(
+            &meta_file,
+            r#"{"tag":"b100","variant":"vulkan","failedTags":["b200"]}"#,
+        );
+    }));
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
+    assert_eq!(meta.get("failedTags"), Some(&serde_json::json!(["b200"])));
+    assert!(meta.get("lastCheck").is_some());
 }
 
 #[tokio::test]
