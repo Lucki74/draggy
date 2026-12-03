@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SpeechStageError, atStage, completePipeline, type SpeechLibrary } from "../speechPipeline";
+import { failureReply } from "../shownFailure";
+import { workerFailure } from "../i18n";
 
 // The app serves models from draggy://models/, where transformers.js cannot find the tokenizer by
 // itself, so every transcription died decoding with a null tokenizer.
@@ -57,7 +59,8 @@ describe("naming the step that failed", () => {
 
     expect(failure).toBeInstanceOf(SpeechStageError);
     expect((failure as SpeechStageError).stage).toBe("tokenizer");
-    expect((failure as Error).message).toBe("Speech recognition failed at tokenizer: no tokenizer.json");
+    // The worker posts the key; the page words it.
+    expect(workerFailure(failureReply(failure)).message).toBe("Speech recognition failed at tokenizer: no tokenizer.json");
   });
 
   it("keeps the first stage when a step is wrapped twice", async () => {
