@@ -8,6 +8,15 @@
   ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
 !macroend
 
+; Tauri's "Delete the application data" box removes folders named after the bundle id, which Draggy never uses.
+; Everything Draggy writes, the WebView2 profile included, is in %APPDATA%\Draggy. Updates (/UPDATE) keep it.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    RMDir /r "$APPDATA\Draggy"
+  ${EndIf}
+!macroend
+
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
 ; silent (/S) and passive (/P) installs never ask, so they stay silent. Without WSL the app says how to install it.
 !macro NSIS_HOOK_POSTINSTALL
