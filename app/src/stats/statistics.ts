@@ -33,6 +33,8 @@ export interface Figures {
   /** Billed plus plan-covered replies at API prices. */
   costMicros: number;
   billedMicros: number;
+  /** The billed part was priced from model names. */
+  billedEstimated: boolean;
   /** Local replies at the price of the cloud model they are built on. */
   cloudMicros: number;
   /** Part of the cost is an estimate: plan replies, or rows priced from their model name. */
@@ -48,6 +50,7 @@ export const ZERO: Figures = {
   output: 0,
   costMicros: 0,
   billedMicros: 0,
+  billedEstimated: false,
   cloudMicros: 0,
   estimated: false,
   responseMs: 0,
@@ -62,6 +65,7 @@ function add(into: Figures, more: Figures): Figures {
     output: into.output + more.output,
     costMicros: into.costMicros + more.costMicros,
     billedMicros: into.billedMicros + more.billedMicros,
+    billedEstimated: into.billedEstimated || more.billedEstimated,
     cloudMicros: into.cloudMicros + more.cloudMicros,
     estimated: into.estimated || more.estimated,
     responseMs: into.responseMs + more.responseMs,
@@ -71,6 +75,9 @@ function add(into: Figures, more: Figures): Figures {
 }
 
 export const sumFigures = (list: Figures[]): Figures => list.reduce(add, ZERO);
+
+/** Money never charged: plan replies at API prices and local replies at the price of their cloud model. */
+export const unbilledMicros = (figures: Figures) => figures.costMicros - figures.billedMicros + figures.cloudMicros;
 
 export interface Pricers {
   priceLegacy?: (row: MetricRow) => LegacyPrice;
@@ -122,6 +129,7 @@ export function priceGroup(group: MetricGroup, pricers: Pricers): { kind: ModelK
     output: group.responseTokens,
     costMicros: local ? 0 : (micros ?? 0),
     billedMicros: kind === "billed" ? (micros ?? 0) : 0,
+    billedEstimated: kind === "billed" && estimated,
     cloudMicros: local ? (pricers.priceLocal?.(asRow(group))?.micros ?? 0) : 0,
     estimated: kind === "account" || estimated,
     responseMs: group.responseMs,

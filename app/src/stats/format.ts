@@ -13,15 +13,18 @@ export interface Look {
 
 export const tokens = formatTokenCount;
 
-export function duration(ms: number): string {
+export function duration(ms: number, look: Look): string {
   const value = Math.max(0, ms);
-  if (value < 1000) return `${Math.round(value)} ms`;
-  if (value < 60_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")} s`;
+  const number = (n: number, digits = 0) => n.toLocaleString(look.locale, { maximumFractionDigits: digits });
+  if (value < 1000) return fillText(look.t("statsMs"), { count: number(Math.round(value)) });
+  if (value < 60_000) return fillText(look.t("statsSeconds"), { count: number(value / 1000, 1) });
   const seconds = Math.round(value / 1000);
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) return `${hours} h ${minutes} min`;
-  return seconds % 60 > 0 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
+  if (hours > 0) return fillText(look.t("statsHoursMinutes"), { hours: number(hours), minutes: number(minutes) });
+  return seconds % 60 > 0
+    ? fillText(look.t("statsMinutesSeconds"), { minutes: number(minutes), seconds: number(seconds % 60) })
+    : fillText(look.t("statsMinutes"), { count: number(minutes) });
 }
 
 export const seriesColor = (slot: number | null) => (slot === null ? "var(--series-other)" : `var(--series-${slot + 1})`);
@@ -49,11 +52,12 @@ export function figurePairs(line: Pick<ModelLine, "local">, figures: Figures, lo
     [look.t("costInput"), tokens(figures.input)],
     [look.t("costOutput"), tokens(figures.output)],
     [look.t("statsCost"), costText(line, figures, look, "free")],
-    [look.t("statsResponseTime"), time === null ? "–" : duration(time)],
+    [look.t("statsResponseTime"), time === null ? "–" : duration(time, look)],
   ];
 }
 
-export const speedText = (perSecond: number, look: Look) => `${perSecond.toFixed(1)} ${look.t("tokensPerSecondShort")}`;
+export const speedText = (perSecond: number, look: Look) =>
+  `${perSecond.toLocaleString(look.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${look.t("tokensPerSecondShort")}`;
 
 export const percent = (share: number) => `${Math.round(share)}%`;
 

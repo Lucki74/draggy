@@ -5,7 +5,6 @@ import { bucketLabel, chartTitle, costText, figurePairs, tokens, type ChartMetri
 import { ModelName, Swatch } from "./parts";
 import { sumFigures, type Bucket, type Figures, type ModelLine, type Statistics } from "./statistics";
 
-
 const HEIGHT = 188;
 const BASE = 164;
 const TOP_PAD = 6;
@@ -150,8 +149,7 @@ export default function UsageChart({
         width={width}
         height={HEIGHT}
         viewBox={`0 0 ${width} ${HEIGHT}`}
-        role="img"
-        aria-label={chartTitle(metric, stats.unit, look.t)}
+        aria-hidden="true"
         className="block overflow-visible text-[0.6875rem] tabular-nums"
         onMouseLeave={readout.hide}
       >
@@ -214,6 +212,31 @@ export default function UsageChart({
           </text>
         ))}
       </svg>
+      <table className="sr-only" aria-label={chartTitle(metric, stats.unit, look.t)}>
+        <thead>
+          <tr>
+            <td />
+            {shown.map((line) => (
+              <th key={line.key} scope="col">
+                {line.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {stats.buckets
+            .filter((bucket) => shown.some((line) => value(bucket.byModel.get(line.key)) > 0))
+            .map((bucket) => (
+              <tr key={bucket.key}>
+                <th scope="row">{bucketLabel(bucket.start, bucket.end, stats.unit, look.locale)}</th>
+                {shown.map((line) => {
+                  const figures = bucket.byModel.get(line.key);
+                  return <td key={line.key}>{!figures ? "–" : metric === "cost" ? costText(line, figures, look, "free") : tokens(value(figures))}</td>;
+                })}
+              </tr>
+            ))}
+        </tbody>
+      </table>
     </div>
   );
 }
