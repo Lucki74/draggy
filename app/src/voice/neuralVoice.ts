@@ -9,6 +9,7 @@ import type { LevelState } from "./loudness";
 import type { VocalSound } from "./vocalSounds";
 import type { EngineOptions, VoiceEngine } from "./voiceEngine";
 import { logRendererEvent, logSwallow } from "../logger";
+import { uiText, workerFailure } from "../i18n";
 
 /** Playback for the neural voice. Fragments are trimmed, faded and levelled, then scheduled on the
  * audio clock with the pause a speaker would leave, so each seam is sample-accurate rather than
@@ -163,13 +164,13 @@ export async function createNeuralVoice(
   const ready = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       logRendererEvent("renderer.voice", "ERROR", "neural voice start timed out");
-      reject(new Error("The neural voice took too long to start"));
+      reject(new Error(uiText("neuralVoiceSlow")));
     }, 10 * 60 * 1000);
 
     worker.onerror = (event) => {
       clearTimeout(timer);
       logRendererEvent("renderer.voice", "ERROR", "neural worker crashed", { error: event.message });
-      reject(new Error(event.message || "The neural voice failed to start"));
+      reject(new Error(event.message || uiText("neuralVoiceFailed")));
     };
 
     worker.onmessage = (event: MessageEvent) => {
@@ -177,6 +178,8 @@ export async function createNeuralVoice(
         type: string;
         id?: number;
         message?: string;
+        key?: string;
+        values?: Record<string, string>;
         device?: "webgpu" | "wasm";
         percent?: number;
         file?: string;
@@ -209,7 +212,7 @@ export async function createNeuralVoice(
         // An error during startup rejects; one during a reply just drops that
         // fragment rather than ending the conversation.
         if (!speaking && playing.size === 0 && pending.length === 0) {
-          reject(new Error(reply.message));
+          reject(workerFailure(reply));
         }
         inFlight = false;
         settleIfDrained();

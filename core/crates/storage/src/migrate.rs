@@ -74,6 +74,21 @@ fn has_legacy_message_table(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(!columns.is_empty() && !columns.iter().any(|name| name == "row_id"))
 }
 
+/// The columns added after the Electron-era schema, on an opened database and on a rebuilt one alike.
+pub(crate) fn ensure_columns(conn: &Connection) -> Result<(), StorageError> {
+    ensure_column(conn, "chats", "compaction", "TEXT")?;
+    ensure_column(conn, "chats", "workspace_id", "TEXT")?;
+    ensure_column(conn, "chats", "plan", "TEXT")?;
+    ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "chats", "generation", "TEXT")?;
+    ensure_column(conn, "chats", "view", "TEXT")?;
+    ensure_column(conn, "workspaces", "grants", "TEXT")?;
+    for (name, definition) in crate::metrics::COST_COLUMNS {
+        ensure_column(conn, "metrics", name, definition)?;
+    }
+    Ok(())
+}
+
 /// Adds a column once. Kept out of `migrate` because a column every version can ignore needs no version of its own.
 pub(crate) fn ensure_column(
     conn: &Connection,

@@ -1,4 +1,6 @@
 /** Lazy Mermaid loader. The library is its own chunk and loads on the first diagram only. */
+import { uiText } from "../i18n";
+
 
 type MermaidApi = typeof import("mermaid").default;
 
@@ -128,7 +130,7 @@ function uniqueId(svg: string): string {
 }
 
 async function renderOne(source: string, isCancelled: () => boolean): Promise<MermaidResult> {
-  if (isCancelled()) return { ok: false, error: "Render cancelled" };
+  if (isCancelled()) return { ok: false, error: uiText("mermaidCancelled") };
   const vars = themeVariables();
   const theme = Object.values(vars).join("|");
   const key = `${theme}\n${source}`;
@@ -136,7 +138,7 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
   if (hit) return { ok: true, svg: uniqueId(hit) };
   const id = `draggy-mermaid-${++counter}`;
   try {
-    if (source.length > MAX_SOURCE) throw new Error("Diagram is too large");
+    if (source.length > MAX_SOURCE) throw new Error(uiText("mermaidTooLarge"));
     const mermaid = await loadMermaid();
     if (configured !== theme) {
       mermaid.initialize({
@@ -161,13 +163,13 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
     }
     await mermaid.parse(source);
     const { svg } = await mermaid.render(id, source);
-    if (!SVG_ROOT.test(svg)) throw new Error("Diagram contains unsafe markup");
+    if (!SVG_ROOT.test(svg)) throw new Error(uiText("mermaidUnsafe"));
     remember(key, svg);
     return { ok: true, svg: uniqueId(svg) };
   } catch (error) {
     removeStrayNodes(id);
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: message.split("\n").find((line) => line.trim()) ?? "Invalid diagram" };
+    return { ok: false, error: message.split("\n").find((line) => line.trim()) ?? uiText("mermaidInvalid") };
   }
 }
 

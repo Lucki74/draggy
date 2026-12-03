@@ -1,5 +1,6 @@
 import { draggyUrl } from "./appUrl";
 import { logSwallow } from "./logger";
+import { uiText, workerFailure } from "./i18n";
 export const SPEECH_MODEL = "onnx-community/whisper-base";
 
 /** Moonshine was trained for live speech rather than 30-second broadcast clips: it encodes only the
@@ -37,6 +38,8 @@ interface WorkerReply {
   id?: number;
   text?: string;
   message?: string;
+  key?: string;
+  values?: Record<string, string>;
   device?: "webgpu" | "wasm";
   file?: string;
   loaded?: number;
@@ -92,14 +95,14 @@ function ensureWorker(): Worker {
     if (reply.type === "ready") {
       entry.resolve("");
     } else if (reply.type === "error") {
-      entry.reject(new Error(reply.message));
+      entry.reject(workerFailure(reply));
     } else {
       entry.resolve(reply.text || "");
     }
   };
 
   worker.onerror = (event) => {
-    const failure = new Error(event.message || "Speech engine failed to start");
+    const failure = new Error(event.message || uiText("speechFailedToStart"));
     pending.forEach((entry) => entry.reject(failure));
     pending.clear();
     readyPromise = null;

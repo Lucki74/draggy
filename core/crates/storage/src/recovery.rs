@@ -108,6 +108,7 @@ pub(crate) fn rebuild(db_path: &Path) -> Result<(Connection, PathBuf), StorageEr
 
     let conn = Connection::open(db_path)?;
     conn.execute_batch(schema::SCHEMA)?;
+    migrate::ensure_columns(&conn)?;
     let rescued = if quarantine.exists() {
         salvage(&conn, &quarantine)
     } else {

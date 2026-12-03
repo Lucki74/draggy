@@ -31,8 +31,12 @@ pub struct SpawnPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartResult {
     Ready,
-    /// The process exited or never answered. `output` holds its last lines, for failure mapping.
+    /// The process exited or could not start. `output` holds its last lines, for failure mapping.
     Failed {
+        output: String,
+    },
+    /// The process kept running but did not answer before the timeout, and was stopped.
+    TimedOut {
         output: String,
     },
 }
@@ -149,7 +153,7 @@ impl Supervisor {
             }
             if tokio::time::Instant::now() >= deadline {
                 self.stop().await;
-                return StartResult::Failed {
+                return StartResult::TimedOut {
                     output: self.output(),
                 };
             }
@@ -221,7 +225,7 @@ mod tests {
         let result = supervisor.start(plan("echo boom; exit 3", 9, 5000)).await;
         match result {
             StartResult::Failed { output } => assert!(output.contains("boom") || output.is_empty()),
-            StartResult::Ready => panic!("should not be ready"),
+            other => panic!("should have failed: {other:?}"),
         }
         assert!(!supervisor.status().running);
     }
@@ -230,7 +234,7 @@ mod tests {
     async fn a_silent_process_times_out_and_is_stopped() {
         let supervisor = Supervisor::new();
         let result = supervisor.start(plan("sleep 30", 9, 800)).await;
-        assert!(matches!(result, StartResult::Failed { .. }));
+        assert!(matches!(result, StartResult::TimedOut { .. }));
         assert!(!supervisor.status().running);
     }
 
