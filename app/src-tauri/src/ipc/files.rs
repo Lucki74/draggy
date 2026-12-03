@@ -390,8 +390,27 @@ mod watcher_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
-    fn reported(act: impl FnOnce(&std::path::Path)) -> Vec<String> {
+    /// Writes the file `name` and returns the events before its own.
+    fn until_marker(
+        root: &std::path::Path,
+        events: &mpsc::Receiver<notify::Event>,
+        name: &str,
+    ) -> Vec<notify::Event> {
+        std::fs::write(root.join(name), "").unwrap();
+        let mut seen = Vec::new();
+        loop {
+            let event = events
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the marker write was never reported");
+            if event.paths.iter().any(|path| path.ends_with(name)) {
+                return seen;
+            }
+            seen.push(event);
+        }
+    }
+
+    /// The changes a real watcher reports from `act` until the write of `end` in a fresh repository, as the handler names them.
+    fn reported(act: impl FnOnce(&std::path::Path), end: &str) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
@@ -427,11 +446,18 @@ mod watcher_tests {
             })
             .unwrap();
         watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
+        until_marker(root, &events, "before");
         act(root);
-        std::thread::sleep(Duration::from_millis(300));
-        events
-            .try_iter()
+        until_marker(root, &events, end)
+            .into_iter()
             .flat_map(|event| event.paths)
+            .filter(|path| !path.ends_with("before"))
+            // FSEvents has no read events, so git status shows only under .git; setup writes can surface at any time.
+            .filter(|path| {
+                !cfg!(target_os = "macos")
+                    || !(path.ends_with("readme.md") || path.ends_with("new.txt"))
+            })
             .map(|path| {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
                 rel.replace('\\', "/")
@@ -449,11 +475,9 @@ mod watcher_tests {
                 .output()
                 .unwrap();
         };
-        assert_eq!(reported(status), Vec::<String>::new());
-        assert!(
-            !reported(|root| std::fs::write(root.join("readme.md"), "changed\n").unwrap())
-                .is_empty()
-        );
+        assert_eq!(reported(status, "after"), Vec::<String>::new());
+        // Returning means the write of a file no setup step touched was reported, awaited by name since FSEvents may reorder.
+        reported(|_| {}, "fresh.txt");
     }
 
     #[test]

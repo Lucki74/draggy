@@ -16,8 +16,8 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, ToolAnnotations};
 use draggy_agent::prompts::{
-    CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, PromptTool,
-    WebMode, render_memory,
+    ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
+    render_memory,
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
@@ -481,7 +481,7 @@ fn environment() -> PromptEnvironment {
         code_execution: true,
         library_ready: true,
         has_skills: true,
-        command_sandbox: CommandSandbox::None,
+        command_sandbox: None,
         sandbox_network: false,
     }
 }
@@ -3475,7 +3475,7 @@ fn a_model_without_tools_is_not_told_about_library_code_execution_or_skills() {
         code_execution: true,
         library_ready: true,
         has_skills: true,
-        command_sandbox: CommandSandbox::None,
+        command_sandbox: None,
         sandbox_network: false,
     };
     let prepared = prepared(&turn, &mut skills);

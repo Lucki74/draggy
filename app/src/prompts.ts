@@ -159,6 +159,7 @@ export const COMMAND_PLACE_PROMPTS = {
   vm: `Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM.`,
   host: `Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot.`,
   none: `Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot.`,
+  mac: `Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval.`,
 } as const;
 
 /** Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage. */
@@ -323,10 +324,10 @@ export function buildSystemPrompt(
 
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
-    const place = COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "none"];
+    const sandbox = environment.commandSandbox;
     // A chat without a project always gets a VM with no network, whatever the setting says.
     const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork && !environment.chatFolder ? "on" : "off"];
-    parts.push(environment.commandSandbox === "vm" ? `${place} ${network}` : place);
+    if (sandbox) parts.push(sandbox === "vm" ? `${COMMAND_PLACE_PROMPTS.vm} ${network}` : COMMAND_PLACE_PROMPTS[sandbox]);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);

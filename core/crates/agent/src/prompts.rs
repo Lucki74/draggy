@@ -113,6 +113,8 @@ const VM_NETWORK_OFF_PROMPT: &str =
     r##"The VM has no network, so do not try to download or install anything from the internet."##;
 const HOST_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot."##;
 const NONE_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot."##;
+const MAC_COMMANDS_PROMPT: &str = r##"Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval."##;
+
 const PLAN_PROMPT: &str = r##"For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist."##;
 
 const VOICE_BASE_PROMPT: &str = r##"You are Draggy, talking out loud with the user. A speech synthesiser reads every word you write, so write what a person would say, not what a person would type.
@@ -239,19 +241,20 @@ pub struct PromptEnvironment {
     pub library_ready: bool,
     /// Whether the turn may load skills. Off for a model that cannot call tools, as `withoutTools` turns it off.
     pub has_skills: bool,
-    /// Where commands run, as the app's `commandSandbox` says.
-    pub command_sandbox: CommandSandbox,
+    /// Where commands run, as the app's `commandSandbox` says. `None` while unknown, when the app offers no commands.
+    pub command_sandbox: Option<CommandSandbox>,
     /// Whether the VM gets the network through the proxy.
     pub sandbox_network: bool,
 }
 
-/// `CommandSandbox`: the sandbox, this computer after a yes for each command, or this computer without asking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// `CommandSandbox`: the sandbox VM, this computer after a yes for each command, this computer without asking, or a
+/// Mac, which has no sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSandbox {
     Vm,
-    #[default]
     None,
     Host,
+    Mac,
 }
 
 impl PromptEnvironment {
@@ -366,14 +369,18 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
 
     if has_tool(tools, "run_command") {
         parts.push(COMMANDS_PROMPT.to_string());
-        parts.push(match environment.command_sandbox {
-            CommandSandbox::Vm if environment.sandbox_network => {
-                format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_ON_PROMPT}")
-            }
-            CommandSandbox::Vm => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
-            CommandSandbox::Host => HOST_COMMANDS_PROMPT.to_string(),
-            CommandSandbox::None => NONE_COMMANDS_PROMPT.to_string(),
-        });
+        // The app offers no commands until it knows where they run, so an unknown place names none.
+        if let Some(sandbox) = environment.command_sandbox {
+            parts.push(match sandbox {
+                CommandSandbox::Vm if environment.sandbox_network => {
+                    format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_ON_PROMPT}")
+                }
+                CommandSandbox::Vm => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
+                CommandSandbox::Host => HOST_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::None => NONE_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::Mac => MAC_COMMANDS_PROMPT.to_string(),
+            });
+        }
     }
 
     if environment.library_ready {

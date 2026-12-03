@@ -156,6 +156,8 @@ import type {
   UserQuestion,
   UserReply,
 } from "../types";
+import { uiFill, uiText } from "../i18n";
+import { NO_SANDBOX } from "../app/sandbox";
 
 // Re-exported for the screens that warm the model with the same value.
 export { KEEP_ALIVE };
@@ -1219,8 +1221,10 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
+    const place = environment.commandSandbox;
+    if (name === "run_command" && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
     // With no sandbox, every command runs on the computer after the user approves it.
-    if (name === "run_command" && environment.commandSandbox === "none") {
+    if (name === "run_command" && place === "none") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
@@ -1230,7 +1234,8 @@ async function runTurn(
     // a plain y/n or a key press is let through.
     const typing = name === "task_input";
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(args);
-    const annotations = annotationsFor(name);
+    // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
+    const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const shell = typeof args.shell === "string" ? args.shell : null;
     const verdict =
       typing && isHarmlessInput(args)
@@ -1726,7 +1731,7 @@ ${report}` });
         // An engine left running from before keeps its own window; the prompt is fitted to that one.
         if (autoWindow && started?.contextSize && started.contextSize < numCtx) {
           limitContextSize(model, started.contextSize);
-          throw new ContextOverflowError(`The engine serves a ${started.contextSize}-token window.`, null, true);
+          throw new ContextOverflowError(uiFill("engineWindowServed", { n: started.contextSize }), null, true);
         }
       }
 
@@ -1810,7 +1815,7 @@ ${report}` });
             throw new Error(message);
           }
           const body = attempt.body?.getReader();
-          if (!body) throw new Error("No response");
+          if (!body) throw new Error(uiText("engineNoResponse"));
           // The first chunk is read here so a reply that drops before saying anything is asked for again.
           return openStream(sseToLlamaChunks(body));
         },
@@ -2138,7 +2143,7 @@ ${report}` });
 
       // A pass the window cut off is done again in a bigger or a fitted window, not ended for the turn.
       if (outOfContext && autoWindow && fitRetries < MAX_FIT_RETRIES && !signal.aborted) {
-        throw new ContextOverflowError("The reply ran out of context.");
+        throw new ContextOverflowError(uiText("replyRanOutOfContext"));
       }
       fitRetries = 0;
 

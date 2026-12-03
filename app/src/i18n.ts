@@ -28,6 +28,16 @@ export function uiText(key: string): string {
   return translate(uiLanguage, key);
 }
 
+/** A string with its `{name}` slots filled, for code that is not handed `t`. */
+export function uiFill(key: string, values: Record<string, string | number> = {}): string {
+  return uiText(key).replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));
+}
+
+/** A worker's failure in the user's language: its key when it named one, its own words otherwise. */
+export function workerFailure(reply: { message?: string; key?: string; values?: Record<string, string> }): Error {
+  return new Error(reply.key ? uiFill(reply.key, reply.values) : (reply.message ?? ""));
+}
+
 /** The same lookup, with an identity stable enough for a memo() to trust. */
 export function useTranslator(language: string) {
   return useCallback((key: string) => translate(language, key), [language]);

@@ -437,6 +437,17 @@ pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Where commands run, as the app's prompt names it: macOS has no sandbox, so it gets the Mac note.
+fn command_place(in_vm: bool, macos: bool) -> CommandSandbox {
+    if in_vm {
+        CommandSandbox::Vm
+    } else if macos {
+        CommandSandbox::Mac
+    } else {
+        CommandSandbox::Host
+    }
+}
+
 /// The turn as the app would start it for a provider's model in a project folder.
 fn turn_request(
     options: &RunOptions,
@@ -485,11 +496,7 @@ fn turn_request(
             code_execution: runs_commands,
             library_ready: false,
             has_skills: false,
-            command_sandbox: if in_vm {
-                CommandSandbox::Vm
-            } else {
-                CommandSandbox::Host
-            },
+            command_sandbox: Some(command_place(in_vm, cfg!(target_os = "macos"))),
             sandbox_network: in_vm && options.network,
         },
         tools: offered.iter().map(|tool| tool.definition.clone()).collect(),
@@ -718,6 +725,72 @@ mod tests {
                 "network {network}, in VM {in_vm}"
             );
         }
+    }
+
+    #[test]
+    fn on_macos_the_prompt_says_where_commands_run_as_the_app_does() {
+        use draggy_agent::prompts::{
+            PromptMode, PromptTool, SystemPromptInput, build_system_prompt,
+        };
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/agent/prompts.json"
+        ))
+        .expect("the prompt fixtures parse");
+        let app = fixtures["cases"]
+            .as_array()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .find(|case| case["input"]["environment"]["commandSandbox"] == "mac")
+            })
+            .and_then(|case| case["expected"].as_str())
+            .expect("a mac case");
+        let args: Vec<String> = ["run", "hi", "-m", "q"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let Ok(crate::Command::Run(options)) =
+            crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
+        else {
+            panic!("expected a run");
+        };
+        let request = turn_request(
+            &options,
+            &tools::catalog(),
+            Path::new("/p"),
+            &[],
+            "hi",
+            Vec::new(),
+            false,
+        );
+        let mut environment = request.environment;
+        environment.command_sandbox = Some(command_place(false, true));
+        let prompt = build_system_prompt(&SystemPromptInput {
+            settings: &request.settings,
+            mode: PromptMode {
+                native_tools: true,
+                native_thinking: false,
+                profile: Some(PromptProfile::Full),
+            },
+            environment: &environment,
+            tools: &[PromptTool {
+                name: "run_command".to_owned(),
+                group: "shell".to_owned(),
+                usage: String::new(),
+                required: Vec::new(),
+            }],
+            date: "",
+            memory: None,
+            skills: &[],
+            model: None,
+        });
+        let note = prompt
+            .split("\n\n")
+            .find(|part| part.starts_with("Environment: macOS"))
+            .expect("the CLI names the Mac");
+        assert!(app.contains(note), "{note}");
+        assert_eq!(command_place(true, true), CommandSandbox::Vm);
+        assert_eq!(command_place(false, false), CommandSandbox::Host);
     }
 
     #[test]

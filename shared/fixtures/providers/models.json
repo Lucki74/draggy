@@ -432,7 +432,8 @@
             "contextLength": null,
             "maxOutputTokens": null,
             "capabilities": [
-              "completion"
+              "completion",
+              "tools"
             ],
             "cloud": true,
             "pinned": false,
@@ -446,7 +447,8 @@
             "contextLength": null,
             "maxOutputTokens": null,
             "capabilities": [
-              "completion"
+              "completion",
+              "tools"
             ],
             "cloud": true,
             "pinned": false,
@@ -460,7 +462,8 @@
             "contextLength": null,
             "maxOutputTokens": null,
             "capabilities": [
-              "completion"
+              "completion",
+              "tools"
             ],
             "cloud": true,
             "pinned": false,
@@ -474,11 +477,75 @@
             "contextLength": null,
             "maxOutputTokens": null,
             "capabilities": [
-              "completion"
+              "completion",
+              "tools"
             ],
             "cloud": true,
             "pinned": false,
             "noise": true,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a custom server's models start with Tools on, and one the user switched off stays off",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8000/v1",
+        "routes": {
+          "http://127.0.0.1:8000/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "gemma-2b"
+                },
+                {
+                  "id": "qwen3"
+                }
+              ]
+            }
+          }
+        },
+        "update": {
+          "modelOverrides": {
+            "gemma-2b": {
+              "tools": false
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "gemma-2b",
+            "ref": "@custom/gemma-2b",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion"
+            ],
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": {
+              "tools": false
+            }
+          },
+          {
+            "id": "qwen3",
+            "ref": "@custom/qwen3",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
             "override": null
           }
         ]

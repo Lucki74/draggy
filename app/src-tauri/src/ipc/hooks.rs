@@ -547,7 +547,8 @@ mod tests {
             default_shell: None,
             root,
         };
-        run_in(env, "", &hook, "{}", Duration::from_secs(20)).await
+        // A first PowerShell start on a busy Windows runner took over 20 s, so the limit is far above any real run.
+        run_in(env, "", &hook, "{}", Duration::from_secs(120)).await
     }
 
     #[tokio::test]
@@ -609,6 +610,22 @@ mod tests {
         );
     }
 
+    /// Writes an executable script through a child `sh`, so no fork in another test thread holds its write handle.
+    #[cfg(unix)]
+    fn write_program(path: &std::path::Path, text: &str) {
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+            ])
+            .arg(path)
+            .arg(text)
+            .status()
+            .expect("sh runs");
+        assert!(status.success(), "{path:?}");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hook_script_whose_own_command_is_missing_cannot_start() {
@@ -616,9 +633,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let script = "#!/bin/sh\ndraggy-no-such-tool\n";
         let path = dir.path().join("g.sh");
-        std::fs::write(&path, script).expect("script");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_program(&path, script);
         let result = run_at(&Env::system(), "./g.sh", Some("sh"), dir.path()).await;
         let error = result["error"].as_str().unwrap_or_default();
         assert!(

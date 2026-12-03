@@ -505,9 +505,11 @@ fn prompts(input: &Value) -> Value {
                 library_ready: flag(&input["environment"]["libraryReady"]),
                 has_skills: flag(&input["environment"]["hasSkills"]),
                 command_sandbox: match optional(&input["environment"]["commandSandbox"]) {
-                    Some("vm") => CommandSandbox::Vm,
-                    Some("host") => CommandSandbox::Host,
-                    _ => CommandSandbox::None,
+                    Some("vm") => Some(CommandSandbox::Vm),
+                    Some("none") => Some(CommandSandbox::None),
+                    Some("host") => Some(CommandSandbox::Host),
+                    Some("mac") => Some(CommandSandbox::Mac),
+                    _ => None,
                 },
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
             };

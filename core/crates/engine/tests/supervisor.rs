@@ -66,19 +66,32 @@ fn help_block(extra: &[&str]) -> String {
     block
 }
 
+/// Writes an executable script through a child `sh`, so no fork in another test thread holds its write handle.
+#[cfg(unix)]
+fn write_program(path: &Path, text: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+        ])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("sh runs");
+    assert!(status.success(), "{path:?}");
+}
+
 /// Writes the stand-in server into `dir`. `DIR` in the body is replaced by the folder's path.
 #[cfg(unix)]
 fn server(dir: &Path, extra_flags: &[&str], body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = dir.join("llama-server");
     let text = format!(
         "#!/bin/sh\n{}{}\n",
         help_block(extra_flags),
         body.replace("DIR", &dir.to_string_lossy())
     );
-    fs::write(&path, text).expect("stand-in server");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    write_program(&path, &text);
     path
 }
 
@@ -565,16 +578,13 @@ async fn a_binary_that_is_not_there_is_named_as_such() {
 /// Like `server`, but the stand-in waits `delay` before it answers `--help`, so a start spends that long on its flags.
 #[cfg(target_os = "linux")]
 fn slow_flags_server(dir: &Path, delay: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = dir.join("llama-server");
     let help = help_block(&[]).replace("; then\n", &format!("; then\n  {delay}\n"));
     let text = format!(
         "#!/bin/sh\n{help}{}\n",
         body.replace("DIR", &dir.to_string_lossy())
     );
-    fs::write(&path, text).expect("stand-in server");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    write_program(&path, &text);
     path
 }
 

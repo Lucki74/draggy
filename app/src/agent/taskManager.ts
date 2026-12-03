@@ -21,7 +21,7 @@ import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
 import { isSlowModel } from "../slowMode";
 import { logRendererError, logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../logger";
-import type { ToolEnvironment } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { Grant } from "./permissions";
 import type {
   ApprovalAnswer,
@@ -45,8 +45,9 @@ import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
-import type { AgentTurn } from "../chat/agentPolicy";
+import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import type { CheckCommand, ProjectLintConfig } from "./lintLoop";
+import { uiText } from "../i18n";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -90,6 +91,8 @@ export interface TaskHost {
   priceTurn?: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>;
   /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
+  commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
   t: (key: string) => string;
 }
 
@@ -196,6 +199,8 @@ export interface TaskManager {
  * can start from it. */
 /** How long a new turn waits for the one it replaced to let go before going ahead anyway. */
 const UNWIND_WAIT_MS = 3000;
+/** How long a turn waits to learn where commands run before it goes on without them. */
+const PLACE_WAIT_MS = 5000;
 /** How many times in a row a finished background task may start a turn without the user saying anything. */
 const MAX_CONSECUTIVE_WAKES = 3;
 /** Quiet retries of an engine or network failure, before anything was written. */
@@ -613,6 +618,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         if (stopped) throw new Error(stopped);
       }
 
+      // Where commands run follows this turn's own mode, narrowed by its agent, and is known before the turn starts.
+      // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
+      const base = context?.environment ?? host.getEnvironment();
+      const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
+      const environment = host.commandPlace
+        ? { ...base, commandSandbox: await Promise.race([host.commandPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
+        : base;
+      if (controller.signal.aborted) return;
+
       // Timed from here, so a fold the turn waited on is not counted as the turn.
       const startedAt = Date.now();
       // `after` lets `npm run logs:turn` follow a continue or retry back to the turn it came from.
@@ -624,7 +638,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         correlationId,
         model,
         settings: host.getSettings(),
-        environment: context?.environment ?? host.getEnvironment(),
+        environment,
         messages: history,
         isContinuation: Boolean(options.isContinuation),
         seed,
@@ -872,7 +886,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "AbortError") {
         failed = true;
-        const errorMessage = err.message || "Error generating response.";
+        const errorMessage = err.message || uiText("errorFallback");
         const errorKind = classifyTurnError(errorMessage);
         failedKind = errorKind;
         logRendererError("chat", "turn failed", err, { chatId, model, kind: errorKind, shown: "failed assistant message" }, correlationId);
