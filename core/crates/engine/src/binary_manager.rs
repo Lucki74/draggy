@@ -932,9 +932,11 @@ where
     serde_json::from_str(&text).map_err(|error| BinaryError::Parse(error.to_string()))
 }
 
+/// Hashes in chunks: a CUDA runtime archive is hundreds of MB.
 fn sha256_hex(path: &Path) -> io::Result<String> {
-    let bytes = fs::read(path)?;
-    Ok(hex::encode(Sha256::digest(&bytes)))
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// The folder an archive unpacked into, stepping into a single wrapper folder when there is one.
