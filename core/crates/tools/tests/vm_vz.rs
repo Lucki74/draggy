@@ -108,12 +108,26 @@ fn vm_process(project: &Path) -> Option<u32> {
     pids.first().copied()
 }
 
+/// Writes an executable script through a child `sh`, so no fork in another test thread holds its write handle.
+fn write_program(path: &Path, text: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+        ])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("sh runs");
+    assert!(status.success(), "{path:?}");
+}
+
 /// A launcher script in `dir`: `body` runs in sh, and `exec "$REAL" "$@"` in it becomes the real launcher.
 fn script_launcher(real: &Path, dir: &Path, body: &str) -> PathBuf {
     let script = dir.join("launcher.sh");
     let text = format!("#!/bin/sh\nREAL='{}'\n{body}\n", real.display());
-    std::fs::write(&script, text).expect("writes the script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_program(&script, &text);
     script
 }
 
