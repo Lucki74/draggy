@@ -349,6 +349,9 @@ pub fn run() {
     let builder = builder.on_web_content_process_terminate(|webview| {
         if webview.label() == "main" {
             page_crash::ended(webview.app_handle(), "web content process terminated", true);
+        } else {
+            // A hook replaces Tauri's own reload for every webview, so the others get it back here.
+            let _ = webview.reload();
         }
     });
     builder
