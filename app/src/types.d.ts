@@ -1518,8 +1518,10 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-/** Where the model's commands can run on Linux. */
+/** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
+  | { state: "loading" }
+  | { state: "macos" }
   | { state: "ready" }
   /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
   | { state: "missing"; bytes: number; resume?: boolean }
@@ -1540,8 +1542,7 @@ export type SandboxStatus =
         | "restartPending";
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string }
-  | { state: "none" };
+  | { state: "failed"; error: string };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =

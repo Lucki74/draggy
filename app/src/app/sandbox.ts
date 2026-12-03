@@ -1,6 +1,6 @@
 /** The command sandbox as the renderer sees it, a VM on Linux and a WSL container on Windows: one status shared by
- * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS answers `none` and
- * nothing here changes how it runs commands. */
+ * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS has no sandbox and
+ * answers `macos`. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
@@ -19,8 +19,11 @@ export interface SandboxState {
   gitNotices: Record<string, SandboxGitNotice>;
 }
 
+/** macOS, where Draggy has no command sandbox, known before the status arrives so texts can say so from the start. */
+export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+
 let state: SandboxState = {
-  status: { state: "none" },
+  status: { state: "loading" },
   installing: false,
   failure: null,
   bootFailure: null,
@@ -94,13 +97,22 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run on Linux and Windows: the sandbox, on this computer after a yes because no sandbox
- * can start, or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined
- * on macOS. */
+/** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
+ * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
+ * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
+ * the boot all read this. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
-  if (status.state === "none") return undefined;
+  if (status.state === "loading") return undefined;
+  if (status.state === "macos") return "mac";
   if (yolo) return "host";
   return status.state === "ready" ? "vm" : "none";
+}
+
+/** Where a turn's commands run, read when the turn starts. Only a Mac waits for the status: elsewhere the WSL probe can
+ * take a minute, and a turn that starts first goes on as it did before the status existed. */
+export async function commandPlace(yolo: boolean): Promise<CommandSandbox | undefined> {
+  if (state.status.state === "loading" && NO_SANDBOX) await refreshSandbox();
+  return commandSandbox(state.status, yolo);
 }
 
 /** A VM's first start takes seconds, so it boots as soon as a chat whose commands go to it is open. The chat's git
