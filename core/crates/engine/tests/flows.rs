@@ -767,6 +767,33 @@ async fn a_build_served_from_outside_the_llama_cpp_releases_is_never_downloaded(
 }
 
 #[tokio::test]
+async fn no_update_is_staged_before_the_last_one_has_loaded_a_model() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b200","variant":"vulkan","unconfirmed":true}"#,
+    );
+    write(
+        &PathBuf::from(format!("{}.previous", llama.display())).join("llama-server"),
+        "x",
+    );
+    let listing = releases(&[release(
+        "b300",
+        4,
+        now(),
+        &["llama-b300-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Unconfirmed));
+    assert!(!PathBuf::from(format!("{}.pending", llama.display())).exists());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
 async fn an_update_check_without_an_engine_does_nothing() {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();

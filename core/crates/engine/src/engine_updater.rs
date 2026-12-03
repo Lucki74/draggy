@@ -203,10 +203,19 @@ pub fn engine_env(
 pub enum UpdateStatus {
     NoEngine,
     Pending,
+    /// The last swap has not loaded a model yet, and its `.previous` is the only build known to work.
+    Unconfirmed,
     Recent,
-    Current { tag: Option<String> },
-    Staged { tag: String, variant: String },
-    Failed { error: String },
+    Current {
+        tag: Option<String>,
+    },
+    Staged {
+        tag: String,
+        variant: String,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 /// Looks for a better engine and stages it for the next launch. Never touches the running one.
@@ -234,6 +243,9 @@ where
         .exists()
     {
         return Ok(UpdateStatus::Pending);
+    }
+    if is_unconfirmed(platform, user_data) {
+        return Ok(UpdateStatus::Unconfirmed);
     }
 
     let mut meta = read_engine_meta(&llama_dir);
