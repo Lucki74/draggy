@@ -39,6 +39,8 @@ pub(crate) fn ended(app: &AppHandle, reason: &str, reloadable: bool) {
     // The turn that ran them died with the page; detached tasks are not in this list and keep going.
     crate::terminals::commands::stop_all();
     crate::terminals::vm::cancel_all();
+    // It waits up to three seconds for the runs to end; the main thread must not.
+    std::thread::spawn(crate::ipc::code_runner::stop_all);
     match app.get_webview_window("main") {
         Some(window) if reload => {
             if let Err(error) = window.reload() {
