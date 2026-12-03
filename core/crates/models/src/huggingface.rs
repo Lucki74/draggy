@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::{debug, error, info, warn};
 
-use crate::download::{HttpClient, Reply, TransportError, read_all};
+use crate::download::{Body, HttpClient, Reply, TransportError, read_all};
 use crate::draft_model::draft_companion_name;
 use crate::js::{locale_cmp, round, string_to_number, to_fixed};
 use crate::mmproj::companion_name;
@@ -1380,12 +1380,20 @@ impl<C: HttpClient> HuggingFace<C> {
         let Ok(mut reply) = self.get_ok(url, AVATAR_TIMEOUT).await else {
             return Avatar::Unknown;
         };
-        let Ok(bytes) = read_all(&mut reply.body).await else {
-            return Avatar::Unknown;
-        };
+        let mut bytes = Vec::new();
+        loop {
+            match reply.body.next_chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= MAX_AVATAR_BYTES => {
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(Some(_)) => return Avatar::Missing,
+                Ok(None) => break,
+                Err(_) => return Avatar::Unknown,
+            }
+        }
         match image_kind(&bytes) {
-            Some(kind) if bytes.len() <= MAX_AVATAR_BYTES => Avatar::Image { bytes, kind },
-            _ => Avatar::Missing,
+            Some(kind) => Avatar::Image { bytes, kind },
+            None => Avatar::Missing,
         }
     }
 
@@ -1645,11 +1653,21 @@ mod tests {
 
     struct Avatars(Vec<(&'static str, u16, Vec<u8>)>, Mutex<Vec<String>>);
 
-    struct Bytes(Option<Vec<u8>>);
+    struct Bytes(Vec<u8>);
+
+    thread_local! {
+        /// Chunks the bodies on this test's thread handed out.
+        static CHUNKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     impl crate::download::Body for Bytes {
         async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-            Ok(self.0.take())
+            if self.0.is_empty() {
+                return Ok(None);
+            }
+            CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
+            let rest = self.0.split_off(self.0.len().min(64 * 1024));
+            Ok(Some(std::mem::replace(&mut self.0, rest)))
         }
     }
 
@@ -1672,7 +1690,7 @@ mod tests {
             Ok(Reply {
                 status,
                 headers: BTreeMap::new(),
-                body: Bytes(Some(body)),
+                body: Bytes(body),
             })
         }
     }
@@ -1748,6 +1766,26 @@ mod tests {
             assert_eq!(block_on(hub.org_avatar(name)), Avatar::Missing);
         }
         assert_eq!(locked(&hub.client.1).len(), asked);
+    }
+
+    #[test]
+    fn a_picture_past_the_size_cap_is_not_read_to_its_end() {
+        let json = br#"{"avatarUrl":"https://cdn-avatars.huggingface.co/big.png"}"#.to_vec();
+        let mut big = PNG.to_vec();
+        big.resize(4 * 1024 * 1024, 0);
+        let hub = HuggingFace::new(Avatars(
+            vec![
+                (
+                    "https://huggingface.co/api/organizations/Big/avatar",
+                    200,
+                    json,
+                ),
+                ("https://cdn-avatars.huggingface.co/big.png", 200, big),
+            ],
+            Mutex::new(Vec::new()),
+        ));
+        assert_eq!(block_on(hub.org_avatar("Big")), Avatar::Missing);
+        assert!(CHUNKS.with(std::cell::Cell::get) <= 1 + MAX_AVATAR_BYTES / (64 * 1024) + 1);
     }
 
     #[test]
