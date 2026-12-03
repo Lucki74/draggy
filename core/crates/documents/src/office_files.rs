@@ -130,12 +130,19 @@ pub const EXECUTABLE_EXTENSIONS: &[&str] = &[
     ".pyzw",
     ".pyc",
     ".pyo",
+    ".ahk",
+    ".au3",
     // macOS: launchers, installers and bundles.
     ".terminal",
     ".tool",
     ".fileloc",
     ".webloc",
     ".inetloc",
+    ".afploc",
+    ".ftploc",
+    ".vncloc",
+    ".mailloc",
+    ".term",
     ".mobileconfig",
     ".mpkg",
     ".workflow",
@@ -234,7 +241,8 @@ mod tests {
     #[test]
     fn launchers_of_each_system_count_as_executable() {
         let names = "a.lnk a.url a.scf a.library-ms a.settingcontent-ms a.wsb a.rdp a.theme a.appinstaller \
-            a.command a.terminal a.fileloc a.webloc a.app a.desktop a.AppImage a.deb a.flatpakref a.rb a.pl a.pyz";
+            a.command a.terminal a.fileloc a.webloc a.app a.desktop a.AppImage a.deb a.flatpakref a.rb a.pl a.pyz \
+            a.afploc a.ftploc a.vncloc a.mailloc a.ahk a.au3 a.term";
         for name in names.split_whitespace() {
             assert!(is_executable_name(name), "{name}");
         }
