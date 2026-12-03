@@ -467,6 +467,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       accountSubmitCode: (id, code) => ipc.invoke("providers:account-submit-code", id, code),
       accountSignOut: (id) => ipc.invoke("providers:account-sign-out", id),
       accountStatus: (id) => ipc.invoke("providers:account-status", id),
+      accountLimits: (id) => ipc.invoke("providers:account-limits", id),
       onAccountProgress: (callback) => subscribe("providers:account-progress", callback),
       onModelsChanged: (callback) => subscribe("providers:models-changed", callback),
     },
