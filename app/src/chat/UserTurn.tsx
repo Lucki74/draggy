@@ -53,7 +53,8 @@ export function UserTurn({
   }, [isEditing, editContent, editWidth]);
 
   return (
-    <div className="group/turn flex flex-col items-end gap-1.5 max-w-full">
+    // Full width only while editing, so the edit box's min width resolves but hover still reveals the actions only over the turn.
+    <div className={`group/turn flex flex-col items-end gap-1.5 max-w-full ${isEditing ? "w-full" : ""}`}>
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 justify-end">
           {attachments.map((file, fIdx) => {
