@@ -1,11 +1,35 @@
+; Double-clicking a newer installer installs over the old version: the welcome page's Next borrows passive mode, so
+; Tauri's page offering to uninstall first and the folder page are skipped. Installing gives it back.
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DraggyInstallOver
+Var DraggyInstallOver
+
 ; Runs before Tauri copies files. Closes a running app and removes the Electron build, leaving %APPDATA%\Draggy alone.
 ; The Electron installer put its build in LOCALAPPDATA\Programs (per user) or Program Files (per machine).
 !macro NSIS_HOOK_PREINSTALL
+  ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
   nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
   IfFileExists "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" 0 +2
   ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
   IfFileExists "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" 0 +2
   ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
+!macroend
+
+; Defined here because a hook file is read before Tauri defines VERSION, UNINSTKEY and its variables.
+; A WiX install, an unknown version, the same version or a downgrade still get Tauri's page.
+!macro NSIS_HOOK_PREFINISHPAGE
+  Function DraggyInstallOver
+    Call FindWixInstall
+    ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+    ${If} $WixSearchResult == ""
+    ${AndIf} $0 != ""
+      nsis_tauri_utils::SemverCompare "${VERSION}" $0
+      Pop $0
+      ${If} $0 = 1
+        StrCpy $DraggyInstallOver 1
+        StrCpy $PassiveMode 1
+      ${EndIf}
+    ${EndIf}
+  FunctionEnd
 !macroend
 
 ; Tauri's "Delete the application data" box removes folders named after the bundle id, which Draggy never uses.
