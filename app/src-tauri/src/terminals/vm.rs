@@ -215,8 +215,8 @@ mod host {
         token.map(|token| token.cancel()).is_some()
     }
 
-    /// Cancels every command, since the pool waits for running ones, then stops every VM, so none outlives the app.
-    pub async fn stop_all() {
+    /// Cancels every command and leaves the VMs running.
+    pub fn cancel_all() {
         let runs: Vec<CancelToken> = RUNS
             .lock()
             .map(|mut runs| runs.drain().map(|(_, token)| token).collect())
@@ -224,6 +224,11 @@ mod host {
         for token in runs {
             token.cancel();
         }
+    }
+
+    /// Cancels every command, since the pool waits for running ones, then stops every VM, so none outlives the app.
+    pub async fn stop_all() {
+        cancel_all();
         if let Some(vms) = VMS.get() {
             vms.pool.stop_all().await;
         }
@@ -367,12 +372,15 @@ pub async fn prepare(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use host::{VmRun, cancel, run, stop_all};
+pub use host::{VmRun, cancel, cancel_all, run, stop_all};
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {
     false
 }
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn cancel_all() {}
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub async fn stop_all() {}
