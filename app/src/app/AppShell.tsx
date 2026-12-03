@@ -45,7 +45,7 @@ import type { Utterance } from "../voice/conversation";
 import { listInstalledModels, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
-import { isCloudModel, startCompare } from "../compare/startCompare";
+import { startCompare } from "../compare/startCompare";
 import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
@@ -814,14 +814,12 @@ export default function AppShell({
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
-    const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
     const entries = startCompare({
       from: chatId ? store.getSession(chatId) : undefined,
       workspaceId: active.id,
       environment,
       models,
       prompt,
-      isCloud: (model) => isCloudModel(model, instances),
       rules: rulesFor(settings.permissionRules, active),
       label: modelLabel,
       newId: generateId,

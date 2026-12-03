@@ -73,6 +73,8 @@ export interface TaskHost {
   onIdle?: () => void;
   /** One model answers one chat at a time, so a second chat's message waits its turn. */
   oneTurnAtATime?: boolean;
+  /** Whether a model runs in the cloud, as its provider lists it. Every other model waits its turn. */
+  isCloud?: (model: string) => boolean;
   getSession: (chatId: string) => ChatSession | undefined;
   addSession: (session: ChatSession) => void;
   updateSession: (
@@ -105,8 +107,6 @@ export interface ChatContext {
   permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
-  /** The model runs in the cloud, so its turns skip the line for the local engine. */
-  cloud?: boolean;
   /** Nobody is there to answer: a call that needs approval is refused and a question is dismissed. */
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
@@ -263,8 +263,22 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   >();
 
   const chatContexts = new Map<string, ChatContext>();
-  /** A turn holds the local engine unless its chat runs a cloud model. */
-  const engineBusy = () => [...runs.keys()].some((id) => !chatContexts.get(id)?.cloud);
+  /** The models each running turn uses right now: its own, then any child's on another model. */
+  const turnModels = new Map<string, string[]>();
+  /** The local engine runs one model at a time, so a run holds it while any of its models is not a cloud one. */
+  const holdsEngine = (models: string[]) => models.some((model) => !host.isCloud?.(model));
+  const engineBusy = () => [...runs.keys()].some((id) => holdsEngine(turnModels.get(id) ?? []));
+
+  /** The model a turn of this chat runs: its agent's, else the plan model in plan mode, else the chat's or the active one. */
+  function turnModel(chatId: string, agent?: AgentTurn): string | null {
+    const context = chatContexts.get(chatId);
+    const active = context?.model || host.getModel();
+    if (!active) return null;
+    const permission = context?.permission ?? host.getPermission();
+    // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
+    const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
+    return agent?.model ?? planned;
+  }
 
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
@@ -524,12 +538,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     options: RunOptions = {},
   ) {
     const context = chatContexts.get(chatId);
-    const active = context?.model || host.getModel();
-    if (!active) return;
+    const model = turnModel(chatId, options.agent);
+    if (!model) return;
     const permission = context?.permission ?? host.getPermission();
-    // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
-    const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
-    const model = options.agent?.model ?? planned;
 
     runs.get(chatId)?.abort();
     const unwinding = settling.get(chatId);
@@ -542,6 +553,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const correlationId = newCorrelationId();
     const controller = new AbortController();
     runs.set(chatId, controller);
+    turnModels.set(chatId, [model]);
     latest.set(chatId, controller);
     notify();
 
@@ -751,6 +763,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             ...cost,
           }));
         },
+        onChildRun: (child) => {
+          const models = runs.get(chatId) === controller ? turnModels.get(chatId) : undefined;
+          models?.push(child);
+          return () => {
+            const at = models?.indexOf(child) ?? -1;
+            if (at !== -1) models?.splice(at, 1);
+            if (!engineBusy()) dispatchWaiting();
+          };
+        },
         onLive: (liveTurn) => {
           if (live()) setLiveTurn(chatId, liveTurn);
         },
@@ -935,7 +956,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             growWindow(chatId, model, cut);
             dismissOutOfContext(chatId);
             void run(chatId, cutSession.messages, { isContinuation: true, agent: chatAgent.get(chatId) });
-          } else if (othersWaiting) {
+          } else if (othersWaiting && holdsEngine([turnModel(chatId, queueOf(chatId)[0]?.agent) ?? ""])) {
             // Another chat asked first, so this chat's own queue goes behind it.
             if (!failed && queueOf(chatId).length > 0) waitForTurn(chatId);
           } else if (failed) {
@@ -1026,16 +1047,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   /** Hands the model to the chat that has waited longest and still has something queued. */
   function dispatchWaiting() {
-    while (waitingTurn.length > 0) {
-      if (dispatchNext(waitingTurn.shift()!)) return;
-    }
+    while (waitingTurn.length > 0 && !engineBusy()) dispatchNext(waitingTurn.shift()!);
   }
 
   /** A new message from the user. While another chat's turn runs it waits in this chat's queue. */
   function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
-    if (host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy() && !runs.has(chatId)) {
+    if (host.oneTurnAtATime && holdsEngine([turnModel(chatId, agent) ?? ""]) && engineBusy() && !runs.has(chatId)) {
       if (parked.has(chatId) || queueOf(chatId).length > 0) {
         setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent }]);
         waitForTurn(chatId);
@@ -1060,7 +1079,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const note = describeEnded(taken.items, host.t);
 
     // A turn began while the report was on its way: it reads the report as a note instead.
-    if (runs.has(chatId) || host.oneTurnAtATime && !chatContexts.get(chatId)?.cloud && engineBusy()) {
+    if (runs.has(chatId) || host.oneTurnAtATime && holdsEngine([turnModel(chatId) ?? ""]) && engineBusy()) {
       setSteers(chatId, [...(steers.get(chatId) ?? []), note]);
       return;
     }

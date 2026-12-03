@@ -416,6 +416,8 @@ export interface AgentHost {
   checkBudget?: (model: string) => Promise<string | null>;
   /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
   onChildMetrics?: (metrics: GenerationMetrics) => void;
+  /** A child run starts on this model; the function it returns is called when the child ends. */
+  onChildRun?: (model: string) => () => void;
   /** Speed and context as the turn runs, a few times a second. */
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
@@ -1116,10 +1118,12 @@ async function runTurn(
         return outcome;
       }
       publish({ status: "running" });
+      const ended = host.onChildRun?.(childModel);
       try {
         return await runChild(child, childGroups, stepId, publish, childModel, own.signal);
       } finally {
         release();
+        ended?.();
       }
     } finally {
       own.done();
