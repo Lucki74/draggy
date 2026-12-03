@@ -1,6 +1,7 @@
 import type { AppSettings, ChatSession, Message, SearchStep } from "./types";
 import { safeJsonParse, writeLocalStorage } from "./utils";
 import { logRendererEvent } from "./logger";
+import { uiText } from "./i18n";
 
 export const SETTINGS_KEY = "draggy_settings";
 export const CHATS_KEY = "draggy_chats";
@@ -122,7 +123,7 @@ const sqliteBackend: StorageBackend = {
 
   async loadSessions() {
     const result = await window.draggy!.db.loadChats();
-    if (!result?.success || !result.chats) throw new Error(result?.error ?? "the database reported no result");
+    if (!result?.success || !result.chats) throw new Error(result?.error ?? uiText("databaseNoResult"));
     return result.chats.map(settleSession);
   },
 
@@ -130,7 +131,7 @@ const sqliteBackend: StorageBackend = {
     const result = await window.draggy!.db.saveChat(stripRuntimeFields(session));
     return {
       ok: Boolean(result?.success),
-      reason: result?.error ?? "the database reported no result",
+      reason: result?.error ?? uiText("databaseNoResult"),
     };
   },
 
@@ -280,7 +281,7 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
     if (local.length === 0) return { ran: false, imported: 0 };
 
     const stored = await db.loadChats();
-    if (!stored?.success) throw new Error(stored?.error ?? "the database reported no result");
+    if (!stored?.success) throw new Error(stored?.error ?? uiText("databaseNoResult"));
 
     const due = sessionsToMerge(local, stored.chats ?? []);
     const imported = due.length > 0 ? ((await db.importSessions(due.map(stripRuntimeFields)))?.imported ?? 0) : 0;
