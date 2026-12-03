@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import MessageItem from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
@@ -45,6 +45,7 @@ export function Transcript({
   t,
 }: TranscriptProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isAtBottom = useRef(true);
   const lastScrollTop = useRef(0);
@@ -115,13 +116,24 @@ export function Transcript({
     setScrolledAway(!value);
   };
 
-  // Jumps to the bottom when opening a different conversation.
+  // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
+  // Scrolling up clears isAtBottom, which leaves the view where the user put it.
   useEffect(() => {
     isAtBottom.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets jump state on conversation switch
     setScrolledAway(false);
     setCurrentPrompt(null);
-    scrollBoxToEnd("auto");
+    const box = scrollContainerRef.current;
+    const content = contentRef.current;
+    if (!box || !content) return;
+    box.scrollTop = box.scrollHeight;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (isAtBottom.current) box.scrollTop = box.scrollHeight;
+    });
+    observer.observe(content);
+    observer.observe(box);
+    return () => observer.disconnect();
   }, [chat.id]);
 
   const handleScroll = () => {
@@ -154,38 +166,6 @@ export function Transcript({
     },
   };
 
-  const scrollToBottom = useEffectEvent((behavior: ScrollBehavior) => {
-    if (isAtBottom.current) {
-      scrollBoxToEnd(behavior);
-    }
-  });
-
-  useEffect(() => {
-    if (chat.isGenerating) return;
-    scrollToBottom("smooth");
-  }, [chat.messages, chat.isGenerating]);
-
-  // Follows active generation without trailing inertia after completion.
-  useEffect(() => {
-    if (!chat.isGenerating) return;
-    let frame = 0;
-
-    const follow = () => {
-      const box = scrollContainerRef.current;
-      if (
-        box &&
-        isAtBottom.current &&
-        box.scrollHeight - box.scrollTop - box.clientHeight > 1
-      ) {
-        box.scrollTop = box.scrollHeight;
-      }
-      frame = requestAnimationFrame(follow);
-    };
-
-    frame = requestAnimationFrame(follow);
-    return () => cancelAnimationFrame(frame);
-  }, [chat.isGenerating]);
-
   // A tool call the turn is parked on; when it has scrolled out of view the bar brings it back.
   const pending = allSteps(chat.messages.at(-1)?.steps).find((step) => step.type === "approval" && step.approval && !step.answer)?.approval;
 
@@ -213,8 +193,9 @@ export function Transcript({
         ref={scrollContainerRef}
         onScroll={handleScroll}
         {...scrollInput}
-        className="flex-1 overflow-y-auto p-6 space-y-6 pt-10"
+        className="flex-1 overflow-y-auto p-6 pt-10"
       >
+        <div ref={contentRef} className="space-y-6">
         {chat.messages.map((msg, idx) => (
           <InView
             key={msg.id}
@@ -281,6 +262,7 @@ export function Transcript({
         <div ref={messagesEndRef} />
         <div aria-live="polite" className="sr-only">
           {turnAnnouncement}
+        </div>
         </div>
       </div>
       {showJumpList && (
