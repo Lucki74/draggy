@@ -1273,7 +1273,7 @@ fn made_by_draggy(data: &Path, raw: &str) -> Option<Result<PathBuf, Refused>> {
     let asked = lexical(&absolute(Path::new(raw)));
     let dir = [created_dir(data), data.join("chats")]
         .into_iter()
-        .find(|dir| is_inside(&lexical(&absolute(dir)), &asked))?;
+        .find(|dir| names_inside(dir, &asked))?;
     let real = match fs::canonicalize(&asked) {
         Ok(real) => real,
         Err(_) => return Some(Err(Refused::Missing)),
@@ -1291,9 +1291,7 @@ fn made_by_draggy(data: &Path, raw: &str) -> Option<Result<PathBuf, Refused>> {
 fn in_project(roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<PathBuf, Refused> {
     let named = roots.iter().find_map(|root| {
         let asked = lexical(&absolute(&root.join(raw)));
-        let inside = is_inside(&lexical(&absolute(root)), &asked)
-            || fs::canonicalize(root).is_ok_and(|real| is_inside(&real, &asked));
-        inside.then_some((root, asked))
+        names_inside(root, &asked).then_some((root, asked))
     });
     let Some((root, asked)) = named.filter(|_| !raw.is_empty()) else {
         return Err(Refused::Outside);
@@ -1309,6 +1307,12 @@ fn in_project(roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<PathBuf, Re
     guard
         .resolve_within(std::slice::from_ref(root), raw, options)
         .map_err(|_| Refused::Outside)
+}
+
+/// Whether `asked` lies below `dir` as written or below its real path. Only `dir` is looked up on disk.
+fn names_inside(dir: &Path, asked: &Path) -> bool {
+    is_inside(&lexical(&absolute(dir)), asked)
+        || fs::canonicalize(dir).is_ok_and(|real| is_inside(&real, asked))
 }
 
 /// macOS runs a file marked executable in Terminal, whatever its name.
@@ -1579,8 +1583,9 @@ mod open_tests {
     impl Disk {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
+            let base = linked_base(tmp.path());
             let [data, project, elsewhere] =
-                ["Draggy", "project", "elsewhere"].map(|name| tmp.path().join(name));
+                ["Draggy", "project", "elsewhere"].map(|name| base.join(name));
             for dir in [&data, &project, &elsewhere] {
                 fs::create_dir_all(dir).unwrap();
             }
@@ -1612,6 +1617,19 @@ mod open_tests {
                 &raw.as_ref().to_string_lossy(),
             )
         }
+    }
+
+    /// On Unix the folders sit behind a link, as macOS's `/var` is, so paths as written differ from real ones.
+    #[cfg(unix)]
+    fn linked_base(tmp: &Path) -> PathBuf {
+        fs::create_dir(tmp.join("real")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("real"), tmp.join("link")).unwrap();
+        tmp.join("link")
+    }
+
+    #[cfg(not(unix))]
+    fn linked_base(tmp: &Path) -> PathBuf {
+        tmp.to_path_buf()
     }
 
     fn write(path: &Path) -> PathBuf {
@@ -1822,10 +1840,18 @@ mod open_tests {
         // SAFETY: both buffers live for the call and `short` holds 1024 units.
         let len = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
         let short = PathBuf::from(std::ffi::OsString::from_wide(&short[..len]));
-        if len == 0 || short.file_name() == long.file_name() {
+        let Some(short_name) = short
+            .file_name()
+            .filter(|name| Some(*name) != long.file_name())
+        else {
             eprintln!("8.3 names are off on this volume; nothing to check");
             return;
-        }
-        assert_eq!(disk.open(&short), Ok(Opening::Open(long)));
+        };
+        assert_eq!(
+            disk.open(disk.project.join(short_name)),
+            Ok(Opening::Open(long))
+        );
+        // Short folder names do not name the project as written, so the whole short path is refused.
+        assert_eq!(disk.open(&short), Err(Refused::Outside));
     }
 }
