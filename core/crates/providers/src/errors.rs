@@ -195,6 +195,9 @@ fn classify(status: u16, text: &str) -> ErrorKind {
     if context_pattern(&t) {
         return ErrorKind::ContextTooLong;
     }
+    if tools_pattern(&t) {
+        return ErrorKind::ToolsUnsupported;
+    }
     if refusal_pattern(&t) {
         return ErrorKind::Refused;
     }
@@ -240,6 +243,16 @@ fn context_pattern(text: &str) -> bool {
     matches(
         &CELL,
         "context.?length|context window|maximum context|too many tokens|prompt is too long|reduce the length",
+        text,
+    )
+}
+
+/// vLLM, llama.cpp without --jinja, Ollama and hosted APIs each word a model or server without tool calls differently.
+fn tools_pattern(text: &str) -> bool {
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
+    matches(
+        &CELL,
+        r"tool.?choice|tools? param|not support.{0,30}(tools|tool use|tool call|function.?call)|(tools|tool use|tool call\w*|function.?call\w*).{0,30}not (supported|enabled)",
         text,
     )
 }
