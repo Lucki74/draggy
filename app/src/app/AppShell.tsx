@@ -1349,7 +1349,7 @@ export default function AppShell({
         id: `model-${m.name}`,
         label: m.name,
         category: t("paletteSectionModels"),
-        icon: "cpu",
+        icon: "logo",
         onSelect: () => {
           setPaletteOpen(false);
           selectModelHere(m.name);
