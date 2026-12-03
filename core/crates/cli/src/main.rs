@@ -357,7 +357,7 @@ fn start_log() {
     let Ok(dir) = app_data::data_dir(std::env::var_os("APPDATA")) else {
         return;
     };
-    let pid = std::process::id();
+    let pid = draggy_tools::spawn::current_pid();
     let config = Config::from_env(
         |key| std::env::var(key).ok(),
         format!("{pid:08x}"),
