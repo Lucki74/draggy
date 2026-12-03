@@ -137,6 +137,13 @@ describe("a provider's failure", () => {
     expect(said).toContain("/error#provider-unknown-error");
   });
 
+  it("says where to turn off Tools for a model the server will not give tools", () => {
+    const said = engineFailure(failureOf({ kind: "provider-tools-unsupported", status: 400, provider: "My vLLM", providerMessage: "tools param requires --jinja flag" }));
+    expect(said).toContain("turn off Tools for it in Settings → Providers, in My vLLM's list of models");
+    expect(said).toContain("tools param requires --jinja flag");
+    expect(said).toContain("/error#provider-tools-unsupported");
+  });
+
   it("says who when no instance was named, in the reader's language", () => {
     expect(engineFailure(failureOf({ kind: "provider-unreachable" }))).toContain("The provider could not be reached");
     speak("fr");

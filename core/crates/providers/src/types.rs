@@ -262,6 +262,8 @@ pub enum ErrorKind {
     InvalidKey,
     #[serde(rename = "provider-model-not-found")]
     ModelNotFound,
+    #[serde(rename = "provider-tools-unsupported")]
+    ToolsUnsupported,
     #[serde(rename = "provider-rate-limited")]
     RateLimited,
     #[serde(rename = "provider-unknown-error")]
