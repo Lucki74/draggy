@@ -12,7 +12,7 @@ import Rail, { type RailEntry } from "./Rail";
 import { TaskChip } from "./TaskChip";
 import { isWorkStep, processFoldLength, touchedFiles } from "./workSummary";
 import ProcessFold from "./ProcessFold";
-import { OpenFileContext } from "./openFileContext";
+import { OpenFileContext, OpenOutsideContext } from "./openFileContext";
 import { CitationContext, runOf } from "./citationContext";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
@@ -143,8 +143,8 @@ export function AssistantTurn({
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
   // In a project the file opens in the canvas; elsewhere it lives in the output folder.
   const openInCanvas = useContext(OpenFileContext);
-  const openTouched = (path: string) =>
-    openInCanvas ? openInCanvas(path) : window.draggy?.openFile?.(path);
+  const openOutside = useContext(OpenOutsideContext);
+  const openTouched = (path: string) => (openInCanvas ? openInCanvas(path) : openOutside(path));
 
   const revert = async (checkpointId: number) => {
     if (!onRevert || reverted.has(checkpointId)) return;
