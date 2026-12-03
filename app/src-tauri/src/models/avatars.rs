@@ -1,14 +1,17 @@
 //! Hugging Face organization avatars, the icon of a local model no family keyword names. Each organization is asked
-//! once: the picture, or a marker that it has none, stays on disk in the data folder.
+//! once: the picture stays on disk in the data folder, and a marker that it has none for 30 days.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine as _;
 use draggy_models::huggingface::{Avatar, image_kind, is_org_name};
 
 const FOLDER: &str = "hf-avatars";
 const NONE: &str = "none";
+/// An organization may add a picture later, so "none" is asked again after this.
+const NONE_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The cached avatar as a data URL; with `fetch`, a miss asks the hub once. None when there is no picture to show.
 pub async fn avatar(data_dir: &Path, org: &str, fetch: bool) -> Option<String> {
@@ -38,7 +41,8 @@ pub async fn avatar(data_dir: &Path, org: &str, fetch: bool) -> Option<String> {
 
 /// Some(answer) when the organization was asked before: its picture, or None for the marker.
 fn cached(folder: &Path, key: &str) -> Option<Option<String>> {
-    if marker(folder, key).exists() {
+    let marked = fs::metadata(marker(folder, key)).and_then(|meta| meta.modified());
+    if marked.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < NONE_KEPT)) {
         return Some(None);
     }
     let bytes = fs::read(file(folder, key)).ok()?;
@@ -74,5 +78,17 @@ mod tests {
         assert_eq!(run("google"), None);
         assert_eq!(run("unsloth"), None, "not cached and not allowed to ask");
         assert_eq!(run("../secrets"), None);
+
+        let old = std::time::SystemTime::now() - NONE_KEPT - Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(marker(&folder, "google"))
+            .and_then(|marker| marker.set_modified(old))
+            .expect("aged marker");
+        assert_eq!(
+            cached(&folder, "google"),
+            None,
+            "an old marker is asked again"
+        );
     }
 }
