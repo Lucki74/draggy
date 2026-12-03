@@ -5,6 +5,7 @@ import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { logSwallow, swallowed } from "../logger";
+import { uiLocale } from "../i18n";
 import { formatMoney, type PriceTable } from "./cost";
 import { useDisplayMoney } from "./displayMoney";
 import { installedBaseModels } from "./baseModelIndex";
@@ -21,12 +22,15 @@ import {
   firstToken,
   periodStart,
   previousSpan,
+  priceGroup,
+  sumFigures,
   writingSpeed,
   type Figures,
   type ModelLine,
   type Pricers,
   type Statistics,
   type StatsPeriod,
+  unbilledMicros,
 } from "./statistics";
 import type { MetricSummary, ProviderInstance } from "../types";
 
@@ -53,11 +57,22 @@ function Section({ title, side, children }: { title: string; side?: React.ReactN
   );
 }
 
-function Tile({ label, value, note }: { label: string; value: string; note?: string | null }) {
+interface Tile {
+  label: string;
+  value: string;
+  note: string | null;
+  /** The value carries the tilde of an estimate, explained on hover. */
+  estimate?: boolean;
+}
+
+function TileView({ tile, look }: { tile: Tile; look: Look }) {
+  const { label, value, note, estimate } = tile;
   return (
     <div className="min-w-0 px-4 pb-4 pt-3.5 [&+&]:border-s [&+&]:border-rule">
       <div className="text-[0.8125rem] leading-5 text-text-secondary">{label}</div>
-      <div className="text-[1.625rem] font-semibold leading-9 tracking-[-0.01em] tabular-nums">{value}</div>
+      <div className="text-[1.625rem] font-semibold leading-9 tracking-[-0.01em] tabular-nums" title={estimate ? look.t("statsEstimate") : undefined}>
+        {value}
+      </div>
       <div className="min-h-4 text-[0.75rem] leading-4 text-text-secondary tabular-nums">{note ?? ""}</div>
     </div>
   );
@@ -72,13 +87,12 @@ interface Loaded {
 }
 
 /** The three headline figures; a selected model shows its share of everything instead of the comparison. */
-function tiles(loaded: Loaded, line: ModelLine | null, period: StatsPeriod, look: Look): { label: string; value: string; note: string | null }[] {
+function tiles(loaded: Loaded, line: ModelLine | null, period: StatsPeriod, look: Look): Tile[] {
   const { stats, previous, now, since } = loaded;
   const all = stats.total;
   const figures = line?.figures ?? all;
   const t = look.t;
   const inOut = fillText(t("statsInOut"), { in: tokens(figures.input), out: tokens(figures.output) });
-  const localOnly = all.costMicros === 0 && all.cloudMicros > 0 && stats.models.every((model) => model.local);
   const allLocal = all.costMicros === 0 && stats.models.every((model) => model.local);
   const day = new Intl.DateTimeFormat(look.locale, { month: "short", day: "numeric" });
   const vs = (now_: number, before: number | undefined) => {
@@ -90,21 +104,27 @@ function tiles(loaded: Loaded, line: ModelLine | null, period: StatsPeriod, look
   const startedToday = stats.firstAt !== null && new Date(stats.firstAt).toDateString() === new Date(now).toDateString();
   const months = stats.firstAt === null ? 1 : Math.max(1, Math.round((now - Math.max(since, stats.firstAt)) / (30.44 * 24 * 60 * 60 * 1000)));
 
-  let money: { label: string; value: string; note: string | null };
-  if (line) {
-    money = { label: t("costSpent"), value: look.money(figures.costMicros, figures.estimated), note: all.costMicros > 0 ? fillText(t("statsShareOfSpending"), { share: percent((figures.costMicros / all.costMicros) * 100) }) : null };
-  } else if (localOnly) {
-    money = { label: t("statsAtCloudPrices"), value: look.money(all.cloudMicros, true), note: t("statsNotSpent") };
+  // "Spent" is only money actually billed; with none, the tile shows what the replies would have cost.
+  let money: Tile;
+  if (figures.billedMicros === 0 && unbilledMicros(figures) > 0) {
+    money = { label: t("statsAtCloudPrices"), value: look.money(unbilledMicros(figures), true), note: t("statsNotSpent"), estimate: true };
+  } else if (line) {
+    money = {
+      label: t("costSpent"),
+      value: look.money(figures.billedMicros, figures.billedEstimated),
+      note: all.billedMicros > 0 ? fillText(t("statsShareOfSpending"), { share: percent((figures.billedMicros / all.billedMicros) * 100) }) : null,
+      estimate: figures.billedEstimated,
+    };
   } else {
     const note =
       period === "12m" || period === "all"
-        ? fillText(t("statsMonthlyAverage"), { amount: look.money(all.costMicros / months, all.estimated) })
+        ? fillText(t("statsMonthlyAverage"), { amount: look.money(all.billedMicros / months, all.billedEstimated) })
         : startedToday
           ? null
           : shortData && !previous?.replies
             ? fillText(t("statsSince"), { date: day.format(stats.firstAt!) })
-            : vs(all.costMicros, previous?.costMicros);
-    money = { label: t("costSpent"), value: look.money(all.costMicros, all.estimated), note };
+            : vs(all.billedMicros, previous?.billedMicros);
+    money = { label: t("costSpent"), value: look.money(all.billedMicros, all.billedEstimated), note, estimate: all.billedEstimated };
   }
   const repliesNote = line
     ? fillText(t("statsShareOfReplies"), { share: percent((figures.replies / Math.max(1, all.replies)) * 100) })
@@ -174,7 +194,10 @@ function ModelsTable({ stats, money, selected, onSelect, instances, look }: {
                 onClick={() => onSelect(line.key)}
               >
                 <td className={`${cell} w-full max-w-0 ps-4 text-start`}>
-                  <ModelName line={line} />
+                  {/* The row's click picks the model; the button gives that to the keyboard and screen readers. */}
+                  <button type="button" aria-pressed={selected === line.key} className="flex w-full min-w-0 rounded-xs text-start focus-visible:outline-2 focus-visible:outline-offset-2">
+                    <ModelName line={line} />
+                  </button>
                 </td>
                 <td className={`${cell} text-start`}>
                   <ProviderCell line={line} instances={instances} look={look} />
@@ -184,7 +207,11 @@ function ModelsTable({ stats, money, selected, onSelect, instances, look }: {
                 <td className={cell}>{tokens(line.figures.output)}</td>
                 {money && (
                   <td className={cell}>
-                    {line.local ? <span className="text-text-tertiary">–</span> : look.money(line.figures.costMicros, line.figures.estimated)}
+                    {line.local ? (
+                      <span className="text-text-tertiary">–</span>
+                    ) : (
+                      <span title={line.figures.estimated ? look.t("statsEstimate") : undefined}>{look.money(line.figures.costMicros, line.figures.estimated)}</span>
+                    )}
                   </td>
                 )}
               </tr>
@@ -222,7 +249,7 @@ function Speed({ stats, selected, look, readout }: { stats: Statistics; selected
                   <div className="h-2 rounded-e-[4px]" style={{ width: `${(writingSpeed(line.figures) / max) * 100}%`, background: `var(--series-${line.slot === null ? "other" : line.slot + 1})` }} />
                 </div>
                 <div className={`min-w-[72px] whitespace-nowrap text-end ${dim}`}>{speedText(writingSpeed(line.figures), look)}</div>
-                <div className={`min-w-16 whitespace-nowrap text-end text-text-secondary ${dim}`}>{first === null ? "–" : duration(first)}</div>
+                <div className={`min-w-16 whitespace-nowrap text-end text-text-secondary ${dim}`}>{first === null ? "–" : duration(first, look)}</div>
               </div>
             );
           })}
@@ -243,9 +270,16 @@ function usePlans() {
       const next = { id: instance.id, type: instance.type, name, status: old?.status ?? null, loading: true };
       return old ? list.map((plan) => (plan.id === instance.id ? next : plan)) : [...rest, next];
     });
-    void window.draggy?.providers
+    const api = window.draggy?.providers;
+    void api
       ?.accountStatus?.(instance.id)
-      .then((answer) => (answer?.success ? answer.status : null))
+      .then(async (answer) => {
+        const status = answer?.success ? answer.status : null;
+        // Claude's status comes without the limits, which take a second, slower read.
+        if (!status?.signedIn || status.limits !== undefined || status.limitsFailed) return status;
+        const limits = await api.accountLimits?.(instance.id);
+        return limits?.success ? { ...status, limits: limits.limits, limitsFailed: limits.limitsFailed } : null;
+      })
       .catch(swallowed("stats", "plan usage unread: shows the retry", null))
       .then((status) => setPlans((list) => list.map((plan) => (plan.id === instance.id ? { ...plan, status: status ?? { signedIn: true, limitsFailed: true }, loading: false } : plan))));
   }, []);
@@ -270,7 +304,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
   const key = `${period}:${revision}`;
 
   const look: Look = useMemo(
-    () => ({ t, locale: undefined, money: (micros, estimated = false) => formatMoney(micros, display.currency, { estimated, rate: display.rate }) }),
+    () => ({ t, locale: uiLocale(), money: (micros, estimated = false) => formatMoney(micros, display.currency, { estimated, rate: display.rate, locale: uiLocale() }) }),
     [t, display],
   );
 
@@ -334,7 +368,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
       line.providerType = prices.instances.find((instance) => instance.id === line.providerId)?.type ?? null;
       line.org = line.local && !line.providerId ? orgOf(installedBaseModels.baseModelOf?.(line.key)) : null;
     }
-    const previous = summaries.previous ? buildStatistics(summaries.previous, period, 0, summaries.now, pricers).total : null;
+    const previous = summaries.previous ? sumFigures(summaries.previous.groups.map((group) => priceGroup(group, pricers).figures)) : null;
     return { key, now: summaries.now, since: summaries.since, stats, previous };
   }, [summaries, key, prices, period]);
 
@@ -393,7 +427,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
         <>
           <div className={`${CARD} grid grid-cols-3`}>
             {tiles(loaded, line, period, look).map((tile) => (
-              <Tile key={tile.label} label={tile.label} value={tile.value} note={tile.note} />
+              <TileView key={tile.label} tile={tile} look={look} />
             ))}
           </div>
 

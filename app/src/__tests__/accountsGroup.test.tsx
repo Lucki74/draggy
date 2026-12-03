@@ -51,6 +51,7 @@ function stubMain({ instances = [] as ProviderInstance[], status = { signedIn: f
       models: ["gpt-5.5", "gpt-5.4"].map((model) => ({ id: model, ref: `@${id}/${model}`, capabilities: ["completion"], cloud: true, pinned: false, override: null })),
     })),
     accountStatus: vi.fn(async () => ({ success: true, status })),
+    accountLimits: vi.fn(async (): Promise<unknown> => ({ success: true, limits: [] })),
     accountSignIn: vi.fn(() => new Promise((resolve) => (settle = resolve))),
     accountCancel: vi.fn(async () => ({ success: true })),
     accountSubmitCode: vi.fn(async (_id: string, code: string) => ({ success: true, accepted: code !== "stale" })),
@@ -172,6 +173,26 @@ describe("the Accounts group", () => {
     await waitFor(() => expect(api.accountSignOut).toHaveBeenCalledWith("chatgpt"));
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("chatgpt", { enabled: false }));
     expect(await screen.findByText(en("notSignedIn"))).toBeTruthy();
+  });
+
+  it("shows a signed-in account before its limits arrive, then adds them", async () => {
+    const { api } = stubMain({ instances: [account({ enabled: true })], status: { signedIn: true, plan: "max" } });
+    let answer: (value: unknown) => void = () => {};
+    api.accountLimits.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    page();
+    expect(await screen.findByText("Max")).toBeTruthy();
+    await waitFor(() => expect(api.accountLimits).toHaveBeenCalledWith("chatgpt"));
+    await act(async () => answer({ success: true, limits: [limit({ windowMins: 300, usedPercent: 12 })] }));
+    expect(await screen.findByText(`Max · ${fill(en("usageHours"), { count: "5" })} 12%`)).toBeTruthy();
+    expect(api.accountLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the limits again when the status carried them", async () => {
+    const { api } = stubMain({ instances: [account({ enabled: true })], status: PRO });
+    page();
+    await waitFor(() => expect(api.accountStatus).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/^Pro · /)).toBeTruthy();
+    expect(api.accountLimits).not.toHaveBeenCalled();
   });
 });
 

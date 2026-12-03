@@ -57,7 +57,7 @@ fn bump_stop_epoch() {
 }
 /// How long a status read or a listing may take before it is given up on.
 const UTILITY_MS: u64 = 60_000;
-/// How long the plan usage read may take; a status waits for it, so it is shorter than a listing.
+/// How long the plan usage read may take.
 const USAGE_MS: u64 = 20_000;
 
 /// Logins in progress, by instance. A cancel fires the sender, which ends the login and kills its process.
@@ -196,29 +196,63 @@ pub(super) async fn status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
             },
         );
     }
-    let status = match installed_or_previous(&root) {
+    let auth = match installed_or_previous(&root) {
         Some(binary) => match Setup::new(&root, &id) {
-            Ok(setup) => {
-                let (auth, usage) =
-                    tokio::join!(auth_status(&binary, &setup), plan_usage(&binary, &setup));
-                with_limits(status_of(&auth), usage)
-            }
+            Ok(setup) => auth_status(&binary, &setup).await,
             Err(message) => return Ok(refused(&app, &message)),
         },
-        None => status_of(&json!({ "loggedIn": false })),
+        None => json!({ "loggedIn": false }),
     };
-    Ok(json!({ "success": true, "status": status }))
+    Ok(json!({ "success": true, "status": status_of(&auth) }))
 }
 
-/// Claude Code's own answer to its usage request, so Draggy never reads the sign-in. None when it gave none.
-async fn plan_usage(binary: &str, setup: &Setup) -> Option<Value> {
+/// A signed-in plan's limit windows, read apart from the status so a slow usage endpoint never delays it.
+pub(super) async fn limits(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = text(&args, 0);
+    let entry = match account_of(&app, &id) {
+        Ok(entry) => entry,
+        Err(refusal) => return Ok(refusal),
+    };
+    let root = match app_data_root() {
+        Ok(root) => root,
+        Err(message) => return Ok(refused(&app, &message)),
+    };
+    if entry.protocol == CODEX {
+        let run = codex::status(&root, &id);
+        let status = match tokio::time::timeout(Duration::from_millis(UTILITY_MS), run).await {
+            Ok(Ok(status)) => status,
+            _ => json!({ "limitsFailed": true }),
+        };
+        return Ok(limits_answer(status));
+    }
+    let Some(binary) = installed_or_previous(&root) else {
+        return Ok(limits_answer(json!({ "limitsFailed": true })));
+    };
+    let setup = match Setup::new(&root, &id) {
+        Ok(setup) => setup,
+        Err(message) => return Ok(refused(&app, &message)),
+    };
+    Ok(limits_answer(limits_of(plan_usage(&binary, &setup).await)))
+}
+
+fn limits_answer(status: Value) -> Value {
+    let mut answer = json!({ "success": true });
+    for key in ["limits", "limitsFailed"] {
+        if let Some(value) = status.get(key) {
+            answer[key] = value.clone();
+        }
+    }
+    answer
+}
+
+/// Claude Code's own answer to its usage request, so Draggy never reads the sign-in.
+async fn plan_usage(binary: &str, setup: &Setup) -> Result<Value, String> {
     let mut session = Session::start(
         binary,
         &setup.cwd,
         &setup.env,
         &process_args(&["--no-session-persistence"]),
-    )
-    .ok()?;
+    )?;
     let ask = async {
         session.request("initialize", initialize_params()).await?;
         session
@@ -227,27 +261,24 @@ async fn plan_usage(binary: &str, setup: &Setup) -> Option<Value> {
     };
     let answer = tokio::time::timeout(Duration::from_millis(USAGE_MS), ask).await;
     session.stop().await;
-    answer.ok()?.ok()
+    answer.unwrap_or_else(|_| Err("Claude Code did not answer in time.".to_owned()))
 }
 
-/// A signed-in status with the plan's limit windows, or `limitsFailed` when they could not be read.
-fn with_limits(mut status: Value, usage: Option<Value>) -> Value {
-    if !signed_in_status(&status) {
-        return status;
+/// The limit windows, none for an account or a Claude Code without plan limits, or `limitsFailed`.
+fn limits_of(usage: Result<Value, String>) -> Value {
+    let unsupported = match &usage {
+        Ok(usage) => usage["rate_limits_available"] == json!(false),
+        // An older Claude Code that has no usage request answers this way.
+        Err(message) => {
+            message.contains("Unsupported control request subtype")
+                || message.contains("is not supported in this context")
+        }
+    };
+    match usage.as_ref().ok().and_then(claude_limits) {
+        Some(limits) => json!({ "limits": limits }),
+        None if unsupported => json!({ "limits": [] }),
+        None => json!({ "limitsFailed": true }),
     }
-    let unsupported = usage
-        .as_ref()
-        .is_some_and(|usage| usage["rate_limits_available"] == json!(false));
-    match usage.as_ref().and_then(claude_limits) {
-        Some(limits) => status["limits"] = json!(limits),
-        None if unsupported => {}
-        None => status["limitsFailed"] = json!(true),
-    }
-    status
-}
-
-fn signed_in_status(status: &Value) -> bool {
-    status["signedIn"] == json!(true)
 }
 
 /// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk.
@@ -672,23 +703,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_signed_in_status_carries_the_limits_or_says_they_failed() {
-        let signed_in = || json!({ "signedIn": true, "plan": "max" });
+    fn the_limits_answer_carries_the_windows_none_or_a_failure() {
         let usage = json!({
             "rate_limits_available": true,
             "rate_limits": { "five_hour": null, "seven_day": { "utilization": 66, "resets_at": null } },
         });
-        let status = with_limits(signed_in(), Some(usage));
-        assert_eq!(status["limits"][0]["id"], "seven_day");
-        assert_eq!(status["limits"][0]["usedPercent"], 66.0);
-        assert_eq!(status.get("limitsFailed"), None);
-        let failed = with_limits(signed_in(), None);
-        assert_eq!(failed["limitsFailed"], true);
-        assert_eq!(failed.get("limits"), None);
-        let api_account = with_limits(signed_in(), Some(json!({ "rate_limits_available": false })));
-        assert_eq!(api_account, signed_in());
-        let signed_out = with_limits(json!({ "signedIn": false }), None);
-        assert_eq!(signed_out, json!({ "signedIn": false }));
+        let read = limits_of(Ok(usage));
+        assert_eq!(read["limits"][0]["id"], "seven_day");
+        assert_eq!(read["limits"][0]["usedPercent"], 66.0);
+        assert_eq!(read.get("limitsFailed"), None);
+        let failed = limits_of(Err("Claude Code did not answer in time.".into()));
+        assert_eq!(failed, json!({ "limitsFailed": true }));
+        let api_account = limits_of(Ok(json!({ "rate_limits_available": false })));
+        assert_eq!(api_account, json!({ "limits": [] }));
+        let old_cli = limits_of(Err("Unsupported control request subtype: get_usage".into()));
+        assert_eq!(old_cli, json!({ "limits": [] }));
+        let codex =
+            limits_answer(json!({ "signedIn": true, "email": "a@b.c", "limitsFailed": true }));
+        assert_eq!(codex, json!({ "success": true, "limitsFailed": true }));
     }
 
     #[test]

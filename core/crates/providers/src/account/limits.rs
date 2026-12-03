@@ -143,8 +143,14 @@ fn extra_usage(rate: &Value) -> Option<PlanLimit> {
         return None;
     }
     let fallback = || {
-        let used = extra["used_credits"].as_u64()?;
-        let limit = extra["monthly_limit"].as_u64().filter(|limit| *limit > 0)?;
+        let minor = |value: &Value| {
+            value
+                .as_f64()
+                .filter(|v| *v >= 0.0)
+                .map(|v| v.round() as u64)
+        };
+        let used = minor(&extra["used_credits"])?;
+        let limit = minor(&extra["monthly_limit"]).filter(|limit| *limit > 0)?;
         Some(Spend {
             used_minor: used,
             limit_minor: limit,
@@ -495,6 +501,34 @@ mod tests {
                 ),
                 scoped("Fable", 47.0, Some(reset)),
                 extra,
+            ])
+        );
+    }
+
+    #[test]
+    fn reads_the_pinned_claude_code_answer_with_fractional_credits_and_no_currency() {
+        // Claude Code 2.1.284 sends no `spend` or `decimal_places`, and credits in fractional cents.
+        let response = json!({
+            "subscription_type": "max",
+            "rate_limits_available": true,
+            "rate_limits": {
+                "five_hour": { "utilization": 12, "resets_at": null },
+                "seven_day": null,
+                "extra_usage": { "is_enabled": true, "monthly_limit": 5000, "used_credits": 1234.56, "utilization": 24.69, "currency": null },
+            },
+        });
+        let mut extra = limit("extra", LimitKind::Monthly, 1235.0 / 50.0, None, None);
+        extra.spend = Some(Spend {
+            used_minor: 1235,
+            limit_minor: 5000,
+            currency: "USD".into(),
+            exponent: 2,
+        });
+        assert_eq!(
+            claude_limits(&response),
+            Some(vec![
+                limit("five_hour", LimitKind::Session, 12.0, None, Some(300)),
+                extra
             ])
         );
     }

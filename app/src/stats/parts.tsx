@@ -54,21 +54,16 @@ export function ModelName({ line, badge = 18 }: { line: ModelLine; badge?: numbe
   );
 }
 
-
-
-
 export function SpeedPairs({ line, look }: { line: ModelLine; look: Look }) {
   const first = firstToken(line.figures);
   return (
     <Pairs
       rows={[
         [look.t("statsWriting"), speedText(writingSpeed(line.figures), look)],
-        [look.t("statsFirstToken"), first === null ? "–" : duration(first)],
+        [look.t("statsFirstToken"), first === null ? "–" : duration(first, look)],
         ...figurePairs(line, line.figures, look),
       ]}
     />
   );
 }
-
-
 

@@ -17,9 +17,6 @@ export interface PlanState {
   loading: boolean;
 }
 
-
-
-
 const spendText = (minor: number, spend: NonNullable<AccountLimit["spend"]>, look: Look) =>
   formatMoney((minor / 10 ** spend.exponent) * 1e6, spend.currency, { locale: look.locale });
 
@@ -49,24 +46,17 @@ function LimitRow({ plan, limit, now, look, readout }: { plan: PlanState; limit:
       <Pairs rows={rows} />
     </>
   );
+  const dim = hovering && readout.hot !== key ? "opacity-35" : "";
   return (
-    <div
-      data-limit={limit.id}
-      className="grid h-8 grid-cols-[88px_minmax(80px,1fr)_44px_132px] items-center gap-x-3 px-4 text-[0.8125rem] tabular-nums"
-      onMouseMove={(event) => readout.show(event, key, content)}
-      onMouseLeave={readout.hide}
-    >
-      <span className="whitespace-nowrap text-text-secondary">{label}</span>
-      <div
-        className="h-2 overflow-hidden rounded-pill bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule)]"
-        style={{ opacity: hovering && readout.hot !== key ? 0.35 : 1 }}
-      >
+    <div data-limit={limit.id} className="contents" onMouseMove={(event) => readout.show(event, key, content)} onMouseLeave={readout.hide}>
+      <span className="flex h-8 items-center whitespace-nowrap text-text-secondary">{label}</span>
+      <div className={`h-2 overflow-hidden rounded-pill bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule)] ${dim}`}>
         <i
           className={`block h-full rounded-pill ${level === "full" ? "bg-danger" : level === "warn" ? "bg-warn" : "bg-text-secondary"}`}
           style={{ width: `${Math.min(100, Math.max(0, limit.usedPercent))}%` }}
         />
       </div>
-      <span className={`text-end font-medium ${level === "full" ? "text-danger" : ""}`}>{percent(limit.usedPercent)}</span>
+      <span className={`whitespace-nowrap text-end font-medium ${level === "full" ? "text-danger" : ""}`}>{percent(limit.usedPercent)}</span>
       <span className="whitespace-nowrap text-end text-text-tertiary">{side}</span>
     </div>
   );
@@ -88,15 +78,16 @@ export default function PlanUsage({
   readout: ReadoutApi;
   onRetry: (id: string) => void;
 }) {
+  // One grid for every plan, so the label and reset columns size to their longest text in any language.
   return (
-    <div className="divide-y divide-rule rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]">
-      {plans.map((plan) => {
+    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_auto] items-center gap-x-3 rounded-md bg-surface-base px-4 pb-2 text-[0.8125rem] tabular-nums shadow-[0_0_0_1px_var(--rule-strong)]">
+      {plans.map((plan, index) => {
         const limits = plan.status?.limits ?? [];
         const unread = !online ? look.t("planOffline") : plan.status?.limitsFailed ? look.t("planUnread") : null;
         const tier = plan.status?.plan ? plan.status.plan[0].toUpperCase() + plan.status.plan.slice(1) : null;
         return (
-          <section key={plan.id} data-plan={plan.id} className="pb-2">
-            <div className="flex items-center gap-2.5 px-4 pb-1 pt-3 text-[0.875rem] leading-5">
+          <section key={plan.id} data-plan={plan.id} className="contents">
+            <div className={`col-span-full -mx-4 flex items-center gap-2.5 px-4 pb-1 pt-3 text-[0.875rem] leading-5 ${index > 0 ? "mt-2 border-t border-rule" : ""}`}>
               <ProviderIcon type={plan.type} name={plan.name} />
               <span>{plan.name}</span>
               {tier && (
@@ -106,7 +97,7 @@ export default function PlanUsage({
               )}
             </div>
             {unread ? (
-              <div className="flex min-h-11 items-center gap-3 px-4 text-[0.8125rem] text-text-secondary">
+              <div className="col-span-full flex min-h-11 items-center gap-3 text-text-secondary">
                 {unread}
                 <Button
                   variant="secondary"
