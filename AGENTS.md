@@ -50,7 +50,7 @@ On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tau
 npm run stage:sidecars
 ```
 
-Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so a fresh clone must fetch the pinned `node.exe` first; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
+Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so on Windows a fresh clone can run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-sidecars.ps1` to fetch and verify the pinned `node.exe`, `ffmpeg.exe`, and `ffprobe.exe`; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
 
 It also copies `vendor/ffmpeg/ffmpeg.exe` and `vendor/ffmpeg/ffprobe.exe`, checked against `scripts/ffmpeg-pin.json`, as the `binaries/ffmpeg` and `binaries/ffprobe` sidecars that index attached videos. For dev, copy them from a local ffmpeg install and update the pin; CI fetches the pinned archive. The app never downloads ffmpeg at runtime, and a debug build falls back to `ffmpeg` on `PATH`.
 
