@@ -2004,6 +2004,16 @@ async fn a_model_start_says_why_it_installs() {
         reason(empty.path().to_path_buf()).await,
         "found no engine; installing it"
     );
+    let interrupted = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(interrupted.path());
+    write(
+        &PathBuf::from(format!("{}.old", llama.display())).join("llama-server.exe"),
+        "x",
+    );
+    assert_eq!(
+        reason(interrupted.path().to_path_buf()).await,
+        "found the engine an interrupted update left aside; putting it back"
+    );
     for (old, backend, why) in [
         (
             "rocm-10.0",
@@ -2041,4 +2051,69 @@ async fn an_engine_left_only_in_the_old_folder_is_put_back() {
     assert_eq!(started, Ok(llama.join("llama-server")));
     assert_eq!(offline.downloads.load(Ordering::Relaxed), 0);
     assert!(!old.exists());
+}
+
+/// An extractor that leaves the engine's parent folder read-only for a moment after unpacking, as a file another
+/// program holds open would, so the swap's first renames are refused.
+#[cfg(unix)]
+struct HeldAfterUnpack {
+    files: FakeExtract,
+    folder: PathBuf,
+}
+
+#[cfg(unix)]
+impl Extractor for HeldAfterUnpack {
+    async fn extract(&self, archive: &Path, dest: &Path) -> Result<(), BinaryError> {
+        use std::os::unix::fs::PermissionsExt;
+        self.files.extract(archive, dest).await?;
+        fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o555)).expect("hold");
+        let folder = self.folder.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("release");
+        });
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repair_still_swaps_the_engine_in_when_its_folder_is_briefly_held() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server", "libggml-cpu.so", "cpu");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+    let extract = HeldAfterUnpack {
+        files: FakeExtract {
+            files: vec!["llama-server", "libggml-vulkan.so"],
+        },
+        folder: llama.parent().expect("parent").to_path_buf(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = Toolkit {
+        runner: &runner,
+        downloader: &net,
+        extractor: &extract,
+        policy: &policy,
+        clock: &clock,
+    };
+
+    let started = server_for_start(
+        &runner,
+        &platform,
+        user_data.path(),
+        20.0,
+        false,
+        false,
+        &AtomicBool::new(false),
+        |_| ensure_engine_ready(&kit, &platform, user_data.path(), 20.0, false, &no_progress),
+    )
+    .await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(variant(&llama).as_deref(), Some("vulkan"));
+    assert!(!PathBuf::from(format!("{}.old", llama.display())).exists());
 }

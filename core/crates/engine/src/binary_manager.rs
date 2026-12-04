@@ -733,21 +733,65 @@ pub fn install_staged(
         fs::create_dir_all(parent)?;
     }
     if replace && llama_dir.exists() {
-        let old = PathBuf::from(format!("{}.old", llama_dir.display()));
+        let old = old_dir(llama_dir);
         remove_tree(&old)?;
-        fs::rename(llama_dir, &old)?;
-        if let Err(error) = fs::rename(stage_dir, llama_dir) {
-            fs::rename(&old, llama_dir)?;
+        safe_rename(llama_dir, &old)?;
+        if let Err(error) = safe_rename(stage_dir, llama_dir) {
+            safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        remove_tree(&old)?;
+        // The new engine is in place; a held file only delays this, and the next setup tries again.
+        if let Err(error) = remove_tree(&old) {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
     } else if !llama_dir.exists() {
-        fs::rename(stage_dir, llama_dir)?;
+        safe_rename(stage_dir, llama_dir)?;
     } else {
         copy_tree(stage_dir, llama_dir)?;
         remove_tree(stage_dir)?;
     }
     make_executable(&llama_dir.join(platform.server_name()), platform.os)
+}
+
+/// Where a replacement puts the old engine until the new one is in place.
+fn old_dir(llama_dir: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.old", llama_dir.display()))
+}
+
+/// Puts back an engine that a replacement stopped between its two renames left only in `.old`, and removes an old
+/// engine a finished replacement could not delete.
+fn recover_replaced(platform: &Platform, llama_dir: &Path) {
+    let old = old_dir(llama_dir);
+    if llama_dir.join(platform.server_name()).exists() {
+        if old.exists()
+            && let Err(error) = remove_tree(&old)
+        {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
+    } else if !llama_dir.exists()
+        && old.join(platform.server_name()).exists()
+        && let Err(error) = safe_rename(&old, llama_dir)
+    {
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
+    }
+}
+
+/// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
+pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
+    for attempt in 0..10 {
+        match fs::rename(source, target) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let busy = error.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(error.raw_os_error(), Some(16 | 32));
+                if attempt == 9 || !busy {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+    Err(io::Error::other("rename retries exhausted"))
 }
 
 #[cfg(unix)]
@@ -1157,14 +1201,7 @@ where
     // One install at a time: a second caller waits, then finds the first one's engine in place.
     let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
-    // A kill between the two renames of a replacement leaves the engine only in `.old`.
-    let old = PathBuf::from(format!("{}.old", llama_dir.display()));
-    if !llama_dir.exists()
-        && old.join(platform.server_name()).exists()
-        && let Err(error) = fs::rename(&old, &llama_dir)
-    {
-        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
-    }
+    recover_replaced(platform, &llama_dir);
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
         runner_type: state.runner_type,
@@ -1224,7 +1261,12 @@ where
     F: Future<Output = SetupOutcome>,
 {
     let found = find_llama_binary(platform, Some(user_data));
+    let own = platform.engine_dir(user_data);
     let reason = match &found {
+        // Setup puts it back from `.old` without a request.
+        None if old_dir(&own).join(platform.server_name()).exists() => {
+            "found the engine an interrupted update left aside; putting it back"
+        }
         None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
         Some(binary) if serving || !binary.starts_with(platform.engine_dir(user_data)) => {
