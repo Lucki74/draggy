@@ -323,6 +323,11 @@ impl EmbedServer {
         });
     }
 
+    /// Whether the server is up. It runs from the engine folder, which Windows will not move while it does.
+    pub fn running(&self) -> bool {
+        self.supervisor.status().running
+    }
+
     /// Stops the process and forgets the model it served.
     pub async fn stop(&self) {
         *locked(&self.served) = None;
@@ -411,6 +416,45 @@ mod tests {
         assert_eq!(pair("-t").as_deref(), Some("6"));
         assert_eq!(pair("-tb").as_deref(), Some("8"));
         assert!(args.contains(&"--embedding".to_owned()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn running_while_its_process_is_up() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let server = EmbedServer::new();
+        let plan = SpawnPlan {
+            program: PathBuf::from("sleep"),
+            args: vec!["30".into()],
+            cwd: None,
+            env: vec![],
+            port,
+            ready_path: READY_PATH,
+            model: "m".into(),
+            timeout: Duration::from_secs(10),
+        };
+
+        assert!(!server.running());
+        assert!(matches!(
+            server.supervisor.start(plan).await,
+            StartResult::Ready
+        ));
+        assert!(server.running());
+        server.stop().await;
+        assert!(!server.running());
     }
 
     #[test]

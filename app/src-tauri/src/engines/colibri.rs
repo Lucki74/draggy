@@ -31,11 +31,11 @@ use tokio::process::Child;
 pub const RELEASES_URL: &str = "https://api.github.com/repos/JustVugg/colibri/releases?per_page=5";
 const ENGINE_LABEL: &str = "colibri";
 const PREVIOUS_KEPT: usize = 1;
-const PY_VERSION: &str = "3.12.10";
-const PY_URL: &str = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip";
-const PY_SHA256: &str = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3";
-const PY_PTH: &str = "python312._pth";
-const PY_SIZE_HINT: u64 = 11_100_000;
+const PY_VERSION: &str = "3.14.10";
+const PY_URL: &str = "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip";
+const PY_SHA256: &str = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159";
+const PY_PTH: &str = "python314._pth";
+const PY_SIZE_HINT: u64 = 12_600_000;
 
 /// Hosts a colibri download may come from. Only https, and only these names.
 pub fn allowed_url(url: &str) -> bool {
@@ -515,7 +515,7 @@ pub fn runtime(user_data: &Path) -> Option<Runtime> {
 /// Points the embedded interpreter at the colibri folder, which holds the gateway and its sibling modules.
 pub fn prepare_runtime(user_data: &Path) -> Option<Runtime> {
     let found = runtime(user_data)?;
-    let lines = ["python312.zip", ".", &found.dir.to_string_lossy()];
+    let lines = ["python314.zip", ".", &found.dir.to_string_lossy()];
     let pth = python_dir(user_data).join(PY_PTH);
     fs::write(pth, format!("{}\r\n", lines.join("\r\n"))).ok()?;
     Some(found)
@@ -1394,6 +1394,6 @@ mod tests {
         let found = prepare_runtime(dir.path()).unwrap();
         assert_eq!(found.variant, "vulkan");
         let pth = fs::read_to_string(python_dir(dir.path()).join(PY_PTH)).unwrap();
-        assert!(pth.starts_with("python312.zip\r\n.\r\n"));
+        assert!(pth.starts_with("python314.zip\r\n.\r\n"));
     }
 }

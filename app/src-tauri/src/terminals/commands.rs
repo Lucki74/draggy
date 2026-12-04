@@ -16,8 +16,8 @@ use draggy_tools::task_text::{
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use super::launch::{Launch, Spawn, inside};
 use super::pipe::{self, Pipe, PipeExit, PipeLaunch};
-use super::sandbox::{self, Launch, Spawn, inside};
 use super::shells::{self, Env, build_env};
 use super::tasks::{Adopted, Exit, Manager as TaskManager};
 
@@ -34,7 +34,7 @@ static LIVE: LazyLock<Mutex<HashMap<String, Arc<Shared>>>> =
 static STATE: LazyLock<Mutex<HashMap<String, Saved>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// One foreground run, as the IPC layer names it. `sandbox` is set when the command runs in the launcher.
+/// One foreground run on this computer, as the IPC layer names it.
 pub struct Request {
     pub run_id: Option<String>,
     pub root: PathBuf,
@@ -44,7 +44,6 @@ pub struct Request {
     pub timeout: Option<f64>,
     pub chat_id: String,
     pub auto_detach: bool,
-    pub sandbox: Option<sandbox::Options>,
     pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -181,12 +180,7 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
     let env = Env::system();
     let shell = request.shell.as_deref();
     let default_shell = request.default_shell.as_deref();
-    let sandboxed = request.sandbox.is_some();
-    let proven = match &request.sandbox {
-        Some(options) => sandbox_shells(&request, options).await,
-        None => Vec::new(),
-    };
-    let plain = match shells::invocation(&env, &text, shell, default_shell, sandboxed, &proven) {
+    let plain = match shells::invocation(&env, &text, shell, default_shell) {
         Ok(invocation) => invocation,
         Err(error) => return refused(&error),
     };
@@ -194,14 +188,7 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
     let invocation = match &marker {
         Some(marker) => {
             let epilogue = state_epilogue(&plain.shell, marker).unwrap_or_default();
-            match shells::invocation(
-                &env,
-                &format!("{text}{epilogue}"),
-                shell,
-                default_shell,
-                sandboxed,
-                &proven,
-            ) {
+            match shells::invocation(&env, &format!("{text}{epilogue}"), shell, default_shell) {
                 Ok(invocation) => invocation,
                 Err(error) => return refused(&error),
             }
@@ -261,67 +248,8 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
         cwd: &folder,
         env: &child_env,
     };
-    let launch = match &request.sandbox {
-        Some(options) => match sandbox::wrap(&spawn, options) {
-            Ok(launch) => launch,
-            Err(error) => {
-                shared.finish(refused(&error));
-                return await_reply(answer).await;
-            }
-        },
-        None => Launch::direct(&spawn),
-    };
-
-    if sandbox::needs_grant(&launch) {
-        (shared.on_output)(sandbox::SETUP_NOTE);
-        let waiting = Arc::clone(&shared);
-        let auto_detach = request.auto_detach;
-        tauri::async_runtime::spawn(async move {
-            match sandbox::ready(&launch).await {
-                Ok(()) => waiting.begin(launch, limit, auto_detach),
-                Err(error) => waiting.finish(refused(&format!(
-                    "The sandbox could not get access to the folder: {error}"
-                ))),
-            }
-        });
-    } else {
-        shared.begin(launch, limit, request.auto_detach);
-    }
+    shared.begin(Launch::direct(&spawn), limit, request.auto_detach);
     await_reply(answer).await
-}
-
-/// The shell a sandboxed command may use: the one it asked for, once a check showed it starts in the container.
-/// Cmd always starts there, so it needs no check.
-async fn sandbox_shells(request: &Request, options: &sandbox::Options) -> Vec<String> {
-    let mark = format!("echo {}", sandbox::SHELL_MARK);
-    let shell = request.shell.as_deref();
-    let default_shell = request.default_shell.as_deref();
-    let Ok(wanted) = shells::invocation(&Env::system(), &mark, shell, default_shell, false, &[])
-    else {
-        return Vec::new();
-    };
-    if wanted.shell == "cmd" {
-        return Vec::new();
-    }
-    let child_env = build_env(&wanted.env);
-    let spawn = Spawn {
-        file: &wanted.file,
-        args: &wanted.args,
-        verbatim: wanted.verbatim,
-        cwd: &request.root,
-        env: &child_env,
-    };
-    let Ok(launch) = sandbox::wrap(&spawn, options) else {
-        return Vec::new();
-    };
-    if sandbox::needs_grant(&launch) {
-        (request.on_output)(sandbox::SETUP_NOTE);
-    }
-    if sandbox::shell_works(&launch, &wanted.shell).await {
-        vec![wanted.shell]
-    } else {
-        Vec::new()
-    }
 }
 
 async fn await_reply(answer: oneshot::Receiver<Value>) -> Value {
@@ -706,7 +634,6 @@ mod run_tests {
             timeout: None,
             chat_id: "test-chat".to_owned(),
             auto_detach: false,
-            sandbox: None,
             on_output: Arc::new(|_| {}),
         }
     }

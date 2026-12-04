@@ -16,6 +16,8 @@ if (mode === "tauri") {
     platforms[key] = {
       signature: readFileSync(`${file}.sig`, "utf8").trim(),
       url: `${base}/${basename(file)}`,
+      // Not part of Tauri's format; the Updates tab shows it as the download size.
+      size: statSync(file).size,
     };
   }
   const feed = { version, notes: process.env.NOTES ?? "", pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), platforms };

@@ -13,7 +13,7 @@ use super::commands::{chat_dir, flag, opt_text};
 use super::storage::workspace_root;
 use super::terminals::text;
 use super::{IpcError, Registry};
-use crate::terminals::sandbox::{Launch, Spawn};
+use crate::terminals::launch::{Launch, Spawn};
 use crate::terminals::shells::{self, Env, build_env};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
 
@@ -128,7 +128,7 @@ fn host_launch(
     default_shell: Option<&str>,
     root: &Path,
 ) -> Result<(Launch, String), String> {
-    let invocation = shells::invocation(env, command, shell, default_shell, false, &[])?;
+    let invocation = shells::invocation(env, command, shell, default_shell)?;
     let launch = Launch::direct(&Spawn {
         file: &invocation.file,
         args: &invocation.args,
@@ -339,7 +339,6 @@ mod tests {
             verbatim,
             cwd: std::env::temp_dir(),
             env: build_env(&[]),
-            grant: None,
         }
     }
 
@@ -611,6 +610,22 @@ mod tests {
         );
     }
 
+    /// Writes an executable script through a child `sh`, so no fork in another test thread holds its write handle.
+    #[cfg(unix)]
+    fn write_program(path: &std::path::Path, text: &str) {
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+            ])
+            .arg(path)
+            .arg(text)
+            .status()
+            .expect("sh runs");
+        assert!(status.success(), "{path:?}");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hook_script_whose_own_command_is_missing_cannot_start() {
@@ -618,9 +633,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let script = "#!/bin/sh\ndraggy-no-such-tool\n";
         let path = dir.path().join("g.sh");
-        std::fs::write(&path, script).expect("script");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_program(&path, script);
         let result = run_at(&Env::system(), "./g.sh", Some("sh"), dir.path()).await;
         let error = result["error"].as_str().unwrap_or_default();
         assert!(

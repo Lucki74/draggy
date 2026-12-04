@@ -2,7 +2,7 @@
 
 * Commands the agent runs now go to a sandbox that sees only the project folder, in every mode but YOLO. The project folder stays writable, and the sandbox has no network unless you turn on Network in the sandbox in Code's settings. Even then, commands reach only the public internet, through a proxy Draggy runs.
 * On Linux the sandbox is a small Debian virtual machine. It needs KVM, so /dev/kvm must be there and open to you, and `zstd` must be installed. The first time, Draggy asks before it downloads the disk (about 155 MB).
-* On Windows the sandbox is a WSL container. A new install sets up WSL. Windows asks for administrator rights, and you may have to restart before the sandbox works. Updating from build 18 does not set up WSL: run the installer again to get the sandbox.
+* On Windows the sandbox is a WSL container. A new install sets up WSL. Windows asks for administrator rights, and you may have to restart before the sandbox works. Updating from build 18 does not set up WSL by itself: the line above the message box then offers Set up WSL, which runs the installer's step after you agree.
 * On macOS commands run as they did in build 18.
 * Where the sandbox cannot start, a line above the message box says why, and every command asks you first, Turbo included. Background tasks do not run in the sandbox yet.
 * Hooks run your own commands before and after tool calls and when a session starts or stops. They run on this computer in every mode, and a project's hooks run only after you trust them.
@@ -23,6 +23,7 @@
 
 **Fixes**
 
+* The engine downloaded on first use now comes from a llama.cpp release at least three days old, and a file without a published checksum is refused.
 * Chats are saved in Draggy's database again, and a database that cannot be opened is left as it is instead of being set aside. Chats that build 18 kept in the window's own storage move into it on the first launch.
 * Escape on an open image or on Settings no longer stops the agent.
 * A message you queue during a reply now waits for the whole reply.

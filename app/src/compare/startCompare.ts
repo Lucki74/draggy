@@ -1,8 +1,7 @@
-import { providerOf } from "../ai/providers";
 import { forkAt } from "../chat/fork";
 import type { TaskManager } from "../agent/taskManager";
 import type { ToolEnvironment } from "../tools/registry";
-import type { ChatSession, PermissionRule, ProviderInstance } from "../types";
+import type { ChatSession, PermissionRule } from "../types";
 
 export interface CompareEntry {
   chatId: string;
@@ -10,13 +9,6 @@ export interface CompareEntry {
 }
 
 export const MAX_COMPARED = 4;
-
-/** True for a provider's model that runs elsewhere; the built-in engine and local servers share this machine. */
-export function isCloudModel(model: string, instances: Pick<ProviderInstance, "id" | "kind">[]): boolean {
-  const id = providerOf(model);
-  const kind = id === null ? undefined : instances.find((instance) => instance.id === id)?.kind;
-  return kind !== undefined && kind !== "local";
-}
 
 /** One ordinary chat per model, copied from `from` and sent the same prompt; the task manager's
  * line runs local models one at a time. */
@@ -27,7 +19,6 @@ export function startCompare(input: {
   environment: ToolEnvironment;
   models: string[];
   prompt: string;
-  isCloud: (model: string) => boolean;
   /** The user's permission rules, so a "Never allow" still holds in a column. */
   rules: PermissionRule[];
   label: (model: string) => string;
@@ -48,7 +39,6 @@ export function startCompare(input: {
       workspaceId,
       environment: input.environment,
       model,
-      cloud: input.isCloud(model),
       // Up to four columns run at once with nobody watching, so they only read and never wait on the user.
       permission: { mode: "plan", grants: [], rules: input.rules },
       unattended: true,

@@ -16,9 +16,9 @@ use regex::RegexBuilder;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use super::launch::{Launch as Plain, Spawn};
 use super::pipe::{self, Pipe, PipeExit, PipeLaunch};
 use super::pty::{Host, Launch, OpenError};
-use super::sandbox::{self, Spawn};
 use super::shells::{self, Env};
 
 pub const MAX_RUNNING_PER_CHAT: usize = 5;
@@ -105,8 +105,6 @@ pub struct StartOptions<'a> {
     pub default_shell: Option<&'a str>,
     pub cols: u16,
     pub rows: u16,
-    /// Runs the task inside the sandbox launcher, on pipes.
-    pub sandbox: Option<&'a sandbox::Options>,
 }
 
 /// A task that was started, and the notice about its shell when one was swapped.
@@ -515,28 +513,8 @@ impl Manager {
             }
         }
 
-        let invocation = shells::invocation(
-            &Env::system(),
-            line,
-            options.shell,
-            options.default_shell,
-            options.sandbox.is_some(),
-            &sandbox::proven_shells(),
-        )?;
-        if let Some(boxed) = options.sandbox {
-            let env = shells::build_env(&invocation.env);
-            let spawn = Spawn {
-                file: &invocation.file,
-                args: &invocation.args,
-                verbatim: invocation.verbatim,
-                cwd: options.cwd,
-                env: &env,
-            };
-            let launch = sandbox::wrap(&spawn, boxed)?;
-            let uid = self.register(options.chat_id, line, &invocation.shell, Mode::Pipe)?;
-            self.start_sandboxed(&uid, launch);
-            return Ok(self.started(options.chat_id, &uid, invocation.notice));
-        }
+        let invocation =
+            shells::invocation(&Env::system(), line, options.shell, options.default_shell)?;
         let uid = self.register(options.chat_id, line, &invocation.shell, Mode::Pty)?;
 
         let mut pty_extra = invocation.env.clone();
@@ -613,7 +591,7 @@ impl Manager {
 
     fn start_piped(&self, uid: &str, invocation: &shells::Invocation, cwd: &Path) {
         let env = shells::build_env(&invocation.env);
-        let plain = sandbox::Launch::direct(&Spawn {
+        let plain = Plain::direct(&Spawn {
             file: &invocation.file,
             args: &invocation.args,
             verbatim: invocation.verbatim,
@@ -623,49 +601,7 @@ impl Manager {
         self.begin_piped(uid, &plain);
     }
 
-    /// Starts a launch on pipes. A sandboxed one waits for its folder grant first.
-    fn start_sandboxed(&self, uid: &str, launch: sandbox::Launch) {
-        if !sandbox::needs_grant(&launch) {
-            self.begin_piped(uid, &launch);
-            return;
-        }
-        self.append(uid, sandbox::SETUP_NOTE);
-        let manager = self.clone();
-        let uid = uid.to_owned();
-        tauri::async_runtime::spawn(async move {
-            match sandbox::ready(&launch).await {
-                Ok(()) => {
-                    let stopped = manager
-                        .lock()
-                        .tasks
-                        .get(&uid)
-                        .is_some_and(|task| task.stop_requested);
-                    if stopped {
-                        manager.finish(&uid, Exit::default());
-                    } else {
-                        manager.begin_piped(&uid, &launch);
-                    }
-                }
-                Err(error) => manager.finish(
-                    &uid,
-                    Exit {
-                        error: Some(format!(
-                            "The sandbox could not get access to the folder: {error}"
-                        )),
-                        ..Exit::default()
-                    },
-                ),
-            }
-        });
-    }
-
-    fn started(&self, chat_id: &str, uid: &str, notice: Option<String>) -> Started {
-        let task = self.summary_of(uid);
-        self.emit(json!({ "type": "started", "chatId": chat_id, "task": task }));
-        Started { task, notice }
-    }
-
-    fn begin_piped(&self, uid: &str, plain: &sandbox::Launch) {
+    fn begin_piped(&self, uid: &str, plain: &Plain) {
         let launch = PipeLaunch {
             file: &plain.file,
             args: &plain.args,
@@ -1069,7 +1005,6 @@ mod tests {
             shell: Some("cmd"),
             default_shell: None,
             cols: 120,
-            sandbox: None,
             rows: 30,
         })
     }
@@ -1115,7 +1050,6 @@ mod tests {
                 shell: None,
                 default_shell: None,
                 cols: 120,
-                sandbox: None,
                 rows: 30,
             })
             .err();

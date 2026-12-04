@@ -59,6 +59,8 @@ Se deshacen los cambios en archivos hechos después del mensaje y se borra su re
 
 Un archivo cambiado fuera del chat desde entonces aparece como **Editado fuera del chat**, y el botón pasa a ser **Sobrescribir y volver atrás**, porque volver atrás reemplaza tu edición. Si un cambio ya no se puede deshacer, la vuelta atrás se rechaza y no cambia nada. El botón está desactivado mientras se escribe una respuesta.
 
+Guardar la edición de un mensaje que enviaste también vuelve a ese mensaje: se deshacen los cambios en archivos hechos después de él y luego se envía el mensaje editado. Si hay cambios que deshacer, primero se abre la misma vista previa y no cambia nada hasta que la confirmes. La redacción anterior y todo lo que sigue quedan tras las flechas de versión del mensaje. Editar está desactivado mientras se escribe una respuesta.
+
 **Bifurcar el chat desde aquí** copia en cambio el chat hasta un mensaje en un chat nuevo. Los cambios hechos en el chat original no se pueden deshacer desde la copia.
 
 ## Exportar conversaciones

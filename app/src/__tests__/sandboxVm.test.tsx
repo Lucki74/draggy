@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
 import { commandSandbox, publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
@@ -15,6 +15,9 @@ async function withStatus(status: SandboxStatus) {
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true })),
+    installWsl: vi.fn(
+      async (): Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }> => ({ success: true }),
+    ),
     prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
     gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
@@ -57,18 +60,26 @@ describe("the notice when no VM can run commands", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says nothing when the VM is ready or the system has its own sandbox", async () => {
+  it("says nothing when the VM is ready or the system is a Mac, which has no sandbox", async () => {
     await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
     expect(container.textContent).toBe("");
     unmount();
-    await withStatus({ state: "none" });
+    await withStatus({ state: "macos" });
     expect(render(<SandboxNotice t={t} />).container.textContent).toBe("");
   });
 });
 
 describe("setting up the sandbox on Windows", () => {
-  it("says how to set up WSL, which the installer does, and offers no button for it", async () => {
+  /** Presses the notice's WSL button and says yes in the dialog. */
+  async function setUpWsl() {
+    fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "sandboxWslSetUp" }));
+    });
+  }
+
+  it("offers WSL's step when WSL is missing or too old, and runs it once only after a yes", async () => {
     for (const [reason, text] of [
       ["noWsl", "sandboxUnavailableNoWsl"],
       ["wslOld", "sandboxUnavailableWslOld"],
@@ -76,13 +87,108 @@ describe("setting up the sandbox on Windows", () => {
       const api = await withStatus({ state: "needsWsl", reason, bytes: 154_000_000 });
       const { unmount } = render(<SandboxNotice t={t} />);
       expect(screen.getByRole("status").textContent).toContain(`sandboxFallback ${text}`);
-      expect(screen.queryByRole("button")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "sandboxWslSetUp" }));
+      expect(screen.getByText("sandboxWslConfirmTitle")).toBeTruthy();
+      fireEvent.click(screen.getAllByRole("button", { name: "cancel" })[0]);
+      expect(api.installWsl).not.toHaveBeenCalled();
+      await setUpWsl();
+      expect(api.installWsl).toHaveBeenCalledTimes(1);
       expect(api.install).not.toHaveBeenCalled();
       unmount();
     }
   });
 
-  it("goes on with the download after the restart only when the installer set up WSL", async () => {
+  it("does nothing on a second press while WSL's step runs", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    let finish = (_: { success: boolean }) => {};
+    api.installWsl.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<SandboxNotice t={t} />);
+    await setUpWsl();
+    const button = screen.getByRole("button", { name: "sandboxInstalling" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.installWsl).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ success: true }));
+  });
+
+  it("names the restart WSL waits for, and goes on with the download when there is none", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.status.mockResolvedValue({ state: "unavailable", reason: "restartPending" });
+    await setUpWsl();
+    expect(screen.getByRole("status").textContent).toContain("sandboxUnavailableRestartPending");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(api.install).not.toHaveBeenCalled();
+
+    const straight = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    straight.status.mockResolvedValue({ state: "missing", bytes: 154_000_000 });
+    await setUpWsl();
+    await waitFor(() => expect(straight.install).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves the notice as it was after a No at the administrator prompt, and shows a real failure", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    const { container } = render(<SandboxNotice t={t} />);
+    const before = container.textContent;
+    api.installWsl.mockResolvedValue({ success: false, declined: true });
+    await setUpWsl();
+    expect(container.textContent).toBe(before);
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+
+    api.installWsl.mockResolvedValue({ success: false, error: "WSL's installer failed: exit code 0x1" });
+    await setUpWsl();
+    expect(screen.getByRole("status").textContent).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1");
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+    expect(api.installWsl).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the failure, then that Windows reports no internet, and keeps the button", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed: exit code 0x1" });
+    await setUpWsl();
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1 sandboxWslOffline");
+    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+  });
+
+  it("does not blame the internet for a download that fails after WSL's step did", async () => {
+    const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
+    render(<SandboxNotice t={t} />);
+    api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed: exit code 0x1" });
+    await setUpWsl();
+    api.status.mockResolvedValue({ state: "missing", bytes: 154_000_000 });
+    await act(async () => {
+      await refreshSandbox();
+    });
+    api.install.mockResolvedValue({ success: false, error: "the image hash did not match" } as { success: boolean });
+    fireEvent.click(screen.getByRole("button", { name: "sandboxSetUp" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxConfirmDownload" }));
+    });
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("sandboxSetupFailed the image hash did not match");
+    expect(text).not.toContain("sandboxWslOffline");
+  });
+
+  it("offers WSL's step nowhere else: not on Linux or macOS, not once WSL is there", async () => {
+    for (const status of [
+      { state: "missing", bytes: 164_000_000 },
+      { state: "unavailable", reason: "noKvm" },
+      { state: "macos" },
+      { state: "ready" },
+      { state: "unavailable", reason: "noVirtualization" },
+      { state: "failed", error: "E_UNEXPECTED" },
+    ] as const) {
+      await withStatus(status);
+      const { unmount } = render(<SandboxNotice t={t} />);
+      expect(screen.queryByRole("button", { name: "sandboxWslSetUp" })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("goes on with the download after the restart only when WSL's step ran", async () => {
     const asked = await withStatus({ state: "missing", bytes: 154_000_000, resume: true });
     await waitFor(() => expect(asked.install).toHaveBeenCalledTimes(1));
     // A download that fails leaves the marker, so the status still says resume: it is not tried again on its own.
@@ -187,8 +293,8 @@ describe("the network setting", () => {
     expect(screen.getByText("sandboxNetworkHint")).toBeTruthy();
   });
 
-  it("is not shown where the system has its own sandbox", async () => {
-    await withStatus({ state: "none" });
+  it("is not shown on a Mac, which has no sandbox", async () => {
+    await withStatus({ state: "macos" });
     expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
   });
 });
@@ -257,5 +363,54 @@ describe("what a sandbox did to git", () => {
     expect(container.textContent).toBe("");
     act(() => publishGitNotice("project-9", { ...none, planted: ["/p/.git"] }));
     expect(container.textContent).toContain("sandboxGitPlanted /p/.git");
+  });
+});
+
+describe("where a turn's commands run while the status loads", () => {
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36";
+  const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+
+  // A fresh module, so the status starts out loading, with a status probe that answers only when told to.
+  async function loadingOn(userAgent: string) {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent });
+    let answer: (status: SandboxStatus) => void = () => {};
+    const status = vi.fn(() => new Promise<SandboxStatus>((resolve) => (answer = resolve)));
+    vi.stubGlobal("draggy", { sandbox: { status } });
+    const sandbox = await import("../app/sandbox");
+    return { sandbox, status, answer: (next: SandboxStatus) => answer(next) };
+  }
+  const soon = <T,>(promise: Promise<T>) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 50))]);
+
+  it("on Windows does not hold a turn for the WSL probe", async () => {
+    const { sandbox, status } = await loadingOn(WINDOWS);
+    expect(await soon(sandbox.commandPlace(false))).toBeUndefined();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("on a Mac waits for the status before a turn starts", async () => {
+    const { sandbox, answer } = await loadingOn(MAC);
+    const place = sandbox.commandPlace(false);
+    expect(await soon(place)).toBe("still waiting");
+    answer({ state: "macos" });
+    expect(await place).toBe("mac");
+  });
+
+  it("on a Mac whose status cannot be read, offers no place to run commands, in YOLO either", async () => {
+    const { sandbox } = await loadingOn(MAC);
+    vi.stubGlobal("draggy", { sandbox: { status: vi.fn(async () => Promise.reject(new Error("no answer"))) } });
+    expect(await sandbox.commandPlace(false)).toBeUndefined();
+    expect(await sandbox.commandPlace(true)).toBeUndefined();
+  });
+
+  it.each([
+    { state: "failed", error: "E_UNEXPECTED" },
+    { state: "missing", bytes: 154_000_000 },
+  ] as const)("on Windows with the sandbox $state, every command asks first", async (failed) => {
+    const { sandbox, answer } = await loadingOn(WINDOWS);
+    const read = sandbox.refreshSandbox();
+    answer(failed);
+    await read;
+    expect(await sandbox.commandPlace(false)).toBe("none");
   });
 });

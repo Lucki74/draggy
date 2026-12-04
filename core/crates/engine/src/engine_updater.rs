@@ -13,20 +13,15 @@ use serde_json::{Map, Value};
 
 use crate::binary_manager::{
     BinaryError, Downloader, Extractor, GpuProfile, Release, Toolkit, build_number,
-    detect_gpu_runner, download_engine, engine_environment, fetch_json, gpu_profile, iso_from_ms,
-    make_executable, ms_from_iso, pick_release_assets, read_engine_meta, remove_tree,
-    write_engine_meta,
+    detect_gpu_runner, download_engine, engine_environment, gpu_profile, iso_from_ms,
+    make_executable, ms_from_iso, newest_release, pick_release_assets, read_engine_meta,
+    remove_tree, settled, verifiable, write_engine_meta,
 };
 use crate::command::{CommandRunner, ProcessSpec};
 use crate::js;
 use crate::platform::{Os, Platform};
 
 const CHECK_EVERY_MS: i64 = 3 * 24 * 3600 * 1000;
-/// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
-const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
-/// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
-const UPDATE_RELEASES_URL: &str =
-    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
 const FAILED_TAG_LIMIT: usize = 20;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(30000);
 
@@ -237,26 +232,23 @@ where
     }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
-    let releases: Vec<Release> =
-        fetch_json(kit.downloader, kit.policy, UPDATE_RELEASES_URL).await?;
-    meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
-    write_engine_meta(&llama_dir, &meta);
-
     let failed = failed_tags(&meta);
-    let release = releases.iter().find(|entry| {
-        let published = entry
-            .published_at
-            .as_deref()
-            .and_then(ms_from_iso)
-            .unwrap_or(now);
+    let release = newest_release(kit.downloader, kit.policy, |entry| {
         !entry.draft
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
-            && now - published >= SETTLE_MS
-            && pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu)
-                .main
-                .is_some()
-    });
+            && settled(entry.published_at.as_deref(), now)
+            && verifiable(&pick_release_assets(
+                platform.os,
+                platform.arch,
+                &entry.assets,
+                &gpu,
+            ))
+    })
+    .await?;
+    meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
+    write_engine_meta(&llama_dir, &meta);
+
     let Some(release) = release else {
         return Ok(UpdateStatus::Current { tag: None });
     };
@@ -303,7 +295,7 @@ where
     let stage = PathBuf::from(format!("{}.update-staging", llama_dir.display()));
     remove_tree(&stage)?;
     let staged = stage_release(
-        kit, platform, user_data, &llama_dir, &stage, release, gpu, vram_gb, nvidia, &meta,
+        kit, platform, user_data, &llama_dir, &stage, &release, gpu, vram_gb, nvidia, &meta,
         have_build, now,
     )
     .await;
@@ -352,7 +344,8 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let downloaded = download_engine(kit, platform, stage, gpu, Some(release), &|_| {}).await?;
+    let downloaded =
+        download_engine(kit, platform, stage, gpu, Some(release), false, &|_| {}).await?;
     let out_dir = downloaded.out_dir.clone();
     let staged_server = out_dir.join(platform.server_name());
     let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;

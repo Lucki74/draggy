@@ -59,6 +59,8 @@ The file changes made after the message are undone, and its reply is cleared, as
 
 A file changed outside the chat since then is marked **Edited outside the chat**, and the button becomes **Overwrite and rewind**, because rewinding replaces your edit. If a change can no longer be undone, the rewind is refused and nothing changes. The button is off while a reply is being written.
 
+Saving an edit to a message you sent also rewinds to it: the file changes made after it are undone, then the edited message is sent. When there are changes to undo, the same preview opens first and nothing changes until you confirm it. The earlier wording and everything after it stay behind the message's version arrows. Editing is off while a reply is being written.
+
 **Fork chat from here** copies the chat up to a message into a new chat instead. Changes made in the original chat cannot be undone from the copy.
 
 ## Exporting chats

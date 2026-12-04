@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BootError, downloadModel, type BootBridge } from "../boot/bootSequence";
 import { createSpeedMeter } from "../downloadSpeed";
 import { pullImageModel } from "../images/pullImageModel";
+import { fetchVoiceParts, type VoicePart } from "../voice/voiceParts";
 import { logRendererError } from "../logger";
 
 /** The engine and the first model, downloading while the user carries on through the setup. Held
@@ -30,8 +31,10 @@ export interface ModelDownload {
 export interface ExtraDownload {
   reference: string;
   label: string;
-  /** An image model goes to the image folder with its encoder and VAE; the rest are chat GGUFs. */
-  kind: "model" | "image";
+  /** An image model goes to the image folder with its encoder and VAE; voice is the recognizer and
+   * Supertonic files in `parts`; the rest are GGUFs. */
+  kind: "model" | "image" | "voice";
+  parts?: VoicePart[];
   phase: "queued" | "downloading" | "done" | "error";
   percent: number;
 }
@@ -52,8 +55,8 @@ export interface FirstDownload {
   /** Settles once no engine setup is running, so Skip never starts a second one beside it. */
   engineIdle(): Promise<void>;
   /** Waits for the model, then runs one at a time: never beside the model, which matters most. */
-  queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"]): void;
-  /** Takes an extra out of the queue, or stops it and removes what it wrote. */
+  queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"], parts?: VoicePart[]): void;
+  /** Takes an extra out of the queue, or stops it. Voice files already fetched stay in the cache. */
   dropExtra(reference: string): void;
 }
 
@@ -100,7 +103,9 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     };
     (next.kind === "image"
       ? pullImageModel(next.reference, onProgress, controller.signal)
-      : downloadModel(api, next.reference, onProgress, controller.signal)
+      : next.kind === "voice"
+        ? fetchVoiceParts(next.parts ?? [], onProgress, controller.signal)
+        : downloadModel(api, next.reference, onProgress, controller.signal)
     )
       .then(
         () => {
@@ -120,16 +125,33 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     pumpRef.current = pump;
   }, [pump]);
 
+  // Every engine install reports here: the setup's own, and one the main process starts for a local model in a chat.
+  useEffect(
+    () =>
+      api?.gguf?.onProgress?.((progress) => {
+        if (progress.label !== ENGINE_LABEL) return;
+        const percent = Number(progress.percent) || 0;
+        // An engine install ends with "done" or "failed", which a model download never sends.
+        const phase: string = progress.phase;
+        // The setup's own install takes its result from the status once it settles.
+        if (engineRef.current) {
+          setEngine((current) => (current.phase === "running" ? { ...current, percent } : current));
+        } else if (phase === "done") {
+          setEngine({ phase: "done", percent: 100 });
+        } else if (phase === "failed") {
+          setEngine({ phase: "idle", percent: 0 });
+        } else {
+          setEngine({ phase: "running", percent });
+        }
+      }),
+    [api],
+  );
+
   const startEngine = useCallback(() => {
     if (!api?.gguf) return;
     if (engineRef.current) return;
 
     const gguf = api.gguf;
-    const stopWatching = gguf.onProgress?.((progress) => {
-      if (progress.label !== ENGINE_LABEL) return;
-      setEngine((current) => (current.phase === "running" ? { ...current, percent: Number(progress.percent) || 0 } : current));
-    });
-
     engineRef.current = (async () => {
       try {
         const before = await gguf.status();
@@ -148,8 +170,6 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
       } catch (error) {
         logRendererError("onboarding", "first download failed", error);
         setEngine({ phase: "error", percent: 0, error: error instanceof Error ? error.message : "missingGgufEngine" });
-      } finally {
-        stopWatching?.();
       }
     })().finally(() => {
       engineRef.current = null;
@@ -258,12 +278,12 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
   const engineIdle = useCallback(() => engineRef.current ?? Promise.resolve(), []);
 
   const queueExtra = useCallback(
-    (reference: string, label: string, kind: ExtraDownload["kind"] = "model") => {
+    (reference: string, label: string, kind: ExtraDownload["kind"] = "model", parts?: VoicePart[]) => {
       const existing = extrasRef.current.find((extra) => extra.reference === reference);
       if (existing && existing.phase !== "error") return;
       updateExtras((list) => [
         ...list.filter((extra) => extra.reference !== reference),
-        { reference, label, kind, phase: "queued", percent: 0 },
+        { reference, label, kind, parts, phase: "queued", percent: 0 },
       ]);
       pumpRef.current();
     },

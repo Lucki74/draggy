@@ -13,6 +13,7 @@ pub mod key_file;
 pub mod legacy_local_storage;
 pub mod mcp;
 pub mod models;
+pub mod page_crash;
 pub mod paths;
 pub mod pricing;
 pub mod proc_log;
@@ -30,7 +31,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
-use draggy_diagnostics::{Config, Diagnostics, SystemClock};
+use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
@@ -199,7 +200,10 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     if let Some(script) = &import {
         window = window.initialization_script(script);
     }
-    window.build().map(|_| ())
+    let _window = window.build()?;
+    #[cfg(any(target_os = "linux", windows))]
+    page_crash::watch(&_window);
+    Ok(())
 }
 
 /// Points the open main window at first-run setup: a reload with the setup query, then shown and focused.
@@ -306,7 +310,7 @@ pub fn run() {
             "The local chat gateway could not be set up: {error}"
         ));
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must come first so a second launch is caught before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
@@ -340,7 +344,17 @@ pub fn run() {
             ipc::ipc_send,
             ipc::ipc_stage,
             chat_gateway::gateway_info
-        ])
+        ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        if webview.label() == "main" {
+            page_crash::ended(webview.app_handle(), "web content process terminated", true);
+        } else {
+            // A hook replaces Tauri's own reload for every webview, so the others get it back here.
+            let _ = webview.reload();
+        }
+    });
+    builder
         .setup(move |app| {
             let data_dir = paths::data_dir(std::env::var_os("APPDATA"))?;
             // Before anything writes, so a legacy folder moves into an empty one.
@@ -350,8 +364,9 @@ pub fn run() {
                 .unwrap_or_default();
             std::fs::create_dir_all(data_dir.join("logs"))?;
             let diag = Arc::new(open_log(&data_dir));
+            // Core's crates log through `tracing`; without this their warnings and the sandbox's retries reach no file.
+            TracingBridge::new(Arc::clone(&diag)).install();
             terminals::install_diagnostics(Arc::clone(&diag));
-            terminals::sandbox::sweep_specs(&data_dir);
             if let Err(off) = load_git_state(&data_dir) {
                 diag.warn("sandbox", &off.to_string(), None);
             }
@@ -359,6 +374,7 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            let auto_update = ipc::updater::auto_update(&storage);
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
                 app.handle().clone(),
@@ -389,13 +405,11 @@ pub fn run() {
             // The update checks and the filter lists wait for a finished setup; onboarding:complete starts them.
             let show_setup = app.state::<AppState>().storage.show_setup();
             if !show_setup {
-                // The splash runs the launch check, so the background checks start one interval later.
-                ipc::updater::start_after_launch_check(app.handle());
                 browser::adblock::start(app.handle());
             }
             // The splash opens first and builds the main window once the update step is done.
             splash::open(app.handle(), &data_dir)?;
-            splash::start(app.handle(), show_setup);
+            splash::start(app.handle(), show_setup, auto_update);
             Ok(())
         })
         .on_window_event(|window, event| {
