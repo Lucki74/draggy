@@ -296,13 +296,26 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         );
     }
     let platform = host_platform();
+    let (_, vram) = engines.specs().await;
+    let nvidia = nvidia();
     // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
-    let installed = server_for_start(&platform, &engines.user_data, || {
-        state
-            .diag
-            .info("gguf", "gguf:start found no engine; installing it", None);
-        install_engine(&app)
-    })
+    // The chat and embedding servers both run from the engine folder.
+    let serving = engines.llama().await.status().running || engines.embed.running();
+    let installed = server_for_start(
+        &ProcessRunner,
+        &platform,
+        &engines.user_data,
+        vram,
+        nvidia,
+        serving,
+        &engines.repair_tried,
+        |reason| {
+            state
+                .diag
+                .info("gguf", &format!("gguf:start {reason}"), None);
+            install_engine(&app)
+        },
+    )
     .await;
     let binary = match installed {
         Ok(binary) => binary,
@@ -331,8 +344,6 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             engines.models_dir.join(given)
         }
     };
-    let (_, vram) = engines.specs().await;
-    let nvidia = nvidia();
     let llama = engines.llama().await;
     let build_request = |binary: PathBuf| {
         let environment =

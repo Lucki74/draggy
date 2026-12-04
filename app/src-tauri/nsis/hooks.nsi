@@ -4,14 +4,20 @@
 Var DraggyInstallOver
 
 ; Runs before Tauri copies files. Closes a running app and removes the Electron build, leaving %APPDATA%\Draggy alone.
-; The Electron installer put its build in LOCALAPPDATA\Programs (per user) or Program Files (per machine).
+; With _?= the Electron uninstaller leaves itself and its folder behind, and every later install would run it again.
 !macro NSIS_HOOK_PREINSTALL
   ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
   nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
-  IfFileExists "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" 0 +2
-  ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
-  IfFileExists "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" 0 +2
-  ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
+  ${If} ${FileExists} "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
+    ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
+    Delete "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
+    RMDir "$LOCALAPPDATA\Programs\Draggy"
+  ${EndIf}
+  ${If} ${FileExists} "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
+    ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
+    Delete "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
+    RMDir "$PROGRAMFILES64\Draggy"
+  ${EndIf}
 !macroend
 
 ; Defined here because a hook file is read before Tauri defines VERSION, UNINSTKEY and its variables.
@@ -61,10 +67,11 @@ Var DraggyInstallOver
 !macroend
 
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
-; silent (/S) and passive (/P) installs never ask, so they stay silent. Without WSL the app says how to install it.
+; silent (/S) and passive (/P) installs never ask, so they stay silent. Without WSL the app offers this step on a button.
 !macro NSIS_HOOK_POSTINSTALL
   ; The uninstaller asks for a language unless the installer saved one where MUI_UNGETLANGUAGE reads it.
   WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
+  !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
   ${AndIfNot} ${Silent}
@@ -72,8 +79,20 @@ Var DraggyInstallOver
   ${EndIf}
 !macroend
 
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
+!macroend
+
+; Earlier builds installed the Windows sandbox launcher here; nothing runs it now and Tauri removes only its own files.
+; RMDir without /r keeps the folder when anything else is in it.
+!macro DRAGGY_REMOVE_OLD_LAUNCHER
+  Delete "$INSTDIR\sandbox\draggy-sandbox.exe"
+  RMDir "$INSTDIR\sandbox"
+!macroend
+
 ; WSL 3 puts wslc.exe in WSL_DIR. That file decides, not wsl.exe's exit code: it exits 0 when it did nothing.
-; Takes the folders as arguments so a test can stand in for WSL. Uses $0 and $1.
+; Takes the folders as arguments so a test can stand in for WSL. Uses $0 and $1. The app's button runs the same step,
+; and a test in core/crates/tools/src/vm/windows.rs checks these lines against it.
 !macro DRAGGY_SETUP_WSL WSL_DIR SYSTEM_DIR DATA_DIR
   ${IfNot} ${FileExists} "${WSL_DIR}\wslc.exe"
     StrCpy $0 "--install --no-distribution"
@@ -102,10 +121,10 @@ LangString draggyWslInstalling 1033 "Setting up WSL for the command sandbox. Win
 LangString draggyWslInstalling 1036 "Installation de WSL pour le bac à sable des commandes. Windows demande les droits administrateur."
 LangString draggyWslInstalling 1034 "Preparando WSL para el entorno aislado de comandos. Windows te pedirá permisos de administrador."
 LangString draggyWslInstalling 1049 "Настройка WSL для изолированной среды команд. Windows запросит права администратора."
-LangString draggyWslNotSetUp 1033 "The command sandbox was not set up, because WSL could not be installed or updated. Draggy still works and asks before each command it runs. To set up the sandbox later, run this installer again."
-LangString draggyWslNotSetUp 1036 "Le bac à sable des commandes n'a pas été installé, car WSL n'a pas pu être installé ou mis à jour. Draggy fonctionne quand même et demande avant chaque commande qu'il exécute. Pour installer le bac à sable plus tard, relancez cet installateur."
-LangString draggyWslNotSetUp 1034 "El entorno aislado de comandos no se preparó porque WSL no se pudo instalar ni actualizar. Draggy sigue funcionando y pregunta antes de cada comando que ejecuta. Para prepararlo más tarde, vuelve a ejecutar este instalador."
-LangString draggyWslNotSetUp 1049 "Изолированная среда для команд не настроена: WSL не удалось установить или обновить. Draggy работает и спрашивает перед каждой командой, которую выполняет. Чтобы настроить её позже, запустите этот установщик ещё раз."
+LangString draggyWslNotSetUp 1033 "The command sandbox was not set up, because WSL could not be installed or updated. Draggy still works and asks before each command it runs. To set up the sandbox later, press Set up WSL in Draggy or run this installer again."
+LangString draggyWslNotSetUp 1036 "Le bac à sable des commandes n'a pas été installé, car WSL n'a pas pu être installé ou mis à jour. Draggy fonctionne quand même et demande avant chaque commande qu'il exécute. Pour installer le bac à sable plus tard, appuyez sur Configurer WSL dans Draggy ou relancez cet installateur."
+LangString draggyWslNotSetUp 1034 "El entorno aislado de comandos no se preparó porque WSL no se pudo instalar ni actualizar. Draggy sigue funcionando y pregunta antes de cada comando que ejecuta. Para prepararlo más tarde, pulsa Preparar WSL en Draggy o vuelve a ejecutar este instalador."
+LangString draggyWslNotSetUp 1049 "Изолированная среда для команд не настроена: WSL не удалось установить или обновить. Draggy работает и спрашивает перед каждой командой, которую выполняет. Чтобы настроить её позже, нажмите «Настроить WSL» в Draggy или запустите этот установщик ещё раз."
 LangString draggyStays 1033 "Draggy is uninstalled. These stay on this computer:"
 LangString draggyStays 1036 "Draggy est désinstallé. Ces éléments restent sur cet ordinateur :"
 LangString draggyStays 1034 "Draggy se ha desinstalado. Esto sigue en tu equipo:"

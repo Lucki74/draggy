@@ -38,10 +38,10 @@ enum Ended {
     Failed(String),
 }
 
-/// Starts cmd through the UAC prompt with ShellExecuteEx and waits for it. No PowerShell in between,
+/// Starts `program` hidden through the UAC prompt with ShellExecuteEx and waits for it. No PowerShell in between,
 /// since a hidden PowerShell with an encoded command is what antivirus heuristics flag.
 #[cfg(windows)]
-fn elevate_and_wait(args: &str, limit: std::time::Duration) -> Ended {
+fn elevate_and_wait(program: &str, args: &str, limit: std::time::Duration) -> Ended {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
@@ -51,12 +51,13 @@ fn elevate_and_wait(args: &str, limit: std::time::Duration) -> Ended {
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{HSTRING, PCWSTR, w};
 
+    let file = HSTRING::from(program);
     let params = HSTRING::from(args);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: u32::try_from(std::mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpVerb: w!("runas"),
-        lpFile: w!("cmd.exe"),
+        lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
@@ -91,8 +92,32 @@ fn elevate_and_wait(args: &str, limit: std::time::Duration) -> Ended {
 }
 
 #[cfg(not(windows))]
-fn elevate_and_wait(_args: &str, _limit: std::time::Duration) -> Ended {
+fn elevate_and_wait(_program: &str, _args: &str, _limit: std::time::Duration) -> Ended {
     Ended::Failed("Administrator rights are only available on Windows.".into())
+}
+
+/// Runs `program` with `args` as administrator, as the installer's `ExecShellWait "runas"` does: its exit code, with
+/// a declined prompt as `DECLINED`. No output, since an elevated process cannot share pipes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub async fn run_program(
+    program: &Path,
+    args: &str,
+    limit: std::time::Duration,
+) -> Result<(Option<i32>, String), String> {
+    let (file, params) = (program.display().to_string(), args.to_owned());
+    let ended = tokio::task::spawn_blocking(move || elevate_and_wait(&file, &params, limit))
+        .await
+        .unwrap_or_else(|error| Ended::Failed(error.to_string()));
+    match ended {
+        Ended::Exit(code) => Ok((i32::try_from(code).ok(), format!("exit code {code:#x}"))),
+        Ended::Declined => Ok((i32::try_from(DECLINED).ok(), String::new())),
+        Ended::TimedOut => Err(format!(
+            "{} {args} did not finish in {} min.",
+            program.display(),
+            limit.as_secs() / 60
+        )),
+        Ended::Failed(error) => Err(error),
+    }
 }
 
 fn refused(error: &str) -> Value {
@@ -164,7 +189,7 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
     let args = cmd_args(&batch, &out);
 
     let started = Instant::now();
-    let ended = tokio::task::spawn_blocking(move || elevate_and_wait(&args, limit))
+    let ended = tokio::task::spawn_blocking(move || elevate_and_wait("cmd.exe", &args, limit))
         .await
         .unwrap_or_else(|error| Ended::Failed(error.to_string()));
     let (code, timed_out, declined_prompt) = match ended {

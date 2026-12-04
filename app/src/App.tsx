@@ -113,12 +113,13 @@ export default function App() {
     window.draggy?.onboarding?.complete(landingPath).catch(swallowed("app", "the main process already logged this call"));
   }, [landed, landingPath]);
 
-  // The optional downloads join the app's own list once the model is in, never beside it.
+  // The optional models join the app's own list once the model is in, never beside it. Voice files
+  // are no models: they carry on in the setup's queue, which the app holds.
   const takeOver = useMemo(
     () =>
       !onboarding && (firstDownload.model.phase === "done" || firstDownload.modelless)
         ? firstDownload.extras
-            .filter((extra) => extra.phase === "queued" || extra.phase === "downloading")
+            .filter((extra) => extra.kind !== "voice" && (extra.phase === "queued" || extra.phase === "downloading"))
             .map((extra) => extra.reference)
         : [],
     [onboarding, firstDownload.model.phase, firstDownload.modelless, firstDownload.extras],

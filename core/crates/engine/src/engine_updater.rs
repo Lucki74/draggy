@@ -12,10 +12,10 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::binary_manager::{
-    BinaryError, Downloader, Extractor, GpuProfile, RELEASES_URL, Release, Toolkit, build_number,
-    detect_gpu_runner, download_engine, engine_environment, fetch_json, gpu_profile, iso_from_ms,
-    make_executable, ms_from_iso, pick_release_assets, read_engine_meta, remove_tree, settled,
-    verifiable, write_engine_meta,
+    BinaryError, Downloader, Extractor, GpuProfile, Release, Toolkit, build_number,
+    detect_gpu_runner, download_engine, engine_environment, gpu_profile, iso_from_ms,
+    make_executable, ms_from_iso, newest_release, pick_release_assets, read_engine_meta,
+    remove_tree, settled, verifiable, write_engine_meta,
 };
 use crate::command::{CommandRunner, ProcessSpec};
 use crate::js;
@@ -232,12 +232,8 @@ where
     }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
-    let releases: Vec<Release> = fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
-    meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
-    write_engine_meta(&llama_dir, &meta);
-
     let failed = failed_tags(&meta);
-    let release = releases.iter().find(|entry| {
+    let release = newest_release(kit.downloader, kit.policy, |entry| {
         !entry.draft
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
@@ -248,7 +244,11 @@ where
                 &entry.assets,
                 &gpu,
             ))
-    });
+    })
+    .await?;
+    meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
+    write_engine_meta(&llama_dir, &meta);
+
     let Some(release) = release else {
         return Ok(UpdateStatus::Current { tag: None });
     };
@@ -295,7 +295,7 @@ where
     let stage = PathBuf::from(format!("{}.update-staging", llama_dir.display()));
     remove_tree(&stage)?;
     let staged = stage_release(
-        kit, platform, user_data, &llama_dir, &stage, release, gpu, vram_gb, nvidia, &meta,
+        kit, platform, user_data, &llama_dir, &stage, &release, gpu, vram_gb, nvidia, &meta,
         have_build, now,
     )
     .await;
@@ -344,7 +344,8 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let downloaded = download_engine(kit, platform, stage, gpu, Some(release), &|_| {}).await?;
+    let downloaded =
+        download_engine(kit, platform, stage, gpu, Some(release), false, &|_| {}).await?;
     let out_dir = downloaded.out_dir.clone();
     let staged_server = out_dir.join(platform.server_name());
     let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;

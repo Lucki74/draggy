@@ -84,4 +84,4 @@ The trash button deletes a model, even one a role is using. That role then falls
 
 ## The [talk](doc:glossary#talk) model
 
-[Voice mode](doc:voice) uses its own model, set in `Settings → Chat → Talk`.
+[Voice mode](doc:voice) answers with the chat model. To give it another one, pick it in `Settings → Chat → Talk`.

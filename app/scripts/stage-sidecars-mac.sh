@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The macOS stage-sidecars.ps1: copies pinned node, then ffmpeg and ffprobe, into src-tauri/binaries under Tauri's target-triple names.
-# vendor/ holds the Apple silicon copies as node and <tool>, the Intel copies as node-x64 and <tool>-x64 (scripts/fetch-sidecars-unix.sh mac).
+# vendor/ holds the Apple silicon copies as node and <tool>, the Intel copies as node-x64 and <tool>-x64
+# (scripts/fetch-sidecars-unix.sh mac for node, scripts/build-ffmpeg-mac.sh for ffmpeg and ffprobe).
 # A universal build stages both architectures and a lipo'd universal copy. A debug build may fall back to an unpinned ffmpeg on PATH.
 set -euo pipefail
 
@@ -39,13 +40,13 @@ for arch in $arches; do
   cp -f "$source" "$dir/node-$arch-apple-darwin"
   echo "staged node $version ($arch)"
 
-  # fetch-sidecars-unix.sh checks the ffmpeg archives against ffmpeg-pin-macos.json.
+  # build-ffmpeg-mac.sh checks the ffmpeg source against ffmpeg-pin-macos.json.
   for tool in ffmpeg ffprobe; do
     src="$vendor/ffmpeg/$tool$(suffix "$arch")"
     from="vendor/ffmpeg"
     if [ ! -f "$src" ]; then
       if [ "${TAURI_ENV_DEBUG:-}" != "true" ] || [ "$arch" != aarch64 ]; then
-        echo "$tool missing at $src; run scripts/fetch-sidecars-unix.sh mac" >&2
+        echo "$tool missing at $src; run scripts/build-ffmpeg-mac.sh" >&2
         exit 1
       fi
       src="$(command -v "$tool" || true)"
