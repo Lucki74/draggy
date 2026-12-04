@@ -1,0 +1,532 @@
+//! What a macOS VM needs on disk, how it gets there, and why one cannot start. The launcher ships with the program;
+//! the root disk, kernel and initramfs are downloaded only when the user agrees, each checked against its pin.
+
+use std::future::Future;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::git_guard::Guarded;
+use super::pool::{IDLE_STOP, Pool};
+use super::setup::{BootFiles, ImageKind, boot_files, fetch_checked, pinned};
+pub use super::setup::{Download, Status, Unavailable};
+use super::vz::{VzConfig, VzSandbox};
+use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
+use crate::spawn::{self, CancelToken, CaptureLimits};
+
+static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
+
+/// The sandbox's folder under the app data: the root disk, the kernel and initramfs in a folder named after their
+/// release, and each running VM's copy of the disk.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    dir: PathBuf,
+    launcher: Option<PathBuf>,
+    /// What answers whether the hypervisor is available, sysctl unless a test sets it.
+    sysctl: PathBuf,
+}
+
+/// One pinned file and where it lives once installed.
+struct Wanted {
+    download: Download,
+    path: PathBuf,
+    disk: bool,
+}
+
+impl Setup {
+    pub fn new(dir: PathBuf, launcher: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            launcher,
+            sysctl: PathBuf::from("/usr/sbin/sysctl"),
+        }
+    }
+
+    /// For tests: `program` answers in place of sysctl.
+    pub fn with_sysctl(mut self, program: PathBuf) -> Self {
+        self.sysctl = program;
+        self
+    }
+
+    /// Whether macOS lets programs run VMs; a Mac that is itself a VM without nested virtualization does not.
+    fn hypervisor(&self) -> bool {
+        let args = ["-n".to_owned(), "kern.hv_support".to_owned()];
+        spawn::output_blocking(&self.sysctl.to_string_lossy(), &args)
+            .is_ok_and(|output| output.stdout.trim_ascii() == b"1")
+    }
+
+    /// The root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
+    pub fn download(&self) -> Option<Download> {
+        boot_files()?;
+        pinned(ImageKind::Disk)
+    }
+
+    /// Named after the pinned file, so a new pin is a new download.
+    fn root_image(&self, image: &Download) -> PathBuf {
+        self.dir.join(image.file.trim_end_matches(".zst"))
+    }
+
+    fn boot_dir(&self, boot: &BootFiles) -> PathBuf {
+        self.dir.join(&boot.release)
+    }
+
+    fn runs(&self) -> PathBuf {
+        self.dir.join("run")
+    }
+
+    /// The three files a VM boots from, or None on an Intel Mac.
+    fn wanted(&self) -> Option<[Wanted; 3]> {
+        let boot = boot_files()?;
+        let image = self.download()?;
+        let boot_dir = self.boot_dir(&boot);
+        Some([
+            Wanted {
+                path: boot_dir.join(&boot.kernel.file),
+                download: boot.kernel,
+                disk: false,
+            },
+            Wanted {
+                path: boot_dir.join(&boot.initramfs.file),
+                download: boot.initramfs,
+                disk: false,
+            },
+            Wanted {
+                path: self.root_image(&image),
+                download: image,
+                disk: true,
+            },
+        ])
+    }
+
+    pub fn status(&self) -> Status {
+        let Some(wanted) = self.wanted() else {
+            return Status::Unavailable {
+                reason: Unavailable::Arch,
+            };
+        };
+        if !self.hypervisor() {
+            return Status::Unavailable {
+                reason: Unavailable::NoHypervisor,
+            };
+        }
+        if !self.launcher.as_ref().is_some_and(|path| path.is_file()) {
+            return Status::Unavailable {
+                reason: Unavailable::NoLauncher,
+            };
+        }
+        let bytes: u64 = wanted
+            .iter()
+            .filter(|file| !file.path.is_file())
+            .map(|file| file.download.size)
+            .sum();
+        if bytes == 0 {
+            return Status::Ready;
+        }
+        Status::Missing { bytes }
+    }
+
+    /// Fetches each missing file with `fetch`, checks its SHA-256 against the pin, then unpacks the root disk. Run it
+    /// only after the user agreed to the download.
+    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        let wanted = self
+            .wanted()
+            .ok_or("The sandbox does not run on this processor.")?;
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        for file in wanted {
+            if file.path.is_file() {
+                continue;
+            }
+            let part = fetch_checked(&self.dir, &fetch, &file.download).await?;
+            if !file.disk {
+                if let Some(parent) = file.path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::rename(&part, &file.path).map_err(|error| error.to_string())?;
+                continue;
+            }
+            let unpacking = self.dir.join("root.unpacking");
+            let from = part.clone();
+            let to = unpacking.clone();
+            let result = tokio::task::spawn_blocking(move || unpack_sparse(&from, &to))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()));
+            let _ = std::fs::remove_file(&part);
+            if let Err(error) = result {
+                let _ = std::fs::remove_file(&unpacking);
+                return Err(format!("The root disk could not be unpacked: {error}"));
+            }
+            std::fs::rename(&unpacking, &file.path).map_err(|error| error.to_string())?;
+        }
+        tracing::info!(target: "tools.vm", "sandbox installed");
+        Ok(())
+    }
+
+    /// Deletes root copies left by VMs of a process that is gone, such as one that crashed.
+    pub fn sweep_runs(&self) {
+        let Ok(entries) = std::fs::read_dir(self.runs()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let pid = name.split('-').next().unwrap_or_default();
+            if !pid.parse().is_ok_and(alive) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// What a VM for `vm.project` boots with. Call it once `status` is Ready.
+    pub fn config(&self, vm: VmConfig) -> MacConfig {
+        let boot = boot_files();
+        let boot_file = |pick: fn(&BootFiles) -> &Download| {
+            boot.as_ref()
+                .map(|boot| self.boot_dir(boot).join(&pick(boot).file))
+                .unwrap_or_default()
+        };
+        MacConfig {
+            vz: VzConfig {
+                vm,
+                launcher: self.launcher.clone().unwrap_or_default(),
+                kernel: boot_file(|boot| &boot.kernel),
+                initramfs: boot_file(|boot| &boot.initramfs),
+                root_disk: self
+                    .download()
+                    .map(|image| self.root_image(&image))
+                    .unwrap_or_default(),
+                root_read_only: false,
+            },
+            runs: self.runs(),
+        }
+    }
+
+    /// A pool whose VMs boot from this setup and stop after five idle minutes, each with the `.git` checks around it.
+    pub fn pool(self: Arc<Self>) -> Arc<MacPool> {
+        Pool::new(IDLE_STOP, move |vm| self.config(vm))
+    }
+}
+
+/// Whether process `pid` still runs; one of another user still counts.
+fn alive(pid: i32) -> bool {
+    use nix::errno::Errno;
+    pid > 0
+        && !matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Err(Errno::ESRCH)
+        )
+}
+
+/// Sparseness is decided per block of this size, APFS's own.
+const BLOCK: usize = 4096;
+
+/// Decodes the zstd file `from` into `to`, skipping blocks of zeros, so the 8 GiB disk takes about what it holds.
+fn unpack_sparse(from: &Path, to: &Path) -> io::Result<()> {
+    let mut input = BufReader::new(std::fs::File::open(from)?);
+    let mut output = std::fs::File::create(to)?;
+    let mut buffer = vec![0u8; 256 * BLOCK];
+    let mut length = 0u64;
+    // A zstd file may hold several frames one after another.
+    while !input.fill_buf()?.is_empty() {
+        let mut frame = ruzstd::decoding::StreamingDecoder::new(&mut input)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        loop {
+            let count = read_full(&mut frame, &mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            for block in buffer[..count].chunks(BLOCK) {
+                if block.iter().all(|&byte| byte == 0) {
+                    output.seek(SeekFrom::Current(block.len() as i64))?;
+                } else {
+                    output.write_all(block)?;
+                }
+            }
+            length += count as u64;
+        }
+    }
+    // Trailing zeros were only skipped, so the length is set here.
+    output.set_len(length)?;
+    output.sync_all()
+}
+
+fn read_full(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match reader.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+pub type MacPool = Pool<Guarded<MacVm>>;
+
+#[derive(Clone, Debug)]
+pub struct MacConfig {
+    pub vz: VzConfig,
+    /// Where each VM's own copy of the root disk goes; next to the image, so the copy is an APFS clone.
+    pub runs: PathBuf,
+}
+
+impl AsRef<VmConfig> for MacConfig {
+    fn as_ref(&self) -> &VmConfig {
+        &self.vz.vm
+    }
+}
+
+/// A VM's copy of the root disk, deleted with the VM, so nothing the guest wrote outside the project survives.
+struct RootCopy(PathBuf);
+
+impl Drop for RootCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A Virtualization.framework VM booted from its own throwaway copy of the root disk.
+pub struct MacVm {
+    vm: VzSandbox,
+    _root: RootCopy,
+}
+
+impl Sandbox for MacVm {
+    type Config = MacConfig;
+
+    async fn start(mut config: MacConfig) -> Result<Self, SandboxError> {
+        let boot = |error: String| SandboxError::Boot(error);
+        std::fs::create_dir_all(&config.runs).map_err(|error| boot(error.to_string()))?;
+        let root = RootCopy(config.runs.join(format!(
+            "{}-{}.ext4",
+            spawn::current_pid(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        )));
+        let (from, to) = (config.vz.root_disk.clone(), root.0.clone());
+        // std's copy clones on APFS, so it takes no time and no space until the guest writes.
+        tokio::task::spawn_blocking(move || std::fs::copy(&from, &to))
+            .await
+            .map_err(|error| boot(error.to_string()))?
+            .map_err(|error| boot(format!("{}: {error}", config.vz.root_disk.display())))?;
+        config.vz.root_disk = root.0.clone();
+        config.vz.root_read_only = false;
+        let vm = VzSandbox::start(config.vz).await?;
+        Ok(Self { vm, _root: root })
+    }
+
+    async fn exec(
+        &self,
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
+        self.vm.exec(request, cancel, limits).await
+    }
+
+    async fn stop(self) {
+        self.vm.stop().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program in `dir` that prints `answer` as sysctl would.
+    fn sysctl(dir: &Path, answer: &str) -> PathBuf {
+        let program = dir.join(format!("sysctl-{answer}"));
+        spawn::write_program(&program, &format!("#!/bin/sh\necho {answer}\n"));
+        program
+    }
+
+    /// A setup in `dir` on a Mac with the hypervisor, whose launcher exists when `installed`.
+    fn setup(dir: &Path, installed: bool) -> Setup {
+        let launcher = dir.join("draggy-sandbox");
+        if installed {
+            std::fs::write(&launcher, "").expect("writes");
+        }
+        Setup::new(dir.join("vm"), Some(launcher)).with_sysctl(sysctl(dir, "1"))
+    }
+
+    #[test]
+    fn each_reason_a_vm_cannot_start_is_reported() {
+        let unavailable = |reason| Status::Unavailable { reason };
+        let bare = tempfile::tempdir().expect("temp dir");
+        let no_launcher = setup(bare.path(), false);
+        let installed = tempfile::tempdir().expect("temp dir");
+        let in_a_vm = setup(installed.path(), true).with_sysctl(sysctl(installed.path(), "0"));
+        let no_sysctl = setup(installed.path(), true).with_sysctl(installed.path().join("none"));
+        if boot_files().is_none() {
+            // An Intel Mac, which no kernel is pinned for, whatever else it lacks.
+            assert!(no_launcher.download().is_none());
+            for setup in [&no_launcher, &in_a_vm, &no_sysctl] {
+                assert_eq!(setup.status(), unavailable(Unavailable::Arch));
+            }
+            return;
+        }
+        assert_eq!(no_launcher.status(), unavailable(Unavailable::NoLauncher));
+        assert_eq!(
+            Setup::new(bare.path().join("vm"), None)
+                .with_sysctl(sysctl(bare.path(), "1"))
+                .status(),
+            unavailable(Unavailable::NoLauncher)
+        );
+        assert_eq!(in_a_vm.status(), unavailable(Unavailable::NoHypervisor));
+        assert_eq!(no_sysctl.status(), unavailable(Unavailable::NoHypervisor));
+    }
+
+    // Intel Macs have no pinned kernel, so the files below exist only on Apple silicon.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn missing_counts_only_what_is_still_to_download() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        let [kernel, initramfs, disk] = setup.wanted().expect("pinned on Apple silicon");
+        let all = kernel.download.size + initramfs.download.size + disk.download.size;
+        assert_eq!(setup.status(), Status::Missing { bytes: all });
+        for file in [&kernel, &initramfs] {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        assert_eq!(
+            setup.status(),
+            Status::Missing {
+                bytes: disk.download.size
+            }
+        );
+        std::fs::write(&disk.path, "").expect("writes");
+        assert_eq!(setup.status(), Status::Ready);
+        let config = setup.config(VmConfig {
+            project: dir.path().into(),
+            network: false,
+            vcpus: 1,
+            ram_mib: 512,
+        });
+        assert_eq!(
+            [config.vz.kernel, config.vz.initramfs, config.vz.root_disk],
+            [kernel.path, initramfs.path, disk.path]
+        );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn a_new_kernel_release_is_a_new_download() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        let [kernel, ..] = setup.wanted().expect("pinned");
+        let boot = boot_files().expect("pinned");
+        assert_eq!(
+            kernel.path,
+            dir.path().join("vm").join(&boot.release).join("Image")
+        );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn a_download_that_does_not_match_its_pin_is_deleted_and_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        let fetched = std::sync::Mutex::new(Vec::new());
+        let error = setup
+            .install(|download, dest| {
+                fetched.lock().expect("log").push(dest.clone());
+                async move {
+                    std::fs::write(&dest, format!("not {}", download.file))
+                        .map_err(|error| error.to_string())
+                }
+            })
+            .await
+            .expect_err("refused");
+        assert!(
+            error.contains("does not match its pinned SHA-256"),
+            "{error}"
+        );
+        let fetched = fetched.into_inner().expect("log");
+        assert_eq!(fetched.len(), 1, "the install stops at the first bad file");
+        assert!(!fetched[0].exists(), "the bad file is deleted");
+        assert!(matches!(setup.status(), Status::Missing { .. }));
+    }
+
+    #[test]
+    fn root_copies_of_a_gone_process_are_swept() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        std::fs::create_dir_all(setup.runs()).expect("mkdir");
+        let ours = setup
+            .runs()
+            .join(format!("{}-0.ext4", spawn::current_pid()));
+        let gone = setup.runs().join(format!("{}-0.ext4", i32::MAX));
+        // launchd runs as root, so this user may not signal it, yet it is alive.
+        let roots = setup.runs().join("1-0.ext4");
+        for file in [&ours, &gone, &roots] {
+            std::fs::write(file, "").expect("writes");
+        }
+        setup.sweep_runs();
+        assert!(ours.exists());
+        assert!(roots.exists(), "another user's process counts as alive");
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn the_disk_unpacks_whole_and_sparse() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        // 64 MiB of zeros with data at the start, in the middle and in the last byte.
+        let mut disk = vec![0u8; 64 << 20];
+        disk[..5].copy_from_slice(b"start");
+        disk[(32 << 20) + 7] = 1;
+        *disk.last_mut().expect("bytes") = 2;
+        let packed = dir.path().join("disk.zst");
+        let frame = || {
+            ruzstd::encoding::compress_to_vec(
+                &disk[..],
+                ruzstd::encoding::CompressionLevel::Fastest,
+            )
+        };
+        // Two frames back to back, as a multi-frame file has them.
+        std::fs::write(&packed, [frame(), frame()].concat()).expect("writes");
+        let unpacked = dir.path().join("disk.ext4");
+        unpack_sparse(&packed, &unpacked).expect("unpacks");
+        let bytes = std::fs::read(&unpacked).expect("reads");
+        assert_eq!(bytes.len(), disk.len() * 2);
+        assert!(
+            bytes == [&disk[..], &disk[..]].concat(),
+            "the bytes come back"
+        );
+        let stored = std::fs::metadata(&unpacked).expect("stat").blocks() * 512;
+        assert!(stored < 1 << 20, "{stored} bytes stored for a sparse disk");
+    }
+
+    #[test]
+    fn a_disk_that_ends_in_zeros_keeps_its_length() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut disk = vec![0u8; 4 << 20];
+        disk[..4].copy_from_slice(b"data");
+        let packed = dir.path().join("disk.zst");
+        let frame = ruzstd::encoding::compress_to_vec(
+            &disk[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(&packed, frame).expect("writes");
+        let unpacked = dir.path().join("disk.ext4");
+        unpack_sparse(&packed, &unpacked).expect("unpacks");
+        assert!(
+            std::fs::read(&unpacked).expect("reads") == disk,
+            "the bytes come back"
+        );
+    }
+
+    #[test]
+    fn a_damaged_disk_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let packed = dir.path().join("disk.zst");
+        std::fs::write(&packed, b"not zstd at all").expect("writes");
+        assert!(unpack_sparse(&packed, &dir.path().join("disk.ext4")).is_err());
+    }
+}

@@ -8,6 +8,8 @@ pub mod krun;
 mod launch;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(any(windows, test))]
 mod mux;
 pub mod pool;
