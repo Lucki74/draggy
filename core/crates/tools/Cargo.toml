@@ -22,6 +22,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "ne
 icu_collator = { version = "2", features = ["compiled_data"] }
 regex = "1"
 
+# A safe call for System32, since core holds no unsafe code; windows-sys 0.61 is already in the tree through tokio.
+[target.'cfg(windows)'.dependencies]
+known-folders = "1"
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal", "process"] }
 

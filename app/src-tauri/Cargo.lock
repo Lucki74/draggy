@@ -1352,6 +1352,7 @@ dependencies = [
  "base64 0.22.1",
  "hex",
  "icu_collator",
+ "known-folders",
  "nix 0.30.1",
  "regex",
  "serde",
@@ -2873,6 +2874,15 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
+]
+
+[[package]]
+name = "known-folders"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

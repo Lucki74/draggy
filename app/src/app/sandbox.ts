@@ -13,6 +13,8 @@ export interface SandboxState {
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
+  /** WSL's step failed while Windows reported no internet, which the notice says in place of the exit code. */
+  wslOffline: boolean;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
   bootFailure: string | null;
   /** The open chat's project, whose git notice shows. */
@@ -29,6 +31,7 @@ let state: SandboxState = {
   checking: false,
   installing: false,
   failure: null,
+  wslOffline: false,
   bootFailure: null,
   workspaceId: null,
   gitNotices: {},
@@ -60,8 +63,8 @@ export async function refreshSandbox(fresh = false): Promise<void> {
   try {
     const status = await api.status(fresh ? { fresh: true } : undefined);
     publish({ status });
-    // The Draggy installer set up WSL before Windows restarted, so the download goes on by itself, once: a failure
-    // stays in the notice with its button.
+    // WSL's step ran, from the installer or the notice, so the download goes on by itself, once, right away or after
+    // the restart: a failure stays in the notice with its button.
     if (status.state === "missing" && status.resume === true && !resumed) {
       resumed = true;
       void installSandbox();
@@ -79,11 +82,36 @@ export function recheckSandbox(): void {
   if (state.status.state === "failed" && !state.checking) void refreshSandbox();
 }
 
+/** Windows: runs the installer's WSL step, which shows Windows' administrator prompt. Call it only after the user
+ * agreed. A No at the prompt changes nothing; when no restart is needed, the download follows at once. */
+export async function installWsl(): Promise<void> {
+  const api = window.draggy?.sandbox;
+  if (!api || state.installing) return;
+  publish({ installing: true, failure: null, wslOffline: false });
+  let installed = false;
+  try {
+    const answer = await api.installWsl();
+    installed = answer.success;
+    publish({
+      failure: answer.success || answer.declined === true ? null : (answer.error ?? ""),
+      wslOffline: answer.offline === true,
+    });
+  } catch (error) {
+    logRendererError("sandbox", "WSL install failed", error);
+    publish({ failure: String(error) });
+  } finally {
+    publish({ installing: false });
+    await refreshSandbox();
+  }
+  // The user agreed to the download with WSL, so it follows at once unless Windows waits for a restart.
+  if (installed && state.status.state === "missing") await installSandbox();
+}
+
 /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
 export async function installSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api || state.installing) return;
-  publish({ installing: true, failure: null });
+  publish({ installing: true, failure: null, wslOffline: false });
   try {
     const answer = await api.install();
     publish({ failure: answer.success ? null : (answer.error ?? "") });

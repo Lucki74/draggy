@@ -109,7 +109,6 @@ import {
 } from "./permissions";
 import type { Grant } from "./permissions";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import { dialectFor, needsHost } from "./commandRules";
 import { describeEdit, describePlan, samePlan } from "../plan/plan";
 import type { PlanItem } from "../plan/plan";
 import {
@@ -1232,11 +1231,6 @@ async function runTurn(
     if (name === "run_command" && place === "none") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
-    }
-    // Node runners hang in the Windows sandbox, so they go straight to the outside request and its approval.
-    if (name === "run_command" && mode !== "auto" && place !== "vm" && place !== "mac" && needsHost(String(args.command ?? ""), dialectFor(typeof args.shell === "string" ? args.shell : null))) {
-      name = "request_outside_sandbox";
-      args = { ...args, reason: "Node tools cannot start their helper processes inside the sandbox." };
     }
     toolCalls[name] = (toolCalls[name] ?? 0) + 1;
 

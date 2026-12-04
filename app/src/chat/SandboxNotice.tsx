@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, refreshSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import { commandSandbox, installSandbox, installWsl, refreshSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -55,11 +55,11 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   );
 }
 
-/** When no sandbox can run the model's commands: says why, and offers the download when that is all that is missing.
- * On Windows the Draggy installer sets up WSL, so without it the reason says how. Until then every command asks
- * first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start or answer. */
+/** When no sandbox can run the model's commands: says why, and offers the setup when that is what is missing: the
+ * download, or on Windows first WSL, with the installer's step behind its administrator prompt. Until then every
+ * command asks first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start or answer. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
-  const { status, checking, installing, failure, bootFailure } = useSandbox();
+  const { status, checking, installing, failure, wslOffline, bootFailure } = useSandbox();
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
@@ -87,7 +87,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           </button>
         </>
       )}
-      {status.state === "missing" && (
+      {(status.state === "missing" || status.state === "needsWsl") && (
         <>
           {" "}
           <button
@@ -96,11 +96,25 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
             onClick={() => setAsking(true)}
             className={LINK_BUTTON}
           >
-            {installing ? t("sandboxInstalling") : t("sandboxSetUp")}
+            {installing ? t("sandboxInstalling") : t(status.state === "needsWsl" ? "sandboxWslSetUp" : "sandboxSetUp")}
           </button>
         </>
       )}
-      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>}
+      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}${wslOffline ? ` ${t("sandboxWslOffline")}` : ""}`}</span>}
+      {asking && status.state === "needsWsl" && (
+        <ConfirmDialog
+          title={t("sandboxWslConfirmTitle")}
+          body={t("sandboxWslConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
+          confirmLabel={t("sandboxWslSetUp")}
+          cancelLabel={t("cancel")}
+          tone="primary"
+          onConfirm={() => {
+            setAsking(false);
+            void installWsl();
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}

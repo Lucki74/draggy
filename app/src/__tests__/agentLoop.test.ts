@@ -3393,7 +3393,7 @@ describe("commands with and without a sandbox", () => {
   it.each([
     ["make test", "turbo", [], ["sandbox"]],
     ["make test", "ask", ["run_command"], ["sandbox"]],
-    ["npm test", "turbo", ["request_outside_sandbox"], ["outside"]],
+    ["npm test", "turbo", [], ["sandbox"]],
     ["make test", "auto", [], ["outside"]],
   ] as const)("on Linux and Windows while the status loads, runs %s in %s as it did before", async (command, mode, asks, route) => {
     const { options, asked, offered } = await commandTurn(undefined, command, mode);

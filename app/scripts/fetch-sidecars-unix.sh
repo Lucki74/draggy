@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fetches the pinned node with its npm, ffmpeg and ffprobe for a macOS or Linux release build into vendor/ and checks every SHA-256.
+# Fetches the pinned node with its npm, and on Linux ffmpeg and ffprobe, into vendor/ and checks every SHA-256.
+# macOS ffmpeg is built from source by build-ffmpeg-mac.sh instead.
 # Usage: fetch-sidecars-unix.sh mac|linux
-# mac writes Apple silicon copies as vendor/node/node and vendor/ffmpeg/<tool>, Intel copies with a -x64 suffix.
+# mac writes the Apple silicon node as vendor/node/node and the Intel one as vendor/node/node-x64.
 set -euo pipefail
 
 os="${1:?usage: fetch-sidecars-unix.sh mac|linux}"
@@ -21,7 +22,7 @@ check() {
 field() { node -p "require(process.argv[1]).$2" "$1"; }
 
 case "$os" in
-  mac) node_pin="$here/node-pin-macos.json"; ffmpeg_pin="$here/ffmpeg-pin-macos.json"; arches="arm64 x64" ;;
+  mac) node_pin="$here/node-pin-macos.json"; ffmpeg_pin=""; arches="arm64 x64" ;;
   linux) node_pin="$here/node-pin-linux.json"; ffmpeg_pin="$here/ffmpeg-pin-linux.json"; arches="x64" ;;
   *) echo "unknown system $os" >&2; exit 1 ;;
 esac
@@ -45,9 +46,10 @@ for arch in $arches; do
     echo "fetched npm from node $version"
   fi
 
+  [ -n "$ffmpeg_pin" ] || continue
   for tool in ffmpeg ffprobe; do
     url="$(field "$ffmpeg_pin" "$arch.$tool.url")"
-    # macOS pins a zip per tool; Linux pins one tarball holding both, fetched once.
+    # The Linux pin names one tarball holding both, fetched once.
     archive="$work/$arch-$(basename "$url")"
     [ -f "$archive" ] || curl -sSfL -o "$archive" "$url"
     check "$archive" "$(field "$ffmpeg_pin" "$arch.$tool.sha256")"
