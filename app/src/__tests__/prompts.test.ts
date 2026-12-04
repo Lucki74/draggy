@@ -123,6 +123,7 @@ describe("where commands run", () => {
     ["vm", commandSandbox({ state: "ready" }, false)],
     ["host", commandSandbox({ state: "ready" }, true)],
     ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
+    ["none", commandSandbox({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 }, false)],
     ["mac", commandSandbox({ state: "macos" }, false)],
   ];
   // Everything the model reads about tools and commands, with the one tool name that holds the word left out.

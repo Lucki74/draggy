@@ -49,10 +49,6 @@ jobs:
 
       - run: npm ci
 
-      - name: Test and build the sandbox launcher
-        working-directory: app/sandbox
-        run: cargo test -q && cargo build --release
-
       # vendor/ is git-ignored, so the pinned node.exe sidecar is fetched and checked against app/scripts/node-pin.json.
       - name: Fetch the pinned node.exe sidecar
         shell: pwsh
@@ -170,10 +166,10 @@ jobs:
           TAURI_ENV_DEBUG=true bash "$STAGE"
 
       # The Linux packages carry the VM sandbox launcher, so the bundle config needs it built.
-      - name: Build the sandbox launcher
+      - name: Test and build the sandbox launcher
         if: runner.os == 'Linux'
         working-directory: app/sandbox
-        run: cargo build --release
+        run: cargo test -q && cargo build --release
 
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build

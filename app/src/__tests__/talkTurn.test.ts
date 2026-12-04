@@ -35,7 +35,6 @@ vi.mock("../voice/vad", () => ({
 
 vi.mock("../voice/talkModel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/talkModel")>()),
-  provideTalkModel: async () => ({ model: "test-model" }),
   warmTalkModel: async () => {},
 }));
 
@@ -72,8 +71,7 @@ const config: ConversationConfig = {
   language: "en",
   preferredModel: "",
   chatModel: "chat-model",
-  installed: [],
-  vram: 8,
+  installed: ["chat-model"],
   engine: "system",
   systemVoice: "",
   neuralVoice: "",
@@ -84,7 +82,7 @@ const config: ConversationConfig = {
 
 const strings = {
   preparing: "preparing",
-  downloadingModel: "downloading",
+  noModel: "no model",
   warmingUp: "warming",
   loadingSpeechModel: "speech",
   loadingNeuralVoice: "voice",

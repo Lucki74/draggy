@@ -29,8 +29,3 @@ foreach ($tool in 'ffmpeg', 'ffprobe') {
   Copy-Item -LiteralPath $src -Destination (Join-Path $dir "$tool-x86_64-pc-windows-msvc.exe") -Force
 }
 Write-Output "staged ffmpeg $($ffpin.version)"
-# The sandbox launcher ships as a resource; every agent command runs through it.
-$sandbox = Join-Path $PSScriptRoot '..\sandbox\Cargo.toml'
-cargo build --release --quiet --manifest-path $sandbox
-if ($LASTEXITCODE -ne 0) { throw "sandbox launcher build failed ($LASTEXITCODE)" }
-Write-Output 'built draggy-sandbox.exe'
