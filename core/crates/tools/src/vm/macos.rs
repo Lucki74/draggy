@@ -4,8 +4,8 @@
 use std::future::Future;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
@@ -25,6 +25,7 @@ pub struct Setup {
     launcher: Option<PathBuf>,
     /// What answers whether the hypervisor is available, sysctl unless a test sets it.
     sysctl: PathBuf,
+    hypervisor: OnceLock<bool>,
 }
 
 /// One pinned file and where it lives once installed.
@@ -40,6 +41,7 @@ impl Setup {
             dir,
             launcher,
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
+            hypervisor: OnceLock::new(),
         }
     }
 
@@ -49,11 +51,14 @@ impl Setup {
         self
     }
 
-    /// Whether macOS lets programs run VMs; a Mac that is itself a VM without nested virtualization does not.
+    /// Whether macOS lets programs run VMs; a Mac that is itself a VM without nested virtualization does not. Asked
+    /// once, since status is read before every command.
     fn hypervisor(&self) -> bool {
-        let args = ["-n".to_owned(), "kern.hv_support".to_owned()];
-        spawn::output_blocking(&self.sysctl.to_string_lossy(), &args)
-            .is_ok_and(|output| output.stdout.trim_ascii() == b"1")
+        *self.hypervisor.get_or_init(|| {
+            let args = ["-n".to_owned(), "kern.hv_support".to_owned()];
+            spawn::output_blocking(&self.sysctl.to_string_lossy(), &args)
+                .is_ok_and(|output| output.stdout.trim_ascii() == b"1")
+        })
     }
 
     /// The root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
@@ -137,6 +142,16 @@ impl Setup {
             .wanted()
             .ok_or("The sandbox does not run on this processor.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        // The app and the CLI may install at once: the second waits here, then finds the files in place.
+        let lock = self.dir.join("install.lock");
+        let _lock = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::create(lock)?;
+            file.lock().map(|()| file)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        let keep: Vec<PathBuf> = wanted.iter().map(|file| file.path.clone()).collect();
         for file in wanted {
             if file.path.is_file() {
                 continue;
@@ -163,8 +178,31 @@ impl Setup {
             }
             std::fs::rename(&unpacking, &file.path).map_err(|error| error.to_string())?;
         }
+        self.remove_old_pins(&keep);
         tracing::info!(target: "tools.vm", "sandbox installed");
         Ok(())
+    }
+
+    /// Deletes the disks and kernel folders of earlier pins, found by the names only this code gives them.
+    fn remove_old_pins(&self, keep: &[PathBuf]) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if keep
+                .iter()
+                .any(|kept| kept == &path || kept.parent() == Some(&path))
+            {
+                continue;
+            }
+            if name.starts_with("draggy-sandbox-") && name.ends_with(".ext4") {
+                let _ = std::fs::remove_file(&path);
+            } else if name.starts_with("sandbox-vz-") && path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
     }
 
     /// Deletes root copies left by VMs of a process that is gone, such as one that crashed.
@@ -379,6 +417,27 @@ mod tests {
         );
         assert_eq!(in_a_vm.status(), unavailable(Unavailable::NoHypervisor));
         assert_eq!(no_sysctl.status(), unavailable(Unavailable::NoHypervisor));
+        let neither = setup(bare.path(), false).with_sysctl(sysctl(bare.path(), "0"));
+        assert_eq!(
+            neither.status(),
+            unavailable(Unavailable::NoHypervisor),
+            "the hypervisor is named first"
+        );
+    }
+
+    #[test]
+    fn the_hypervisor_is_asked_once() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let asked = dir.path().join("asked");
+        let program = dir.path().join("sysctl-counted");
+        let script = format!("#!/bin/sh\necho >> '{}'\necho 1\n", asked.display());
+        spawn::write_program(&program, &script);
+        let setup = setup(dir.path(), true).with_sysctl(program);
+        for _ in 0..3 {
+            setup.status();
+        }
+        let times = std::fs::read_to_string(&asked).map_or(0, |text| text.lines().count());
+        assert_eq!(times, usize::from(boot_files().is_some()));
     }
 
     // Intel Macs have no pinned kernel, so the files below exist only on Apple silicon.
@@ -451,6 +510,72 @@ mod tests {
         assert_eq!(fetched.len(), 1, "the install stops at the first bad file");
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
+    }
+
+    /// The app and `draggy sandbox install` share the folder, so one install must not write over the other's files.
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn two_installs_at_once_take_turns() {
+        use std::sync::atomic::AtomicUsize;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        let (busy, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let fetch = |download: Download, dest: PathBuf| {
+            let (busy, most) = (&busy, &most);
+            async move {
+                most.fetch_max(busy.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                busy.fetch_sub(1, Ordering::SeqCst);
+                std::fs::write(&dest, format!("not {}", download.file))
+                    .map_err(|error| error.to_string())
+            }
+        };
+        let other = setup.clone();
+        let (first, second) = tokio::join!(setup.install(&fetch), other.install(&fetch));
+        assert!(
+            first.is_err() && second.is_err(),
+            "both files fail their pin"
+        );
+        assert_eq!(most.load(Ordering::SeqCst), 1, "one download at a time");
+    }
+
+    /// Each pin names its own disk and kernel folder, so an install drops those of earlier pins and nothing else.
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn an_install_deletes_the_files_of_earlier_pins() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        let wanted = setup.wanted().expect("pinned");
+        for file in &wanted {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        let vm = dir.path().join("vm");
+        let old_disk = vm.join("draggy-sandbox-trixie-20250101-arm64.ext4");
+        let old_boot = vm.join("sandbox-vz-20250101T000000Z-1");
+        let others = [
+            vm.join("notes.ext4"),
+            vm.join("run"),
+            vm.join("sandbox-vz-notes"),
+        ];
+        std::fs::create_dir_all(&old_boot).expect("mkdir");
+        std::fs::write(old_boot.join("Image"), "").expect("writes");
+        std::fs::write(&old_disk, "").expect("writes");
+        std::fs::write(&others[0], "").expect("writes");
+        std::fs::create_dir_all(&others[1]).expect("mkdir");
+        std::fs::write(&others[2], "").expect("writes");
+        setup
+            .install(|_, _| async { Err("nothing is missing".to_owned()) })
+            .await
+            .expect("installed");
+        assert!(
+            !old_disk.exists() && !old_boot.exists(),
+            "earlier pins are deleted"
+        );
+        for file in wanted.iter().map(|file| &file.path).chain(&others) {
+            assert!(file.exists(), "{} is kept", file.display());
+        }
+        assert_eq!(setup.status(), Status::Ready);
     }
 
     #[test]
