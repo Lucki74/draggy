@@ -177,9 +177,11 @@ pub fn image_name() -> Option<(String, String)> {
 /// The pinned kernel and initramfs, which exist only for arm64.
 #[cfg(any(target_os = "macos", test))]
 pub fn boot_files() -> Option<BootFiles> {
-    if arch()? != "arm64" {
-        return None;
-    }
+    (arch()? == "arm64").then(vz_pin).flatten()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn vz_pin() -> Option<BootFiles> {
     let pin: VzPin = serde_json::from_str(VZ_PIN).ok()?;
     let download = |file: &str, hashed: Hashed| Download {
         url: format!("{RELEASES}/{}/{file}", pin.release),
@@ -276,10 +278,8 @@ mod tests {
 
     #[test]
     fn the_boot_files_come_from_the_release_the_vz_pin_names() {
-        let Some(boot) = boot_files() else {
-            assert_ne!(std::env::consts::ARCH, "aarch64");
-            return;
-        };
+        assert_eq!(boot_files().is_some(), std::env::consts::ARCH == "aarch64");
+        let boot = vz_pin().expect("pinned");
         assert!(boot.release.starts_with("sandbox-vz-"), "{}", boot.release);
         for (download, file) in [
             (&boot.kernel, "Image"),
