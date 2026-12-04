@@ -260,7 +260,11 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
     let mut status = current(&setup, runtime.handle());
     if let Status::NeedsWsl { reason, bytes } = status {
         #[cfg(windows)]
-        let install_wsl = || runtime.block_on(setup.install_wsl());
+        let install_wsl = || {
+            runtime
+                .block_on(setup.install_wsl())
+                .map_err(|error| error.to_string())
+        };
         #[cfg(not(windows))]
         let install_wsl = || Err("WSL is only for Windows.".to_owned());
         ask_then(reason, answers, install_wsl)?;

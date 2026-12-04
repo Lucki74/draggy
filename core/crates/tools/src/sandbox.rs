@@ -1,5 +1,5 @@
-//! What a sandboxed command may see and do, and how each launcher is told. The Windows launcher reads the same spec
-//! as JSON. The scrub rules are pinned by shared/fixtures/sandbox/env.json.
+//! What a sandboxed command may see and do, and how sandbox-exec on macOS is told. The scrub rules are pinned by
+//! shared/fixtures/tools/sandbox-env.json.
 
 use std::path::{Path, PathBuf};
 
@@ -167,7 +167,7 @@ mod tests {
         assert!(seatbelt_profile(&spec(true)).contains("(allow network*)"));
     }
 
-    /// The golden policy both launchers must generate: shared/fixtures/sandbox/policy.json.
+    /// The golden policy the launcher must generate: shared/fixtures/sandbox/policy.json.
     fn golden_cases() -> Vec<(SandboxSpec, Vec<String>)> {
         let raw = include_str!("../../../../shared/fixtures/sandbox/policy.json");
         let doc: serde_json::Value = serde_json::from_str(raw).expect("policy.json parses");

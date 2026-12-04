@@ -152,13 +152,10 @@ fn jobs() -> &'static Jobs {
     JOBS.get_or_init(Jobs::new)
 }
 
-/// Tauri copies `externalBin` beside the exe without the target triple. Debug builds also look at the staged
+/// The packaged sidecars in `sidecar_dir`, without the target triple. Debug builds also look at the staged
 /// copies and the vendor folder, then PATH; a release build never runs an ffmpeg it did not ship.
-fn ffmpeg_paths() -> Result<FfmpegPaths, MediaError> {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    if let Some(dir) = exe_dir
+fn ffmpeg_paths(resource_dir: Option<&Path>) -> Result<FfmpegPaths, MediaError> {
+    if let Some(dir) = crate::mcp::sidecar_dir(resource_dir)
         && let Ok(found) = FfmpegPaths::find(Some(&dir), false)
     {
         return Ok(found);
@@ -294,7 +291,8 @@ async fn open_video(
         hash_arg(request).ok_or_else(|| failed("E_BAD_ARGS", "A video hash is required."))?;
     let storage = storage(app)?;
     let file = video_file(&storage, &hash)?;
-    let paths = ffmpeg_paths().map_err(|error| refusal(&error))?;
+    let paths =
+        ffmpeg_paths(app.path().resource_dir().ok().as_deref()).map_err(|error| refusal(&error))?;
     let meta = meta_for(&paths, &storage, &hash, &file)
         .await
         .map_err(|error| refusal(&error))?;
@@ -385,7 +383,7 @@ async fn import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "video".to_owned());
-    let paths = match ffmpeg_paths() {
+    let paths = match ffmpeg_paths(app.path().resource_dir().ok().as_deref()) {
         Ok(paths) => paths,
         Err(error) => return Ok(refusal(&error)),
     };
@@ -431,7 +429,7 @@ async fn import_bytes(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         Ok(storage) => storage,
         Err(refused) => return Ok(refused),
     };
-    let paths = match ffmpeg_paths() {
+    let paths = match ffmpeg_paths(app.path().resource_dir().ok().as_deref()) {
         Ok(paths) => paths,
         Err(error) => return Ok(refusal(&error)),
     };
@@ -528,7 +526,7 @@ async fn run_index(
         .ok()
         .flatten()
         .ok_or(MediaError::NoVideoStream)?;
-    let paths = ffmpeg_paths()?;
+    let paths = ffmpeg_paths(app.path().resource_dir().ok().as_deref())?;
     let meta = meta_for(&paths, storage, hash, &file).await?;
     let report = |progress: f64| {
         jobs().progress(hash, progress);
@@ -694,6 +692,19 @@ async fn cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_runs_the_ffmpeg_in_the_resource_folder() {
+        let resources = tempfile::tempdir().expect("tempdir");
+        let bin = resources.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::write(bin.join("ffmpeg"), "").expect("ffmpeg");
+        std::fs::write(bin.join("ffprobe"), "").expect("ffprobe");
+        let found = ffmpeg_paths(Some(resources.path())).expect("found");
+        assert_eq!(found.ffmpeg, bin.join("ffmpeg"));
+        assert_eq!(found.ffprobe, bin.join("ffprobe"));
+    }
 
     const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
