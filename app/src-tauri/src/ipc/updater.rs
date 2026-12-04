@@ -425,7 +425,7 @@ fn engine_turn(
     user_triggered: bool,
 ) -> Option<impl Future<Output = tokio::sync::MutexGuard<'static, ()>>> {
     let held = ENGINE_CHECK.try_lock().ok();
-    (held.is_some() || user_triggered).then(|| async move {
+    (held.is_some() || user_triggered).then_some(async move {
         match held {
             Some(guard) => guard,
             None => ENGINE_CHECK.lock().await,

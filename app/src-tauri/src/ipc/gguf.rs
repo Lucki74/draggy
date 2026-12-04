@@ -262,14 +262,6 @@ async fn serving(engines: &crate::engines::Engines) -> bool {
     engines.llama().await.status().running || engines.embed.running()
 }
 
-/// Whether a chat or embedding server is currently running from the engine folder.
-pub(crate) async fn is_serving(app: &AppHandle) -> bool {
-    let Some(state) = app.try_state::<AppState>() else {
-        return false;
-    };
-    serving(&state.engines).await
-}
-
 /// Runs the engine updater. It installs a newer llama.cpp build only with `auto` on and no server running from the
 /// engine folder, asked before the download and again before the swap, and otherwise only reports it. `force` skips the
 /// updater's three-day pause. None when it got no answer.
