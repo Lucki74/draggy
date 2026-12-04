@@ -1,15 +1,27 @@
 name: Documentation
 description: Something in the docs, README or documentation site is wrong, missing or out of date.
 title: "[Docs]: "
-labels: ["documentation"]
+labels: ["docs"]
 body:
   - type: input
     id: location
     attributes:
       label: Where is it?
-      description: A link, or the file and section. This can be the README, a Markdown file in the repository, or a page on docs.draggy.org.
+      description: The page URL on docs.draggy.org, or the README or Markdown file and its section.
+      placeholder: https://docs.draggy.org/...
     validations:
       required: true
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options:
+        - English
+        - French
+        - Spanish
+        - Russian
+        - All of them
 
   - type: dropdown
     id: kind
@@ -37,7 +49,7 @@ body:
     id: version
     attributes:
       label: Draggy build
-      description: The build number shown in the app. Helps tell whether the page is behind the app.
+      description: Shown in Settings → About. Helps tell whether the page is behind the app.
 
   - type: checkboxes
     id: checklist
