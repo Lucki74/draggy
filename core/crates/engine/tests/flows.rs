@@ -1916,27 +1916,6 @@ async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request
         .await;
         assert_eq!(started, Ok(llama.join("llama-server.exe")));
     }
-
-    // A Linux ROCm folder keeps ROCm and is not probed.
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let llama = linux().engine_dir(user_data.path());
-    engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
-    let runner = ScriptedRunner::new(vec![]);
-
-    let started = server_for_start(
-        &runner,
-        &linux(),
-        user_data.path(),
-        20.0,
-        false,
-        false,
-        &AtomicBool::new(false),
-        |_| async { panic!("a Linux ROCm engine was set up again") },
-    )
-    .await;
-
-    assert_eq!(started, Ok(llama.join("llama-server")));
-    assert_eq!(probes(&runner), 0);
 }
 
 #[tokio::test]
@@ -2008,7 +1987,7 @@ async fn a_model_start_says_why_it_installs() {
         (
             "rocm-10.0",
             "ggml-hip.dll",
-            "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
+            "replacing the ROCm engine, which does not use the card, with a build that uses the card",
         ),
         (
             "cpu",
@@ -2041,4 +2020,29 @@ async fn an_engine_left_only_in_the_old_folder_is_put_back() {
     assert_eq!(started, Ok(llama.join("llama-server")));
     assert_eq!(offline.downloads.load(Ordering::Relaxed), 0);
     assert!(!old.exists());
+}
+
+#[tokio::test]
+async fn a_linux_rocm_engine_is_replaced_only_when_it_cannot_use_the_card() {
+    // A working ROCm build stays; one that runs on the processor or aborts in rocBLAS gets Vulkan.
+    let cases = [
+        (BENCH_ON_THE_CARD, true, "rocm-10.0", 0),
+        (BENCH_ON_THE_CPU, true, "vulkan", 1),
+        (BENCH_ON_THE_CARD, false, "vulkan", 1),
+    ];
+    for (bench, success, wanted, downloads) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = linux().engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+        let runner = ScriptedRunner::new(vec![("llama-bench", success, bench)]);
+
+        let started = start_on(&linux(), &runner, &net, user_data.path(), false).await;
+
+        assert_eq!(started, Ok(llama.join("llama-server")), "{wanted}");
+        assert_eq!(probes(&runner), 1, "{wanted}");
+        assert_eq!(net.downloads.load(Ordering::Relaxed), downloads, "{wanted}");
+        assert_eq!(variant(&llama).as_deref(), Some(wanted));
+        assert_eq!(llama.join("libggml-hip.so").exists(), downloads == 0);
+    }
 }

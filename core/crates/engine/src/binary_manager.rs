@@ -505,8 +505,8 @@ pub fn detect_gpu_runner_with(
         if row.needs_nvidia && !cuda_usable {
             continue;
         }
-        // Windows HIP exists only for users who asked for it; an Ollama `rocm` folder must not change their runner.
-        if row.rocm && windows && !options.rocm {
+        // A ROCm build counts once its probe saw it compute on the card; without AMD's runtime it runs on the CPU.
+        if row.rocm && !options.rocm {
             continue;
         }
         if windows {
@@ -1205,8 +1205,8 @@ where
     outcome
 }
 
-/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a Windows
-/// ROCm build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
+/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a ROCm
+/// build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
 /// install fails the engine found is kept; `install` gets a line saying why it runs.
 #[allow(clippy::too_many_arguments)]
 pub async fn server_for_start<R, F>(
@@ -1260,7 +1260,7 @@ async fn repair_reason(
     if variant == "cpu" {
         return Some("replacing the CPU engine with a build for the graphics card");
     }
-    if platform.os != Os::Windows || !(variant.starts_with("rocm") || variant.starts_with("hip")) {
+    if !(variant.starts_with("rocm") || variant.starts_with("hip")) {
         return None;
     }
     // Two starts at once would both run the probe.
@@ -1272,9 +1272,7 @@ async fn repair_reason(
         tracing::info!(target: "engine.binary", variant, "the ROCm engine computes on the card; keeping it");
         return None;
     }
-    Some(
-        "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
-    )
+    Some("replacing the ROCm engine, which does not use the card, with a build that uses the card")
 }
 
 async fn run_setup<R, D, X>(
