@@ -344,7 +344,8 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let downloaded = download_engine(kit, platform, stage, gpu, Some(release), &|_| {}).await?;
+    let downloaded =
+        download_engine(kit, platform, stage, gpu, Some(release), false, &|_| {}).await?;
     let out_dir = downloaded.out_dir.clone();
     let staged_server = out_dir.join(platform.server_name());
     let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;

@@ -26,7 +26,8 @@ pub fn recorded(meta: &Map<String, Value>) -> Option<bool> {
     answer.get("answer").and_then(Value::as_bool)
 }
 
-/// Asks the build in `llama_dir` once, then answers from `engine.json` until another build replaces it.
+/// Asks the build in `llama_dir` once, then answers from `engine.json` until another build replaces it. None when the
+/// probe could not run, which says nothing about the card, so nothing is saved.
 pub async fn uses_card(
     runner: &impl CommandRunner,
     platform: &Platform,
@@ -34,13 +35,13 @@ pub async fn uses_card(
     llama_dir: &Path,
     vram_gb: f64,
     nvidia: bool,
-) -> bool {
+) -> Option<bool> {
     let mut meta = read_engine_meta(llama_dir);
     if let Some(answer) = recorded(&meta) {
-        return answer;
+        return Some(answer);
     }
     let started = Instant::now();
-    let answer = bench(runner, platform, user_data, llama_dir, vram_gb, nvidia).await;
+    let answer = bench(runner, platform, user_data, llama_dir, vram_gb, nvidia).await?;
     let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::info!(target: "engine.binary", answer, ms, "probed whether the ROCm engine computes on the card");
     let mut entry = Map::new();
@@ -50,7 +51,7 @@ pub async fn uses_card(
     entry.insert("answer".to_owned(), Value::from(answer));
     meta.insert(META_KEY.to_owned(), Value::Object(entry));
     write_engine_meta(llama_dir, &meta);
-    answer
+    Some(answer)
 }
 
 /// `llama-bench` runs one 512-token batch through a tiny model on the card, which goes through rocBLAS.
@@ -61,11 +62,11 @@ async fn bench(
     llama_dir: &Path,
     vram_gb: f64,
     nvidia: bool,
-) -> bool {
+) -> Option<bool> {
     let model = PathBuf::from(format!("{}.probe.gguf", llama_dir.display()));
     if let Err(error) = fs::write(&model, tiny_model()) {
-        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "probe model not written");
-        return false;
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "probe model not written; keeping the ROCm engine");
+        return None;
     }
     let tool = if platform.os == Os::Windows {
         "llama-bench.exe"
@@ -88,7 +89,11 @@ async fn bench(
     if let Err(error) = fs::remove_file(&model) {
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "probe model not removed");
     }
-    output.is_some_and(|output| output.success && names_a_gpu(&output.stdout))
+    let Some(output) = output else {
+        tracing::warn!(target: "engine.binary", "llama-bench did not start; keeping the ROCm engine");
+        return None;
+    };
+    Some(output.success && names_a_gpu(&output.stdout))
 }
 
 /// A ROCm build's only GPU backend is HIP, so any GPU in the result means it ran there.

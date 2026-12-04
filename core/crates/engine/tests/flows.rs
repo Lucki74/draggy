@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use draggy_engine::binary_manager::{
     BinaryError, Downloader, Extractor, SetupFailure, SetupOutcome, Toolkit, detect_gpu_runner,
     download_engine, ensure_engine_ready, ms_from_iso, read_engine_meta, server_for_start,
 };
+use draggy_engine::card_probe;
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
 use draggy_engine::cpu_topology::{CpuTopology, detect, mac_topology};
 use draggy_engine::engine_updater::{UpdateStatus, check_for_update, probe_engine};
@@ -614,6 +615,7 @@ async fn a_file_without_a_checksum_is_never_unpacked() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -656,6 +658,7 @@ async fn a_checksum_that_does_not_match_stops_the_download() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -690,6 +693,7 @@ async fn a_download_from_an_untrusted_address_is_refused_before_it_starts() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -1322,9 +1326,16 @@ async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFai
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(&runner, net, &extract, &policy, &clock);
-    server_for_start(&runner, &platform, user_data, 0.0, false, false, |_| {
-        ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress)
-    })
+    server_for_start(
+        &runner,
+        &platform,
+        user_data,
+        0.0,
+        false,
+        false,
+        &AtomicBool::new(false),
+        |_| ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress),
+    )
     .await
 }
 
@@ -1463,13 +1474,26 @@ const BENCH_ON_THE_CARD: &str =
 /// What it prints when it could not load its GPU backend and ran on the processor.
 const BENCH_ON_THE_CPU: &str = r#"{"backends": "CPU", "gpu_info": "", "avg_ts": 900.0}"#;
 
-/// A model start with no server running, on a PC with a 20 GB card, as the app runs it.
+/// A model start with no server running, on a PC with a 20 GB card, as the app runs it, in an app run of its own.
 async fn start_on(
     platform: &Platform,
     runner: &ScriptedRunner,
     net: &FakeNet,
     user_data: &Path,
     nvidia: bool,
+) -> Result<PathBuf, SetupFailure> {
+    let app_run = AtomicBool::new(false);
+    start_in_run(platform, runner, net, user_data, nvidia, &app_run).await
+}
+
+/// The same start inside an app run that `tried` stands for.
+async fn start_in_run(
+    platform: &Platform,
+    runner: &ScriptedRunner,
+    net: &FakeNet,
+    user_data: &Path,
+    nvidia: bool,
+    tried: &AtomicBool,
 ) -> Result<PathBuf, SetupFailure> {
     let server = platform.server_name();
     let backend = if platform.os == Os::Windows {
@@ -1483,9 +1507,16 @@ async fn start_on(
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(runner, net, &extract, &policy, &clock);
-    server_for_start(runner, platform, user_data, 20.0, nvidia, false, |_| {
-        ensure_engine_ready(&kit, platform, user_data, 20.0, nvidia, &no_progress)
-    })
+    server_for_start(
+        runner,
+        platform,
+        user_data,
+        20.0,
+        nvidia,
+        false,
+        tried,
+        |_| ensure_engine_ready(&kit, platform, user_data, 20.0, nvidia, &no_progress),
+    )
     .await
 }
 
@@ -1560,12 +1591,12 @@ fn windows_listing(age_days: i64) -> String {
 
 #[tokio::test]
 async fn a_model_start_replaces_a_rocm_engine_that_cannot_use_the_card_with_vulkan() {
-    // The zip as shipped runs on the processor; a build whose rocBLAS lacks the card's kernels aborts; a probe that
-    // cannot run or runs out of time proves nothing.
+    // The zip as shipped runs on the processor; a build whose rocBLAS lacks the card's kernels aborts, also after
+    // naming the card; a run out of time reads as failed too.
     let cases = [
         vec![("llama-bench", true, BENCH_ON_THE_CPU)],
         vec![("llama-bench", false, "")],
-        vec![],
+        vec![("llama-bench", false, BENCH_ON_THE_CARD)],
     ];
     for bench in cases {
         let user_data = tempfile::tempdir().expect("temp dir");
@@ -1619,6 +1650,120 @@ async fn a_working_rocm_engine_is_never_replaced() {
         }
     ));
     assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_rocm_engine_whose_probe_could_not_run_is_kept_and_asked_again() {
+    // `llama-bench` did not start, then the model file could not be written: neither says anything about the card.
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+    fs::create_dir(format!("{}.probe.gguf", llama.display())).expect("dir in the way");
+    let again = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(again, Ok(llama.join("llama-server.exe")));
+    assert_eq!(probes(&runner), 1);
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+    assert!(llama.join("ggml-hip.dll").exists());
+    assert_eq!(card_probe::recorded(&read_engine_meta(&llama)), None);
+}
+
+#[tokio::test]
+async fn a_repair_is_tried_once_per_app_run() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    // GitHub unreachable, then a release younger than three days.
+    for listing in [String::new(), windows_listing(1)] {
+        for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
+            let user_data = tempfile::tempdir().expect("temp dir");
+            engine_left_by(
+                &platform.engine_dir(user_data.path()),
+                "llama-server.exe",
+                backend,
+                old,
+            );
+            let net = FakeNet::new(&listing, b"abc");
+            let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CPU)]);
+            let requests =
+                || net.texts.load(Ordering::Relaxed) + net.downloads.load(Ordering::Relaxed);
+
+            let app_run = AtomicBool::new(false);
+            let mut counts = vec![];
+            for _ in 0..3 {
+                let _ =
+                    start_in_run(&platform, &runner, &net, user_data.path(), false, &app_run).await;
+                counts.push(requests());
+            }
+            let next_run = AtomicBool::new(false);
+            let _ =
+                start_in_run(&platform, &runner, &net, user_data.path(), false, &next_run).await;
+            counts.push(requests());
+
+            let first = counts[0];
+            assert!(first > 0, "{old}");
+            assert_eq!(counts, vec![first, first, first, 2 * first], "{old}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cpu_engine_is_never_replaced_by_another_cpu_build() {
+    // The newest settled release has no Vulkan zip, so a repair would pick the CPU zip again.
+    let listing = releases(&[release(
+        "b500",
+        10,
+        now(),
+        &["llama-b500-bin-win-cpu-x64.zip"],
+    )]);
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-cpu.dll", "cpu");
+    let net = FakeNet::new(&listing, b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        read_engine_meta(&llama).get("tag").and_then(|v| v.as_str()),
+        Some("b400")
+    );
+}
+
+#[tokio::test]
+async fn a_repair_downloads_and_never_adopts_a_server_found_elsewhere() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let ollama = local
+        .path()
+        .join("Programs")
+        .join("Ollama")
+        .join("lib")
+        .join("ollama");
+    write(&ollama.join("llama-server.exe"), "x");
+    write(&ollama.join("ggml-base.dll"), "x");
+    write(&ollama.join("vulkan").join("ggml-vulkan.dll"), "x");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-cpu.dll", "cpu");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(variant(&llama).as_deref(), Some("vulkan"));
 }
 
 #[tokio::test]
@@ -1765,6 +1910,7 @@ async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request
             vram,
             false,
             false,
+            &AtomicBool::new(false),
             |_| async { panic!("a CPU engine was set up again") },
         )
         .await;
@@ -1784,6 +1930,7 @@ async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request
         20.0,
         false,
         false,
+        &AtomicBool::new(false),
         |_| async { panic!("a Linux ROCm engine was set up again") },
     )
     .await;
@@ -1810,6 +1957,7 @@ async fn an_engine_is_not_replaced_while_its_server_runs() {
             20.0,
             false,
             true,
+            &AtomicBool::new(false),
             |_| async { panic!("a repair started while the server runs") },
         )
         .await;
@@ -1828,15 +1976,24 @@ async fn a_model_start_says_why_it_installs() {
         async move {
             let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CPU)]);
             let seen = Mutex::new("");
-            let _ = server_for_start(&runner, platform, &user_data, 20.0, false, false, |why| {
-                *seen.lock().expect("lock") = why;
-                async {
-                    SetupOutcome::NotReady(SetupFailure {
-                        error: "offline".to_owned(),
-                        cause: "unreachable",
-                    })
-                }
-            })
+            let _ = server_for_start(
+                &runner,
+                platform,
+                &user_data,
+                20.0,
+                false,
+                false,
+                &AtomicBool::new(false),
+                |why| {
+                    *seen.lock().expect("lock") = why;
+                    async {
+                        SetupOutcome::NotReady(SetupFailure {
+                            error: "offline".to_owned(),
+                            cause: "unreachable",
+                        })
+                    }
+                },
+            )
             .await;
             seen.into_inner().expect("lock")
         }
@@ -1851,7 +2008,7 @@ async fn a_model_start_says_why_it_installs() {
         (
             "rocm-10.0",
             "ggml-hip.dll",
-            "replacing the Windows ROCm engine, which does not use the card, with the Vulkan build",
+            "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
         ),
         (
             "cpu",

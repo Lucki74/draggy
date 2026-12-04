@@ -308,6 +308,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         vram,
         nvidia,
         serving,
+        &engines.repair_tried,
         |reason| {
             state
                 .diag

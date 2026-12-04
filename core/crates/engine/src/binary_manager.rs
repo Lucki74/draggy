@@ -5,7 +5,7 @@ use std::fs;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -692,6 +692,10 @@ pub fn adopt_local_engine(
     llama_dir: &Path,
     stage_dir: &Path,
 ) -> io::Result<Option<PathBuf>> {
+    // A repair downloads: only a first install may take a server found elsewhere.
+    if llama_dir.join(platform.server_name()).exists() {
+        return Ok(None);
+    }
     for source in candidate_dirs(platform) {
         if source == llama_dir || !is_self_contained(platform, &source) {
             continue;
@@ -976,6 +980,7 @@ pub async fn download_engine<R, D, X>(
     stage_dir: &Path,
     profile: GpuProfile,
     wanted: Option<&Release>,
+    server_in_place: bool,
     progress: &(dyn Fn(DownloadProgress) + Sync),
 ) -> Result<DownloadedEngine, BinaryError>
 where
@@ -1006,6 +1011,10 @@ where
     let (Some(main), variant) = (picked.main, picked.variant.clone().unwrap_or_default()) else {
         return Err(BinaryError::NoRelease);
     };
+    // A server in place already runs on the processor, or nothing would be installed, so a CPU build changes nothing.
+    if server_in_place && variant == "cpu" {
+        return Err(BinaryError::NoGpuBackend(release.tag_name));
+    }
     let assets: Vec<&Asset> = [Some(main), picked.extra].into_iter().flatten().collect();
     let total: u64 = assets.iter().map(|asset| asset.size).sum();
     tracing::info!(
@@ -1197,8 +1206,9 @@ where
 }
 
 /// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a Windows
-/// ROCm build that does not compute on the card, while no server is `serving`. When the install fails the engine found is
-/// kept; `install` gets a line saying why it runs.
+/// ROCm build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
+/// install fails the engine found is kept; `install` gets a line saying why it runs.
+#[allow(clippy::too_many_arguments)]
 pub async fn server_for_start<R, F>(
     runner: &R,
     platform: &Platform,
@@ -1206,6 +1216,7 @@ pub async fn server_for_start<R, F>(
     vram_gb: f64,
     nvidia: bool,
     serving: bool,
+    tried: &AtomicBool,
     install: impl FnOnce(&'static str) -> F,
 ) -> Result<PathBuf, SetupFailure>
 where
@@ -1219,9 +1230,10 @@ where
         Some(binary) if serving || !binary.starts_with(platform.engine_dir(user_data)) => {
             return Ok(binary.clone());
         }
+        // A repair whose download failed would otherwise wait on the network at every start.
         Some(binary) => match repair_reason(runner, platform, user_data, vram_gb, nvidia).await {
-            Some(reason) => reason,
-            None => return Ok(binary.clone()),
+            Some(reason) if !tried.swap(true, Ordering::Relaxed) => reason,
+            _ => return Ok(binary.clone()),
         },
     };
     match install(reason).await {
@@ -1256,11 +1268,13 @@ async fn repair_reason(
     let works =
         card_probe::uses_card(runner, platform, user_data, &llama_dir, vram_gb, nvidia).await;
     drop(one_probe);
-    if works {
+    if works? {
         tracing::info!(target: "engine.binary", variant, "the ROCm engine computes on the card; keeping it");
         return None;
     }
-    Some("replacing the Windows ROCm engine, which does not use the card, with the Vulkan build")
+    Some(
+        "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
+    )
 }
 
 async fn run_setup<R, D, X>(
@@ -1293,8 +1307,16 @@ where
         None => {
             tracing::info!(target: "engine.binary", "no local engine to adopt, downloading a prebuilt release");
             let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
-            let downloaded =
-                download_engine(kit, platform, stage_dir, profile, None, progress).await?;
+            let downloaded = download_engine(
+                kit,
+                platform,
+                stage_dir,
+                profile,
+                None,
+                llama_dir.join(platform.server_name()).exists(),
+                progress,
+            )
+            .await?;
             meta.insert("tag".to_owned(), Value::from(downloaded.tag));
             meta.insert("variant".to_owned(), Value::from(downloaded.variant));
             meta.insert("installedAt".to_owned(), Value::from(installed_at));
