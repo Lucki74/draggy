@@ -202,7 +202,6 @@ export function installFakeDraggyApi(): FakeApi {
         success: true,
         installed: false,
         runner: null,
-        source: null,
         runners: ["vulkan", "cpu"],
         defaultRunner: "vulkan",
         model: "",

@@ -60,13 +60,11 @@ pub fn find_server_in(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
         .find_map(|sub| find_server_in(sub, name, depth - 1))
 }
 
-/// An engine binary in Draggy's own folder: where it is, its runner and where it came from.
+/// An engine binary in Draggy's own folder, never one on PATH: where it is and its runner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundBinary {
     pub path: PathBuf,
     pub runner: String,
-    /// Always `app`: Draggy runs only the `sd-server` it installed, never one on PATH.
-    pub source: &'static str,
 }
 
 /// The installed engine binary: the preferred runner, then the other installed runners.
@@ -88,7 +86,6 @@ pub fn find_sd_binary(user_data: &Path, preferred: Option<&str>) -> Option<Found
             Some(FoundBinary {
                 path: server,
                 runner,
-                source: "app",
             })
         })
 }

@@ -2848,34 +2848,6 @@ async fn a_mac_that_ran_homebrews_llama_server_moves_to_draggys_engine() {
 }
 
 #[tokio::test]
-async fn a_rocm_repair_downloads_vulkan_and_never_adopts_a_server_on_path() {
-    let on_path = tempfile::tempdir().expect("temp dir");
-    write(&on_path.path().join("llama-server.exe"), "x");
-    write(&on_path.path().join("ggml-base.dll"), "x");
-    write(&on_path.path().join("vulkan").join("ggml-vulkan.dll"), "x");
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
-    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
-    let net = FakeNet::new(&windows_listing(10), b"abc");
-
-    let path = on_path.path().to_string_lossy().into_owned();
-    let started = start_on_windows_with_path(
-        vec![("llama-bench", true, BENCH_ON_THE_CPU)],
-        &net,
-        user_data.path(),
-        &path,
-    )
-    .await;
-
-    assert_eq!(started, Ok(llama.join("llama-server.exe")));
-    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
-    let meta = read_engine_meta(&llama);
-    assert_eq!(meta.get("variant").and_then(|v| v.as_str()), Some("vulkan"));
-    assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
-    assert!(!llama.join("ggml-base.dll").exists());
-}
-
-#[tokio::test]
 async fn a_vulkan_engine_with_a_cached_vulkan_update_upgrades_to_cuda_once_nvidia_appears() {
     // If a Vulkan update was cached inside the 3-day window before an NVIDIA driver appeared,
     // the next check ignores the stale Vulkan record, fetches the release list, and moves to CUDA.

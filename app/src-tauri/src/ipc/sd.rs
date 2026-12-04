@@ -421,7 +421,6 @@ async fn sd_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError>
         "release": sd_runner::release_for(host.os),
         "installed": installed.is_some(),
         "runner": installed.as_ref().map(|found| found.runner.clone()),
-        "source": installed.as_ref().map(|found| found.source),
         "runners": sd_runner::runners_for(host.os, host.arch, nvidia, false),
         "defaultRunner": sd_runner::default_runner(host.os, host.arch, vram, nvidia, false),
         "model": model,
