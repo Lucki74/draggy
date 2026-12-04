@@ -120,11 +120,7 @@ impl Extractor for FakeExtract {
 }
 
 fn linux() -> Platform {
-    Platform::new(
-        Os::Linux,
-        Arch::X64,
-        Env::new([("PATH", ""), ("DRAGGY_FS_ROOT", "/nonexistent-draggy-root")]),
-    )
+    Platform::new(Os::Linux, Arch::X64, Env::new([("PATH", "")]))
 }
 
 fn windows_with(local: &Path, path: &str) -> Platform {
@@ -225,88 +221,6 @@ async fn an_engine_already_inside_is_ready_without_a_download() {
         }
     );
     assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
-}
-
-#[tokio::test]
-async fn a_local_ollama_install_is_adopted_into_the_app_folder() {
-    let local = tempfile::tempdir().expect("temp dir");
-    let ollama = local
-        .path()
-        .join("Programs")
-        .join("Ollama")
-        .join("lib")
-        .join("ollama");
-    for file in [
-        "llama-server.exe",
-        "ggml-base.dll",
-        "libc++.dll",
-        "libomp.dll",
-        "libunwind.dll",
-        "libwinpthread-1.dll",
-        "unrelated.txt",
-    ] {
-        write(&ollama.join(file), "x");
-    }
-    write(&ollama.join("cuda_v12").join("ggml-cuda.dll"), "x");
-    write(&ollama.join("vulkan").join("ggml-vulkan.dll"), "x");
-    let platform = windows_with(local.path(), "");
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let llama = platform.engine_dir(user_data.path());
-
-    let runner = ScriptedRunner::new(vec![]);
-    let net = FakeNet::new("", b"");
-    let extract = FakeExtract { files: vec![] };
-    let policy = Mutex::new(UrlPolicy::new());
-    let clock = || now();
-    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
-    let outcome =
-        ensure_engine_ready(&kit, &platform, user_data.path(), 8.0, true, &no_progress).await;
-
-    assert!(
-        matches!(
-            outcome,
-            SetupOutcome::Ready {
-                runner_type: "cuda",
-                ..
-            }
-        ),
-        "got {outcome:?}"
-    );
-    assert!(llama.join("ggml-base.dll").exists());
-    assert!(llama.join("libc++.dll").exists());
-    assert!(llama.join("cuda_v12").join("ggml-cuda.dll").exists());
-    assert!(!llama.join("unrelated.txt").exists());
-    assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
-    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
-}
-
-#[tokio::test]
-async fn a_lonely_server_is_not_adopted_and_an_offline_download_fails_cleanly() {
-    let local = tempfile::tempdir().expect("temp dir");
-    let lonely = tempfile::tempdir().expect("temp dir");
-    write(&lonely.path().join("llama-server.exe"), "x");
-    let platform = windows_with(local.path(), &lonely.path().to_string_lossy());
-    let user_data = tempfile::tempdir().expect("temp dir");
-
-    let runner = ScriptedRunner::new(vec![]);
-    let net = FakeNet::new("", b"");
-    let extract = FakeExtract { files: vec![] };
-    let policy = Mutex::new(UrlPolicy::new());
-    let clock = || now();
-    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
-    let outcome =
-        ensure_engine_ready(&kit, &platform, user_data.path(), 0.0, false, &no_progress).await;
-
-    assert!(
-        matches!(outcome, SetupOutcome::NotReady(_)),
-        "got {outcome:?}"
-    );
-    assert!(
-        !platform
-            .engine_dir(user_data.path())
-            .join("llama-server.exe")
-            .exists()
-    );
 }
 
 #[tokio::test]
@@ -1146,9 +1060,11 @@ async fn the_system_tar_unpacks_a_real_archive() {
     );
 }
 
-#[tokio::test]
-async fn an_ollama_install_without_an_nvidia_driver_is_adopted_and_runs_vulkan() {
+#[test]
+fn only_the_engine_in_user_data_is_found() {
+    let user_data = tempfile::tempdir().expect("temp dir");
     let local = tempfile::tempdir().expect("temp dir");
+    let on_path = tempfile::tempdir().expect("temp dir");
     let ollama = local
         .path()
         .join("Programs")
@@ -1156,66 +1072,43 @@ async fn an_ollama_install_without_an_nvidia_driver_is_adopted_and_runs_vulkan()
         .join("lib")
         .join("ollama");
     write(&ollama.join("llama-server.exe"), "x");
-    write(&ollama.join("ggml-base.dll"), "x");
-    write(&ollama.join("cuda_v12").join("ggml-cuda.dll"), "x");
-    write(&ollama.join("vulkan").join("ggml-vulkan.dll"), "x");
-    let platform = windows_with(local.path(), "");
-    let user_data = tempfile::tempdir().expect("temp dir");
-
-    let runner = ScriptedRunner::new(vec![]);
-    let net = FakeNet::new("", b"");
-    let extract = FakeExtract { files: vec![] };
-    let policy = Mutex::new(UrlPolicy::new());
-    let clock = || now();
-    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
-    let outcome =
-        ensure_engine_ready(&kit, &platform, user_data.path(), 8.0, false, &no_progress).await;
-
-    assert!(
-        matches!(
-            outcome,
-            SetupOutcome::Ready {
-                runner_type: "vulkan",
-                ..
-            }
-        ),
-        "got {outcome:?}"
+    write(
+        &local
+            .path()
+            .join("Programs")
+            .join("llama.cpp")
+            .join("llama-server.exe"),
+        "x",
     );
-    let llama = platform.engine_dir(user_data.path());
-    assert!(llama.join("vulkan").join("ggml-vulkan.dll").exists());
-    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
-}
+    write(&on_path.path().join("llama-server.exe"), "x");
+    let platform = windows_with(local.path(), &on_path.path().to_string_lossy());
+    assert_eq!(find_llama_binary(&platform, user_data.path()), None);
 
-#[test]
-fn the_engine_in_user_data_is_found_and_nothing_else_is_invented() {
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let empty = tempfile::tempdir().expect("temp dir");
-    let platform = windows_with(empty.path(), "");
     let llama = platform.engine_dir(user_data.path());
     write(&llama.join("llama-server.exe"), "x");
     assert_eq!(
-        find_llama_binary(&platform, Some(user_data.path())),
+        find_llama_binary(&platform, user_data.path()),
         Some(llama.join("llama-server.exe"))
     );
+}
 
-    let nothing = tempfile::tempdir().expect("temp dir");
-    let folder = nothing.path().to_string_lossy().into_owned();
-    let bare = Platform::new(
-        Os::Windows,
-        Arch::X64,
-        Env::new([
-            ("LOCALAPPDATA", folder.as_str()),
-            ("ProgramFiles", folder.as_str()),
-            ("ProgramFiles(x86)", folder.as_str()),
-            ("PATH", ""),
-        ]),
-    );
-    assert_eq!(find_llama_binary(&bare, Some(nothing.path())), None);
+/// A folder on PATH holding a llama-server beside its own libraries, as Homebrew or an unpacked release leaves one.
+fn server_on_path(dir: &Path, library: &str) -> String {
+    write(&dir.join("llama-server"), "x");
+    write(&dir.join(library), "x");
+    dir.to_string_lossy().into_owned()
 }
 
 /// A model start on Linux without a GPU, installing with `net` when no engine is found.
 async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFailure> {
-    let platform = linux();
+    start_on(&linux(), net, user_data).await
+}
+
+async fn start_on(
+    platform: &Platform,
+    net: &FakeNet,
+    user_data: &Path,
+) -> Result<PathBuf, SetupFailure> {
     let runner = ScriptedRunner::new(vec![]);
     let extract = FakeExtract {
         files: vec!["llama-server"],
@@ -1223,8 +1116,8 @@ async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFai
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(&runner, net, &extract, &policy, &clock);
-    server_for_start(&platform, user_data, false, |_| {
-        ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress)
+    server_for_start(platform, user_data, false, |_| {
+        ensure_engine_ready(&kit, platform, user_data, 0.0, false, &no_progress)
     })
     .await
 }
@@ -1509,4 +1402,61 @@ async fn a_model_start_says_why_it_installs() {
         reason(rocm.path().to_path_buf()).await,
         "found a Windows ROCm engine, which runs on the CPU"
     );
+}
+
+#[tokio::test]
+async fn a_model_start_downloads_draggys_engine_rather_than_use_one_on_path() {
+    let on_path = tempfile::tempdir().expect("temp dir");
+    let path = server_on_path(on_path.path(), "libggml-base.so");
+    let platform = Platform::new(Os::Linux, Arch::X64, Env::new([("PATH", path.as_str())]));
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    let net = FakeNet::new(&settled_listing(), b"abc");
+
+    let started = start_on(&platform, &net, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    let meta = read_engine_meta(&llama);
+    assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
+
+    let texts = net.texts.load(Ordering::Relaxed);
+    let again = start_on(&platform, &net, user_data.path()).await;
+    assert_eq!(again, Ok(llama.join("llama-server")));
+    assert_eq!(net.texts.load(Ordering::Relaxed), texts);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_mac_that_ran_homebrews_llama_server_moves_to_draggys_engine() {
+    let brew = tempfile::tempdir().expect("temp dir");
+    let path = server_on_path(brew.path(), "libggml-base.dylib");
+    let platform = Platform::new(Os::MacOs, Arch::Arm64, Env::new([("PATH", path.as_str())]));
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let own = platform.engine_dir(user_data.path()).join("llama-server");
+    let seen = Mutex::new("");
+
+    let offline = server_for_start(&platform, user_data.path(), false, |why| {
+        *seen.lock().expect("lock") = why;
+        async {
+            SetupOutcome::NotReady(SetupFailure {
+                error: "offline".to_owned(),
+                cause: "unreachable",
+            })
+        }
+    })
+    .await;
+    assert_eq!(offline.map_err(|f| f.cause), Err("unreachable"));
+    assert_eq!(*seen.lock().expect("lock"), "found no engine");
+
+    let online = server_for_start(&platform, user_data.path(), false, |_| async {
+        write(&own, "x");
+        SetupOutcome::Ready {
+            binary_path: own.clone(),
+            runner_type: "metal",
+        }
+    })
+    .await;
+    assert_eq!(online, Ok(own.clone()));
+    assert!(brew.path().join("llama-server").exists());
 }
