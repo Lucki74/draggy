@@ -26,11 +26,11 @@ Draggy refuses these whatever the mode.
 - Files such as `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Any single read over 2 MB
 
-Executable and script file types are refused when a document is made or a file is opened. Names ending in a dot, a space or a stream suffix count too, and scripts and installers open in their folder instead of running. The full list is on the [Projects](doc:projects#what-is-refused-anyway) page, and [Tools and capabilities](doc:tools#making-files) covers documents.
+Executable and script file types are refused when a document is made or a file is opened. Names ending in a dot, a space or a stream suffix count too, and scripts and installers open in their folder instead of running. **Open** on a file takes only files in the chat's project or in Draggy's own folders; a folder, or a file with no extension marked as executable, is shown in its folder too. Examples are on the [Projects](doc:projects#what-is-refused-anyway) page, and [Tools and capabilities](doc:tools#making-files) covers documents.
 
 ## Running code
 
-On Windows and Linux, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. Environment variables whose names look like keys, tokens or passwords are removed before a sandboxed command starts. Where there is no sandbox, as on macOS, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
+On Windows and Linux, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. None of your environment variables reach it. Where there is no sandbox, as on macOS, and in **YOLO**, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
 
 ## Remote servers and what they reach
 

@@ -24,6 +24,8 @@ use draggy_web::policy::UrlPolicy;
 /// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+/// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
+const RELEASE_PAGES: usize = 3;
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
@@ -46,6 +48,7 @@ static RUNNER_FOLDER: LazyLock<Option<Regex>> =
 static MACOS_ARCHIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-bin-macos-").ok());
 static VARIANT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-bin-(?:win|ubuntu)-(.+?)-(?:x64|arm64)\.").ok());
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static BUILD_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^b([0-9]+)$").ok());
 static CUDA_ARCHIVE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^llama-(b[0-9]+)-bin-\w+-cuda-([0-9.]+)-x64").ok());
@@ -143,9 +146,29 @@ pub enum SetupOutcome {
         binary_path: PathBuf,
         runner_type: &'static str,
     },
-    NotReady {
-        error: String,
-    },
+    NotReady(SetupFailure),
+}
+
+/// Why an install failed. `cause` is "unreachable", "checksum", "no-release" or "other", so the app can say which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    pub error: String,
+    pub cause: &'static str,
+}
+
+impl From<&BinaryError> for SetupFailure {
+    fn from(error: &BinaryError) -> Self {
+        let cause = match error {
+            BinaryError::Transfer(_) | BinaryError::Parse(_) => "unreachable",
+            BinaryError::Checksum(_) => "checksum",
+            BinaryError::NoRelease => "no-release",
+            _ => "other",
+        };
+        Self {
+            error: error.to_string(),
+            cause,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -967,23 +990,20 @@ where
     let release = match wanted {
         Some(release) => release.clone(),
         None => {
-            let releases: Vec<Release> =
-                fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
             let now = (kit.clock)();
             // llama.cpp flags every build a prerelease, so only drafts are skipped.
-            releases
-                .into_iter()
-                .find(|entry| {
-                    !entry.draft
-                        && settled(entry.published_at.as_deref(), now)
-                        && verifiable(&pick_release_assets(
-                            platform.os,
-                            platform.arch,
-                            &entry.assets,
-                            &profile,
-                        ))
-                })
-                .ok_or(BinaryError::NoRelease)?
+            newest_release(kit.downloader, kit.policy, |entry| {
+                !entry.draft
+                    && settled(entry.published_at.as_deref(), now)
+                    && verifiable(&pick_release_assets(
+                        platform.os,
+                        platform.arch,
+                        &entry.assets,
+                        &profile,
+                    ))
+            })
+            .await?
+            .ok_or(BinaryError::NoRelease)?
         }
     };
     let picked = pick_release_assets(platform.os, platform.arch, &release.assets, &profile);
@@ -1058,6 +1078,25 @@ where
     })
 }
 
+/// The newest release `wanted` accepts, reading the next page only while none on the pages so far does.
+pub async fn newest_release<D: Downloader>(
+    downloader: &D,
+    policy: &Mutex<UrlPolicy>,
+    wanted: impl Fn(&Release) -> bool,
+) -> Result<Option<Release>, BinaryError> {
+    for page in 1..=RELEASE_PAGES {
+        let url = format!("{RELEASES_URL}&page={page}");
+        let releases: Vec<Release> = fetch_json(downloader, policy, &url).await?;
+        if releases.is_empty() {
+            break;
+        }
+        if let Some(release) = releases.into_iter().find(&wanted) {
+            return Ok(Some(release));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether a release was published at least three days ago. A missing time counts as now.
 pub fn settled(published_at: Option<&str>, now: i64) -> bool {
     now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
@@ -1110,6 +1149,8 @@ where
     D: Downloader,
     X: Extractor,
 {
+    // One install at a time: a second caller waits, then finds the first one's engine in place.
+    let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
@@ -1122,9 +1163,7 @@ where
 
     let stage_dir = PathBuf::from(format!("{}.staging", llama_dir.display()));
     if let Err(error) = remove_tree(&stage_dir) {
-        return SetupOutcome::NotReady {
-            error: error.to_string(),
-        };
+        return SetupOutcome::NotReady(SetupFailure::from(&BinaryError::Io(error)));
     }
     let result = run_setup(
         kit, platform, &llama_dir, &stage_dir, vram_gb, nvidia, progress,
@@ -1143,9 +1182,7 @@ where
             if state.present {
                 ready(state)
             } else {
-                SetupOutcome::NotReady {
-                    error: error.to_string(),
-                }
+                SetupOutcome::NotReady(SetupFailure::from(&error))
             }
         }
     };
@@ -1153,6 +1190,25 @@ where
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "staging folder not removed");
     }
     outcome
+}
+
+/// The server a model start runs. A missing engine is installed as on first run; one already there is used without any
+/// request.
+pub async fn server_for_start<F>(
+    platform: &Platform,
+    user_data: &Path,
+    install: impl FnOnce() -> F,
+) -> Result<PathBuf, SetupFailure>
+where
+    F: Future<Output = SetupOutcome>,
+{
+    if let Some(binary) = find_llama_binary(platform, Some(user_data)) {
+        return Ok(binary);
+    }
+    match install().await {
+        SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
+        SetupOutcome::NotReady(failure) => Err(failure),
+    }
 }
 
 async fn run_setup<R, D, X>(

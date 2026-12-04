@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_engine::binary_manager::{
-    BinaryError, Downloader, Extractor, SetupOutcome, Toolkit, download_engine,
-    ensure_engine_ready, ms_from_iso,
+    BinaryError, Downloader, Extractor, SetupFailure, SetupOutcome, Toolkit, download_engine,
+    ensure_engine_ready, ms_from_iso, read_engine_meta, server_for_start,
 };
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
 use draggy_engine::cpu_topology::{CpuTopology, detect, mac_topology};
@@ -56,29 +56,46 @@ impl CommandRunner for ScriptedRunner {
     }
 }
 
-/// A network that serves one release list and writes a fixed body for every download.
+/// A network that serves the release list's pages and writes a fixed body for every download.
 struct FakeNet {
-    releases: String,
+    pages: Vec<String>,
     body: Vec<u8>,
     downloads: AtomicUsize,
+    texts: AtomicUsize,
+    /// A download that never finishes after its first bytes, like one cut off when the app quits.
+    hangs: bool,
 }
 
 impl FakeNet {
     fn new(releases: &str, body: &[u8]) -> Self {
+        Self::paged(vec![releases.to_owned()], body)
+    }
+
+    fn paged(pages: Vec<String>, body: &[u8]) -> Self {
         Self {
-            releases: releases.to_owned(),
+            pages,
             body: body.to_vec(),
             downloads: AtomicUsize::new(0),
+            texts: AtomicUsize::new(0),
+            hangs: false,
         }
     }
 }
 
 impl Downloader for FakeNet {
-    async fn get_text(&self, _url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
-        if self.releases.is_empty() {
+    async fn get_text(&self, url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
+        self.texts.fetch_add(1, Ordering::Relaxed);
+        if self.pages[0].is_empty() {
             return Err(BinaryError::Transfer("offline".to_owned()));
         }
-        Ok(self.releases.clone())
+        let page: usize = url
+            .split_once("&page=")
+            .map_or(1, |(_, n)| n.parse().expect("page number"));
+        Ok(self
+            .pages
+            .get(page - 1)
+            .cloned()
+            .unwrap_or_else(|| "[]".to_owned()))
     }
 
     async fn download(
@@ -90,6 +107,11 @@ impl Downloader for FakeNet {
         self.downloads.fetch_add(1, Ordering::Relaxed);
         fs::write(dest, &self.body)?;
         on_bytes(self.body.len() as u64);
+        // A real transfer gives way while it waits, which lets two installs overlap.
+        tokio::task::yield_now().await;
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
 }
@@ -287,7 +309,7 @@ async fn a_lonely_server_is_not_adopted_and_an_offline_download_fails_cleanly() 
         ensure_engine_ready(&kit, &platform, user_data.path(), 0.0, false, &no_progress).await;
 
     assert!(
-        matches!(outcome, SetupOutcome::NotReady { .. }),
+        matches!(outcome, SetupOutcome::NotReady(_)),
         "got {outcome:?}"
     );
     assert!(
@@ -335,10 +357,16 @@ async fn a_release_is_downloaded_checked_and_unpacked_when_nothing_is_local() {
 
 /// Runs a first install on Linux without a GPU against `listing` and returns the outcome and the tag it recorded.
 async fn first_install(listing: &str) -> (SetupOutcome, Option<String>, usize) {
+    let (outcome, tag, downloads, _) = first_install_paged(vec![listing.to_owned()]).await;
+    (outcome, tag, downloads)
+}
+
+/// A first install against a release list of several pages; also returns how many pages it read.
+async fn first_install_paged(pages: Vec<String>) -> (SetupOutcome, Option<String>, usize, usize) {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let runner = ScriptedRunner::new(vec![]);
-    let net = FakeNet::new(listing, b"abc");
+    let net = FakeNet::paged(pages, b"abc");
     let extract = FakeExtract {
         files: vec!["llama-server"],
     };
@@ -350,7 +378,83 @@ async fn first_install(listing: &str) -> (SetupOutcome, Option<String>, usize) {
     let meta =
         draggy_engine::binary_manager::read_engine_meta(&platform.engine_dir(user_data.path()));
     let tag = meta.get("tag").and_then(|v| v.as_str()).map(str::to_owned);
-    (outcome, tag, net.downloads.load(Ordering::Relaxed))
+    (
+        outcome,
+        tag,
+        net.downloads.load(Ordering::Relaxed),
+        net.texts.load(Ordering::Relaxed),
+    )
+}
+
+/// A full page of 100 releases, all published within the last three days.
+fn fresh_page(first_build: u64) -> String {
+    let entries: Vec<String> = (0..100)
+        .map(|i| {
+            let tag = format!("b{}", first_build - i);
+            let name = format!("llama-{tag}{LINUX_CPU}");
+            release_at(
+                &tag,
+                now() - HOUR_MS / 2 * i as i64,
+                &[&name],
+                Some(ABC_SHA256),
+            )
+        })
+        .collect();
+    releases(&entries)
+}
+
+#[tokio::test]
+async fn a_first_install_reads_the_next_page_when_every_release_on_the_first_is_too_new() {
+    let page_two = releases(&[release(
+        "b500",
+        4,
+        now(),
+        &[&format!("llama-b500{LINUX_CPU}")],
+    )]);
+    let (outcome, tag, _, pages) = first_install_paged(vec![fresh_page(900), page_two]).await;
+    assert!(
+        matches!(outcome, SetupOutcome::Ready { .. }),
+        "got {outcome:?}"
+    );
+    assert_eq!((tag.as_deref(), pages), (Some("b500"), 2));
+}
+
+#[tokio::test]
+async fn a_first_install_reads_one_page_when_it_has_a_settled_release() {
+    let page_one = releases(&[release(
+        "b600",
+        4,
+        now(),
+        &[&format!("llama-b600{LINUX_CPU}")],
+    )]);
+    let page_two = releases(&[release(
+        "b500",
+        9,
+        now(),
+        &[&format!("llama-b500{LINUX_CPU}")],
+    )]);
+    let (_, tag, _, pages) = first_install_paged(vec![page_one, page_two]).await;
+    assert_eq!((tag.as_deref(), pages), (Some("b600"), 1));
+}
+
+#[tokio::test]
+async fn a_first_install_stops_after_three_pages_of_new_releases() {
+    let page_four = releases(&[release(
+        "b500",
+        4,
+        now(),
+        &[&format!("llama-b500{LINUX_CPU}")],
+    )]);
+    let pages = vec![fresh_page(900), fresh_page(800), fresh_page(700), page_four];
+    let (outcome, tag, downloads, pages) = first_install_paged(pages).await;
+    assert_eq!(
+        outcome,
+        SetupOutcome::NotReady(SetupFailure {
+            error: BinaryError::NoRelease.to_string(),
+            cause: "no-release",
+        })
+    );
+    assert_eq!((tag, downloads, pages), (None, 0, 3));
 }
 
 const HOUR_MS: i64 = 3600 * 1000;
@@ -415,9 +519,10 @@ async fn a_first_install_with_no_settled_checked_release_downloads_nothing() {
     let (outcome, tag, downloads) = first_install(&listing).await;
     assert_eq!(
         outcome,
-        SetupOutcome::NotReady {
-            error: BinaryError::NoRelease.to_string()
-        }
+        SetupOutcome::NotReady(SetupFailure {
+            error: BinaryError::NoRelease.to_string(),
+            cause: "no-release",
+        })
     );
     assert_eq!((tag, downloads), (None, 0));
 }
@@ -1199,4 +1304,149 @@ fn the_engine_in_user_data_is_found_and_nothing_else_is_invented() {
         ]),
     );
     assert_eq!(find_llama_binary(&bare, Some(nothing.path())), None);
+}
+
+/// A model start on Linux without a GPU, installing with `net` when no engine is found.
+async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFailure> {
+    let platform = linux();
+    let runner = ScriptedRunner::new(vec![]);
+    let extract = FakeExtract {
+        files: vec!["llama-server"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(&runner, net, &extract, &policy, &clock);
+    server_for_start(&platform, user_data, || {
+        ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress)
+    })
+    .await
+}
+
+fn settled_listing() -> String {
+    releases(&[release(
+        "b500",
+        10,
+        now(),
+        &[&format!("llama-b500{LINUX_CPU}")],
+    )])
+}
+
+#[tokio::test]
+async fn a_model_start_installs_a_missing_engine_then_starts_it() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    let net = FakeNet::new(&settled_listing(), b"abc");
+
+    let started = start_with(&net, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    let meta = read_engine_meta(&llama);
+    assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
+    assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
+}
+
+#[tokio::test]
+async fn a_model_start_reads_the_next_page_when_every_release_on_the_first_is_too_new() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let net = FakeNet::paged(vec![fresh_page(900), settled_listing()], b"abc");
+
+    let started = start_with(&net, user_data.path()).await;
+
+    assert!(started.is_ok(), "got {started:?}");
+    assert_eq!(net.texts.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn a_model_start_with_the_engine_in_place_makes_no_request() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    write(&llama.join("llama-server"), "x");
+    let net = FakeNet::new(&settled_listing(), b"abc");
+
+    let started = start_with(&net, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_model_start_that_cannot_install_says_why_and_leaves_no_engine() {
+    let wrong_sum = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    let cases = [
+        (String::new(), "unreachable"),
+        (
+            releases(&[release_at(
+                "b500",
+                now() - 10 * 24 * HOUR_MS,
+                &[&format!("llama-b500{LINUX_CPU}")],
+                Some(wrong_sum),
+            )]),
+            "checksum",
+        ),
+        (
+            releases(&[release(
+                "b500",
+                1,
+                now(),
+                &[&format!("llama-b500{LINUX_CPU}")],
+            )]),
+            "no-release",
+        ),
+    ];
+    for (listing, cause) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let net = FakeNet::new(&listing, b"abc");
+
+        let started = start_with(&net, user_data.path()).await;
+
+        assert_eq!(started.map_err(|f| f.cause), Err(cause));
+        let llama = linux().engine_dir(user_data.path());
+        assert!(!llama.join("llama-server").exists(), "{cause}");
+    }
+}
+
+#[tokio::test]
+async fn two_model_starts_at_once_share_one_download() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    let net = FakeNet::new(&settled_listing(), b"abc");
+
+    let (first, second) = tokio::join!(
+        start_with(&net, user_data.path()),
+        start_with(&net, user_data.path())
+    );
+
+    assert_eq!(first, Ok(llama.join("llama-server")));
+    assert_eq!(second, Ok(llama.join("llama-server")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_model_start_cut_off_mid_download_leaves_nothing_installed_and_the_next_one_works() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    let mut stalled = FakeNet::new(&settled_listing(), b"abc");
+    stalled.hangs = true;
+
+    let cut = tokio::time::timeout(
+        Duration::from_millis(200),
+        start_with(&stalled, user_data.path()),
+    )
+    .await;
+
+    assert!(cut.is_err(), "the stalled download should still be running");
+    assert_eq!(stalled.downloads.load(Ordering::Relaxed), 1);
+    assert!(!llama.exists());
+
+    let net = FakeNet::new(&settled_listing(), b"abc");
+    let started = start_with(&net, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(
+        read_engine_meta(&llama).get("tag").and_then(|v| v.as_str()),
+        Some("b500")
+    );
+    assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
 }

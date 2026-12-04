@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Segmented, Select, Stat, Toggle } from "./Controls";
 import { AccentPicker } from "./AccentPicker";
-import { versionLabel } from "../app/buildLabel";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
-import type { AppSettings, Language, SearchProvider, StorageStats, UpdaterState, Workspace } from "../types";
+import type { AppSettings, Language, SearchProvider, StorageStats, Workspace } from "../types";
 import { swallowed } from "../logger";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
@@ -117,80 +116,6 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
 }
 
 /** The running version and the update check. */
-export function UpdatesPage({ t }: { t: Translate }) {
-  const [info, setInfo] = useState<{ version: string; packaged: boolean } | null>(null);
-  const [update, setUpdate] = useState<UpdaterState | null>(null);
-  const [asked, setAsked] = useState(false);
-
-  useEffect(() => {
-    window.draggy
-      ?.appInfo()
-      .then((result) => setInfo({ version: result.version, packaged: result.packaged }))
-      .catch(swallowed("settings", "the main process already logged this call"));
-    const updater = window.draggy?.updater;
-    if (!updater) return;
-    updater.state().then(setUpdate).catch(swallowed("settings", "the main process already logged this call"));
-    return updater.onState(setUpdate);
-  }, []);
-
-  const checkUpdates = () => {
-    setAsked(true);
-    window.draggy?.updater
-      ?.check()
-      .then(setUpdate)
-      .catch(swallowed("settings", "the main process already logged this call"));
-  };
-
-  return (
-    <Page title={t("settingsUpdates")}>
-      <Group>
-        <Row label={t("currentVersion")}>
-          <p className="text-[0.8125rem] font-medium tabular-nums text-text-primary">
-            {info ? versionLabel(info.version, t) : "…"}
-            {info && !info.packaged && (
-              <span className="ms-2 rounded-pill bg-surface-raised px-2 py-0.5 text-[0.6875rem] font-medium text-text-secondary">
-                {t("development")}
-              </span>
-            )}
-          </p>
-        </Row>
-        {update && (
-          <Row label={t("checkUpdates")} description={asked ? updateLine(update, t) : undefined}>
-            <Button onClick={checkUpdates} disabled={!updateCheckable(update)}>
-              {t("checkUpdatesButton")}
-            </Button>
-          </Row>
-        )}
-      </Group>
-    </Page>
-  );
-}
-
-/** Whether the Settings button may start a check: not while one runs or an update is on its way in. */
-function updateCheckable(state: UpdaterState): boolean {
-  return !["disabled", "checking", "downloading", "ready", "installing"].includes(state.status);
-}
-
-/** What the last check on request found. */
-function updateLine(state: UpdaterState, t: Translate): string | undefined {
-  switch (state.status) {
-    case "checking":
-      return t("updateChecking");
-    case "current":
-      return t("updateCurrent");
-    case "available":
-    case "downloading":
-    case "ready":
-      return t("updateAvailableVersion").replace("{version}", state.version ?? "");
-    case "error":
-      return t("updateCheckFailed");
-    case "disabled":
-      return t("updatesDisabled");
-    default:
-      return undefined;
-  }
-}
-
 /** A shell's name as a terminal tab shows it. */
 function shellLabel(id: string): string {
   if (id === "pwsh") return "PowerShell 7";

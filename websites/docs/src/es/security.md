@@ -26,11 +26,11 @@ Draggy los rechaza sea cual sea el modo.
 - Archivos como `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Cualquier lectura de más de 2 MB
 
-Los tipos de archivo ejecutables y de script se rechazan al crear un documento o al abrir un archivo. Los scripts e instaladores se abren en su carpeta en lugar de ejecutarse. La lista completa está en la página [Proyectos](doc:projects#lo-que-se-rechaza-de-todos-modos), y [Herramientas y capacidades](doc:tools#crear-archivos) trata los documentos.
+Los tipos de archivo ejecutables y de script se rechazan al crear un documento o al abrir un archivo. Los scripts e instaladores se abren en su carpeta en lugar de ejecutarse. **Abrir** solo acepta archivos del proyecto del chat o de las carpetas de Draggy; una carpeta, o un archivo sin extensión marcado como ejecutable, también se muestra en su carpeta. Hay ejemplos en la página [Proyectos](doc:projects#lo-que-se-rechaza-de-todos-modos), y [Herramientas y capacidades](doc:tools#crear-archivos) trata los documentos.
 
 ## Ejecutar código
 
-En Windows y Linux, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Las variables de entorno cuyo nombre parece una clave, un token o una contraseña se eliminan antes de que arranque un comando en el entorno aislado. Donde no hay entorno aislado, como en macOS, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
+En Windows y Linux, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. Donde no hay entorno aislado, como en macOS, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
 
 ## Servidores remotos y lo que alcanzan
 

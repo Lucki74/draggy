@@ -43,7 +43,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     label: "settingsApp",
     pages: [
       { id: "general", label: "settingsGeneral", icon: "palette", keywords: ["appearance", "theme", "language", "textSize", "showMetrics", "onbRunAgain"] },
-      { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise", keywords: ["currentVersion", "checkUpdates"] },
+      { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise", keywords: ["checkUpdatesButton", "updateVersions", "updateChannel"] },
       { id: "models", label: "models", icon: "cpu", keywords: ["installed", "downloadModel", "embeddingModel", "contextGroup", "fixedContextSize", "library"] },
       { id: "providers", label: "providers", icon: "cloud", keywords: ["onThisComputer", "apiKeysGroup", "accountsGroup"] },
       { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "searxngUrl", "braveApiKey", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },

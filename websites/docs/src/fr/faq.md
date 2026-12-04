@@ -38,7 +38,7 @@ Les versions de Draggy ne sont pas encore signées avec un certificat d'éditeur
 
 ## Se met-il à jour tout seul ?
 
-Oui. Draggy se met à jour lui-même sous Windows, macOS et Linux, à partir d'un flux signé. Il vérifie au lancement, puis toutes les six heures. Une mise à jour trouvée au lancement s'installe dans la fenêtre de démarrage, sauf si vous choisissez **Démarrer sans mettre à jour**. Une mise à jour trouvée plus tard se télécharge en arrière-plan, et un avis **Mise à jour prête** propose **Installer maintenant** ou **Plus tard**. Installer maintenant l'installe discrètement et redémarre Draggy.
+Oui. Draggy se met à jour lui-même sous Windows, macOS et Linux, à partir d'un flux signé. Il vérifie au lancement, puis toutes les six heures. Une mise à jour trouvée au lancement s'installe dans la fenêtre de démarrage, sauf si vous choisissez **Démarrer sans mettre à jour**. Une mise à jour trouvée plus tard attend dans Réglages, Mises à jour, et **Mettre à jour vers la dernière version** apparaît dans la barre de titre. Rien ne se télécharge avant que vous choisissiez **Installer et redémarrer**. Désactivez **Mise à jour automatique au démarrage** sur cette page si vous voulez que Draggy n'installe rien au lancement.
 
 ## Quelles langues parle-t-il ?
 

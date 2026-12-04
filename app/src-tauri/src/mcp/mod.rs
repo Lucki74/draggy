@@ -34,15 +34,22 @@ pub const SIDECAR_TRIPLE: &str = if cfg!(windows) {
     "x86_64-unknown-linux-gnu"
 };
 
-/// The sidecar that runs stdio servers and the JavaScript runner. Tauri places `externalBin` beside the exe
-/// on Windows and Linux. macOS keeps it in `Contents/Resources/node`, since a program in `Contents/MacOS`
-/// gets a Dock icon of its own. Debug builds fall back to the staged copy under `src-tauri/binaries`.
-pub fn node_path() -> PathBuf {
-    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
-    let exe_dir = std::env::current_exe()
+/// Where a packaged app keeps its sidecars. Tauri places `externalBin` beside the exe; on Linux that is
+/// `/usr/bin`, where the distribution's `nodejs` and `ffmpeg` own the same names, so Linux ships them as resources.
+pub fn sidecar_dir(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return resource_dir.map(|dir| dir.join("bin"));
+    }
+    std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let bundled = exe_dir.into_iter().flat_map(|dir| {
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// The sidecar that runs stdio servers and the JavaScript runner. macOS keeps it in `Contents/Resources/node`,
+/// since a program in `Contents/MacOS` gets a Dock icon; debug builds fall back to `src-tauri/binaries`.
+pub fn node_path(resource_dir: Option<&Path>) -> PathBuf {
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    let bundled = sidecar_dir(resource_dir).into_iter().flat_map(|dir| {
         let resources = dir
             .parent()
             .map(|contents| contents.join("Resources").join("node").join(&name));
@@ -98,17 +105,14 @@ impl Host {
     pub fn new(app: AppHandle, diag: Arc<Diagnostics>, user_data: &Path) -> Result<Self, String> {
         let http = ReqwestHttp::new()?;
         let log: Arc<dyn Log> = Arc::new(DiagLog(diag));
+        let resource_dir = app.path().resource_dir().ok();
         let ports = Ports {
             vault: Arc::new(KeystoreVault { app: app.clone() }),
             provisioner: Arc::new(NpmProvisioner::new(
                 Some(user_data.join("mcp-servers")),
                 npm::resolve_npm(
-                    &node_path(),
-                    app.path()
-                        .resource_dir()
-                        .ok()
-                        .map(|dir| npm::bundled_cli(&dir))
-                        .as_deref(),
+                    &node_path(resource_dir.as_deref()),
+                    resource_dir.as_deref().map(npm::bundled_cli).as_deref(),
                     &std::env::var_os("PATH").unwrap_or_default(),
                     std::env::current_exe()
                         .ok()
@@ -120,7 +124,7 @@ impl Host {
         };
         let servers = Servers::new(
             http.clone(),
-            StdioLauncher::new(node_path()),
+            StdioLauncher::new(node_path(resource_dir.as_deref())),
             Arc::clone(&log),
             ports.clone(),
         );
@@ -326,5 +330,15 @@ mod tests {
         assert_eq!(read[0].id, "fs");
         snapshot.replace(Vec::new());
         assert!(snapshot.read().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_runs_the_node_in_the_resource_folder() {
+        let resources = tempfile::tempdir().expect("tempdir");
+        let bin = resources.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::write(bin.join("node"), "").expect("node");
+        assert_eq!(node_path(Some(resources.path())), bin.join("node"));
     }
 }

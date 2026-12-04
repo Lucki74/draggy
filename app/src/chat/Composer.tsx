@@ -7,6 +7,7 @@ import ModelChoices from "../providers/ModelChoices";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import Logo from "../Logo";
 import { displayModelName, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
 import { useSlowModel } from "./useSlowModel";
@@ -480,8 +481,10 @@ export function Composer({
 
     const modelGlyph = modelProvider ? (
         <ProviderIcon type={modelProvider.type} name={modelProvider.label} size="w-4 h-4" />
+    ) : isRemote(model) ? (
+        <Icon name="cloud" size={16} />
     ) : (
-        <Icon name={!isRemote(model) ? "cpu" : "cloud"} size={16} />
+        <Logo className="w-4 h-4" />
     );
 
     const canSend = (input.trim() !== "" || attachedFiles.length > 0) && !unavailable;
