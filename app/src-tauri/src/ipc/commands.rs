@@ -23,6 +23,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:resetState" => commands_reset_state);
     register!(registry, "commands:cancel" => commands_cancel);
     register!(registry, "sandbox:status" => sandbox_status);
+    register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
@@ -49,6 +50,18 @@ fn data_dir(app: &AppHandle) -> PathBuf {
 
 async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// The pinned image's name, when it is the one set up here; otherwise null.
+async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let ready =
+        vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await["state"] == "ready";
+    Ok(draggy_tools::vm::setup::image_name()
+        .filter(|_| ready)
+        .map_or(
+            Value::Null,
+            |(name, suite)| json!({ "name": name, "suite": suite }),
+        ))
 }
 
 /// Downloads the sandbox. The renderer calls it only after the user agreed to the download.

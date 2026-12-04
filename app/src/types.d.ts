@@ -349,20 +349,20 @@ export interface RunnerProbe {
 }
 
 export interface UpdaterState {
-  status:
-    | "idle"
-    | "disabled"
-    | "checking"
-    | "available"
-    | "current"
-    | "downloading"
-    | "ready"
-    | "installing"
-    | "error";
+  status: "idle" | "disabled" | "checking" | "available" | "current" | "downloading" | "installing" | "error";
   version: string | null;
   percent: number;
   notes: string | null;
-  error: string | null;
+  /** When the update was published, in milliseconds. */
+  releasedAt?: number | null;
+  /** Bytes to download, when the feed says. */
+  size?: number | null;
+  /** With status "error": what failed. */
+  failed?: "check" | "download" | "install" | null;
+  /** Why, as a code: timeout, unreachable, server, feed or other. */
+  reason?: string | null;
+  /** When a check last got an answer, in milliseconds. */
+  checkedAt?: number | null;
 }
 
 export interface BrowserBarState {
@@ -1669,6 +1669,8 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
+  /** Install a found update at startup. Checks run either way. */
+  autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
@@ -2222,6 +2224,8 @@ declare global {
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
         status: () => Promise<SandboxStatus>;
+        /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
+        image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
@@ -2326,7 +2330,8 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        check: () => Promise<UpdaterState>;
+        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up. */
+        check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };

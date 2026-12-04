@@ -150,6 +150,7 @@ jobs:
               'windows-x86_64' = [ordered]@{
                 signature = (Get-Content -Raw -LiteralPath $sigPath).Trim()
                 url       = "https://github.com/$env:REPO/releases/download/b-$env:N/draggy_${version}_setup.exe"
+                size      = (Get-Item -LiteralPath $installer).Length
               }
             }
           }
