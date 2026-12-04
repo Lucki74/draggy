@@ -183,6 +183,12 @@ describe("the Updates tab", () => {
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
+  it("keeps a newer engine build on the tab when its install failed, and says so", async () => {
+    await show({ status: "current", engine: "b11203", engineFailed: true });
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
+    expect(screen.getByText("The install failed. Something went wrong. Diagnostics has the details.")).toBeTruthy();
+  });
+
   it("names the reason a check failed and the last one that worked", async () => {
     const good = at(1, 22, 40);
     await show({ status: "error", failed: "check", reason: "timeout", checkedAt: good });

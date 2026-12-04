@@ -363,6 +363,8 @@ export interface UpdaterState {
   reason?: string | null;
   /** A newer local engine build that was found and not installed: auto-update is off or a model is running. */
   engine?: string | null;
+  /** The last try to install `engine` failed; Diagnostics has why. */
+  engineFailed?: boolean;
   /** When a check last got an answer, in milliseconds. */
   checkedAt?: number | null;
 }

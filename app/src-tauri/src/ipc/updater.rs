@@ -46,6 +46,8 @@ pub struct State {
     reason: Option<&'static str>,
     /// A newer local engine build that was found and not installed.
     engine: Option<String>,
+    /// Whether the last try to install `engine` failed.
+    engine_failed: bool,
     checked_at: Option<i64>,
 }
 
@@ -61,6 +63,7 @@ impl State {
             failed: None,
             reason: None,
             engine: None,
+            engine_failed: false,
             checked_at: None,
         }
     }
@@ -104,6 +107,7 @@ impl State {
                     released_at,
                     size,
                     engine: self.engine.take(),
+                    engine_failed: self.engine_failed,
                     ..Self::idle()
                 };
             }
@@ -111,6 +115,7 @@ impl State {
                 *self = Self {
                     status: "current",
                     engine: self.engine.take(),
+                    engine_failed: self.engine_failed,
                     ..Self::idle()
                 }
             }
@@ -362,13 +367,23 @@ fn check_engine(app: &AppHandle, force: bool) {
         ENGINE_CHECKING.store(false, Ordering::SeqCst);
         // A check that got no answer leaves the last one on the tab.
         if let Some(status) = status {
-            let available = match status {
-                UpdateStatus::Available { tag } => Some(tag),
-                _ => None,
-            };
-            set(&app, |s| s.engine = available);
+            let (available, failed) = engine_shown(status);
+            set(&app, |s| {
+                s.engine = available;
+                s.engine_failed = failed;
+            });
         }
     });
+}
+
+/// The engine build the tab names, and whether installing it failed. A failure stays until a later check installs it or
+/// finds nothing newer.
+fn engine_shown(status: UpdateStatus) -> (Option<String>, bool) {
+    match status {
+        UpdateStatus::Available { tag } => (Some(tag), false),
+        UpdateStatus::Failed { tag, .. } => (Some(tag), true),
+        _ => (None, false),
+    }
 }
 
 fn offer(app: &AppHandle, update: Update) {
@@ -729,5 +744,20 @@ mod tests {
         ] {
             assert!(value[key].is_null(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_failed_engine_install_stays_named_on_the_tab() {
+        let failed = UpdateStatus::Failed {
+            tag: "b12870".to_owned(),
+            error: "swap refused".to_owned(),
+        };
+        assert_eq!(engine_shown(failed), (Some("b12870".to_owned()), true));
+        let found = UpdateStatus::Available {
+            tag: "b12870".to_owned(),
+        };
+        assert_eq!(engine_shown(found), (Some("b12870".to_owned()), false));
+        assert_eq!(engine_shown(UpdateStatus::Recent), (None, false));
+        assert_eq!(json!(State::idle())["engineFailed"], false);
     }
 }

@@ -172,7 +172,14 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
         {state?.engine && (
           <Row
             label={t("updateEngineAvailable").replace("{tag}", state.engine)}
-            icon={<Icon name="download-simple" size={20} className="text-accent-ink" />}
+            description={state.engineFailed ? `${t("updateInstallFailed")}. ${t("updateReasonOther")}` : undefined}
+            icon={
+              state.engineFailed ? (
+                <Icon name="warning-circle" size={20} className="text-danger" />
+              ) : (
+                <Icon name="download-simple" size={20} className="text-accent-ink" />
+              )
+            }
           />
         )}
         <Row label={t("updateChannel")}>
