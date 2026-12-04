@@ -56,7 +56,7 @@ async fn sandbox_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 /// The pinned image's name, when it is the one set up here; otherwise null.
 async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let ready =
-        vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await["state"] == "ready";
+        vm::status(&data_dir(&app), resource_dir(&app).as_deref(), false).await["state"] == "ready";
     Ok(draggy_tools::vm::setup::image_name()
         .filter(|_| ready)
         .map_or(
