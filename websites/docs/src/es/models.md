@@ -72,7 +72,7 @@ Un Mac no tiene memoria de vídeo separada, así que Draggy usa el 75 % de su me
 | Desde 128 GB | Qwen 3.8 Flash-Next, Q3 | Qwen 3.8 Flash-Next |
 | Desde 192 GB | DeepSeek V4 Flash, Q3 | DeepSeek V4 Flash |
 
-Un Mac con procesador Intel no es Apple silicon. Draggy dimensiona sus modelos con las reglas de la sección Windows y Linux de arriba.
+En macOS, Draggy solo es compatible con Apple silicon. Los Mac con procesador Intel no son compatibles.
 
 ## Leer la cifra de la GPU
 

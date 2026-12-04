@@ -24,7 +24,7 @@ Cada compilación de Draggy es una release en GitHub, con sus notas e instalador
 ## Compilación 17
 
 - Draggy funciona con la misma app Tauri en Windows, macOS y Linux.
-- macOS vuelve como una sola app universal para Mac con Apple silicon e Intel con macOS 14 o posterior. Está firmada ad hoc, así que la primera vez haz clic derecho y elige **Abrir**.
+- macOS vuelve, para Mac con Apple silicon y macOS 14 o posterior. Está firmada ad hoc, así que la primera vez haz clic derecho y elige **Abrir**.
 - Linux recibe una AppImage junto a los paquetes .deb y .rpm.
 - Cada sistema se actualiza desde su propio canal firmado. En Windows, la compilación 16 no puede actualizarse sola: instala la compilación 17 a mano una vez.
 - Las herramientas de vídeo en macOS y Linux usan un ffmpeg incluido.
