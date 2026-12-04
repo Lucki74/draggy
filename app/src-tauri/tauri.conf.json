@@ -44,6 +44,8 @@
     },
     "publisher": "The Draggy authors",
     "copyright": "Copyright © 2026 The Draggy authors",
+    "category": "DeveloperTool",
+    "shortDescription": "A local AI assistant and coding agent",
     "windows": {
       "nsis": {
         "installMode": "currentUser",
