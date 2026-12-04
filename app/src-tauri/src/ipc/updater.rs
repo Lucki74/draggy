@@ -214,7 +214,7 @@ async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!(published(&app)))
 }
 
-/// Installs a newer local engine build on the user's explicit button press, even with auto-update off (U24).
+/// Installs the newer engine build the tab names when the user presses Install, with auto-update on or off.
 async fn install_engine_now(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let snap = snapshot();
     if snap.engine.is_some() {

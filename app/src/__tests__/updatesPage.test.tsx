@@ -177,7 +177,7 @@ describe("the Updates tab", () => {
     expect(screen.getByRole("button", { name: "Install and restart" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("names a newer engine build with an Install button even when auto-update is off (U24)", async () => {
+  it("names a newer engine build with an Install button when auto-update is off", async () => {
     settings = { ...defaultSettings, autoUpdate: false };
     await show({ status: "current", engine: "b11203" });
     expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
