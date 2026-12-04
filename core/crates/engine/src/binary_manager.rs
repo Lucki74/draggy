@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::card_probe;
 use crate::command::{CommandRunner, ProcessSpec, run_text};
 use crate::js;
 use crate::platform::{Arch, Os, Platform};
@@ -457,20 +458,15 @@ impl RunnerOptions {
     }
 }
 
-/// Picks the GPU backend the engine folder can run, with the options the shell set.
+/// Picks the GPU backend the engine folder can run. A Windows ROCm build counts once the probe saw it use the card.
 pub fn detect_gpu_runner(
     platform: &Platform,
     llama_dir: &Path,
     vram_gb: f64,
     nvidia: bool,
 ) -> GpuRunner {
-    detect_gpu_runner_with(
-        platform,
-        llama_dir,
-        vram_gb,
-        nvidia,
-        RunnerOptions::current(),
-    )
+    let rocm = card_probe::recorded(&read_engine_meta(llama_dir)) == Some(true);
+    detect_gpu_runner_with(platform, llama_dir, vram_gb, nvidia, RunnerOptions { rocm })
 }
 
 /// Picks the GPU backend the engine folder can run. Sub-folder layouts come from Ollama installs, flat ones from llama.cpp releases.
@@ -1200,26 +1196,33 @@ where
     outcome
 }
 
-/// The server a model start runs: a missing engine, or a Windows ROCm one while no server is `serving`, is installed
-/// first; `install` gets a line saying which, and when it fails the engine found is kept.
-pub async fn server_for_start<F>(
+/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a Windows
+/// ROCm build that does not compute on the card, while no server is `serving`. When the install fails the engine found is
+/// kept; `install` gets a line saying why it runs.
+pub async fn server_for_start<R, F>(
+    runner: &R,
     platform: &Platform,
     user_data: &Path,
+    vram_gb: f64,
+    nvidia: bool,
     serving: bool,
     install: impl FnOnce(&'static str) -> F,
 ) -> Result<PathBuf, SetupFailure>
 where
+    R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
     let found = find_llama_binary(platform, Some(user_data));
-    let own = platform.engine_dir(user_data);
     let reason = match &found {
         None => "found no engine; installing it",
-        // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
-        Some(binary) if !serving && binary.starts_with(&own) && is_windows_rocm(platform, &own) => {
-            "replacing the Windows ROCm engine with the Vulkan build"
+        // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
+        Some(binary) if serving || !binary.starts_with(platform.engine_dir(user_data)) => {
+            return Ok(binary.clone());
         }
-        Some(binary) => return Ok(binary.clone()),
+        Some(binary) => match repair_reason(runner, platform, user_data, vram_gb, nvidia).await {
+            Some(reason) => reason,
+            None => return Ok(binary.clone()),
+        },
     };
     match install(reason).await {
         SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
@@ -1227,11 +1230,37 @@ where
     }
 }
 
-/// Windows ROCm builds lack hipBLAS and run on the CPU, and the Windows runner table skips them.
-fn is_windows_rocm(platform: &Platform, llama_dir: &Path) -> bool {
-    let meta = read_engine_meta(llama_dir);
+/// Why the build `engine.json` records in Draggy's own folder is replaced at a model start, or None to keep it.
+async fn repair_reason(
+    runner: &impl CommandRunner,
+    platform: &Platform,
+    user_data: &Path,
+    vram_gb: f64,
+    nvidia: bool,
+) -> Option<&'static str> {
+    // Windows on Arm has no GPU build to move to.
+    if vram_gb <= 0.0 || (platform.os == Os::Windows && platform.arch == Arch::Arm64) {
+        return None;
+    }
+    let llama_dir = platform.engine_dir(user_data);
+    let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
-    platform.os == Os::Windows && (variant.starts_with("rocm") || variant.starts_with("hip"))
+    if variant == "cpu" {
+        return Some("replacing the CPU engine with a build for the graphics card");
+    }
+    if platform.os != Os::Windows || !(variant.starts_with("rocm") || variant.starts_with("hip")) {
+        return None;
+    }
+    // Two starts at once would both run the probe.
+    let one_probe = INSTALL.lock().await;
+    let works =
+        card_probe::uses_card(runner, platform, user_data, &llama_dir, vram_gb, nvidia).await;
+    drop(one_probe);
+    if works {
+        tracing::info!(target: "engine.binary", variant, "the ROCm engine computes on the card; keeping it");
+        return None;
+    }
+    Some("replacing the Windows ROCm engine, which does not use the card, with the Vulkan build")
 }
 
 async fn run_setup<R, D, X>(
