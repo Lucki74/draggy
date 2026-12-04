@@ -44,7 +44,7 @@ Runs `tauri dev`. It stages the node.exe sidecar, then starts Vite on port 5173 
 npm run tauri:build
 ```
 
-On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tauri.release.conf.json`, which turns on updater artifacts. The installer lands in `src-tauri/target/release/bundle/nsis/`. The script calls PowerShell, so on macOS and Linux run `bash scripts/fetch-sidecars-unix.sh mac` (or `linux`) once, then `npm run tauri:build:unix`.
+On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tauri.release.conf.json`, which turns on updater artifacts. The installer lands in `src-tauri/target/release/bundle/nsis/`. The script calls PowerShell, so on macOS and Linux run `bash scripts/fetch-sidecars-unix.sh mac` (or `linux`) once, on macOS also `bash scripts/build-ffmpeg-mac.sh`, then `npm run tauri:build:unix`.
 
 ```bash
 npm run stage:sidecars
@@ -64,7 +64,7 @@ APPDATA=/tmp/draggy-dev npx tauri dev
 npx tauri build --debug
 ```
 
-Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/fetch-sidecars-unix.sh mac` fills from `scripts/ffmpeg-pin-macos.json`; only a debug build falls back to the `ffmpeg` on `PATH`.
+Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/build-ffmpeg-mac.sh` fills by building the LGPL source pinned in `scripts/ffmpeg-pin-macos.json` for both architectures (a few minutes); only a debug build falls back to the `ffmpeg` on `PATH`.
 
 Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the usual macOS data folder. Set `APPDATA` to keep a dev run away from it; the data then goes to `$APPDATA/Draggy`. `APPDATA` does not move the webview's storage: WKWebView keeps it in `~/Library/WebKit/<bundle id>`, or `~/Library/WebKit/draggy-win` under `tauri dev`. The bundle id is `com.draggy.app`, the same as the retired Swift app's, so do not open a built `.app` on a Mac that still has the Swift app's data.
 

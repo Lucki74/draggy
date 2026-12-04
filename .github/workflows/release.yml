@@ -189,10 +189,22 @@ jobs:
 
       - run: npm ci
 
-      # vendor/ is git-ignored, so the pinned node, ffmpeg and ffprobe for both architectures are fetched and checked
-      # against node-pin-macos.json and ffmpeg-pin-macos.json. stage-sidecars-mac.sh lipos them during the build.
+      # vendor/ is git-ignored, so the pinned node for both architectures is fetched and checked against
+      # node-pin-macos.json. stage-sidecars-mac.sh lipos the sidecars during the build.
       - name: Fetch the pinned sidecars
         run: bash scripts/fetch-sidecars-unix.sh mac
+
+      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source; only a pin or script change rebuilds it.
+      - name: Restore the LGPL ffmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
+
+      - name: Build the LGPL ffmpeg and ffprobe
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-ffmpeg-mac.sh
 
       - name: Set the version
         env:
