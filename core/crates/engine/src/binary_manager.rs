@@ -1134,6 +1134,14 @@ where
     // One install at a time: a second caller waits, then finds the first one's engine in place.
     let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
+    // A kill between the two renames of a replacement leaves the engine only in `.old`.
+    let old = PathBuf::from(format!("{}.old", llama_dir.display()));
+    if !llama_dir.exists()
+        && old.join(platform.server_name()).exists()
+        && let Err(error) = fs::rename(&old, &llama_dir)
+    {
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
+    }
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
         runner_type: state.runner_type,
@@ -1175,7 +1183,7 @@ where
 }
 
 /// The server a model start runs: a missing engine, or a Windows ROCm one while no server is `serving`, is installed
-/// first; `install` gets the reason, and when it fails the engine found is kept.
+/// first; `install` gets a line saying which, and when it fails the engine found is kept.
 pub async fn server_for_start<F>(
     platform: &Platform,
     user_data: &Path,
@@ -1188,10 +1196,10 @@ where
     let found = find_llama_binary(platform, Some(user_data));
     let own = platform.engine_dir(user_data);
     let reason = match &found {
-        None => "found no engine",
+        None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
         Some(binary) if !serving && binary.starts_with(&own) && is_windows_rocm(platform, &own) => {
-            "found a Windows ROCm engine, which runs on the CPU"
+            "replacing the Windows ROCm engine with the Vulkan build"
         }
         Some(binary) => return Ok(binary.clone()),
     };
