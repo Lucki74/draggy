@@ -9,6 +9,7 @@ const UNAVAILABLE = {
   arch: "sandboxUnavailableArch",
   noKvm: "sandboxUnavailableNoKvm",
   kvmDenied: "sandboxUnavailableKvmDenied",
+  noHypervisor: "sandboxUnavailableNoHypervisor",
   noLauncher: "sandboxUnavailableNoLauncher",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",

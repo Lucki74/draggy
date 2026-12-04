@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { PERMISSION_MODES, YOLO_CONFIRM } from "../app/modes";
+import { commandsOnTheMac, permissionModes, yoloConfirm } from "../app/modes";
+import { useSandbox } from "../app/sandbox";
 import { Button, Chip, Dialog, Icon, Menu, type MenuEntry } from "../ui";
 import type { PermissionMode } from "../types";
 
@@ -23,10 +24,11 @@ export default function PermissionPicker({
   t,
 }: PermissionPickerProps) {
   const [askYolo, setAskYolo] = useState(false);
-  const current =
-    PERMISSION_MODES.find((one) => one.id === mode) ?? PERMISSION_MODES[1];
+  const onTheMac = commandsOnTheMac(useSandbox().status);
+  const modes = permissionModes(onTheMac);
+  const current = modes.find((one) => one.id === mode) ?? modes[1];
 
-  const items: MenuEntry[] = PERMISSION_MODES.map((option) => {
+  const items: MenuEntry[] = modes.map((option) => {
     const disabled = toolsUnavailable && option.id !== "plan";
     return {
       id: option.id,
@@ -81,7 +83,7 @@ export default function PermissionPicker({
         open={askYolo}
         onClose={() => setAskYolo(false)}
         title={t("permissionAuto")}
-        description={t(YOLO_CONFIRM)}
+        description={t(yoloConfirm(onTheMac))}
         closeLabel={t("closeDialog")}
         width={400}
         actions={

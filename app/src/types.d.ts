@@ -291,7 +291,7 @@ export interface CommandResult {
   shell?: string;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
-  /** Linux sandbox VM: what the guest did to git in the project so far. */
+  /** The sandbox: what the guest did to git in the project so far. */
   gitNotice?: SandboxGitNotice;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
@@ -1521,6 +1521,7 @@ export interface ExchangeRates {
 /** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
   | { state: "loading" }
+  /** An Intel Mac, which has no sandbox. */
   | { state: "macos" }
   | { state: "ready" }
   /** `resume` on Windows: WSL's step ran, from the installer or the notice, and only the download is left. */
@@ -1533,6 +1534,7 @@ export type SandboxStatus =
         | "arch"
         | "noKvm"
         | "kvmDenied"
+        | "noHypervisor"
         | "noLauncher"
         | "noLibkrun"
         | "noZstd"
@@ -1671,7 +1673,7 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Install a found update at startup. Checks run either way. */
   autoUpdate?: boolean;
-  /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
+  /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
