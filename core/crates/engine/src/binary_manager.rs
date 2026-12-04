@@ -1151,6 +1151,10 @@ where
     let found = find_llama_binary(platform, user_data);
     let own = platform.engine_dir(user_data);
     let reason = match &found {
+        // Setup puts it back from `.old` without a request.
+        None if old_dir(&own).join(platform.server_name()).exists() => {
+            "found the engine an interrupted update left aside; putting it back"
+        }
         None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
         Some(_) if !serving && is_windows_rocm(platform, &own) => {

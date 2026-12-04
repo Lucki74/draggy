@@ -2167,6 +2167,16 @@ async fn a_model_start_says_why_it_installs() {
         reason(empty.path().to_path_buf()).await,
         "found no engine; installing it"
     );
+    let interrupted = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(interrupted.path());
+    write(
+        &PathBuf::from(format!("{}.old", llama.display())).join("llama-server.exe"),
+        "x",
+    );
+    assert_eq!(
+        reason(interrupted.path().to_path_buf()).await,
+        "found the engine an interrupted update left aside; putting it back"
+    );
     let rocm = tempfile::tempdir().expect("temp dir");
     engine_left_by(
         &platform.engine_dir(rocm.path()),
