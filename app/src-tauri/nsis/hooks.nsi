@@ -1,11 +1,17 @@
 ; Runs before Tauri copies files. Closes a running app and removes the Electron build, leaving %APPDATA%\Draggy alone.
-; The Electron installer put its build in LOCALAPPDATA\Programs (per user) or Program Files (per machine).
+; With _?= the Electron uninstaller leaves itself and its folder behind, and every later install would run it again.
 !macro NSIS_HOOK_PREINSTALL
   nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
-  IfFileExists "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" 0 +2
-  ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
-  IfFileExists "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" 0 +2
-  ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
+  ${If} ${FileExists} "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
+    ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
+    Delete "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
+    RMDir "$LOCALAPPDATA\Programs\Draggy"
+  ${EndIf}
+  ${If} ${FileExists} "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
+    ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
+    Delete "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
+    RMDir "$PROGRAMFILES64\Draggy"
+  ${EndIf}
 !macroend
 
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
