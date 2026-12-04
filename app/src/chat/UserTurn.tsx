@@ -17,6 +17,8 @@ export interface UserTurnProps {
   /** Opens the rewind preview for this message. */
   onRewind?: (index: number) => void;
   forkDisabled?: boolean;
+  copiedIndex: number | null;
+  copyToClipboard: (text: string, idx: number) => void;
   totalVersions: number;
   currentVersionIndex: number;
   t: (key: string) => string;
@@ -32,6 +34,8 @@ export function UserTurn({
   onFork,
   onRewind,
   forkDisabled,
+  copiedIndex,
+  copyToClipboard,
   totalVersions,
   currentVersionIndex,
   t,
@@ -45,6 +49,7 @@ export function UserTurn({
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const attachments = msg.attachments ?? [];
+  const typed = msg.typedText ?? msg.content;
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
@@ -124,8 +129,8 @@ export function UserTurn({
         >
           {/* Typed text is shown as written, so markdown characters and line breaks survive. */}
           <div className="whitespace-pre-wrap">
-            {(msg.typedText ?? msg.content).trim()
-              ? sanitizeContent(msg.typedText ?? msg.content)
+            {typed.trim()
+              ? sanitizeContent(typed)
               : attachments.length > 0
                 ? `[${t("attachedFiles")}]`
                 : ""}
@@ -136,6 +141,14 @@ export function UserTurn({
       {!isEditing && (
         <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
           <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
+          {typed.trim() !== "" && (
+            <IconButton
+              name={copiedIndex === idx ? "check" : "copy"}
+              size="sm"
+              label={t("copy")}
+              onClick={() => copyToClipboard(typed, idx)}
+            />
+          )}
           <IconButton
             name="pencil-simple"
             label={forkDisabled ? t("editBusy") : t("edit")}
