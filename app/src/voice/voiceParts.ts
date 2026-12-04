@@ -62,11 +62,17 @@ const inRepo = (repo: string, files: Record<string, number>): VoicePart[] =>
   Object.entries(files).map(([file, bytes]) => ({ path: `${repo}/resolve/main/${file}`, bytes }));
 
 /** The recognizer for `language` on `device`, and Supertonic with the voice the settings name. */
-export function voiceParts(language: string, device: SpeechDevice, voice: string): { label: string; parts: VoicePart[] } {
+export function voiceParts(
+  language: string,
+  device: SpeechDevice,
+  voice: string,
+): { reference: string; label: string; parts: VoicePart[] } {
   const recognizerModel = speechModelFor(language);
   const recognizer = RECOGNIZERS[recognizerModel];
   const style = resolveNeuralVoice(voice);
   return {
+    // Names what is in the list, so a changed language queues the new files rather than the old ones.
+    reference: `voice:${recognizerModel}:${device}:${style}`,
     label: `${recognizer.label} + Supertonic 3`,
     parts: [
       ...inRepo(recognizerModel, { ...recognizer.common, ...recognizer[device] }),
@@ -75,10 +81,15 @@ export function voiceParts(language: string, device: SpeechDevice, voice: string
   };
 }
 
-/** The same probe both voice workers make before they pick their weights. */
+/** How long setup waits for the adapter before it counts the wasm weights. */
+const PROBE_MS = 2000;
+
+/** The same probe both voice workers make before they pick their weights. Setup waits for it, so a
+ * request that never settles counts as no adapter, the workers' answer for a failed probe. */
 export async function speechDevice(): Promise<SpeechDevice> {
   try {
-    return (await navigator.gpu?.requestAdapter()) ? "webgpu" : "wasm";
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), PROBE_MS));
+    return (await Promise.race([navigator.gpu?.requestAdapter(), timeout])) ? "webgpu" : "wasm";
   } catch (error) {
     logSwallow("voice", error, "webgpu probe failed: the wasm weights are counted");
     return "wasm";

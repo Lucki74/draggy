@@ -103,6 +103,17 @@ const VOICE_FILES: Record<string, number> = {
   "draggy://models/Supertone/supertonic-3/resolve/main/onnx/vocoder.onnx": 101424195,
   "draggy://models/Supertone/supertonic-3/resolve/main/voice_styles/F1.json": 292046,
 };
+/** The same for French, which Whisper Base hears. */
+const FRENCH_VOICE_FILES: Record<string, number> = {
+  "draggy://models/onnx-community/whisper-base/resolve/main/config.json": 2243,
+  "draggy://models/onnx-community/whisper-base/resolve/main/generation_config.json": 3832,
+  "draggy://models/onnx-community/whisper-base/resolve/main/preprocessor_config.json": 339,
+  "draggy://models/onnx-community/whisper-base/resolve/main/tokenizer.json": 2480466,
+  "draggy://models/onnx-community/whisper-base/resolve/main/tokenizer_config.json": 282682,
+  "draggy://models/onnx-community/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx": 23201314,
+  "draggy://models/onnx-community/whisper-base/resolve/main/onnx/decoder_model_merged_quantized.onnx": 53693315,
+  ...Object.fromEntries(Object.entries(VOICE_FILES).filter(([url]) => url.includes("supertonic"))),
+};
 const VOICE_BYTES = Object.values(VOICE_FILES).reduce((sum, bytes) => sum + bytes, 0);
 
 /** Records each URL fetched; with `hold`, every answer waits for release(). */
@@ -381,6 +392,29 @@ describe("the preferences step", () => {
     finish("gpt-oss-20b-GGUF.gguf");
     await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
     expect(order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
+  });
+
+  it("downloads the recognizer the row names after the language changes", async () => {
+    const { finish } = freshMachine();
+    const fetched = stubVoiceFetch();
+    render(<Harness onFinish={() => {}} />);
+    await toPreferences();
+    fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+
+    for (let step = 0; step < 4; step++) fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
+    await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
+    fireEvent.click(screen.getByRole("button", { name: en("language") }));
+    fireEvent.click(screen.getByRole("option", { name: "Français" }));
+    for (const heading of ["onbSourceTitle", "onbModelTitle", "onbPrefsTitle", "onbReadyTitle"]) {
+      await waitFor(() => expect(continueButton(fr).disabled).toBe(false));
+      fireEvent.click(continueButton(fr));
+      await screen.findByRole("heading", { name: fr(heading) });
+    }
+
+    finish("gpt-oss-20b-GGUF.gguf");
+    await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(FRENCH_VOICE_FILES).sort()));
   });
 
   it("queues the image model the card and RAM can carry, into the image folder", async () => {

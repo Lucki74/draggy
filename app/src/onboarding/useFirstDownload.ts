@@ -56,7 +56,7 @@ export interface FirstDownload {
   engineIdle(): Promise<void>;
   /** Waits for the model, then runs one at a time: never beside the model, which matters most. */
   queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"], parts?: VoicePart[]): void;
-  /** Takes an extra out of the queue, or stops it and removes what it wrote. */
+  /** Takes an extra out of the queue, or stops it. Voice files already fetched stay in the cache. */
   dropExtra(reference: string): void;
 }
 

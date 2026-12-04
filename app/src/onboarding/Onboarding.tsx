@@ -54,7 +54,6 @@ interface Surroundings {
 }
 
 const EXTRA_KINDS = ["voice", "library", "image"] as const;
-const VOICE_REFERENCE = "voice";
 const EXTRA_LABELS = { voice: "onbExtraVoice", library: "onbExtraLibrary", image: "onbExtraImage" } as const;
 
 /** The extra each kind downloads on this machine, as its own feature would size it on first use.
@@ -231,8 +230,10 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     // The engine still installs for the Library and voice; no model of Draggy's own is fetched.
     if (step === "provider" && path === "provider") download.withoutModel();
     if (step === "preferences" && surroundings && voice) {
-      if (extrasChosen.voice) download.queueExtra(VOICE_REFERENCE, voice.label, "voice", voice.parts);
-      else download.dropExtra(VOICE_REFERENCE);
+      for (const extra of download.extras) {
+        if (extra.kind === "voice" && (!extrasChosen.voice || extra.reference !== voice.reference)) download.dropExtra(extra.reference);
+      }
+      if (extrasChosen.voice) download.queueExtra(voice.reference, voice.label, "voice", voice.parts);
       const tiers = extraTiers(surroundings.plan.specs);
       for (const kind of ["library", "image"] as const) {
         const tier = tiers[kind];
