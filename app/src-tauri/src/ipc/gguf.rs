@@ -387,7 +387,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         );
         let outcome = rollback_engine(&platform, &engines.user_data);
         if outcome.rolled_back
-            && let Some(restored) = find_llama_binary(&platform, Some(&engines.user_data))
+            && let Some(restored) = find_llama_binary(&platform, &engines.user_data)
         {
             result = llama.start(build_request(restored)).await;
             if result.is_ok() {

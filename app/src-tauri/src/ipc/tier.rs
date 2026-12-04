@@ -70,7 +70,7 @@ async fn build_catalog(
     } else {
         DEFAULT_CONTEXT_TOKENS
     };
-    let llama = find_llama_binary(&host_platform(), Some(&engines.user_data));
+    let llama = find_llama_binary(&host_platform(), &engines.user_data);
     let llamacpp_stream = match &llama {
         Some(binary) => {
             let setup = EngineSetup::new(engines).await;

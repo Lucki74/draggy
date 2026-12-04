@@ -1,4 +1,4 @@
-//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download, adoption and the folder swap.
+//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download and the folder swap.
 //! Network, unpacking and process calls go through traits.
 
 use std::fs;
@@ -39,13 +39,6 @@ const NVIDIA_LINUX_DRIVER: [&str; 5] = [
     "/usr/lib/wsl/lib/libcuda.so.1",
 ];
 
-static BASE_LIBRARY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok());
-static ENGINE_LIBRARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(lib)?(ggml|llama|mtmd)[^\\/]*\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok()
-});
-static RUNNER_FOLDER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^(cuda_v[0-9]+|vulkan|rocm|hip|metal)$").ok());
 static MACOS_ARCHIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-bin-macos-").ok());
 static VARIANT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-bin-(?:win|ubuntu)-(.+?)-(?:x64|arm64)\.").ok());
@@ -272,75 +265,10 @@ pub struct Toolkit<'a, R: CommandRunner, D: Downloader, X: Extractor> {
     pub clock: &'a (dyn Fn() -> i64 + Sync),
 }
 
-/// The folders where the engine might already be, most specific first.
-fn join_all(base: &str, parts: &[&str]) -> PathBuf {
-    parts
-        .iter()
-        .fold(PathBuf::from(base), |path, part| path.join(part))
-}
-
-/// Folders that may already hold a llama-server, most specific first.
-pub fn candidate_dirs(platform: &Platform) -> Vec<PathBuf> {
-    let env = &platform.env;
-    let mut dirs = if platform.os == Os::Windows {
-        vec![
-            join_all(
-                env.get("LOCALAPPDATA"),
-                &["Programs", "Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles", r"C:\Program Files"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(env.get("LOCALAPPDATA"), &["Programs", "llama.cpp"]),
-        ]
-    } else {
-        // DRAGGY_FS_ROOT re-roots the system folders so a test does not pick up an engine installed on its host.
-        let root = env.or("DRAGGY_FS_ROOT", "/");
-        vec![
-            join_all(root, &["usr", "local", "bin"]),
-            join_all(root, &["usr", "bin"]),
-            join_all(env.get("HOME"), &[".local", "bin"]),
-            join_all(root, &["usr", "local", "lib", "ollama"]),
-            join_all(root, &["usr", "lib", "ollama"]),
-            join_all(
-                root,
-                &["Applications", "Ollama.app", "Contents", "Resources"],
-            ),
-        ]
-    };
-    dirs.extend(
-        env.get("PATH")
-            .split(platform.delimiter())
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-    );
-    dirs
-}
-
-/// Looks for llama-server in the app's own engine folder, then in the folders in [`candidate_dirs`].
-pub fn find_llama_binary(platform: &Platform, user_data: Option<&Path>) -> Option<PathBuf> {
-    let name = platform.server_name();
-    if let Some(dir) = user_data {
-        let custom = platform.engine_dir(dir).join(name);
-        if custom.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server in user data");
-            return Some(custom);
-        }
-    }
-    for dir in candidate_dirs(platform) {
-        let file = dir.join(name);
-        if file.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server on PATH");
-            return Some(file);
-        }
-    }
-    tracing::debug!(target: "engine.binary", "no llama-server binary discovered");
-    None
+/// Draggy's own llama-server, the only one it runs: one found on PATH or in Homebrew is never used.
+pub fn find_llama_binary(platform: &Platform, user_data: &Path) -> Option<PathBuf> {
+    let binary = platform.engine_dir(user_data).join(platform.server_name());
+    binary.exists().then_some(binary)
 }
 
 /// The release asset a machine is steered to at first, before the release list is read.
@@ -545,8 +473,8 @@ pub fn engine_environment(
 ) -> EngineEnvironment {
     let binary_path = explicit
         .map(Path::to_path_buf)
-        .or_else(|| find_llama_binary(platform, Some(user_data)));
-    // Runners sit beside the binary that runs, which may be an Ollama install rather than the app folder.
+        .or_else(|| find_llama_binary(platform, user_data));
+    // Runners sit beside the binary that runs.
     let llama_dir = binary_path
         .as_ref()
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -650,18 +578,6 @@ pub fn build_number(tag: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// A folder is worth copying only if the server sits beside its own libraries.
-fn is_self_contained(platform: &Platform, dir: &Path) -> bool {
-    if !dir.join(platform.server_name()).exists() {
-        return false;
-    }
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| is_match(&ENGINE_LIBRARY, &entry.file_name().to_string_lossy()))
-    })
-}
-
 /// Copies a folder tree, overwriting files that are already there.
 pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
@@ -684,41 +600,6 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
-}
-
-/// Copies a local install's server, libraries and GPU runners into `stage_dir`. Returns the folder used, or None.
-pub fn adopt_local_engine(
-    platform: &Platform,
-    llama_dir: &Path,
-    stage_dir: &Path,
-) -> io::Result<Option<PathBuf>> {
-    // A repair downloads: only a first install may take a server found elsewhere.
-    if llama_dir.join(platform.server_name()).exists() {
-        return Ok(None);
-    }
-    for source in candidate_dirs(platform) {
-        if source == llama_dir || !is_self_contained(platform, &source) {
-            continue;
-        }
-        tracing::info!(target: "engine.binary", "adopting local engine");
-        fs::create_dir_all(stage_dir)?;
-        for entry in fs::read_dir(&source)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let from = entry.path();
-            let to = stage_dir.join(&name);
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() && is_match(&RUNNER_FOLDER, &name) {
-                copy_tree(&from, &to)?;
-            } else if file_type.is_file()
-                && (name == platform.server_name() || is_match(&BASE_LIBRARY, &name))
-            {
-                fs::copy(&from, &to)?;
-            }
-        }
-        return Ok(Some(source));
-    }
-    Ok(None)
 }
 
 /// Moves a finished staging folder into place, keeping anything already there. A replacement swaps whole folders, so a
@@ -1139,7 +1020,7 @@ fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
     Ok(())
 }
 
-/// Makes sure the engine and its GPU runner sit inside the user data folder: adopts a local install or downloads one.
+/// Makes sure the engine and its GPU runner sit inside the user data folder, downloading them when missing.
 /// A bare server without a GPU runner still runs, so it stays usable when a later step fails.
 pub async fn ensure_engine_ready<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
@@ -1223,11 +1104,11 @@ where
     R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
-    let found = find_llama_binary(platform, Some(user_data));
+    let found = find_llama_binary(platform, user_data);
     let reason = match &found {
         None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
-        Some(binary) if serving || !binary.starts_with(platform.engine_dir(user_data)) => {
+        Some(binary) if serving => {
             return Ok(binary.clone());
         }
         // A repair whose download failed would otherwise wait on the network at every start.
@@ -1294,35 +1175,21 @@ where
     let now = (kit.clock)();
     let installed_at = iso_from_ms(now);
     let mut meta = Map::new();
-    let staged_root = match adopt_local_engine(platform, llama_dir, stage_dir)? {
-        Some(source) => {
-            meta.insert("variant".to_owned(), Value::from("adopted"));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            meta.insert(
-                "source".to_owned(),
-                Value::from(source.to_string_lossy().into_owned()),
-            );
-            stage_dir.to_path_buf()
-        }
-        None => {
-            tracing::info!(target: "engine.binary", "no local engine to adopt, downloading a prebuilt release");
-            let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
-            let downloaded = download_engine(
-                kit,
-                platform,
-                stage_dir,
-                profile,
-                None,
-                llama_dir.join(platform.server_name()).exists(),
-                progress,
-            )
-            .await?;
-            meta.insert("tag".to_owned(), Value::from(downloaded.tag));
-            meta.insert("variant".to_owned(), Value::from(downloaded.variant));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            downloaded.out_dir
-        }
-    };
+    let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
+    let downloaded = download_engine(
+        kit,
+        platform,
+        stage_dir,
+        profile,
+        None,
+        llama_dir.join(platform.server_name()).exists(),
+        progress,
+    )
+    .await?;
+    meta.insert("tag".to_owned(), Value::from(downloaded.tag));
+    meta.insert("variant".to_owned(), Value::from(downloaded.variant));
+    meta.insert("installedAt".to_owned(), Value::from(installed_at));
+    let staged_root = downloaded.out_dir;
     if !staged_root.join(platform.server_name()).exists() {
         return Err(BinaryError::Incomplete);
     }
