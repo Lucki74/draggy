@@ -24,7 +24,7 @@ Anything that turns content Draggy reads (a web page, a document, an extension's
 - Reading or writing outside the folders Draggy is supposed to touch, a credentials file (`.env`, `.ssh`) the file tools should refuse, or a repo that runs a program just by being looked at.
 - Running a tool, a command or an edit without the permission mode allowing it, or a remembered allowance covering more than it was given for.
 - A command or an undo outliving its turn, running outside the project folder, or writing somewhere other than where it came from.
-- A command escaping the Windows sandbox (the AppContainer launcher in `app/sandbox/`), or running outside it without the user saying yes.
+- A command escaping the command sandbox (the VM in `core/crates/tools/src/vm/`), or running outside it without the user saying yes.
 - The local API answering anyone other than a local client with the key, or an extension widget reaching the window, the network, or a tool that isn't read-only.
 - The code execution tool escaping its scratch directory or its timeout, or extension credentials leaking into a log, a crash report or a window title.
 - The updater accepting a build that didn't come from this repo, or the embedded browser leaking a session between the app and a page.

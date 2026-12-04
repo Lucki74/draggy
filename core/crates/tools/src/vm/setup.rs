@@ -28,6 +28,7 @@ struct ImageBuild {
 #[derive(Deserialize)]
 struct ImagePin {
     snapshot: String,
+    suite: String,
     amd64: ImageBuild,
     arm64: ImageBuild,
 }
@@ -129,6 +130,13 @@ pub fn pinned(kind: ImageKind) -> Option<Download> {
     })
 }
 
+/// The pinned image's name, like `trixie-20261130`, and its Debian suite.
+pub fn image_name() -> Option<(String, String)> {
+    let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
+    let day = pin.snapshot.get(..8)?;
+    Some((format!("{}-{day}", pin.suite), pin.suite))
+}
+
 /// Fetches `download` into `dir` with `fetch` and checks its SHA-256 against the pin. A file that does not match is
 /// deleted. Returns the checked file.
 pub async fn fetch_checked<F, Fut>(
@@ -194,5 +202,18 @@ mod tests {
             assert!(!image.file.ends_with(".ext4.zst") || kind == ImageKind::Disk);
             assert_eq!(image.sha256.len(), 64);
         }
+    }
+
+    #[test]
+    fn the_image_is_named_after_its_suite_and_snapshot_day() {
+        let (name, suite) = image_name().expect("pinned");
+        assert!(name.starts_with(&format!("{suite}-")), "{name}");
+        assert!(
+            pinned(ImageKind::Disk)
+                .expect("pinned")
+                .file
+                .contains(&name),
+            "{name}"
+        );
     }
 }

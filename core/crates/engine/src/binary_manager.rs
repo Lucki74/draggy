@@ -24,6 +24,8 @@ use draggy_web::policy::UrlPolicy;
 /// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+/// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
+const RELEASE_PAGES: usize = 3;
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
@@ -988,23 +990,20 @@ where
     let release = match wanted {
         Some(release) => release.clone(),
         None => {
-            let releases: Vec<Release> =
-                fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
             let now = (kit.clock)();
             // llama.cpp flags every build a prerelease, so only drafts are skipped.
-            releases
-                .into_iter()
-                .find(|entry| {
-                    !entry.draft
-                        && settled(entry.published_at.as_deref(), now)
-                        && verifiable(&pick_release_assets(
-                            platform.os,
-                            platform.arch,
-                            &entry.assets,
-                            &profile,
-                        ))
-                })
-                .ok_or(BinaryError::NoRelease)?
+            newest_release(kit.downloader, kit.policy, |entry| {
+                !entry.draft
+                    && settled(entry.published_at.as_deref(), now)
+                    && verifiable(&pick_release_assets(
+                        platform.os,
+                        platform.arch,
+                        &entry.assets,
+                        &profile,
+                    ))
+            })
+            .await?
+            .ok_or(BinaryError::NoRelease)?
         }
     };
     let picked = pick_release_assets(platform.os, platform.arch, &release.assets, &profile);
@@ -1077,6 +1076,25 @@ where
         tag: release.tag_name,
         variant,
     })
+}
+
+/// The newest release `wanted` accepts, reading the next page only while none on the pages so far does.
+pub async fn newest_release<D: Downloader>(
+    downloader: &D,
+    policy: &Mutex<UrlPolicy>,
+    wanted: impl Fn(&Release) -> bool,
+) -> Result<Option<Release>, BinaryError> {
+    for page in 1..=RELEASE_PAGES {
+        let url = format!("{RELEASES_URL}&page={page}");
+        let releases: Vec<Release> = fetch_json(downloader, policy, &url).await?;
+        if releases.is_empty() {
+            break;
+        }
+        if let Some(release) = releases.into_iter().find(&wanted) {
+            return Ok(Some(release));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether a release was published at least three days ago. A missing time counts as now.

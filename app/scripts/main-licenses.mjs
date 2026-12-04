@@ -26,7 +26,7 @@ const npmBlocks = Object.entries(found)
 // Bundled binaries that npm does not describe, listed by hand. The build runs on the system it packages.
 const ffmpeg =
   process.platform === "darwin"
-    ? { license: "GPL-3.0-or-later", url: "https://git.martin-riedl.de/ffmpeg/build-script", build: "9.0.2 from ffmpeg.martin-riedl.de" }
+    ? { license: "LGPL-3.0-or-later", url: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz", build: "9.1, built by scripts/build-ffmpeg-mac.sh" }
     : { license: "LGPL-3.0-or-later", url: "https://github.com/BtbN/FFmpeg-Builds", build: "n9.1-7-gb19b76de55, BtbN lgpl build" };
 const handListed = [
   {
@@ -34,6 +34,12 @@ const handListed = [
     license: ffmpeg.license,
     url: ffmpeg.url,
     note: `Ships as the ffmpeg and ffprobe sidecars (${ffmpeg.build}); FFmpeg source at https://github.com/FFmpeg/FFmpeg`,
+  },
+  {
+    name: "dav1d",
+    license: "BSD-2-Clause",
+    url: "https://code.videolan.org/videolan/dav1d",
+    note: "Linked into the ffmpeg and ffprobe sidecars on every system to decode AV1",
   },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>

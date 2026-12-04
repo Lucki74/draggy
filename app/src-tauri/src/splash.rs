@@ -132,8 +132,9 @@ pub fn open(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
     crate::paint_and_show(&window, data_dir)
 }
 
-/// Runs the startup: the update step unless this is first-run setup, then the main window.
-pub fn start(app: &AppHandle, setup: bool) {
+/// Runs the startup: the update step unless this is first-run setup or auto-update is off, then the main window.
+/// The app's own update checks start after it; during setup, onboarding:complete starts them.
+pub fn start(app: &AppHandle, setup: bool, auto_update: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let data_dir = app.state::<AppState>().storage.data_dir().to_path_buf();
@@ -145,8 +146,11 @@ pub fn start(app: &AppHandle, setup: bool) {
                 s.version = Some(current.clone());
             });
             hold(UPDATED_HOLD).await;
-        } else if !setup {
+        } else if !setup && auto_update {
             update_step(&app).await;
+        }
+        if !setup {
+            updater::start_after_splash(&app);
         }
         launch(&app, setup).await;
     });
@@ -186,8 +190,11 @@ async fn update_step(app: &AppHandle) {
     let current = app.package_info().version.to_string();
     let update = match found {
         Ok(Ok(Some(update))) if updater::is_newer(&update.version, &current) => update,
-        Ok(Ok(_)) => return,
-        Ok(Err(error)) => return warn(app, "launch check failed", error.to_string()),
+        Ok(Ok(_)) => return updater::launch_checked(app, Ok(())),
+        Ok(Err(error)) => {
+            updater::launch_checked(app, Err(&error));
+            return warn(app, "launch check failed", error.to_string());
+        }
         Err(_) => return warn(app, "launch check timed out", String::new()),
     };
     set(app, |s| {
