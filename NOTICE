@@ -42,9 +42,15 @@ All three include dav1d (https://code.videolan.org/videolan/dav1d), Copyright (c
 under the BSD 2-Clause license.
 FFmpeg source: https://github.com/FFmpeg/FFmpeg
 
+The Windows installer includes the embeddable Python 3.14 from python.org, which
+runs scripts in chats. Python is licensed under the Python Software Foundation
+License; its license is in the python folder next to the app.
+
 Optional engines downloaded on demand
 
-colibri (https://github.com/JustVugg/colibri) and the embeddable Python 3.12 from
-python.org are not bundled. Draggy downloads them at the user's request, verifies
-their SHA-256, and runs them as separate processes. Each keeps its own license,
-which is included in the downloaded archive.
+llama.cpp (MIT), stable-diffusion.cpp (MIT), colibri
+(https://github.com/JustVugg/colibri, Apache-2.0) with the embeddable Python it
+runs on, and the Debian image of the command sandbox are not bundled. Draggy
+downloads them at the user's request, verifies their SHA-256, and runs them as
+separate processes. Each keeps its own license, which is included in the
+downloaded archive.
