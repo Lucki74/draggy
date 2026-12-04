@@ -121,11 +121,10 @@ export interface UpdatesViewProps {
   onAutoUpdate: (on: boolean) => void;
   onCheck: () => void;
   onInstall: () => void;
-  onRestart: () => void;
 }
 
 /** The tab itself, on plain values, so every state can be drawn without the main process. */
-export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall, onRestart }: UpdatesViewProps) {
+export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall }: UpdatesViewProps) {
   const later = useLaterVersion();
   const kind = updatesKind(state, online);
   const status = statusText(kind, state, t);
@@ -172,11 +171,9 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
         </div>
         {state?.engine && (
           <Row
-            label={t("updateEngineReady").replace("{tag}", state.engine)}
+            label={t("updateEngineAvailable").replace("{tag}", state.engine)}
             icon={<Icon name="download-simple" size={20} className="text-accent-ink" />}
-          >
-            <Button onClick={onRestart}>{t("updateRestartNow")}</Button>
-          </Row>
+          />
         )}
         <Row label={t("updateChannel")}>
           <Value>{t("updateChannelReleases")}</Value>
@@ -270,7 +267,6 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
       onCheck={() => updater?.check().then(setState).catch(logged())}
       onInstall={() => updater?.install().then(setState).catch(logged())}
-      onRestart={() => updater?.restart().catch(logged())}
     />
   );
 }

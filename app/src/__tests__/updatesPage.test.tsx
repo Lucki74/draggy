@@ -31,7 +31,6 @@ let api: {
   state: UpdaterState;
   check: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
-  restart: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
   image: { name: string; suite: string } | null;
 };
@@ -53,7 +52,6 @@ beforeEach(() => {
     state: base({}),
     check: vi.fn(async () => api.state),
     install: vi.fn(async () => api.state),
-    restart: vi.fn(async () => null),
     engineBuild: "b11146",
     image: { name: "trixie-20261130", suite: "trixie" },
   };
@@ -66,7 +64,6 @@ beforeEach(() => {
         state: async () => api.state,
         check: api.check,
         install: api.install,
-        restart: api.restart,
         onState: (callback: (state: UpdaterState) => void) => {
           listeners.push(callback);
           return () => {};
@@ -177,14 +174,13 @@ describe("the Updates tab", () => {
     expect(screen.getByRole("button", { name: "Install and restart" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("offers the restart for an engine build staged in the background", async () => {
+  it("names a newer engine build it found and did not install, with nothing to press", async () => {
     await show({ status: "current", engine: "b11203" });
-    expect(screen.getByText("Local engine b11203 is ready")).toBeTruthy();
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
     expect(screen.getByText("b11146")).toBeTruthy();
     expect(screen.getByText("b11203")).toBeTruthy();
     expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
-    await act(async () => screen.getByRole("button", { name: "Restart now" }).click());
-    expect(api.restart).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("names the reason a check failed and the last one that worked", async () => {

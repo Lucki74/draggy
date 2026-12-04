@@ -340,7 +340,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       state: () => ipc.invoke("updater:state"),
       check: (options) => ipc.invoke("updater:check", options),
       install: () => ipc.invoke("updater:install"),
-      restart: () => ipc.invoke("updater:restart"),
       onState: (callback) => subscribe("updater-state", callback),
     },
 

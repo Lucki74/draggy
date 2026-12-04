@@ -57,7 +57,6 @@ export function UpdatesPreview() {
               onAutoUpdate={noop}
               onCheck={noop}
               onInstall={noop}
-              onRestart={noop}
             />
           </div>
         </div>
