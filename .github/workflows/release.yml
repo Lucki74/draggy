@@ -213,6 +213,11 @@ jobs:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
 
+      # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
+      - name: Build the sandbox launcher
+        working-directory: app/sandbox
+        run: cargo build --release
+
       - name: Build the Tauri app
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -235,8 +240,15 @@ jobs:
           version="3.0.$N"
           bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
           app="$bundle/Draggy.app"
+          launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
           codesign --force --deep --sign - "$app"
+          # --deep gives any code it signs these options, without the entitlement, so the launcher is signed after it.
+          codesign --force --sign - --entitlements sandbox/vz.entitlements "$launcher"
+          codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
+          codesign --verify --strict "$launcher"
+          codesign -d --entitlements - --xml "$launcher" | plutil -convert json -o - - | grep -qF '"com.apple.security.virtualization":true' \
+            || { echo "::error::the sandbox launcher lacks the virtualization entitlement"; exit 1; }
           for bin in "$app"/Contents/MacOS/*; do
             archs="$(lipo -archs "$bin")"
             case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::$bin is $archs, not universal"; exit 1 ;; esac
