@@ -37,6 +37,9 @@ mod host {
     const LAUNCHER: &str = "draggy-sandbox";
     /// A download that sends nothing for this long is given up.
     const STALL: Duration = Duration::from_secs(30);
+    /// WSL's own install downloads its package, so it gets as long as the image import.
+    #[cfg(windows)]
+    const WSL_STEP: Duration = Duration::from_secs(30 * 60);
     /// Told to the model when no VM can run its command, so it asks the user instead.
     const NOT_READY: &str = "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
 
@@ -96,6 +99,36 @@ mod host {
             return status;
         }
         status
+    }
+
+    /// Windows: the installer's WSL step, behind the UAC prompt. The renderer calls it only after the user agreed.
+    pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        #[cfg(windows)]
+        let result = {
+            use draggy_tools::vm::windows::WslSetupError;
+            let setup = &vms(data_dir, resource_dir).setup;
+            let elevate = |wsl: PathBuf, args: &'static str| async move {
+                super::super::elevate::run_program(&wsl, args, WSL_STEP).await
+            };
+            match setup.install_wsl_with(elevate).await {
+                Err(WslSetupError::Declined) => {
+                    return json!({ "success": false, "declined": true });
+                }
+                Err(WslSetupError::Offline(error)) => {
+                    return json!({ "success": false, "offline": true, "error": error });
+                }
+                other => other.map_err(|error| error.to_string()),
+            }
+        };
+        #[cfg(not(windows))]
+        let result: Result<(), String> = {
+            let _ = (data_dir, resource_dir);
+            Err("WSL is only for Windows.".into())
+        };
+        match result {
+            Ok(()) => json!({ "success": true }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
     }
 
     pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
@@ -348,6 +381,18 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::install(data_dir, resource_dir).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir);
+        json!({ "success": false })
+    }
+}
+
+/// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt, only after the user agreed.
+/// Answers `declined` when the user said No at the prompt, `offline` when Windows reported no internet.
+pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::install_wsl(data_dir, resource_dir).await;
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, resource_dir);
