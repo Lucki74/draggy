@@ -281,6 +281,14 @@ describe("the Updates tab", () => {
     }
   });
 
+  it("reads the engine's build again after a check installed a newer one", async () => {
+    await show({ status: "current" });
+    expect(screen.getByText("b11146")).toBeTruthy();
+    api.engineBuild = "b12870";
+    await push({ status: "current", engineInstalled: "b12870" });
+    expect(await screen.findByText("b12870")).toBeTruthy();
+  });
+
   it("leaves the sandbox out where it is not set up, and says when there is no engine", async () => {
     api.image = null;
     api.engineBuild = null;

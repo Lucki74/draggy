@@ -369,6 +369,8 @@ export interface UpdaterState {
   engineInstalling?: boolean;
   /** True when the user asked to install `engine` while a local model server was still running. */
   engineBusy?: boolean;
+  /** The build the last engine check installed. */
+  engineInstalled?: string | null;
   /** When a check last got an answer, in milliseconds. */
   checkedAt?: number | null;
 }

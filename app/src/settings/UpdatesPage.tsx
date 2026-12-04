@@ -266,7 +266,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       .status()
       .then((status) => setEngine({ tag: status.engineBuild ?? null, runner: status.hasBinary ? (status.runnerType ?? null) : null }))
       .catch(logged());
-  }, [state?.engine, state?.engineInstalling]);
+  }, [state?.engine, state?.engineInstalling, state?.engineInstalled]);
 
   const updater = window.draggy?.updater;
   return (
