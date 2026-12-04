@@ -13,7 +13,7 @@ use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::terminals::commands::{self, Request};
 use crate::terminals::elevate;
-use crate::terminals::sandbox::{self, Extras};
+use crate::terminals::launch;
 use crate::terminals::tasks::StartOptions;
 use crate::terminals::vm;
 
@@ -166,20 +166,10 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         };
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
-
-    let sandbox_options = sandboxed.then(|| sandbox::Options {
-        project: root.clone(),
-        data_dir: data_dir(&app),
-        chat_key: chat_id.clone(),
-        launcher: sandbox::launcher(resource_dir(&app).as_deref()),
-        network: !from_chat && flag(options, "network"),
-        writable: from_chat || option(options, "writable").and_then(Value::as_bool) != Some(false),
-        extras: if from_chat {
-            python_extras(&app).unwrap_or_default()
-        } else {
-            extras_from(options).unwrap_or_default()
-        },
-    });
+    // macOS has no sandbox yet: a boxed command is refused, so the model asks to run it outside.
+    if sandboxed {
+        return Ok(refused(launch::NO_SANDBOX));
+    }
 
     let shell = opt_text(options, "shell");
     let default_shell = opt_text(options, "defaultShell");
@@ -192,7 +182,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             default_shell: default_shell.as_deref(),
             cols: 120,
             rows: 30,
-            sandbox: sandbox_options.as_ref(),
         });
         return Ok(match started {
             Ok(started) => {
@@ -223,7 +212,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         timeout: option(options, "timeoutMs").and_then(Value::as_f64),
         chat_id,
         auto_detach: option(options, "autoDetach").and_then(Value::as_bool) != Some(false),
-        sandbox: sandbox_options,
         on_output: Arc::new(move |chunk: &str| {
             emit(
                 &output_app,
@@ -272,58 +260,4 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
         .ok_or_else(|| "That chat has no folder.".to_owned())?;
     fs::create_dir_all(&dir).map_err(|_| "The chat folder could not be created.".to_owned())?;
     Ok(dir)
-}
-
-/// The bundled Python on a chat command's PATH, with PYTHONHOME keeping it off any Python on the machine.
-fn python_extras(app: &AppHandle) -> Option<Extras> {
-    let mut candidates: Vec<PathBuf> = resource_dir(app)
-        .map(|dir| dir.join("python"))
-        .into_iter()
-        .collect();
-    if cfg!(debug_assertions) {
-        candidates.push(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("vendor")
-                .join("python"),
-        );
-    }
-    let python = candidates
-        .into_iter()
-        .find(|dir| dir.join("python.exe").exists())?;
-    Some(Extras {
-        read_only: vec![python.clone()],
-        path: vec![python.clone()],
-        env: vec![
-            ("PYTHONHOME".to_owned(), python.display().to_string()),
-            ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
-        ],
-    })
-}
-
-/// Extra folders and environment the renderer asks for.
-fn extras_from(options: Option<&Value>) -> Option<Extras> {
-    let extras = option(options, "extras")?;
-    let folders = |name: &str| -> Vec<PathBuf> {
-        extras
-            .get(name)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(PathBuf::from)
-            .collect()
-    };
-    let env = extras
-        .get("env")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-        .collect();
-    Some(Extras {
-        read_only: folders("readOnly"),
-        path: folders("path"),
-        env,
-    })
 }

@@ -1,5 +1,5 @@
 //! The model's commands in a sandbox: one per project from core's pool, a libkrun VM on Linux and a WSL container on
-//! Windows, set up only after the user agrees. macOS answers `none` and keeps running commands as it does.
+//! Windows, set up only after the user agrees. macOS has no sandbox and answers `macos`.
 
 use std::path::Path;
 
@@ -57,7 +57,7 @@ mod host {
         VMS.get_or_init(|| {
             #[cfg(target_os = "linux")]
             let setup = {
-                let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
+                let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
                 let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir);
                 setup.sweep_runs();

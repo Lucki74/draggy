@@ -2257,15 +2257,12 @@ declare global {
             autoDetach?: boolean;
             /** Run in the sandbox. The main process ignores this for a chat folder, which is always boxed. */
             sandbox?: boolean;
-            writable?: boolean;
-            writable?: boolean;
-            network?: boolean;
             outsideSandbox?: boolean;
             /** One command as administrator, behind the Windows UAC prompt. YOLO only. */
             elevated?: boolean;
             /** A chat with no project: run in its own folder, in the sandbox, with the network off. */
             chatFolder?: boolean;
-            /** Linux: the sandbox VM gets the network. */
+            /** The sandbox gets the network, through Draggy's proxy. */
             vmNetwork?: boolean;
           },
         ) => Promise<CommandResult>;

@@ -13,7 +13,7 @@ use super::commands::{chat_dir, flag, opt_text};
 use super::storage::workspace_root;
 use super::terminals::text;
 use super::{IpcError, Registry};
-use crate::terminals::sandbox::{Launch, Spawn};
+use crate::terminals::launch::{Launch, Spawn};
 use crate::terminals::shells::{self, Env, build_env};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
 
@@ -128,7 +128,7 @@ fn host_launch(
     default_shell: Option<&str>,
     root: &Path,
 ) -> Result<(Launch, String), String> {
-    let invocation = shells::invocation(env, command, shell, default_shell, false, &[])?;
+    let invocation = shells::invocation(env, command, shell, default_shell)?;
     let launch = Launch::direct(&Spawn {
         file: &invocation.file,
         args: &invocation.args,
@@ -339,7 +339,6 @@ mod tests {
             verbatim,
             cwd: std::env::temp_dir(),
             env: build_env(&[]),
-            grant: None,
         }
     }
 

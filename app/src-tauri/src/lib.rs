@@ -367,7 +367,6 @@ pub fn run() {
             // Core's crates log through `tracing`; without this their warnings and the sandbox's retries reach no file.
             TracingBridge::new(Arc::clone(&diag)).install();
             terminals::install_diagnostics(Arc::clone(&diag));
-            terminals::sandbox::sweep_specs(&data_dir);
             if let Err(off) = load_git_state(&data_dir) {
                 diag.warn("sandbox", &off.to_string(), None);
             }
