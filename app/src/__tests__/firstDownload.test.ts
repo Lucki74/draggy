@@ -8,6 +8,7 @@ function bridge({ engineReady = true, installs = true } = {}) {
   let hasBinary = engineReady;
   const pending = new Map<string, (result: { success: boolean }) => void>();
   const order: string[] = [];
+  const listeners = new Set<(progress: Record<string, unknown>) => void>();
   const api = {
     resolveModelUrl: vi.fn(async (reference: string) => {
       const filename = `${reference.split("/")[1].replace(":", "-")}.gguf`;
@@ -20,7 +21,10 @@ function bridge({ engineReady = true, installs = true } = {}) {
         if (installs) hasBinary = true;
         return { success: installs };
       }),
-      onProgress: vi.fn(() => () => {}),
+      onProgress: vi.fn((callback: (progress: Record<string, unknown>) => void) => {
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      }),
       downloadModel: vi.fn(({ filename }: { filename: string }) => {
         order.push(`download ${filename}`);
         return new Promise<{ success: boolean }>((resolve) => pending.set(filename, resolve));
@@ -34,7 +38,8 @@ function bridge({ engineReady = true, installs = true } = {}) {
     },
   };
   (window as unknown as { draggy: unknown }).draggy = api;
-  return { api, pending, order, finish: (filename: string) => pending.get(filename)?.({ success: true }) };
+  const progress = (event: Record<string, unknown>) => listeners.forEach((listener) => listener(event));
+  return { api, pending, order, progress, finish: (filename: string) => pending.get(filename)?.({ success: true }) };
 }
 
 afterEach(() => {
@@ -191,5 +196,37 @@ describe("the optional downloads", () => {
     await waitFor(() => expect(result.current.extras[0]?.phase).toBe("done"));
     expect(sd.downloadRepo).toHaveBeenCalledWith("org/Image-GGUF:Q4_K_M");
     expect(order).not.toContain("download Image-GGUF-Q4_K_M.gguf");
+  });
+});
+
+describe("an engine install the main process began for a local model", () => {
+  it("is followed from its progress to its end without starting anything", async () => {
+    const { api, progress } = bridge({ engineReady: false });
+    const { result } = renderHook(() => useFirstDownload(window.draggy));
+
+    act(() => progress({ label: "AI Engine", phase: "downloading", percent: 40 }));
+    expect(result.current.engine).toEqual({ phase: "running", percent: 40 });
+    act(() => progress({ label: "AI Engine", phase: "done", percent: 100 }));
+    expect(result.current.engine).toEqual({ phase: "done", percent: 100 });
+
+    act(() => progress({ label: "AI Engine", phase: "downloading", percent: 10 }));
+    act(() => progress({ label: "AI Engine", phase: "failed", percent: 100 }));
+    // The chat that started the model says what went wrong; the bar only goes away.
+    expect(result.current.engine).toEqual({ phase: "idle", percent: 0 });
+    expect(api.gguf.status).not.toHaveBeenCalled();
+    expect(api.gguf.setupEngine).not.toHaveBeenCalled();
+  });
+
+  it("leaves the setup's own install to its status check", async () => {
+    const { api, progress } = bridge({ engineReady: false, installs: false });
+    // Main ends every install with "done" or "failed" before the call itself answers.
+    api.gguf.setupEngine.mockImplementation(async () => {
+      progress({ label: "AI Engine", phase: "done", percent: 100 });
+      return { success: false };
+    });
+    const { result } = renderHook(() => useFirstDownload(window.draggy));
+    act(() => result.current.chooseModel("org/Model-GGUF:Q4"));
+
+    await waitFor(() => expect(result.current.engine).toMatchObject({ phase: "error", error: "missingGgufEngine" }));
   });
 });

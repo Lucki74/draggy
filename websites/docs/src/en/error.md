@@ -31,7 +31,7 @@ Draggy runs a small engine program to run models. Launching it failed and nothin
 
 - Restart Draggy and try again.
 - Look in your security software's quarantine for `llama-server`, and allow it.
-- Reinstall Draggy if the engine is gone. Your chats and models are kept.
+- If the engine is gone, start a local model: Draggy downloads the engine from GitHub first. If that download fails, check that this computer can reach `github.com`, then start the model again.
 
 ### The model took too long to load {#load-timeout}
 
@@ -431,6 +431,20 @@ The provider did not recognise the model name. Providers retire models and renam
 - Choose another model in the model menu.
 - In `Settings → Providers`, open the provider and press **Test** to fetch its current list.
 - Untick the model there so it stops appearing in the menus.
+
+### The model cannot use tools {#provider-tools-unsupported}
+
+Why a server refuses a request that offers tools, and where to turn tools off for a model.
+
+#### What it means
+
+Draggy sent the model its tools, such as web search and running commands, and the server refused them. Some models were never trained to call tools, and some servers need tool calling switched on, such as vLLM with `--enable-auto-tool-choice` or llama.cpp with `--jinja`.
+
+#### What to do
+
+- If the server can call tools, switch that on and send the message again.
+- If the model cannot, open `Settings → Providers`, open the provider, and turn off **Tools** next to the model. Code then works on **Plan only** with that model.
+- Or choose a model that can use tools.
 
 ### The conversation is too long for this model {#provider-context-too-long}
 

@@ -46,11 +46,16 @@ for arch in $arches; do
   fi
 
   for tool in ffmpeg ffprobe; do
-    zip="$work/$tool-$arch.zip"
-    curl -sSfL -o "$zip" "$(field "$ffmpeg_pin" "$arch.$tool.url")"
-    check "$zip" "$(field "$ffmpeg_pin" "$arch.$tool.sha256")"
+    url="$(field "$ffmpeg_pin" "$arch.$tool.url")"
+    # macOS pins a zip per tool; Linux pins one tarball holding both, fetched once.
+    archive="$work/$arch-$(basename "$url")"
+    [ -f "$archive" ] || curl -sSfL -o "$archive" "$url"
+    check "$archive" "$(field "$ffmpeg_pin" "$arch.$tool.sha256")"
     rm -rf "$work/unzip" && mkdir "$work/unzip"
-    unzip -q "$zip" -d "$work/unzip"
+    case "$archive" in
+      *.zip) unzip -q "$archive" -d "$work/unzip" ;;
+      *) tar -xf "$archive" -C "$work/unzip" ;;
+    esac
     found="$(find "$work/unzip" -type f -name "$tool" | head -1)"
     if [ -z "$found" ]; then
       echo "$tool missing from $(field "$ffmpeg_pin" "$arch.$tool.url")" >&2

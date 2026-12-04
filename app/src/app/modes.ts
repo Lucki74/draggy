@@ -1,4 +1,5 @@
 import { DEFAULT_WORKSPACE_ID } from "../workspaces";
+import { NO_SANDBOX } from "./sandbox";
 import type { AppSettings, ChatSession, PermissionMode, Workspace } from "../types";
 
 // Chat and Code are two separate places: plain conversations on one side, project folders on the
@@ -9,14 +10,18 @@ export type AppMode = "chat" | "code";
 export const MODE_KEY = "draggy_mode";
 export const LAST_PROJECT_KEY = "draggy_last_project";
 
-/** How much a project may do on its own, most careful first. Labels and hints are translation keys. */
+/** How much a project may do on its own, most careful first. Labels and hints are translation keys. A Mac has no
+ * sandbox, so there every command asks and runs on the computer, and the hints say so. */
 export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string }[] = [
   { id: "plan", label: "permissionPlan", hint: "permissionPlanHint" },
-  { id: "ask", label: "permissionAsk", hint: "permissionAskHint" },
-  { id: "acceptEdits", label: "permissionAcceptEdits", hint: "permissionAcceptEditsHint" },
-  { id: "turbo", label: "permissionTurbo", hint: "permissionTurboHint" },
-  { id: "auto", label: "permissionAuto", hint: "permissionAutoHint" },
+  { id: "ask", label: "permissionAsk", hint: NO_SANDBOX ? "permissionAskHintMac" : "permissionAskHint" },
+  { id: "acceptEdits", label: "permissionAcceptEdits", hint: NO_SANDBOX ? "permissionAcceptEditsHintMac" : "permissionAcceptEditsHint" },
+  { id: "turbo", label: "permissionTurbo", hint: NO_SANDBOX ? "permissionTurboHintMac" : "permissionTurboHint" },
+  { id: "auto", label: "permissionAuto", hint: NO_SANDBOX ? "permissionAutoHintMac" : "permissionAutoHint" },
 ];
+
+/** The question before switching to YOLO. */
+export const YOLO_CONFIRM = NO_SANDBOX ? "permissionYoloConfirmMac" : "permissionYoloConfirm";
 
 export function isProject(workspace: Workspace | null | undefined): boolean {
   return Boolean(workspace && workspace.kind === "project" && workspace.rootPath);

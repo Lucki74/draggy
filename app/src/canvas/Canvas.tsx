@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 
@@ -31,6 +31,7 @@ import {
   MARKDOWN_COMPONENTS,
   REHYPE_PLUGINS,
 } from "../chat/markdown";
+import { OpenOutsideContext } from "../chat/openFileContext";
 
 const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
@@ -71,6 +72,7 @@ export default function Canvas({
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
+  const openOutside = useContext(OpenOutsideContext);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -253,7 +255,7 @@ export default function Canvas({
             icon: <Icon name="globe-simple" size={16} />,
             onSelect: () => {
               if (onOpenBrowser) onOpenBrowser(path);
-              else void window.draggy?.files?.open?.(workspaceId, path);
+              else openOutside(path, workspaceId);
             },
           } as MenuEntry,
         ]
@@ -264,7 +266,7 @@ export default function Canvas({
             id: "open",
             label: t("openFile"),
             icon: <Icon name="arrow-square-out" size={16} />,
-            onSelect: () => void window.draggy?.openFile?.(path),
+            onSelect: () => openOutside(path, workspaceId),
           } as MenuEntry,
         ]
       : []),
@@ -382,7 +384,7 @@ export default function Canvas({
           <span className="text-xs">{baseName(path)}</span>
           <button
             type="button"
-            onClick={() => void window.draggy?.files?.open?.(workspaceId, path)}
+            onClick={() => openOutside(path, workspaceId)}
             className="rounded-sm border border-rule-control px-3 h-7 text-xs text-text-primary hover:bg-surface-raised cursor-pointer"
           >
             {t("openInEditor")}

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { articleUrl, engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf } from "../ai/llamaStream";
@@ -68,6 +70,14 @@ describe("engineFailure", () => {
     }
   });
 
+  it("words every kind a provider can fail with", () => {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../core/crates/providers/src/types.rs"), "utf8");
+    const block = source.slice(source.indexOf("pub enum ErrorKind"));
+    const kinds = [...block.slice(0, block.indexOf("}")).matchAll(/rename = "([^"]+)"/g)].map((match) => match[1]);
+    expect(kinds.length).toBeGreaterThan(10);
+    for (const kind of kinds) expect(engineFailure({ error: "x", kind }), kind).not.toContain("unknown-engine-error");
+  });
+
   it("uses what the main process says about its own failures, not its English", () => {
     const slow = engineFailure({ error: "x", kind: "load-timeout", params: { model: "big.gguf" } });
     expect(slow).toContain("big.gguf took too long to load");
@@ -135,6 +145,13 @@ describe("a provider's failure", () => {
     const said = engineFailure(failureOf({ kind: "provider-unknown-error", provider: "Groq", providerMessage: "upstream fell over" }));
     expect(said).toContain("Groq reported a problem: upstream fell over");
     expect(said).toContain("/error#provider-unknown-error");
+  });
+
+  it("says where to turn off Tools for a model the server will not give tools", () => {
+    const said = engineFailure(failureOf({ kind: "provider-tools-unsupported", status: 400, provider: "My vLLM", providerMessage: "tools param requires --jinja flag" }));
+    expect(said).toContain("turn off Tools for it in Settings → Providers, in My vLLM's list of models");
+    expect(said).toContain("tools param requires --jinja flag");
+    expect(said).toContain("/error#provider-tools-unsupported");
   });
 
   it("says who when no instance was named, in the reader's language", () => {
@@ -220,4 +237,28 @@ describe("the messages in every language", () => {
       expect(jargon).toEqual([]);
     });
   }
+});
+
+describe("a model start that could not install the missing engine", () => {
+  const causes = { unreachable: /GitHub/, checksum: /checksum/, "no-release": /three days old/, other: /could not install/ };
+
+  it("says what happened and that Draggy tries again at the next start", () => {
+    for (const [cause, says] of Object.entries(causes)) {
+      const message = engineFailure({ error: "x", kind: "engine-missing", params: { cause } });
+      expect(message, cause).toMatch(says);
+      expect(message, cause).toContain("the next time you start a local model");
+      expect(message, cause).toContain("/error#engine-would-not-start");
+    }
+  });
+
+  it("never tells anyone to reinstall Draggy, in any language", () => {
+    const keys = ["missingGgufEngine", "engineDownloadUnreachable", "engineDownloadChecksum", "engineDownloadNoRelease"];
+    for (const language of Object.keys(translations)) {
+      for (const key of keys) {
+        const text = translations[language][key];
+        expect(text, `${language} ${key}`).toBeTruthy();
+        expect(text, `${language} ${key}`).not.toMatch(/reinstal|réinstall|переустанов|offline|hors ligne|sin conexión|офлайн/i);
+      }
+    }
+  });
 });

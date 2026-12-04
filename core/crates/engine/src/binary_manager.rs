@@ -1,4 +1,4 @@
-//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download, adoption and the folder swap.
+//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download and the folder swap.
 //! Network, unpacking and process calls go through traits.
 
 use std::fs;
@@ -21,8 +21,11 @@ use crate::platform::{Arch, Os, Platform};
 use crate::vram_probe::parse_nvidia_info;
 use draggy_web::policy::UrlPolicy;
 
+/// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+/// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
+const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
 pub const META_FILE: &str = "engine.json";
 const NVIDIA_LINUX_DRIVER: [&str; 5] = [
@@ -33,16 +36,10 @@ const NVIDIA_LINUX_DRIVER: [&str; 5] = [
     "/usr/lib/wsl/lib/libcuda.so.1",
 ];
 
-static BASE_LIBRARY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok());
-static ENGINE_LIBRARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(lib)?(ggml|llama|mtmd)[^\\/]*\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok()
-});
-static RUNNER_FOLDER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^(cuda_v[0-9]+|vulkan|rocm|hip|metal)$").ok());
 static MACOS_ARCHIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-bin-macos-").ok());
 static VARIANT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-bin-(?:win|ubuntu)-(.+?)-(?:x64|arm64)\.").ok());
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static BUILD_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^b([0-9]+)$").ok());
 static CUDA_ARCHIVE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^llama-(b[0-9]+)-bin-\w+-cuda-([0-9.]+)-x64").ok());
@@ -142,9 +139,29 @@ pub enum SetupOutcome {
         binary_path: PathBuf,
         runner_type: &'static str,
     },
-    NotReady {
-        error: String,
-    },
+    NotReady(SetupFailure),
+}
+
+/// Why an install failed. `cause` is "unreachable", "checksum", "no-release" or "other", so the app can say which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    pub error: String,
+    pub cause: &'static str,
+}
+
+impl From<&BinaryError> for SetupFailure {
+    fn from(error: &BinaryError) -> Self {
+        let cause = match error {
+            BinaryError::Transfer(_) | BinaryError::Parse(_) => "unreachable",
+            BinaryError::Checksum(_) => "checksum",
+            BinaryError::NoRelease => "no-release",
+            _ => "other",
+        };
+        Self {
+            error: error.to_string(),
+            cause,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -247,75 +264,10 @@ pub struct Toolkit<'a, R: CommandRunner, D: Downloader, X: Extractor> {
     pub clock: &'a (dyn Fn() -> i64 + Sync),
 }
 
-/// The folders where the engine might already be, most specific first.
-fn join_all(base: &str, parts: &[&str]) -> PathBuf {
-    parts
-        .iter()
-        .fold(PathBuf::from(base), |path, part| path.join(part))
-}
-
-/// Folders that may already hold a llama-server, most specific first.
-pub fn candidate_dirs(platform: &Platform) -> Vec<PathBuf> {
-    let env = &platform.env;
-    let mut dirs = if platform.os == Os::Windows {
-        vec![
-            join_all(
-                env.get("LOCALAPPDATA"),
-                &["Programs", "Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles", r"C:\Program Files"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(env.get("LOCALAPPDATA"), &["Programs", "llama.cpp"]),
-        ]
-    } else {
-        // DRAGGY_FS_ROOT re-roots the system folders so a test does not pick up an engine installed on its host.
-        let root = env.or("DRAGGY_FS_ROOT", "/");
-        vec![
-            join_all(root, &["usr", "local", "bin"]),
-            join_all(root, &["usr", "bin"]),
-            join_all(env.get("HOME"), &[".local", "bin"]),
-            join_all(root, &["usr", "local", "lib", "ollama"]),
-            join_all(root, &["usr", "lib", "ollama"]),
-            join_all(
-                root,
-                &["Applications", "Ollama.app", "Contents", "Resources"],
-            ),
-        ]
-    };
-    dirs.extend(
-        env.get("PATH")
-            .split(platform.delimiter())
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-    );
-    dirs
-}
-
-/// Looks for llama-server in the app's own engine folder, then in the folders in [`candidate_dirs`].
-pub fn find_llama_binary(platform: &Platform, user_data: Option<&Path>) -> Option<PathBuf> {
-    let name = platform.server_name();
-    if let Some(dir) = user_data {
-        let custom = platform.engine_dir(dir).join(name);
-        if custom.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server in user data");
-            return Some(custom);
-        }
-    }
-    for dir in candidate_dirs(platform) {
-        let file = dir.join(name);
-        if file.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server on PATH");
-            return Some(file);
-        }
-    }
-    tracing::debug!(target: "engine.binary", "no llama-server binary discovered");
-    None
+/// Draggy's own llama-server, the only one it runs: one found on PATH or in Homebrew is never used.
+pub fn find_llama_binary(platform: &Platform, user_data: &Path) -> Option<PathBuf> {
+    let binary = platform.engine_dir(user_data).join(platform.server_name());
+    binary.exists().then_some(binary)
 }
 
 /// The release asset a machine is steered to at first, before the release list is read.
@@ -427,9 +379,9 @@ pub struct RunnerOptions {
 }
 
 impl RunnerOptions {
-    /// ROCm and HIP are always allowed, ahead of Vulkan.
+    /// ROCm and HIP stay off: llama.cpp's ROCm builds need AMD's runtime libraries, and without them they run on the CPU.
     pub fn current() -> Self {
-        Self { rocm: true }
+        Self::default()
     }
 }
 
@@ -525,8 +477,8 @@ pub fn engine_environment(
 ) -> EngineEnvironment {
     let binary_path = explicit
         .map(Path::to_path_buf)
-        .or_else(|| find_llama_binary(platform, Some(user_data)));
-    // Runners sit beside the binary that runs, which may be an Ollama install rather than the app folder.
+        .or_else(|| find_llama_binary(platform, user_data));
+    // Runners sit beside the binary that runs.
     let llama_dir = binary_path
         .as_ref()
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -630,18 +582,6 @@ pub fn build_number(tag: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// A folder is worth copying only if the server sits beside its own libraries.
-fn is_self_contained(platform: &Platform, dir: &Path) -> bool {
-    if !dir.join(platform.server_name()).exists() {
-        return false;
-    }
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| is_match(&ENGINE_LIBRARY, &entry.file_name().to_string_lossy()))
-    })
-}
-
 /// Copies a folder tree, overwriting files that are already there.
 pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
@@ -664,37 +604,6 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
-}
-
-/// Copies a local install's server, libraries and GPU runners into `stage_dir`. Returns the folder used, or None.
-pub fn adopt_local_engine(
-    platform: &Platform,
-    llama_dir: &Path,
-    stage_dir: &Path,
-) -> io::Result<Option<PathBuf>> {
-    for source in candidate_dirs(platform) {
-        if source == llama_dir || !is_self_contained(platform, &source) {
-            continue;
-        }
-        tracing::info!(target: "engine.binary", "adopting local engine");
-        fs::create_dir_all(stage_dir)?;
-        for entry in fs::read_dir(&source)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let from = entry.path();
-            let to = stage_dir.join(&name);
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() && is_match(&RUNNER_FOLDER, &name) {
-                copy_tree(&from, &to)?;
-            } else if file_type.is_file()
-                && (name == platform.server_name() || is_match(&BASE_LIBRARY, &name))
-            {
-                fs::copy(&from, &to)?;
-            }
-        }
-        return Ok(Some(source));
-    }
-    Ok(None)
 }
 
 /// Moves a finished staging folder into place, keeping anything already there. A replacement swaps whole folders, so a
@@ -965,20 +874,25 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let pick = |release: &Release| {
-        pick_release_assets(platform.os, platform.arch, &release.assets, &profile)
-            .main
-            .is_some()
-    };
     let release = match wanted {
         Some(release) => release.clone(),
         None => {
             let releases: Vec<Release> =
                 fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
+            let now = (kit.clock)();
             // llama.cpp flags every build a prerelease, so only drafts are skipped.
             releases
                 .into_iter()
-                .find(|entry| !entry.draft && pick(entry))
+                .find(|entry| {
+                    !entry.draft
+                        && settled(entry.published_at.as_deref(), now)
+                        && verifiable(&pick_release_assets(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                        ))
+                })
                 .ok_or(BinaryError::NoRelease)?
         }
     };
@@ -1054,17 +968,35 @@ where
     })
 }
 
-/// Checks the archive against GitHub's published digest when there is one.
-fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
-    let expected = asset
+/// Whether a release was published at least three days ago. A missing time counts as now.
+pub fn settled(published_at: Option<&str>, now: i64) -> bool {
+    now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+}
+
+/// GitHub's published sha256 of a file, without its prefix.
+fn published_sha256(asset: &Asset) -> Option<&str> {
+    asset
         .digest
         .as_deref()
-        .unwrap_or("")
-        .trim_start_matches("sha256:");
-    if expected.is_empty() {
-        tracing::info!(target: "engine.binary", asset = asset.name.as_str(), "no published checksum");
-        return Ok(());
-    }
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .filter(|hex| !hex.is_empty())
+}
+
+/// Whether the build has a main file and every file it needs has a published sha256.
+pub fn verifiable(picked: &Picked<'_>) -> bool {
+    picked.main.is_some()
+        && [picked.main, picked.extra]
+            .iter()
+            .flatten()
+            .all(|asset| published_sha256(asset).is_some())
+}
+
+/// Checks the archive against GitHub's published digest and refuses a file without one.
+fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
+    let Some(expected) = published_sha256(asset) else {
+        tracing::error!(target: "engine.binary", asset = asset.name.as_str(), "no published checksum");
+        return Err(BinaryError::Checksum(asset.name.clone()));
+    };
     if sha256_hex(archive)? != expected {
         tracing::error!(target: "engine.binary", asset = asset.name.as_str(), "checksum mismatch");
         return Err(BinaryError::Checksum(asset.name.clone()));
@@ -1073,7 +1005,7 @@ fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
     Ok(())
 }
 
-/// Makes sure the engine and its GPU runner sit inside the user data folder: adopts a local install or downloads one.
+/// Makes sure the engine and its GPU runner sit inside the user data folder, downloading them when missing.
 /// A bare server without a GPU runner still runs, so it stays usable when a later step fails.
 pub async fn ensure_engine_ready<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
@@ -1088,7 +1020,17 @@ where
     D: Downloader,
     X: Extractor,
 {
+    // One install at a time: a second caller waits, then finds the first one's engine in place.
+    let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
+    // A kill between the two renames of a replacement leaves the engine only in `.old`.
+    let old = PathBuf::from(format!("{}.old", llama_dir.display()));
+    if !llama_dir.exists()
+        && old.join(platform.server_name()).exists()
+        && let Err(error) = fs::rename(&old, &llama_dir)
+    {
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
+    }
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
         runner_type: state.runner_type,
@@ -1100,9 +1042,7 @@ where
 
     let stage_dir = PathBuf::from(format!("{}.staging", llama_dir.display()));
     if let Err(error) = remove_tree(&stage_dir) {
-        return SetupOutcome::NotReady {
-            error: error.to_string(),
-        };
+        return SetupOutcome::NotReady(SetupFailure::from(&BinaryError::Io(error)));
     }
     let result = run_setup(
         kit, platform, &llama_dir, &stage_dir, vram_gb, nvidia, progress,
@@ -1121,9 +1061,7 @@ where
             if state.present {
                 ready(state)
             } else {
-                SetupOutcome::NotReady {
-                    error: error.to_string(),
-                }
+                SetupOutcome::NotReady(SetupFailure::from(&error))
             }
         }
     };
@@ -1131,6 +1069,40 @@ where
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "staging folder not removed");
     }
     outcome
+}
+
+/// The server a model start runs: a missing engine, or a Windows ROCm one while no server is `serving`, is installed
+/// first; `install` gets a line saying which, and when it fails the engine found is kept.
+pub async fn server_for_start<F>(
+    platform: &Platform,
+    user_data: &Path,
+    serving: bool,
+    install: impl FnOnce(&'static str) -> F,
+) -> Result<PathBuf, SetupFailure>
+where
+    F: Future<Output = SetupOutcome>,
+{
+    let found = find_llama_binary(platform, user_data);
+    let own = platform.engine_dir(user_data);
+    let reason = match &found {
+        None => "found no engine; installing it",
+        // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
+        Some(_) if !serving && is_windows_rocm(platform, &own) => {
+            "replacing the Windows ROCm engine with the Vulkan build"
+        }
+        Some(binary) => return Ok(binary.clone()),
+    };
+    match install(reason).await {
+        SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
+        SetupOutcome::NotReady(failure) => found.ok_or(failure),
+    }
+}
+
+/// Windows ROCm builds lack hipBLAS and run on the CPU, and the Windows runner table skips them.
+fn is_windows_rocm(platform: &Platform, llama_dir: &Path) -> bool {
+    let meta = read_engine_meta(llama_dir);
+    let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
+    platform.os == Os::Windows && (variant.starts_with("rocm") || variant.starts_with("hip"))
 }
 
 async fn run_setup<R, D, X>(
@@ -1150,32 +1122,18 @@ where
     let now = (kit.clock)();
     let installed_at = iso_from_ms(now);
     let mut meta = Map::new();
-    let staged_root = match adopt_local_engine(platform, llama_dir, stage_dir)? {
-        Some(source) => {
-            meta.insert("variant".to_owned(), Value::from("adopted"));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            meta.insert(
-                "source".to_owned(),
-                Value::from(source.to_string_lossy().into_owned()),
-            );
-            stage_dir.to_path_buf()
-        }
-        None => {
-            tracing::info!(target: "engine.binary", "no local engine to adopt, downloading a prebuilt release");
-            let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
-            let downloaded =
-                download_engine(kit, platform, stage_dir, profile, None, progress).await?;
-            meta.insert("tag".to_owned(), Value::from(downloaded.tag));
-            meta.insert("variant".to_owned(), Value::from(downloaded.variant));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            downloaded.out_dir
-        }
-    };
+    let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
+    let downloaded = download_engine(kit, platform, stage_dir, profile, None, progress).await?;
+    meta.insert("tag".to_owned(), Value::from(downloaded.tag));
+    meta.insert("variant".to_owned(), Value::from(downloaded.variant));
+    meta.insert("installedAt".to_owned(), Value::from(installed_at));
+    let staged_root = downloaded.out_dir;
     if !staged_root.join(platform.server_name()).exists() {
         return Err(BinaryError::Incomplete);
     }
     write_engine_meta(&staged_root, &meta);
-    install_staged(platform, &staged_root, llama_dir, false)?;
+    // Replace, not merge: a backend left from the old build, such as ggml-hip.dll, would load beside the new one.
+    install_staged(platform, &staged_root, llama_dir, true)?;
     Ok(())
 }
 
@@ -1330,6 +1288,34 @@ mod tests {
         };
         let picked = pick_release_assets(Os::Windows, Arch::X64, &assets, &without);
         assert!(picked.main.is_some_and(|a| a.name.contains("vulkan")));
+    }
+
+    #[test]
+    fn a_card_without_an_nvidia_driver_takes_vulkan_over_rocm() {
+        let assets: Vec<Asset> = [
+            "llama-b1-bin-win-vulkan-x64.zip",
+            "llama-b1-bin-win-rocm-10.0-x64.zip",
+            "llama-b1-bin-ubuntu-vulkan-x64.tar.gz",
+            "llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let amd = GpuProfile {
+            vram_gb: 20.0,
+            nvidia: false,
+            cuda13: false,
+        };
+        let name = |os| {
+            pick_release_assets(os, Arch::X64, &assets, &amd)
+                .main
+                .map(|a| a.name.as_str())
+        };
+        assert_eq!(name(Os::Windows), Some("llama-b1-bin-win-vulkan-x64.zip"));
+        assert_eq!(
+            name(Os::Linux),
+            Some("llama-b1-bin-ubuntu-vulkan-x64.tar.gz")
+        );
     }
 
     #[test]

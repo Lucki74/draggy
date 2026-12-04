@@ -50,7 +50,7 @@ On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tau
 npm run stage:sidecars
 ```
 
-Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so a fresh clone must fetch the pinned `node.exe` first; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
+Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so on Windows a fresh clone can run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-sidecars.ps1` to fetch and verify the pinned `node.exe`, `ffmpeg.exe`, and `ffprobe.exe`; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
 
 It also copies `vendor/ffmpeg/ffmpeg.exe` and `vendor/ffmpeg/ffprobe.exe`, checked against `scripts/ffmpeg-pin.json`, as the `binaries/ffmpeg` and `binaries/ffprobe` sidecars that index attached videos. For dev, copy them from a local ffmpeg install and update the pin; CI fetches the pinned archive. The app never downloads ffmpeg at runtime, and a debug build falls back to `ffmpeg` on `PATH`.
 
@@ -64,7 +64,7 @@ APPDATA=/tmp/draggy-dev npx tauri dev
 npx tauri build --debug
 ```
 
-Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg has no macOS pin yet, so that script stages `vendor/ffmpeg/` or the `ffmpeg` on `PATH`, and only in debug builds.
+Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/fetch-sidecars-unix.sh mac` fills from `scripts/ffmpeg-pin-macos.json`; only a debug build falls back to the `ffmpeg` on `PATH`.
 
 Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the usual macOS data folder. Set `APPDATA` to keep a dev run away from it; the data then goes to `$APPDATA/Draggy`. `APPDATA` does not move the webview's storage: WKWebView keeps it in `~/Library/WebKit/<bundle id>`, or `~/Library/WebKit/draggy-win` under `tauri dev`. The bundle id is `com.draggy.app`, the same as the retired Swift app's, so do not open a built `.app` on a Mac that still has the Swift app's data.
 
@@ -72,7 +72,7 @@ Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the
 
 The same app ships for x86_64 Linux as a `.deb`, an `.rpm` and an AppImage. For development, Install the Tauri system libraries (`libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` on Ubuntu), put the `bin/node` from the archive named in `scripts/node-pin-linux.json` at `vendor/node/node`, then run the same `npm ci`, `npx tauri dev` and `npx tauri build --debug` as on macOS.
 
-Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages, drops the sandbox launcher and the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script.
+Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages, drops the sandbox launcher and the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script, from `scripts/ffmpeg-pin-linux.json`.
 
 Without `APPDATA` the data folder is `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy`.
 
@@ -124,9 +124,9 @@ Logging rules: the renderer uses `logSwallow` instead of a silent `catch` (`src/
 
 Single instance enforcement: `app/src-tauri/src/lib.rs` registers the single-instance plugin, so a second launch does not start a second app.
 
-One local engine runs at a time. In the Rust core, `core/crates/engine/src/engine_host.rs` routes a model format to its engine (`engine_for_format`) and hands the slot between llama.cpp and colibri. An MLX model never falls back to llama.cpp, and MLX is Apple silicon only. The runner table is pinned by `shared/fixtures/runner-table.json`; an AMD card takes the ROCm build whenever one is published, and no setting turns that off.
+One local engine runs at a time. In the Rust core, `core/crates/engine/src/engine_host.rs` routes a model format to its engine (`engine_for_format`) and hands the slot between llama.cpp and colibri. An MLX model never falls back to llama.cpp, and MLX is Apple silicon only. The runner table is pinned by `shared/fixtures/runner-table.json`. An NVIDIA card with its driver takes the CUDA build and any other card the Vulkan build: llama.cpp's ROCm builds need AMD's runtime libraries and run on the CPU without them. Bring ROCm back only for a card where it is measured faster than Vulkan.
 
-Everything the app downloads and later runs is checked against a SHA-256 first: the colibri archives against the release's `SHA256SUMS.txt`, the image engine archives against hashes pinned in `core/crates/engine/src/sd_runner.rs`, large-model files against the Hugging Face manifest, and the Linux command sandbox's guest disk against `app/scripts/sandbox-image-pin.json` (`core/crates/tools/src/vm/linux.rs`), fetched only after the user agrees. libkrun ships in the Linux packages: `stage-sidecars-linux.sh` checks it against `sandbox-krun-pin.json` at build time.
+Everything the app downloads and later runs is checked against a SHA-256 first: the llama.cpp engine against GitHub's published digest, from a release at least three days old, the colibri archives against the release's `SHA256SUMS.txt`, the image engine archives against hashes pinned in `core/crates/engine/src/sd_runner.rs`, large-model files against the Hugging Face manifest, and the Linux command sandbox's guest disk against `app/scripts/sandbox-image-pin.json` (`core/crates/tools/src/vm/linux.rs`), fetched only after the user agrees. libkrun ships in the Linux packages: `stage-sidecars-linux.sh` checks it against `sandbox-krun-pin.json` at build time.
 
 Large-model planning, speed history and diagnostics stay free of prompts and replies. They hold hardware, plans, speeds and counts only. Keep new hardware and disk probes parseable from saved output, so they can be tested from fixtures.
 

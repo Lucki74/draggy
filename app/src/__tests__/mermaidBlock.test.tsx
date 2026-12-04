@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MermaidBlock } from "../chat/MermaidBlock";
 import { MermaidStreamingContext } from "../chat/mermaidStreaming";
-import { MarkdownCode } from "../chat/CodeBlock";
+import { MarkdownCode, MarkdownPre } from "../chat/CodeBlock";
 import { renderMermaid, svgToPng, type MermaidResult } from "../chat/mermaid";
 
 vi.mock("../chat/mermaid", () => ({
@@ -111,7 +111,11 @@ describe("MermaidBlock", () => {
 
   it("renders finished markdown code blocks tagged mermaid", async () => {
     render_.mockResolvedValue({ ok: true, svg: SVG });
-    render(<MarkdownCode className="language-mermaid">{`${SOURCE}\n`}</MarkdownCode>);
+    render(
+      <MarkdownPre>
+        <MarkdownCode className="language-mermaid">{`${SOURCE}\n`}</MarkdownCode>
+      </MarkdownPre>,
+    );
     await screen.findByRole("img");
     expect(render_).toHaveBeenCalledWith(SOURCE, expect.any(Function));
   });

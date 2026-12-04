@@ -154,13 +154,12 @@ When done, name the files you changed instead of repeating their contents.`;
 export const COMMANDS_PROMPT = `Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success.`;
 
-/** Where commands run, one note per answer of `commandSandbox`; Windows is the answer off Linux. */
+/** Where commands run, one note per answer of `commandSandbox`. */
 export const COMMAND_PLACE_PROMPTS = {
   vm: `Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM.`,
   host: `Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot.`,
   none: `Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot.`,
-  windows: `Environment: Windows. Commands run in a sandbox that can reach the project folder and nothing else on this computer. They run in bash (Git for Windows) when it is installed and in PowerShell otherwise; the result names the shell that ran. Write POSIX syntax for bash and PowerShell syntax for pwsh, or pass shell to choose. Commands already start in the project folder, so do not cd into it; in bash, write Windows paths with forward slashes (C:/dir).
-Node tools such as npm, npx, vitest and vite hang in the sandbox, so they always run outside it once the user approves. In a chat with no project the sandbox has no network, so pip and npm installs fail there: write code that needs only the standard library, or ask with request_outside_sandbox for the install.`,
+  mac: `Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval.`,
 } as const;
 
 /** Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage. */
@@ -325,10 +324,10 @@ export function buildSystemPrompt(
 
   if (availableTools(environment).some((tool) => tool.name === "run_command")) {
     parts.push(COMMANDS_PROMPT);
-    const place = COMMAND_PLACE_PROMPTS[environment.commandSandbox ?? "windows"];
+    const sandbox = environment.commandSandbox;
     // A chat without a project always gets a VM with no network, whatever the setting says.
     const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork && !environment.chatFolder ? "on" : "off"];
-    parts.push(environment.commandSandbox === "vm" ? `${place} ${network}` : place);
+    if (sandbox) parts.push(sandbox === "vm" ? `${COMMAND_PLACE_PROMPTS.vm} ${network}` : COMMAND_PLACE_PROMPTS[sandbox]);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);

@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use draggy_engine::binary_manager::{
-    DownloadProgress, SetupOutcome, TarExtractor, Toolkit, engine_environment, ensure_engine_ready,
-    find_llama_binary, has_nvidia_driver, read_engine_meta,
+    DownloadProgress, ENGINE_LABEL, SetupFailure, SetupOutcome, TarExtractor, Toolkit,
+    engine_environment, ensure_engine_ready, find_llama_binary, has_nvidia_driver,
+    read_engine_meta, server_for_start,
 };
 use draggy_engine::command::ProcessRunner;
 use draggy_engine::engine_updater::{
@@ -202,11 +203,28 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state.diag.info("gguf", "gguf:setup-engine requested", None);
+    let (ready, runner_type, error) = match install_engine(&app).await {
+        SetupOutcome::Ready { runner_type, .. } => (true, runner_type, Value::Null),
+        SetupOutcome::NotReady(failure) => (false, "cpu", json!(failure.error)),
+    };
+    state.diag.info(
+        "gguf",
+        &format!("gguf:setup-engine result: ready={ready} runner={runner_type}"),
+        None,
+    );
+    Ok(json!({ "success": ready, "runnerType": runner_type, "error": error }))
+}
+
+/// Installs the engine, reporting progress on the channel the setup's download bar reads, and ends with "done" or
+/// "failed" so the bar also closes for an install a model start began.
+async fn install_engine(app: &AppHandle) -> SetupOutcome {
+    let state = app.state::<AppState>();
     let engines = &state.engines;
     let Some(net) = engines.net.as_ref() else {
-        return Ok(
-            json!({ "success": false, "runnerType": "cpu", "error": "network unavailable" }),
-        );
+        return SetupOutcome::NotReady(SetupFailure {
+            error: "network unavailable".to_owned(),
+            cause: "other",
+        });
     };
     let (_, vram) = engines.specs().await;
     let platform = host_platform();
@@ -228,16 +246,17 @@ async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
     };
     let outcome =
         ensure_engine_ready(&kit, &platform, &engines.user_data, vram, nvidia(), &report).await;
-    let (ready, runner_type, error) = match outcome {
-        SetupOutcome::Ready { runner_type, .. } => (true, runner_type, Value::Null),
-        SetupOutcome::NotReady { error } => (false, "cpu", json!(error)),
+    let end = if matches!(outcome, SetupOutcome::Ready { .. }) {
+        "done"
+    } else {
+        "failed"
     };
-    state.diag.info(
-        "gguf",
-        &format!("gguf:setup-engine result: ready={ready} runner={runner_type}"),
-        None,
+    emit(
+        app,
+        "gguf:progress",
+        json!({ "label": ENGINE_LABEL, "phase": end, "percent": 100 }),
     );
-    Ok(json!({ "success": ready, "runnerType": runner_type, "error": error }))
+    outcome
 }
 
 /// Runs the engine updater, which stages a newer llama.cpp build for the next launch, and returns the tag of
@@ -319,17 +338,34 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         );
     }
     let platform = host_platform();
-    let Some(binary) = find_llama_binary(&platform, Some(&engines.user_data)) else {
-        state.diag.error(
-            "gguf",
-            "gguf:start failed: llama-server binary not found",
-            None,
-        );
-        return Ok(json!({
-            "success": false,
-            "error": "llama-server binary not found",
-            "kind": "engine-missing",
-        }));
+    // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
+    // The chat and embedding servers both run from the engine folder.
+    let serving = engines.llama().await.status().running || engines.embed.running();
+    let installed = server_for_start(&platform, &engines.user_data, serving, |reason| {
+        state
+            .diag
+            .info("gguf", &format!("gguf:start {reason}"), None);
+        install_engine(&app)
+    })
+    .await;
+    let binary = match installed {
+        Ok(binary) => binary,
+        Err(failure) => {
+            state.diag.error(
+                "gguf",
+                &format!(
+                    "gguf:start failed: engine not installed ({}): {}",
+                    failure.cause, failure.error
+                ),
+                None,
+            );
+            return Ok(json!({
+                "success": false,
+                "error": failure.error,
+                "kind": "engine-missing",
+                "params": { "cause": failure.cause },
+            }));
+        }
     };
     let model = {
         let given = PathBuf::from(&model_arg);
@@ -385,7 +421,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             );
         }
         if outcome.rolled_back
-            && let Some(restored) = find_llama_binary(&platform, Some(&engines.user_data))
+            && let Some(restored) = find_llama_binary(&platform, &engines.user_data)
         {
             result = llama.start(build_request(restored)).await;
             if result.is_ok() {

@@ -30,6 +30,7 @@ import type { SettingsTab } from "../settings/pages";
 
 export interface MainColumnProps {
     arrivingModel?: FirstDownload;
+    engineInstall?: FirstDownload;
     settings: AppSettings;
     t: (key: string) => string;
     viewMode: ViewMode;
@@ -82,7 +83,7 @@ export interface MainColumnProps {
     onLeaveTalk: () => void;
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
-    onPermissionMode?: (next: PermissionMode) => void;
+    onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
 }
@@ -90,6 +91,7 @@ export interface MainColumnProps {
 /* Primary workspace column presenting transcripts, file trees, home or explorer screens. */
 export function MainColumn({
     arrivingModel,
+    engineInstall,
     settings,
     t,
     viewMode,
@@ -158,8 +160,8 @@ export function MainColumn({
     return (
         <ComposerQueueContext.Provider value={composerQueue ?? null}>
         <div className="flex-1 flex flex-col min-w-0 relative">
-            {arrivingModel && viewMode !== "settings" && (
-                <DownloadBar download={arrivingModel} placement="top" language={settings.language} t={t} />
+            {(arrivingModel ?? engineInstall) && viewMode !== "settings" && (
+                <DownloadBar download={(arrivingModel ?? engineInstall)!} placement="top" language={settings.language} t={t} />
             )}
             {codeHome && viewMode !== "settings" ? (
                 <CodeHome
@@ -228,6 +230,7 @@ export function MainColumn({
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
                             permissionMode={mode === "code" ? active.permissionMode : undefined}
+                            planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}
                             workContext={
                                 mode === "code" && active.rootPath
