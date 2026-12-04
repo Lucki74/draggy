@@ -1293,7 +1293,7 @@ async fn a_build_that_will_not_start_is_never_staged_and_is_remembered() {
 
 #[tokio::test]
 async fn a_vulkan_engine_on_an_nvidia_card_moves_to_cuda_at_the_next_update() {
-    // U26 (13b): a Vulkan or CPU folder moves to CUDA once an NVIDIA driver is present.
+    // A Vulkan or CPU folder moves to CUDA once an NVIDIA driver is present.
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let llama = installed_engine(
@@ -1338,54 +1338,69 @@ async fn a_vulkan_engine_on_an_nvidia_card_moves_to_cuda_at_the_next_update() {
 }
 
 #[tokio::test]
-async fn a_linux_rocm_engine_gets_the_newer_rocm_build() {
-    // A new install on an AMD card gets Vulkan; a folder that already holds ROCm keeps it.
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let platform = linux();
-    let llama = platform.engine_dir(user_data.path());
-    write(&llama.join("llama-server"), "x");
-    write(&llama.join("libggml-hip.so"), "x");
-    write(
-        &llama.join("engine.json"),
-        r#"{"tag":"b100","variant":"rocm-7.1"}"#,
-    );
-    let listing = releases(&[release(
-        "b200",
-        4,
-        now(),
-        &[
-            "llama-b200-bin-ubuntu-rocm-7.1-x64.tar.gz",
-            "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
-        ],
-    )]);
-    let runner = ScriptedRunner::new(STARTS.to_vec());
-    let net = FakeNet::new(&listing, b"abc");
-    let extract = FakeExtract {
-        files: vec!["llama-server", "libggml-hip.so"],
-    };
-    let policy = Mutex::new(UrlPolicy::new());
-    let clock = || now();
-    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
-    let status = check_for_update(
-        &kit,
-        &platform,
-        user_data.path(),
-        16.0,
-        false,
-        true,
-        may,
-        now(),
-    )
-    .await;
-    assert_eq!(
-        status.ok(),
-        Some(UpdateStatus::Installed {
-            tag: "b200".to_owned(),
-            variant: "rocm-7.1".to_owned()
-        })
-    );
-    assert!(llama.join("libggml-hip.so").exists());
-    assert!(!llama.join("libggml-vulkan.so").exists());
+async fn a_linux_rocm_engine_gets_the_newer_rocm_build_once_its_probe_says_it_uses_the_card() {
+    // A new install on an AMD card gets Vulkan; a folder whose ROCm build computes on the card keeps ROCm. Until the
+    // probe has answered, or when it said no, the model start decides and the updater takes nothing.
+    let cases = [
+        (r#","usesCard":{"tag":"b100","answer":true}"#, true),
+        ("", false),
+        (r#","usesCard":{"tag":"b100","answer":false}"#, false),
+    ];
+    for (probe, updates) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let platform = linux();
+        let llama = platform.engine_dir(user_data.path());
+        write(&llama.join("llama-server"), "x");
+        write(&llama.join("libggml-hip.so"), "x");
+        write(
+            &llama.join("engine.json"),
+            &format!(r#"{{"tag":"b100","variant":"rocm-7.1"{probe}}}"#),
+        );
+        let listing = releases(&[release(
+            "b200",
+            4,
+            now(),
+            &[
+                "llama-b200-bin-ubuntu-rocm-7.1-x64.tar.gz",
+                "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
+            ],
+        )]);
+        let runner = ScriptedRunner::new(STARTS.to_vec());
+        let net = FakeNet::new(&listing, b"abc");
+        let extract = FakeExtract {
+            files: vec!["llama-server", "libggml-hip.so"],
+        };
+        let policy = Mutex::new(UrlPolicy::new());
+        let clock = || now();
+        let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+        let status = check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            16.0,
+            false,
+            true,
+            may,
+            now(),
+        )
+        .await;
+        let wanted = if updates {
+            UpdateStatus::Installed {
+                tag: "b200".to_owned(),
+                variant: "rocm-7.1".to_owned(),
+            }
+        } else {
+            UpdateStatus::Current { tag: None }
+        };
+        assert_eq!(status.ok(), Some(wanted), "{probe}");
+        assert_eq!(
+            net.downloads.load(Ordering::Relaxed),
+            usize::from(updates),
+            "{probe}"
+        );
+        assert!(llama.join("libggml-hip.so").exists());
+        assert!(!llama.join("libggml-vulkan.so").exists());
+    }
 }
 
 /// A check against one release list with the vulkan files unpacked, at build 100 on Linux.
@@ -2276,6 +2291,8 @@ fn windows_listing(age_days: i64) -> String {
             "llama-b500-bin-win-cuda-12.4-x64.zip",
             "cudart-llama-bin-win-cuda-12.4-x64.zip",
             "llama-b500-bin-ubuntu-vulkan-x64.tar.gz",
+            "llama-b500-bin-ubuntu-cuda-12.8-x64.tar.gz",
+            "cudart-llama-b500-bin-ubuntu-cuda-12.8-x64.tar.gz",
             "llama-b500-bin-ubuntu-x64.tar.gz",
         ],
     )])
@@ -2517,11 +2534,13 @@ async fn the_probe_has_a_time_limit_and_leaves_no_model_behind() {
 #[tokio::test]
 async fn a_model_start_replaces_a_cpu_engine_on_a_pc_with_a_card() {
     let local = tempfile::tempdir().expect("temp dir");
-    // No NVIDIA driver takes Vulkan on both systems; an NVIDIA driver takes CUDA, as a first install would.
+    // No NVIDIA driver takes Vulkan; an NVIDIA driver takes CUDA and its runtime, as a first install would. A repair
+    // is not an update, so it runs with automatic updates off: nothing on this path reads that switch.
     let cases = [
         (windows_with(local.path(), ""), false, "vulkan", 1),
         (linux(), false, "vulkan", 1),
         (windows_with(local.path(), ""), true, "cuda-12.4", 2),
+        (linux(), true, "cuda-12.8", 2),
     ];
     for (platform, nvidia, wanted, downloads) in cases {
         let user_data = tempfile::tempdir().expect("temp dir");
@@ -2608,27 +2627,31 @@ async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request
         .await;
         assert_eq!(started, Ok(llama.join("llama-server.exe")));
     }
+}
 
-    // A Linux ROCm folder keeps ROCm and is not probed.
-    let user_data = tempfile::tempdir().expect("temp dir");
-    let llama = linux().engine_dir(user_data.path());
-    engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
-    let runner = ScriptedRunner::new(vec![]);
+#[tokio::test]
+async fn a_linux_rocm_engine_is_replaced_only_when_it_cannot_use_the_card() {
+    // A working ROCm build stays; one that runs on the processor or aborts in rocBLAS gets Vulkan.
+    let cases = [
+        (BENCH_ON_THE_CARD, true, "rocm-10.0", 0),
+        (BENCH_ON_THE_CPU, true, "vulkan", 1),
+        (BENCH_ON_THE_CARD, false, "vulkan", 1),
+    ];
+    for (bench, success, wanted, downloads) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = linux().engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+        let runner = ScriptedRunner::new(vec![("llama-bench", success, bench)]);
 
-    let started = server_for_start(
-        &runner,
-        &linux(),
-        user_data.path(),
-        20.0,
-        false,
-        false,
-        &AtomicBool::new(false),
-        |_| async { panic!("a Linux ROCm engine was set up again") },
-    )
-    .await;
+        let started = start_on(&linux(), &runner, &net, user_data.path(), false).await;
 
-    assert_eq!(started, Ok(llama.join("llama-server")));
-    assert_eq!(probes(&runner), 0);
+        assert_eq!(started, Ok(llama.join("llama-server")), "{wanted}");
+        assert_eq!(probes(&runner), 1, "{wanted}");
+        assert_eq!(net.downloads.load(Ordering::Relaxed), downloads, "{wanted}");
+        assert_eq!(variant(&llama).as_deref(), Some(wanted));
+        assert_eq!(llama.join("libggml-hip.so").exists(), downloads == 0);
+    }
 }
 
 #[tokio::test]
@@ -2710,7 +2733,7 @@ async fn a_model_start_says_why_it_installs() {
         (
             "rocm-10.0",
             "ggml-hip.dll",
-            "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
+            "replacing the ROCm engine, which does not use the card, with a build that uses the card",
         ),
         (
             "cpu",
@@ -2854,7 +2877,7 @@ async fn a_rocm_repair_downloads_vulkan_and_never_adopts_a_server_on_path() {
 
 #[tokio::test]
 async fn a_vulkan_engine_with_a_cached_vulkan_update_upgrades_to_cuda_once_nvidia_appears() {
-    // U26: if a Vulkan update was cached inside the 3-day window before an NVIDIA driver appeared,
+    // If a Vulkan update was cached inside the 3-day window before an NVIDIA driver appeared,
     // the next check ignores the stale Vulkan record, fetches the release list, and moves to CUDA.
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
@@ -2939,7 +2962,7 @@ async fn a_vulkan_engine_with_a_cached_vulkan_update_upgrades_to_cuda_once_nvidi
 
 #[tokio::test]
 async fn a_vulkan_engine_on_nvidia_skips_a_release_without_cuda_for_one_with_cuda() {
-    // U26: when NVIDIA is present, a release missing its CUDA job must be skipped instead of settling for Vulkan.
+    // When NVIDIA is present, a release missing its CUDA job must be skipped instead of settling for Vulkan.
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let llama = installed_engine(
@@ -2991,7 +3014,7 @@ async fn a_vulkan_engine_on_nvidia_skips_a_release_without_cuda_for_one_with_cud
 
 #[tokio::test]
 async fn a_cpu_engine_on_nvidia_moves_to_cuda_at_the_next_update() {
-    // U26: a CPU folder moves to CUDA once an NVIDIA driver is present.
+    // A CPU folder moves to CUDA once an NVIDIA driver is present.
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let llama = platform.engine_dir(user_data.path());

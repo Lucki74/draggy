@@ -69,8 +69,8 @@ pub fn keeps_kind(installed: &str, wanted: &str) -> bool {
 }
 
 /// Whether `wanted` is acceptable for an engine of `installed` kind.
-/// Same kind normally passes; per U26 (13b), when `cuda_upgrade` is true (x64 Linux/Windows with an NVIDIA driver),
-/// a Vulkan or CPU folder moves to CUDA rather than staying on Vulkan/CPU.
+/// Same kind normally passes; with `cuda_upgrade` (x64 Linux or Windows with an NVIDIA driver) a Vulkan or CPU folder
+/// takes only CUDA.
 pub fn keeps_kind_for(installed: &str, wanted: &str, cuda_upgrade: bool) -> bool {
     let have = kind_of(installed);
     let next = kind_of(wanted);
@@ -80,14 +80,13 @@ pub fn keeps_kind_for(installed: &str, wanted: &str, cuda_upgrade: bool) -> bool
     have == next
 }
 
-/// Whether this host can move a Vulkan or CPU folder to CUDA (U26).
+/// Whether this host can move a Vulkan or CPU folder to CUDA.
 fn wants_cuda_upgrade(platform: &Platform, gpu: GpuProfile) -> bool {
     gpu.nvidia && gpu.vram_gb > 0.0 && platform.arch == Arch::X64 && platform.os != Os::MacOs
 }
 
-/// What to ask the release picker for so it returns a build of `kind`.
-/// Linux ROCm (U25) and Windows ROCm folders whose card probe passed (U20) keep ROCm; Vulkan/CPU moves to CUDA when
-/// an NVIDIA driver is present (U26). An unprobed or failing Windows ROCm folder is left to the repair at a model start.
+/// What to ask the release picker for so it returns a build of `kind`. A ROCm folder keeps ROCm once its probe said it
+/// uses the card; until then a model start probes it first. A Vulkan or CPU folder moves to CUDA with an NVIDIA driver.
 fn build_for_kind(
     platform: &Platform,
     kind: &str,
@@ -99,13 +98,10 @@ fn build_for_kind(
         nvidia: false,
         cuda13: false,
     };
-    let working_win_rocm = platform.os == Os::Windows && card_probe::recorded(meta) == Some(true);
     match kind {
         "vulkan" | "cpu" if wants_cuda_upgrade(platform, gpu) => (gpu, RunnerOptions::default()),
         "vulkan" => (card, RunnerOptions::default()),
-        "rocm" if platform.os == Os::Linux || working_win_rocm => {
-            (card, RunnerOptions { rocm: true })
-        }
+        "rocm" if card_probe::recorded(meta) == Some(true) => (card, RunnerOptions { rocm: true }),
         "cpu" => (
             GpuProfile {
                 vram_gb: 0.0,
@@ -566,7 +562,7 @@ mod tests {
         assert!(!keeps_kind("vulkan", "cuda-12.4"));
         assert!(!keeps_kind("cpu", "vulkan"));
         assert!(!keeps_kind("vulkan", "cpu"));
-        // U26 (13b): Vulkan or CPU moves to CUDA once an NVIDIA driver is present, rather than staying on Vulkan/CPU.
+        // Vulkan or CPU moves to CUDA once an NVIDIA driver is present.
         assert!(keeps_kind_for("vulkan", "cuda-12.4", true));
         assert!(keeps_kind_for("cpu", "cuda-12.8", true));
         assert!(!keeps_kind_for("vulkan", "vulkan", true));

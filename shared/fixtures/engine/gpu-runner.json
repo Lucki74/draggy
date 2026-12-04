@@ -178,7 +178,7 @@
       }
     },
     {
-      "name": "ROCm folder on Linux",
+      "name": "ROCm folder on Linux when gpu.rocm is on",
       "input": {
         "op": "runner",
         "platform": "linux",
@@ -186,7 +186,8 @@
           "rocm/"
         ],
         "vramGB": 8,
-        "nvidia": false
+        "nvidia": false,
+        "rocm": true
       },
       "expected": {
         "runnerDir": "rocm",
@@ -334,7 +335,7 @@
       }
     },
     {
-      "name": "flat ROCm library on Linux",
+      "name": "flat ROCm library on Linux runs as CPU until gpu.rocm is on",
       "input": {
         "op": "runner",
         "platform": "linux",
@@ -346,8 +347,8 @@
       },
       "expected": {
         "runnerDir": ".",
-        "backendDll": "libggml-hip.so",
-        "runnerType": "rocm"
+        "backendDll": null,
+        "runnerType": "cpu"
       }
     },
     {
