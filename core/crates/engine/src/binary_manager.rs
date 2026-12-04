@@ -626,7 +626,10 @@ pub fn install_staged(
             safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        remove_tree(&old)?;
+        // The new engine is in place; a held file only delays this, and the next check or setup tries again.
+        if let Err(error) = remove_tree(&old) {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
     } else if !llama_dir.exists() {
         safe_rename(stage_dir, llama_dir)?;
     } else {
@@ -641,10 +644,17 @@ fn old_dir(llama_dir: &Path) -> PathBuf {
     PathBuf::from(format!("{}.old", llama_dir.display()))
 }
 
-/// Puts back an engine that a replacement stopped between its two renames left only in `.old`.
+/// Puts back an engine that a replacement stopped between its two renames left only in `.old`, and removes an old
+/// engine a finished replacement could not delete.
 fn recover_replaced(platform: &Platform, llama_dir: &Path) {
     let old = old_dir(llama_dir);
-    if !llama_dir.exists()
+    if llama_dir.join(platform.server_name()).exists() {
+        if old.exists()
+            && let Err(error) = remove_tree(&old)
+        {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
+    } else if !llama_dir.exists()
         && old.join(platform.server_name()).exists()
         && let Err(error) = safe_rename(&old, llama_dir)
     {

@@ -3,6 +3,7 @@
 //! otherwise it only reports it. The background timers belong to the shell.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -178,58 +179,90 @@ pub enum UpdateStatus {
         variant: String,
     },
     Failed {
+        tag: String,
         error: String,
     },
 }
 
-/// Looks for a newer build of the installed kind. With `install` it swaps that build in; without, it only reports it.
-/// The shell passes `install` only with automatic updates on and no server running from the engine folder.
+/// Looks for a newer build of the installed kind, at most every three days unless `force`. A newer build is recorded in
+/// engine.json with its files, and swapped in when `may_install` says so; the shell answers with the switch and whether a
+/// server runs from the engine folder. It is asked again just before the swap.
 #[allow(clippy::too_many_arguments)]
-pub async fn check_for_update<R, D, X>(
+pub async fn check_for_update<R, D, X, F, Fut>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     user_data: &Path,
     vram_gb: f64,
     nvidia: bool,
     force: bool,
-    install: bool,
+    may_install: F,
     now: i64,
 ) -> Result<UpdateStatus, BinaryError>
 where
     R: CommandRunner,
     D: Downloader,
     X: Extractor,
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
 {
     let llama_dir = platform.engine_dir(user_data);
-    // A check killed mid-download leaves its folder; with the switch off no later download would clear it.
-    if let Err(error) = remove_tree(&staging_dir(&llama_dir)) {
+    let stage = staging_dir(&llama_dir);
+    recover_engine(platform, user_data).await;
+    let mut meta = read_engine_meta(&llama_dir);
+    let recorded: Option<Release> = meta
+        .get("available")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    // A check killed mid-download leaves its folder; only a build kept for a later swap stays.
+    if staged_tag(platform, &stage)
+        .is_none_or(|tag| Some(&tag) != recorded.as_ref().map(|r| &r.tag_name))
+        && let Err(error) = remove_tree(&stage)
+    {
         tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
     }
-    recover_engine(platform, user_data).await;
     let server_path = llama_dir.join(platform.server_name());
     if !server_path.exists() {
         return Ok(UpdateStatus::NoEngine);
     }
-    let last_check = read_engine_meta(&llama_dir)
+    let last_check = meta
         .get("lastCheck")
         .and_then(Value::as_str)
         .and_then(ms_from_iso)
         .unwrap_or(0);
-    if !force && now - last_check < CHECK_EVERY_MS {
+    let recent = !force && now - last_check < CHECK_EVERY_MS;
+    if recent && recorded.is_none() {
         return Ok(UpdateStatus::Recent);
     }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
-    let releases: Vec<Release> = fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
-    // Read after the fetch: a refused build may have been written meanwhile.
-    let mut meta = read_engine_meta(&llama_dir);
+    let releases = if recent {
+        // A build found inside the three days is taken from the record, without the list.
+        recorded.into_iter().collect()
+    } else {
+        let releases: Vec<Release> = fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
+        // Read after the fetch: a refused build may have been written meanwhile.
+        meta = read_engine_meta(&llama_dir);
+        releases
+    };
+    let checked = |meta: &mut Map<String, Value>| {
+        if !recent {
+            meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
+        }
+        write_engine_meta(&llama_dir, meta);
+    };
+    let unchanged = |tag: Option<String>| {
+        if recent {
+            UpdateStatus::Recent
+        } else {
+            UpdateStatus::Current { tag }
+        }
+    };
     let failed = failed_tags(&meta);
     let kind = installed_kind(platform, &llama_dir, &meta, vram_gb, nvidia);
     let (profile, options) = build_for_kind(platform, &kind, gpu);
-    let release = releases.iter().find(|entry| {
+    let pick = |entry: &Release| {
         let picked =
             pick_release_assets_with(platform.os, platform.arch, &entry.assets, &profile, options);
-        !entry.draft
+        let allowed = !entry.draft
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
             && settled(entry.published_at.as_deref(), now)
@@ -237,15 +270,20 @@ where
             && picked
                 .variant
                 .as_deref()
-                .is_some_and(|variant| keeps_kind(&kind, variant))
-    });
-    let checked = |meta: &mut Map<String, Value>| {
-        meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
-        write_engine_meta(&llama_dir, meta);
+                .is_some_and(|variant| keeps_kind(&kind, variant));
+        allowed.then(|| Release {
+            assets: [picked.main, picked.extra]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+            ..entry.clone()
+        })
     };
-    let Some(release) = release else {
+    meta.remove("available");
+    let Some(release) = releases.iter().find_map(pick) else {
         checked(&mut meta);
-        return Ok(UpdateStatus::Current { tag: None });
+        return Ok(unchanged(None));
     };
     let have_build = match meta
         .get("tag")
@@ -269,110 +307,167 @@ where
             .get("tag")
             .and_then(Value::as_str)
             .map_or_else(|| format!("b{have_build}"), str::to_owned);
-        return Ok(UpdateStatus::Current { tag: Some(tag) });
+        return Ok(unchanged(Some(tag)));
     }
-    if !install {
-        // Not recorded as a check, so the next one looks again and swaps it in once it may.
-        return Ok(UpdateStatus::Available {
-            tag: release.tag_name.clone(),
-        });
+    // Only this machine's files are kept, so a later check can install it without the 8.8 MB list.
+    meta.insert(
+        "available".to_owned(),
+        serde_json::to_value(&release).unwrap_or(Value::Null),
+    );
+    let tag = release.tag_name.clone();
+    if !may_install().await {
+        checked(&mut meta);
+        return Ok(UpdateStatus::Available { tag });
     }
-    checked(&mut meta);
 
     tracing::info!(
         target: "engine.update",
-        tag = release.tag_name.as_str(),
+        tag = tag.as_str(),
         have_build,
         kind = kind.as_str(),
         "installing engine update"
     );
-    let stage = staging_dir(&llama_dir);
     let installed = install_release(
-        kit, platform, user_data, &stage, release, profile, options, &kind, vram_gb, nvidia, &meta,
+        kit,
+        platform,
+        user_data,
+        &stage,
+        &release,
+        (profile, options),
+        &kind,
+        vram_gb,
+        nvidia,
+        &meta,
+        &may_install,
         now,
     )
     .await;
-    if let Err(error) = remove_tree(&stage) {
-        tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
-    }
     match installed {
-        Ok((tag, variant)) => Ok(UpdateStatus::Installed { tag, variant }),
+        Ok(Some((tag, variant))) => {
+            if let Err(error) = remove_tree(&stage) {
+                tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+            }
+            Ok(UpdateStatus::Installed { tag, variant })
+        }
+        Ok(None) => {
+            tracing::info!(target: "engine.update", tag = tag.as_str(), "a server started during the download; the build waits for the next check");
+            checked(&mut meta);
+            Ok(UpdateStatus::Available { tag })
+        }
         Err(error) => {
             tracing::warn!(target: "engine.update", error = %error, "engine update skipped");
+            if let Err(error) = remove_tree(&stage) {
+                tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+            }
+            let mut latest = read_engine_meta(&llama_dir);
+            latest.remove("available");
             if matches!(
                 error,
                 BinaryError::NoGpuBackend(_) | BinaryError::DoesNotStart(_)
             ) {
-                let mut latest = read_engine_meta(&llama_dir);
                 let mut list = failed_tags(&latest);
-                list.push(release.tag_name.clone());
+                list.push(tag.clone());
                 latest.insert("failedTags".to_owned(), tags_value(&list));
-                write_engine_meta(&llama_dir, &latest);
             }
+            checked(&mut latest);
             Ok(UpdateStatus::Failed {
+                tag,
                 error: error.to_string(),
             })
         }
     }
 }
 
-/// Downloads a release into `stage`, checks that it starts, and swaps it in for the engine the way setup does.
+/// The tag of a probed build kept in `stage` for a later swap.
+fn staged_tag(platform: &Platform, stage: &Path) -> Option<String> {
+    let built = stage.join("engine");
+    if !built.join(platform.server_name()).exists() {
+        return None;
+    }
+    read_engine_meta(&built)
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Downloads a release into `stage` unless a probed copy waits there, checks that it starts, and swaps it in for the
+/// engine the way setup does. None when `may_install` now says no: the build stays in `stage` without its archives.
 #[allow(clippy::too_many_arguments)]
-async fn install_release<R, D, X>(
+async fn install_release<R, D, X, F, Fut>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     user_data: &Path,
     stage: &Path,
     release: &Release,
-    profile: GpuProfile,
-    options: RunnerOptions,
+    (profile, options): (GpuProfile, RunnerOptions),
     kind: &str,
     vram_gb: f64,
     nvidia: bool,
     meta: &Map<String, Value>,
+    may_install: &F,
     now: i64,
-) -> Result<(String, String), BinaryError>
+) -> Result<Option<(String, String)>, BinaryError>
 where
     R: CommandRunner,
     D: Downloader,
     X: Extractor,
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
 {
-    let downloaded = download_engine(
-        kit,
-        platform,
-        stage,
-        profile,
-        options,
-        Some(release),
-        &|_| {},
-    )
-    .await?;
-    let out_dir = downloaded.out_dir.clone();
-    let staged_server = out_dir.join(platform.server_name());
-    let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;
-    let wants_gpu = vram_gb > 0.0 && kind != "cpu" && platform.os != Os::MacOs;
-    if wants_gpu && runner_type == "cpu" {
-        return Err(BinaryError::NoGpuBackend(downloaded.tag));
+    let out_dir = stage.join("engine");
+    if staged_tag(platform, stage).as_deref() != Some(release.tag_name.as_str()) {
+        remove_tree(stage)?;
+        let downloaded = download_engine(
+            kit,
+            platform,
+            stage,
+            profile,
+            options,
+            Some(release),
+            &|_| {},
+        )
+        .await?;
+        let staged_server = out_dir.join(platform.server_name());
+        let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;
+        let wants_gpu = vram_gb > 0.0 && kind != "cpu" && platform.os != Os::MacOs;
+        if wants_gpu && runner_type == "cpu" {
+            return Err(BinaryError::NoGpuBackend(downloaded.tag));
+        }
+        make_executable(&staged_server, platform.os)?;
+        let env = engine_env(platform, user_data, vram_gb, &staged_server, nvidia);
+        if !probe_engine(kit.runner, &staged_server, &env).await.ok {
+            return Err(BinaryError::DoesNotStart(downloaded.tag));
+        }
+        let mut record = Map::new();
+        record.insert("tag".to_owned(), Value::from(downloaded.tag));
+        record.insert("variant".to_owned(), Value::from(downloaded.variant));
+        record.insert("failedTags".to_owned(), tags_value(&failed_tags(meta)));
+        write_engine_meta(&out_dir, &record);
     }
-    make_executable(&staged_server, platform.os)?;
-    let env = engine_env(platform, user_data, vram_gb, &staged_server, nvidia);
-    if !probe_engine(kit.runner, &staged_server, &env).await.ok {
-        return Err(BinaryError::DoesNotStart(downloaded.tag));
+    // A model started during the download: Windows would refuse to move its folder.
+    if !may_install().await {
+        if let Err(error) = remove_tree(&stage.join("_work")) {
+            tracing::warn!(target: "engine.update", kind = ?error.kind(), "downloaded archives not removed");
+        }
+        return Ok(None);
     }
-
-    let mut record = Map::new();
-    record.insert("tag".to_owned(), Value::from(downloaded.tag.clone()));
-    record.insert(
-        "variant".to_owned(),
-        Value::from(downloaded.variant.clone()),
-    );
+    let mut record = read_engine_meta(&out_dir);
     record.insert("installedAt".to_owned(), Value::from(iso_from_ms(now)));
-    record.insert("failedTags".to_owned(), tags_value(&failed_tags(meta)));
     record.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
     write_engine_meta(&out_dir, &record);
+    let tag = record
+        .get("tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let variant = record
+        .get("variant")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     replace_engine(platform, user_data, &out_dir).await?;
-    tracing::info!(target: "engine.update", tag = downloaded.tag.as_str(), "engine updated");
-    Ok((downloaded.tag, downloaded.variant))
+    tracing::info!(target: "engine.update", tag = tag.as_str(), "engine updated");
+    Ok(Some((tag, variant)))
 }
 
 /// The tags a build was refused for, as the list in engine.json.

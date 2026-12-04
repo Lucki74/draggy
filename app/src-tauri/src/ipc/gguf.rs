@@ -263,7 +263,8 @@ async fn serving(engines: &crate::engines::Engines) -> bool {
 }
 
 /// Runs the engine updater. It installs a newer llama.cpp build only with `auto` on and no server running from the
-/// engine folder, and otherwise only reports it. `force` skips the updater's three-day pause. None when it got no answer.
+/// engine folder, asked before the download and again before the swap, and otherwise only reports it. `force` skips the
+/// updater's three-day pause. None when it got no answer.
 pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Option<UpdateStatus> {
     let state = app.state::<AppState>();
     let engines = &state.engines;
@@ -280,7 +281,8 @@ pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Op
         policy: &engines.policy,
         clock: &clock,
     };
-    let install = auto && !serving(engines).await;
+    let engines: &crate::engines::Engines = engines;
+    let may_install = move || async move { auto && !serving(engines).await };
     let user_data = &engines.user_data;
     match check_for_update(
         &kit,
@@ -289,7 +291,7 @@ pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Op
         vram,
         nvidia(),
         force,
-        install,
+        may_install,
         now_ms(),
     )
     .await

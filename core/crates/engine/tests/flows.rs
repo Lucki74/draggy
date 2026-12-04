@@ -425,7 +425,7 @@ async fn an_update_skips_a_settled_build_whose_file_has_no_checksum() {
         8.0,
         false,
         false,
-        true,
+        may,
         now(),
     )
     .await;
@@ -597,6 +597,16 @@ fn update_kit<'a>(
     toolkit(runner, net, extract, policy, clock)
 }
 
+/// The shell's answer to "may this check install": the switch is on and no server runs from the engine folder.
+fn may() -> std::future::Ready<bool> {
+    std::future::ready(true)
+}
+
+/// The switch is off, or a server runs from the engine folder.
+fn may_not() -> std::future::Ready<bool> {
+    std::future::ready(false)
+}
+
 const STARTS: &[(&str, bool, &str)] = &[(
     "--version",
     true,
@@ -648,7 +658,7 @@ async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
         8.0,
         false,
         false,
-        true,
+        may,
         now(),
     )
     .await;
@@ -671,7 +681,7 @@ async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
         8.0,
         false,
         true,
-        true,
+        may,
         now(),
     )
     .await;
@@ -688,7 +698,7 @@ async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
         8.0,
         false,
         false,
-        true,
+        may,
         now(),
     )
     .await;
@@ -696,32 +706,35 @@ async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
     assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
 }
 
-#[tokio::test]
-async fn an_update_that_may_not_install_is_reported_without_a_download_until_one_may() {
-    // With automatic updates off, or a server running from the engine folder, the shell passes `install: false`.
-    let user_data = tempfile::tempdir().expect("temp dir");
+/// An engine at b100 on Linux and a release list whose newest settled Vulkan build is b200.
+fn b200_waits(user_data: &Path) -> (Platform, PathBuf, FakeNet) {
     let platform = linux();
-    let llama = installed_engine(
-        &platform,
-        user_data.path(),
-        r#"{"tag":"b100","variant":"vulkan"}"#,
-    );
+    let llama = installed_engine(&platform, user_data, r#"{"tag":"b100","variant":"vulkan"}"#);
     let listing = releases(&[release(
         "b200",
         4,
         now(),
         &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
     )]);
+    (platform, llama, FakeNet::new(&listing, b"abc"))
+}
+
+const VULKAN_FILES: &[&str] = &["llama-server", "libggml-vulkan.so"];
+
+#[tokio::test]
+async fn with_the_switch_off_ten_launches_in_a_day_make_one_list_request() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
     let runner = ScriptedRunner::new(STARTS.to_vec());
-    let net = FakeNet::new(&listing, b"abc");
     let extract = FakeExtract {
-        files: vec!["llama-server", "libggml-vulkan.so"],
+        files: VULKAN_FILES.to_vec(),
     };
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
 
-    for check in 1..=2 {
+    for launch in 0..10 {
+        let at = now() + launch * 2 * HOUR_MS;
         let status = check_for_update(
             &kit,
             &platform,
@@ -729,8 +742,63 @@ async fn an_update_that_may_not_install_is_reported_without_a_download_until_one
             8.0,
             false,
             false,
+            may_not,
+            at,
+        )
+        .await;
+        assert_eq!(
+            status.ok(),
+            Some(UpdateStatus::Available {
+                tag: "b200".to_owned()
+            }),
+            "launch {launch}"
+        );
+    }
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+
+    // Three days on, the list is asked for again.
+    let later = now() + 3 * 24 * HOUR_MS;
+    check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may_not,
+        later,
+    )
+    .await
+    .expect("check");
+    assert_eq!(net.texts.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn with_a_server_running_ten_checks_make_one_list_request_and_the_first_free_one_installs() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    for check in 0..10 {
+        let at = now() + check * 2 * HOUR_MS;
+        let status = check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            8.0,
             false,
-            now(),
+            false,
+            may_not,
+            at,
         )
         .await;
         assert_eq!(
@@ -739,12 +807,12 @@ async fn an_update_that_may_not_install_is_reported_without_a_download_until_one
                 tag: "b200".to_owned()
             })
         );
-        assert_eq!(net.texts.load(Ordering::Relaxed), check);
     }
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
     assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
-    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
-    assert_eq!(left_beside(&llama), Vec::<String>::new());
 
+    // The server stopped: the recorded build is installed without fetching the list again.
+    let free = now() + 21 * HOUR_MS;
     let status = check_for_update(
         &kit,
         &platform,
@@ -752,8 +820,75 @@ async fn an_update_that_may_not_install_is_reported_without_a_download_until_one
         8.0,
         false,
         false,
-        true,
+        may,
+        free,
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+    let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
+    assert!(meta.get("available").is_none());
+}
+
+#[tokio::test]
+async fn a_server_started_during_the_download_keeps_the_build_for_the_next_check() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    // Free when the check starts, a model running by the time the download is done.
+    let asked = AtomicUsize::new(0);
+    let started_meanwhile = || std::future::ready(asked.fetch_add(1, Ordering::Relaxed) == 0);
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        started_meanwhile,
         now(),
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Available {
+            tag: "b200".to_owned()
+        })
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    let stage = PathBuf::from(format!("{}.update-staging", llama.display()));
+    assert!(stage.join("engine").join("llama-server").exists());
+    assert!(!stage.join("_work").exists());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+
+    // The next check with no server swaps the kept build in, with no download and no list.
+    let later = now() + HOUR_MS;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        later,
     )
     .await;
     assert_eq!(
@@ -764,7 +899,70 @@ async fn an_update_that_may_not_install_is_reported_without_a_download_until_one
         })
     );
     assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
     assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+}
+
+/// Write-protects the engine folder, so the swap moves it aside but cannot delete the files in it, as a held file does.
+#[cfg(unix)]
+fn hold_files(dir: &Path, held: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if held { 0o555 } else { 0o755 };
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("set mode");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_engine_that_cannot_be_deleted_yet_does_not_fail_the_update() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+    hold_files(&llama, true);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    let old = PathBuf::from(format!("{}.old", llama.display()));
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert!(old.exists());
+
+    // Once the file is let go, the next check removes it.
+    hold_files(&old, false);
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Recent));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -798,7 +996,7 @@ async fn a_check_puts_back_an_engine_a_swap_left_in_the_old_folder_and_clears_a_
         8.0,
         false,
         true,
-        false,
+        may_not,
         now(),
     )
     .await;
@@ -840,7 +1038,7 @@ async fn an_update_without_a_published_checksum_is_never_downloaded() {
         8.0,
         false,
         true,
-        true,
+        may,
         now(),
     )
     .await;
@@ -879,7 +1077,7 @@ async fn a_recent_check_is_not_repeated_unless_forced() {
             8.0,
             false,
             false,
-            true,
+            may,
             now()
         )
         .await
@@ -896,7 +1094,7 @@ async fn a_recent_check_is_not_repeated_unless_forced() {
             8.0,
             false,
             false,
-            true,
+            may,
             now()
         )
         .await
@@ -945,12 +1143,12 @@ async fn a_build_that_will_not_start_is_never_staged_and_is_remembered() {
         8.0,
         false,
         false,
-        true,
+        may,
         now(),
     )
     .await;
     assert!(
-        matches!(status, Ok(UpdateStatus::Failed { ref error }) if error.contains("does not start")),
+        matches!(status, Ok(UpdateStatus::Failed { ref error, .. }) if error.contains("does not start")),
         "got {status:?}"
     );
     assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
@@ -969,7 +1167,7 @@ async fn a_build_that_will_not_start_is_never_staged_and_is_remembered() {
         8.0,
         false,
         true,
-        true,
+        may,
         now(),
     )
     .await;
@@ -1052,7 +1250,7 @@ async fn a_linux_rocm_engine_gets_the_newer_rocm_build() {
         16.0,
         false,
         true,
-        true,
+        may,
         now(),
     )
     .await;
@@ -1081,7 +1279,7 @@ async fn check_once(
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = update_kit(runner, net, &extract, &policy, &clock);
-    check_for_update(&kit, platform, user_data, 8.0, nvidia, true, true, now()).await
+    check_for_update(&kit, platform, user_data, 8.0, nvidia, true, may, now()).await
 }
 
 #[tokio::test]
@@ -1279,7 +1477,7 @@ async fn a_new_build_still_moves_into_place_when_its_folder_is_briefly_held() {
         8.0,
         false,
         true,
-        true,
+        may,
         now(),
     )
     .await;
@@ -1310,7 +1508,7 @@ async fn an_update_check_without_an_engine_does_nothing() {
             0.0,
             false,
             false,
-            true,
+            may,
             now()
         )
         .await
