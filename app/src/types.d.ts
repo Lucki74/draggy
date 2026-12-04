@@ -684,7 +684,7 @@ export interface ImageEngineStatus {
   release?: string;
   installed: boolean;
   runner: string | null;
-  source: "app" | "path" | null;
+  source: "app" | null;
   runners: string[];
   defaultRunner: string | null;
   model: string;
