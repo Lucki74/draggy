@@ -84,4 +84,4 @@ Mac с процессором Intel не относится к Apple silicon. Dr
 
 ## Модель [talk](doc:glossary#talk)
 
-[Голосовой режим](doc:voice) использует собственную модель, которую задают в `Settings → Chat → Talk`.
+[Голосовой режим](doc:voice) отвечает моделью чата. Чтобы задать ему другую, выберите её в `Settings → Chat → Talk`.
