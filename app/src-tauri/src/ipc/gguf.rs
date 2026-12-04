@@ -5,13 +5,10 @@ use std::sync::Arc;
 
 use draggy_engine::binary_manager::{
     DownloadProgress, ENGINE_LABEL, SetupFailure, SetupOutcome, TarExtractor, Toolkit,
-    engine_environment, ensure_engine_ready, find_llama_binary, has_nvidia_driver,
-    read_engine_meta, server_for_start,
+    engine_environment, ensure_engine_ready, has_nvidia_driver, read_engine_meta, server_for_start,
 };
 use draggy_engine::command::ProcessRunner;
-use draggy_engine::engine_updater::{
-    check_for_update, confirm_engine, is_unconfirmed, pending_tag, rollback_engine,
-};
+use draggy_engine::engine_updater::{UpdateStatus, check_for_update};
 use draggy_engine::llama_args::MoeStream;
 use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
@@ -259,44 +256,59 @@ async fn install_engine(app: &AppHandle) -> SetupOutcome {
     outcome
 }
 
-/// Runs the engine updater, which stages a newer llama.cpp build for the next launch, and returns the tag of
-/// the build waiting there. `force` skips the updater's three-day pause.
-pub(crate) async fn check_engine(app: &AppHandle, force: bool) -> Option<String> {
+/// Whether a server runs from the engine folder: the chat server or the embedding server. Windows refuses to move
+/// the folder of a running server, so nothing replaces the engine then.
+async fn serving(engines: &crate::engines::Engines) -> bool {
+    engines.llama().await.status().running || engines.embed.running()
+}
+
+/// Runs the engine updater. It installs a newer llama.cpp build only with `auto` on and no server running from the
+/// engine folder, and otherwise only reports it. `force` skips the updater's three-day pause. None when it got no answer.
+pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Option<UpdateStatus> {
     let state = app.state::<AppState>();
     let engines = &state.engines;
     let platform = host_platform();
-    if let Some(net) = engines.net.as_ref() {
-        let (_, vram) = engines.specs().await;
-        let runner = ProcessRunner;
-        let extractor = TarExtractor::for_platform(&runner, &platform);
-        let clock = now_ms;
-        let kit = Toolkit {
-            runner: &runner,
-            downloader: net,
-            extractor: &extractor,
-            policy: &engines.policy,
-            clock: &clock,
-        };
-        let user_data = &engines.user_data;
-        match check_for_update(&kit, &platform, user_data, vram, nvidia(), force, now_ms()).await {
-            Ok(status) => {
-                state
-                    .diag
-                    .info("gguf", &format!("engine update check: {status:?}"), None)
-            }
-            Err(error) => state.diag.warn(
+    let net = engines.net.as_ref()?;
+    let (_, vram) = engines.specs().await;
+    let runner = ProcessRunner;
+    let extractor = TarExtractor::for_platform(&runner, &platform);
+    let clock = now_ms;
+    let kit = Toolkit {
+        runner: &runner,
+        downloader: net,
+        extractor: &extractor,
+        policy: &engines.policy,
+        clock: &clock,
+    };
+    let install = auto && !serving(engines).await;
+    let user_data = &engines.user_data;
+    match check_for_update(
+        &kit,
+        &platform,
+        user_data,
+        vram,
+        nvidia(),
+        force,
+        install,
+        now_ms(),
+    )
+    .await
+    {
+        Ok(status) => {
+            state
+                .diag
+                .info("gguf", &format!("engine update check: {status:?}"), None);
+            Some(status)
+        }
+        Err(error) => {
+            state.diag.warn(
                 "gguf",
                 "engine update check failed",
                 Some(json!({ "reason": error.to_string() })),
-            ),
+            );
+            None
         }
     }
-    staged_engine(app)
-}
-
-/// The tag of the engine build waiting for the next launch, without asking the network.
-pub(crate) fn staged_engine(app: &AppHandle) -> Option<String> {
-    pending_tag(&host_platform(), &app.state::<AppState>().engines.user_data)
 }
 
 async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -339,8 +351,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     }
     let platform = host_platform();
     // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
-    // The chat and embedding servers both run from the engine folder.
-    let serving = engines.llama().await.status().running || engines.embed.running();
+    let serving = serving(&engines).await;
     let installed = server_for_start(&platform, &engines.user_data, serving, |reason| {
         state
             .diag
@@ -405,30 +416,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         request.extra_args = super::api_server::extra_engine_args(&app);
         request
     };
-    let mut result = llama.start(build_request(binary)).await;
-    if result.is_ok() {
-        confirm_engine(&platform, &engines.user_data);
-    } else if let Err(failure) = &result
-        && is_unconfirmed(&platform, &engines.user_data)
-    {
-        // A new engine that crashed or hung on its first load goes back to the one that worked.
-        let outcome = rollback_engine(&platform, &engines.user_data, failure.kind);
-        if outcome.rolled_back {
-            state.diag.warn(
-                "gguf",
-                "new engine failed its first load; rolled back",
-                Some(json!({ "kind": failure.kind.as_str() })),
-            );
-        }
-        if outcome.rolled_back
-            && let Some(restored) = find_llama_binary(&platform, &engines.user_data)
-        {
-            result = llama.start(build_request(restored)).await;
-            if result.is_ok() {
-                confirm_engine(&platform, &engines.user_data);
-            }
-        }
-    }
+    let result = llama.start(build_request(binary)).await;
     let value = match &result {
         Ok(started) => started_value(started),
         Err(failure) => failure_value(failure),

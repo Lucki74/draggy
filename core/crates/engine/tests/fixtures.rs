@@ -20,10 +20,7 @@ use draggy_engine::cpu_topology::{
 use draggy_engine::engine_host::{
     EngineControl, EngineHost, EngineStatus, HostError, LaunchOutcome,
 };
-use draggy_engine::engine_updater::{
-    apply_pending_engine, confirm_engine, cuda_major_in, is_unconfirmed, parse_build,
-    rollback_engine, same_family, variant_family,
-};
+use draggy_engine::engine_updater::{keeps_kind, parse_build};
 use draggy_engine::failure::{EngineLine, classify_failure, watch_line};
 use draggy_engine::hardware_probe::{
     Bench, BenchContext, BenchError, BenchRun, BenchSummary, HardwareProbe, HardwareSpecs, Memory,
@@ -37,14 +34,11 @@ use draggy_engine::llama_args::{
 };
 use draggy_engine::llama_draft_stats::{draft_settings, record, record_refusal};
 use draggy_engine::llama_output::{Acceptance, failure_reason, parse_acceptance};
-use draggy_engine::llama_process::FailureKind;
 use draggy_engine::platform::{Arch, Env, Files, Os, Platform};
 use draggy_engine::vram_probe::{largest_qword, parse_nvidia_info};
 use draggy_testkit::{cases, files};
 use draggy_tools::spawn::CancelToken;
 use serde_json::{Map, Value, json};
-
-const NOW: i64 = 1_800_000_000_000;
 
 /// Whole numbers become integers, everything else stays a number, so 4000 and 4000.0 compare equal.
 fn canon(value: Value) -> Value {
@@ -576,104 +570,13 @@ fn run_environment(input: &Value) -> Value {
     })
 }
 
-/// Writes a tree of text files; names with "llama-server" are written as this host names the server.
-fn write_tree(root: &Path, tree: &Map<String, Value>) {
-    for (name, content) in tree {
-        let target = root.join(name);
-        fs::create_dir_all(target.parent().unwrap_or(root)).expect("create parent");
-        fs::write(target, text(content)).expect("write file");
-    }
-}
-
-/// Every file under the root: engine.json is parsed and its install time dropped; other files are text.
-fn read_tree(root: &Path) -> Map<String, Value> {
-    let mut out = Map::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            let key = rel(root, &path);
-            let body = fs::read_to_string(&path).unwrap_or_default();
-            if path.file_name().and_then(|n| n.to_str()) == Some("engine.json") {
-                let mut meta: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                if let Some(object) = meta.as_object_mut() {
-                    object.remove("installedAt");
-                }
-                out.insert(key, meta);
-            } else {
-                out.insert(key, Value::from(body));
-            }
-        }
-    }
-    out
-}
-
 fn run_updater(input: &Value) -> Value {
-    let op = input["op"].as_str().unwrap_or("");
-    match op {
-        "variantFamily" => json!(variant_family(&text(&input["variant"]))),
-        "sameFamily" => json!(same_family(
+    match input["op"].as_str().unwrap_or("") {
+        "keepsKind" => json!(keeps_kind(
             &text(&input["installed"]),
             &text(&input["wanted"])
         )),
         "parseBuild" => json!(parse_build(&text(&input["output"]))),
-        "cudaMajor" => {
-            let dir = tempfile::tempdir().expect("temp dir");
-            materialize(
-                dir.path(),
-                input["files"].as_array().map_or(&[][..], Vec::as_slice),
-            );
-            json!(cuda_major_in(dir.path()))
-        }
-        "steps" => {
-            let root = tempfile::tempdir().expect("temp dir");
-            let tree = input["files"].as_object().cloned().unwrap_or_default();
-            write_tree(root.path(), &tree);
-            let host = platform(Os::Linux, &[]);
-            let results: Vec<Value> = input["steps"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|step| match step["op"].as_str().unwrap_or("") {
-                    "apply" => {
-                        let outcome = apply_pending_engine(&host, root.path(), NOW, true);
-                        let mut out = Map::new();
-                        out.insert("applied".to_owned(), Value::from(outcome.applied));
-                        if let Some(tag) = outcome.tag {
-                            out.insert("tag".to_owned(), Value::from(tag));
-                        }
-                        if let Some(error) = outcome.error {
-                            out.insert("error".to_owned(), Value::from(error));
-                        }
-                        Value::Object(out)
-                    }
-                    "confirm" => json!(confirm_engine(&host, root.path())),
-                    "rollback" => {
-                        let outcome =
-                            rollback_engine(&host, root.path(), FailureKind::StoppedLoading);
-                        let mut out = Map::new();
-                        out.insert("rolledBack".to_owned(), Value::from(outcome.rolled_back));
-                        if let Some(tag) = outcome.tag {
-                            out.insert("tag".to_owned(), Value::from(tag));
-                        }
-                        if let Some(error) = outcome.error {
-                            out.insert("error".to_owned(), Value::from(error));
-                        }
-                        Value::Object(out)
-                    }
-                    "unconfirmed" => json!(is_unconfirmed(&host, root.path())),
-                    other => panic!("unknown updater step {other}"),
-                })
-                .collect();
-            json!({"results": results, "tree": Value::Object(read_tree(root.path()))})
-        }
         other => panic!("unknown updater op {other}"),
     }
 }
