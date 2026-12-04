@@ -48,7 +48,13 @@
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
-        "installerHooks": "nsis/hooks.nsi"
+        "installerHooks": "nsis/hooks.nsi",
+        "languages": [
+          "English",
+          "French",
+          "Spanish",
+          "Russian"
+        ]
       }
     }
   },
