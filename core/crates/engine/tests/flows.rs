@@ -178,7 +178,7 @@ fn release_at(tag: &str, published_ms: i64, assets: &[&str], digest: Option<&str
     let digest = digest.map_or_else(String::new, |d| format!(r#","digest":"{d}""#));
     let list: Vec<String> = assets
         .iter()
-        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/{name}"{digest},"size":3}}"#))
+        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}"{digest},"updated_at":"{published}","size":3}}"#))
         .collect();
     format!(
         r#"{{"tag_name":"{tag}","draft":false,"published_at":"{published}","assets":[{}]}}"#,
@@ -891,9 +891,14 @@ async fn a_faster_build_for_the_gpu_is_staged_at_the_same_version() {
         user_data.path(),
         r#"{"tag":"b100","variant":"cuda-12.8"}"#,
     );
-    let entry = format!(
-        r#"{{"tag_name":"b100","draft":false,"published_at":"{}","assets":[{{"name":"llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/b","digest":"{ABC_SHA256}","size":3}},{{"name":"cudart-llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/c","digest":"{ABC_SHA256}","size":3}}]}}"#,
-        chrono_like(now() - 5 * 24 * 3600 * 1000)
+    let entry = release_at(
+        "b100",
+        now() - 5 * 24 * 3600 * 1000,
+        &[
+            "llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz",
+            "cudart-llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz",
+        ],
+        Some(ABC_SHA256),
     );
     let listing = releases(&[entry]);
     let runner = ScriptedRunner::new(vec![
@@ -2041,4 +2046,27 @@ async fn an_engine_left_only_in_the_old_folder_is_put_back() {
     assert_eq!(started, Ok(llama.join("llama-server")));
     assert_eq!(offline.downloads.load(Ordering::Relaxed), 0);
     assert!(!old.exists());
+}
+
+#[tokio::test]
+async fn a_first_install_follows_the_same_file_rules_as_an_update() {
+    // A file replaced on an old release waits three days too, and a file from outside llama.cpp's releases is never taken.
+    let replaced = release("b600", 9, now(), &[&format!("llama-b600{LINUX_CPU}")]).replace(
+        r#""updated_at":"#,
+        &format!(
+            r#""updated_at":"{}","old_updated_at":"#,
+            chrono_like(now() - HOUR_MS)
+        ),
+    );
+    let elsewhere = release("b550", 9, now(), &[&format!("llama-b550{LINUX_CPU}")]).replace(
+        "github.com/ggml-org/llama.cpp/",
+        "github.com/someone/llama.cpp/",
+    );
+    let listing = releases(&[
+        replaced,
+        elsewhere,
+        release("b500", 9, now(), &[&format!("llama-b500{LINUX_CPU}")]),
+    ]);
+    let (_, tag, downloads) = first_install(&listing).await;
+    assert_eq!((tag.as_deref(), downloads), (Some("b500"), 1));
 }

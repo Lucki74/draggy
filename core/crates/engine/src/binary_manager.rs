@@ -27,6 +27,7 @@ pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
 /// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
 const RELEASE_PAGES: usize = 3;
+const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
@@ -67,6 +68,8 @@ pub struct Asset {
     pub browser_download_url: String,
     /// GitHub's published digest, "sha256:<hex>".
     pub digest: Option<String>,
+    /// When the file was last uploaded or replaced, which can be after the release was published.
+    pub updated_at: Option<String>,
     pub size: u64,
 }
 
@@ -956,9 +959,11 @@ where
     serde_json::from_str(&text).map_err(|error| BinaryError::Parse(error.to_string()))
 }
 
+/// Hashes in chunks: a CUDA runtime archive is hundreds of MB.
 fn sha256_hex(path: &Path) -> io::Result<String> {
-    let bytes = fs::read(path)?;
-    Ok(hex::encode(Sha256::digest(&bytes)))
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// The folder an archive unpacked into, stepping into a single wrapper folder when there is one.
@@ -996,12 +1001,10 @@ where
             newest_release(kit.downloader, kit.policy, |entry| {
                 !entry.draft
                     && settled(entry.published_at.as_deref(), now)
-                    && verifiable(&pick_release_assets(
-                        platform.os,
-                        platform.arch,
-                        &entry.assets,
-                        &profile,
-                    ))
+                    && verifiable(
+                        &pick_release_assets(platform.os, platform.arch, &entry.assets, &profile),
+                        now,
+                    )
             })
             .await?
             .ok_or(BinaryError::NoRelease)?
@@ -1102,9 +1105,9 @@ pub async fn newest_release<D: Downloader>(
     Ok(None)
 }
 
-/// Whether a release was published at least three days ago. A missing time counts as now.
-pub fn settled(published_at: Option<&str>, now: i64) -> bool {
-    now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+/// Whether a release or file time is at least three days old. A missing time counts as now.
+pub fn settled(time: Option<&str>, now: i64) -> bool {
+    now - time.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
 }
 
 /// GitHub's published sha256 of a file, without its prefix.
@@ -1116,13 +1119,15 @@ fn published_sha256(asset: &Asset) -> Option<&str> {
         .filter(|hex| !hex.is_empty())
 }
 
-/// Whether the build has a main file and every file it needs has a published sha256.
-pub fn verifiable(picked: &Picked<'_>) -> bool {
+/// Whether the build has a main file and every file it needs has a published sha256, comes from llama.cpp's own
+/// release downloads and was not replaced in the last three days.
+pub fn verifiable(picked: &Picked<'_>, now: i64) -> bool {
     picked.main.is_some()
-        && [picked.main, picked.extra]
-            .iter()
-            .flatten()
-            .all(|asset| published_sha256(asset).is_some())
+        && [picked.main, picked.extra].iter().flatten().all(|asset| {
+            published_sha256(asset).is_some()
+                && asset.browser_download_url.starts_with(DOWNLOAD_PREFIX)
+                && settled(asset.updated_at.as_deref(), now)
+        })
 }
 
 /// Checks the archive against GitHub's published digest and refuses a file without one.
