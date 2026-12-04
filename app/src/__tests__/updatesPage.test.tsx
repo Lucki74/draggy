@@ -202,6 +202,12 @@ describe("the Updates tab", () => {
     expect(screen.getByText("Something went wrong. Diagnostics has the details.")).toBeTruthy();
   });
 
+  it("says a download GitHub cut short or refused is about the update, not the update information", async () => {
+    await show({ status: "error", failed: "download", reason: "server" });
+    expect(screen.getByText("The download failed")).toBeTruthy();
+    expect(screen.getByText("GitHub did not send the update. Try again later.")).toBeTruthy();
+  });
+
   it("says the computer is offline and comes back when it is online", async () => {
     setOnline(false);
     const checked = at(1, 22, 40);
