@@ -50,7 +50,7 @@ On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tau
 npm run stage:sidecars
 ```
 
-Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so a fresh clone must fetch the pinned `node.exe` first; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
+Copies `vendor/node/node.exe` into `src-tauri/binaries/` under the target-triple name Tauri expects. It fails when the file does not match the pin in `scripts/node-pin.json`. `vendor/` is git-ignored, so on Windows a fresh clone can run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-sidecars.ps1` to fetch and verify the pinned `node.exe`, `ffmpeg.exe`, and `ffprobe.exe`; CI does this with the SHA-256 check in `ci.yml`. The app never downloads node at runtime.
 
 It also copies `vendor/ffmpeg/ffmpeg.exe` and `vendor/ffmpeg/ffprobe.exe`, checked against `scripts/ffmpeg-pin.json`, as the `binaries/ffmpeg` and `binaries/ffprobe` sidecars that index attached videos. For dev, copy them from a local ffmpeg install and update the pin; CI fetches the pinned archive. The app never downloads ffmpeg at runtime, and a debug build falls back to `ffmpeg` on `PATH`.
 
@@ -64,7 +64,7 @@ APPDATA=/tmp/draggy-dev npx tauri dev
 npx tauri build --debug
 ```
 
-Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg has no macOS pin yet, so that script stages `vendor/ffmpeg/` or the `ffmpeg` on `PATH`, and only in debug builds.
+Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/fetch-sidecars-unix.sh mac` fills from `scripts/ffmpeg-pin-macos.json`; only a debug build falls back to the `ffmpeg` on `PATH`.
 
 Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the usual macOS data folder. Set `APPDATA` to keep a dev run away from it; the data then goes to `$APPDATA/Draggy`. `APPDATA` does not move the webview's storage: WKWebView keeps it in `~/Library/WebKit/<bundle id>`, or `~/Library/WebKit/draggy-win` under `tauri dev`. The bundle id is `com.draggy.app`, the same as the retired Swift app's, so do not open a built `.app` on a Mac that still has the Swift app's data.
 
@@ -72,7 +72,7 @@ Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the
 
 The same app ships for x86_64 Linux as a `.deb`, an `.rpm` and an AppImage. For development, Install the Tauri system libraries (`libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` on Ubuntu), put the `bin/node` from the archive named in `scripts/node-pin-linux.json` at `vendor/node/node`, then run the same `npm ci`, `npx tauri dev` and `npx tauri build --debug` as on macOS.
 
-Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages with the VM sandbox launcher, drops the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script.
+Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages with the VM sandbox launcher, drops the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script, from `scripts/ffmpeg-pin-linux.json`.
 
 Without `APPDATA` the data folder is `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy`.
 

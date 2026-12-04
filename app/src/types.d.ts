@@ -1824,7 +1824,14 @@ declare global {
       browserClose: () => Promise<{ ok: true }>;
 
       createFile: (filename: string, content: string, chatId?: string) => Promise<{ success: boolean; filepath?: string; filename?: string; error?: string }>;
-      openFile: (filepath: string) => Promise<string>;
+      /** Opens a file Draggy made, or one in that workspace's project; scripts and folders are only shown. */
+      openFile: (
+        filepath: string,
+        workspaceId?: string,
+      ) => Promise<
+        | { success: true; revealed: boolean }
+        | { success: false; reason: "missing" | "refused" | "notFile" | "failed"; error?: string }
+      >;
       openCreatedFiles: () => Promise<string>;
       listCreatedFiles: () => Promise<{
         success: boolean;
@@ -1994,7 +2001,6 @@ declare global {
           error?: string;
         }>;
         /** Opens a project file in its default app; a runnable file is revealed instead. */
-        open: (workspaceId: string, path: string) => Promise<{ success: boolean; revealed?: boolean; error?: string }>;
         reveal: (workspaceId: string, path: string) => Promise<{ success: boolean; error?: string }>;
         checkpoints: (workspaceId: string) => Promise<{
           success: boolean;

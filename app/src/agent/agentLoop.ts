@@ -415,6 +415,8 @@ export interface AgentHost {
   checkBudget?: (model: string) => Promise<string | null>;
   /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
   onChildMetrics?: (metrics: GenerationMetrics) => void;
+  /** A child run starts on this model; the function it returns is called when the child ends. */
+  onChildRun?: (model: string) => () => void;
   /** Speed and context as the turn runs, a few times a second. */
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
@@ -1115,10 +1117,12 @@ async function runTurn(
         return outcome;
       }
       publish({ status: "running" });
+      const ended = host.onChildRun?.(childModel);
       try {
         return await runChild(child, childGroups, stepId, publish, childModel, own.signal);
       } finally {
         release();
+        ended?.();
       }
     } finally {
       own.done();
@@ -1721,7 +1725,8 @@ ${report}` });
         });
         if (!started?.success && !started?.alreadyRunning) {
           // A bigger window that will not start falls back to the one that did, and the prompt is fitted to it.
-          if (autoWindow && numCtx > priorCtx) {
+          // A smaller window cannot help an engine that could not be installed, and trying again downloads it again.
+          if (autoWindow && numCtx > priorCtx && started?.kind !== "engine-missing") {
             limitContextSize(model, priorCtx);
             throw new ContextOverflowError(engineFailure(started, { markdown: true }), null, true);
           }

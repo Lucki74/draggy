@@ -238,3 +238,27 @@ describe("the messages in every language", () => {
     });
   }
 });
+
+describe("a model start that could not install the missing engine", () => {
+  const causes = { unreachable: /GitHub/, checksum: /checksum/, "no-release": /three days old/, other: /could not install/ };
+
+  it("says what happened and that Draggy tries again at the next start", () => {
+    for (const [cause, says] of Object.entries(causes)) {
+      const message = engineFailure({ error: "x", kind: "engine-missing", params: { cause } });
+      expect(message, cause).toMatch(says);
+      expect(message, cause).toContain("the next time you start a local model");
+      expect(message, cause).toContain("/error#engine-would-not-start");
+    }
+  });
+
+  it("never tells anyone to reinstall Draggy, in any language", () => {
+    const keys = ["missingGgufEngine", "engineDownloadUnreachable", "engineDownloadChecksum", "engineDownloadNoRelease"];
+    for (const language of Object.keys(translations)) {
+      for (const key of keys) {
+        const text = translations[language][key];
+        expect(text, `${language} ${key}`).toBeTruthy();
+        expect(text, `${language} ${key}`).not.toMatch(/reinstal|réinstall|переустанов|offline|hors ligne|sin conexión|офлайн/i);
+      }
+    }
+  });
+});

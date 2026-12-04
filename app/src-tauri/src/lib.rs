@@ -31,7 +31,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
-use draggy_diagnostics::{Config, Diagnostics, SystemClock};
+use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
@@ -364,6 +364,8 @@ pub fn run() {
                 .unwrap_or_default();
             std::fs::create_dir_all(data_dir.join("logs"))?;
             let diag = Arc::new(open_log(&data_dir));
+            // Core's crates log through `tracing`; without this their warnings and the sandbox's retries reach no file.
+            TracingBridge::new(Arc::clone(&diag)).install();
             terminals::install_diagnostics(Arc::clone(&diag));
             if let Err(off) = load_git_state(&data_dir) {
                 diag.warn("sandbox", &off.to_string(), None);
