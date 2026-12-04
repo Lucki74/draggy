@@ -11,11 +11,23 @@
 ; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE),
 ; silent (/S) and passive (/P) installs never ask, so they stay silent. Without WSL the app offers this step on a button.
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
   ${AndIfNot} ${Silent}
     !insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy"
   ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
+!macroend
+
+; Earlier builds installed the Windows sandbox launcher here; nothing runs it now and Tauri removes only its own files.
+; RMDir without /r keeps the folder when anything else is in it.
+!macro DRAGGY_REMOVE_OLD_LAUNCHER
+  Delete "$INSTDIR\sandbox\draggy-sandbox.exe"
+  RMDir "$INSTDIR\sandbox"
 !macroend
 
 ; WSL 3 puts wslc.exe in WSL_DIR. That file decides, not wsl.exe's exit code: it exits 0 when it did nothing.
