@@ -11,7 +11,7 @@ const BACKGROUND_LIGHT: [u8; 3] = [0xf5, 0xf7, 0xf9];
 const BACKGROUND_DARK: [u8; 3] = [0x0e, 0x10, 0x12];
 
 /// The key the renderer saves its settings JSON under.
-const SETTINGS_KEY: &str = "draggy_settings";
+pub(crate) const SETTINGS_KEY: &str = "draggy_settings";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeSetting {

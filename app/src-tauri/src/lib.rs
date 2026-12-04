@@ -374,6 +374,7 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            let auto_update = ipc::updater::auto_update(&storage);
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
                 app.handle().clone(),
@@ -404,13 +405,11 @@ pub fn run() {
             // The update checks and the filter lists wait for a finished setup; onboarding:complete starts them.
             let show_setup = app.state::<AppState>().storage.show_setup();
             if !show_setup {
-                // The splash runs the launch check, so the background checks start one interval later.
-                ipc::updater::start_after_launch_check(app.handle());
                 browser::adblock::start(app.handle());
             }
             // The splash opens first and builds the main window once the update step is done.
             splash::open(app.handle(), &data_dir)?;
-            splash::start(app.handle(), show_setup);
+            splash::start(app.handle(), show_setup, auto_update);
             Ok(())
         })
         .on_window_event(|window, event| {

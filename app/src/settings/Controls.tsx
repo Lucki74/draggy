@@ -77,16 +77,20 @@ const RowLabelId = createContext<string | undefined>(undefined);
 export function Row({
   label,
   description,
+  icon,
   children,
 }: {
   label: string;
   description?: React.ReactNode;
+  /** A status icon before the label, level with its first line. */
+  icon?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const labelId = useId();
   return (
     <RowLabelId.Provider value={labelId}>
       <div className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
+        {icon && <div className={`-me-3 hidden sm:block ${description ? "self-start" : ""}`}>{icon}</div>}
         <div className="min-w-0 flex-1">
           <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">
             {label}

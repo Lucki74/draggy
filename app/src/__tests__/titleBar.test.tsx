@@ -9,18 +9,22 @@ const t = (key: string) => translations.en[key] || key;
 afterEach(cleanup);
 
 describe("TitleBar", () => {
-  it("renders dragon mark, sidebar button, and project breadcrumb", () => {
-    render(
-      <TitleBar
-        t={t}
-        projectName="draggy"
-        sidebarOpen={true}
-        onToggleSidebar={() => {}}
-      />,
-    );
+  it("renders the sidebar button and no update indicator without an update", () => {
+    render(<TitleBar t={t} sidebarOpen={true} onToggleSidebar={() => {}} />);
 
-    expect(screen.getByText("draggy")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Hide sidebar/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Update to latest version" })).toBeNull();
+  });
+
+  it("shows the update indicator as a keyboard-reachable button outside the drag region", () => {
+    const onOpenUpdate = vi.fn();
+    render(<TitleBar t={t} onOpenUpdate={onOpenUpdate} sidebarOpen={true} onToggleSidebar={() => {}} />);
+
+    const button = screen.getByRole("button", { name: "Update to latest version" });
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.className).toContain("no-drag");
+    fireEvent.click(button);
+    expect(onOpenUpdate).toHaveBeenCalledOnce();
   });
 
   it("calls onToggleSidebar when sidebar toggle button is clicked", () => {

@@ -44,7 +44,7 @@ Runs `tauri dev`. It stages the node.exe sidecar, then starts Vite on port 5173 
 npm run tauri:build
 ```
 
-On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tauri.release.conf.json`, which turns on updater artifacts. The installer lands in `src-tauri/target/release/bundle/nsis/`. The script calls PowerShell, so on macOS and Linux run `bash scripts/fetch-sidecars-unix.sh mac` (or `linux`) once, then `npm run tauri:build:unix`.
+On Windows, stages the sidecar and builds the NSIS installer with `src-tauri/tauri.release.conf.json`, which turns on updater artifacts. The installer lands in `src-tauri/target/release/bundle/nsis/`. The script calls PowerShell, so on macOS and Linux run `bash scripts/fetch-sidecars-unix.sh mac` (or `linux`) once, on macOS also `bash scripts/build-ffmpeg-mac.sh`, then `npm run tauri:build:unix`.
 
 ```bash
 npm run stage:sidecars
@@ -64,7 +64,7 @@ APPDATA=/tmp/draggy-dev npx tauri dev
 npx tauri build --debug
 ```
 
-Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/fetch-sidecars-unix.sh mac` fills from `scripts/ffmpeg-pin-macos.json`; only a debug build falls back to the `ffmpeg` on `PATH`.
+Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/build-ffmpeg-mac.sh` fills by building the LGPL source pinned in `scripts/ffmpeg-pin-macos.json` for both architectures (a few minutes; it needs only Xcode's command line tools, whose Python 3.9 runs the pinned meson, and fetches and builds its own nasm, pkgconf and ninja); only a debug build falls back to the `ffmpeg` on `PATH`.
 
 Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the usual macOS data folder. Set `APPDATA` to keep a dev run away from it; the data then goes to `$APPDATA/Draggy`. `APPDATA` does not move the webview's storage: WKWebView keeps it in `~/Library/WebKit/<bundle id>`, or `~/Library/WebKit/draggy-win` under `tauri dev`. The bundle id is `com.draggy.app`, the same as the retired Swift app's, so do not open a built `.app` on a Mac that still has the Swift app's data.
 
@@ -110,7 +110,7 @@ Four languages remain in parity: English (`en`), French (`fr`), Spanish (`es`), 
 
 ### Network
 
-Packaged builds check for updates at launch and every six hours after that (`app/src-tauri/src/ipc/updater.rs`). The launch check runs in the startup splash (`app/src-tauri/src/splash.rs`, page `app/splash.html`): it waits at most 3 seconds for an answer, downloads and installs a found update with a progress line and restarts, and its skip button hands the download to the background updater. The splash opens the main window once the update step is done and closes when the renderer signals `splash:main-ready`, or after 15 seconds. Debug builds play a fake run with `DRAGGY_SPLASH_MOCK=update|error|offline|updated`. The check is always on and has no setting. All three systems use the Tauri updater plugin. Each reads its own signed feed from the latest release. Failures are logged and never block launch. Debug builds do not check.
+Packaged builds check for updates at launch and every six hours after that (`app/src-tauri/src/ipc/updater.rs`). With the Auto-update at startup setting on (`autoUpdate`, the default), the launch check runs in the startup splash (`app/src-tauri/src/splash.rs`, page `app/splash.html`): it waits at most 3 seconds for an answer, downloads and installs a found update with a progress line and restarts, and its skip button leaves the update to the app, which offers it on the Updates tab. The splash opens the main window once the update step is done and closes when the renderer signals `splash:main-ready`, or after 15 seconds. Debug builds play a fake run with `DRAGGY_SPLASH_MOCK=update|error|offline|updated`. The six-hour checks start after the splash, the first at once when the splash got no answer (setting off, timeout, skip, or the "updated" notice). Checks in the app never download: a found update waits on the Updates tab and in the title bar's indicator until the user installs it, and a failed background check leaves it there. All three systems use the Tauri updater plugin. Each reads its own signed feed from the latest release. Failures are logged and never block launch. Debug builds do not check.
 
 The cost display keeps its rate card current through `app/src-tauri/src/pricing/`. It sends GET requests only, to the fixed URLs defined there (the LiteLLM price list on raw.githubusercontent.com, the OpenRouter model list, and api.frankfurter.dev for exchange rates), with no body, no cookies and nothing taken from a chat. A failed or implausible download never replaces the bundled snapshot at `shared/pricing/prices.json`. Do not add hosts, methods or payloads to this path, and do not reuse it for anything else. The user can switch the refresh off in Settings.
 
@@ -128,7 +128,7 @@ Everything the app downloads and later runs is checked against a SHA-256 first: 
 
 Large-model planning, speed history and diagnostics stay free of prompts and replies. They hold hardware, plans, speeds and counts only. Keep new hardware and disk probes parseable from saved output, so they can be tested from fixtures.
 
-Engine updates occur out of band. `core/crates/engine/src/engine_updater.rs` stages llama.cpp builds and swaps them in on the next launch. If model loading crashes, it rolls back automatically.
+`core/crates/engine/src/engine_updater.rs` can stage llama.cpp builds and swap them in on the next launch, but the app does not ask it for new builds yet. A swapped-in build whose model load crashes is rolled back automatically.
 
 Token repetition detection: runaway loops and repetitive refusal tails are halted in real time by `src/agent/repetition.ts` (`src/__tests__/repetition.test.ts`).
 

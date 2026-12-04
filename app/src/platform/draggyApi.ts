@@ -290,7 +290,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     sandbox: {
       status: () => ipc.invoke("sandbox:status"),
+      image: () => ipc.invoke("sandbox:image"),
       install: () => ipc.invoke("sandbox:install"),
+      installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
     },
@@ -337,7 +339,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     updater: {
       state: () => ipc.invoke("updater:state"),
-      check: () => ipc.invoke("updater:check"),
+      check: (options) => ipc.invoke("updater:check", options),
       install: () => ipc.invoke("updater:install"),
       onState: (callback) => subscribe("updater-state", callback),
     },
