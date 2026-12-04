@@ -72,7 +72,7 @@ Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the
 
 The same app ships for x86_64 Linux as a `.deb`, an `.rpm` and an AppImage. For development, Install the Tauri system libraries (`libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` on Ubuntu), put the `bin/node` from the archive named in `scripts/node-pin-linux.json` at `vendor/node/node`, then run the same `npm ci`, `npx tauri dev` and `npx tauri build --debug` as on macOS.
 
-Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages, drops the sandbox launcher and the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script, from `scripts/ffmpeg-pin-linux.json`.
+Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. It builds the Linux packages, drops the sandbox launcher and the NSIS settings, points the updater at the Linux feed, and stages sidecars with `scripts/stage-sidecars-linux.sh`, which handles ffmpeg the same way as the macOS script, from `scripts/ffmpeg-pin-linux.json`. It ships `node`, `ffmpeg` and `ffprobe` as resources in `/usr/lib/Draggy/bin/` rather than as `externalBin`, which would put them in `/usr/bin` next to the distribution's own `nodejs` and `ffmpeg`.
 
 Without `APPDATA` the data folder is `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy`.
 
