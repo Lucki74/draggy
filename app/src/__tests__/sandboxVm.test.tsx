@@ -5,6 +5,7 @@ import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
 import { commandSandbox, publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
+import { translations } from "../translations";
 
 /** The Linux sandbox VM in the renderer: the notice that names why commands ask first, the download that waits for a
  * yes, the boot when a chat opens, and the network setting. */
@@ -363,6 +364,25 @@ describe("what a sandbox did to git", () => {
     expect(container.textContent).toBe("");
     act(() => publishGitNotice("project-9", { ...none, planted: ["/p/.git"] }));
     expect(container.textContent).toContain("sandboxGitPlanted /p/.git");
+  });
+});
+
+describe("the download question on a Mac", () => {
+  it("names the kernel and the space the unpacked disk takes", async () => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" });
+    vi.stubGlobal("draggy", { sandbox: { status: vi.fn(async () => ({ state: "missing", bytes: 187_321_208 })) } });
+    const testing = await import("@testing-library/react");
+    const { refreshSandbox: refresh } = await import("../app/sandbox");
+    const { SandboxNotice: Notice } = await import("../chat/SandboxNotice");
+    await testing.act(async () => {
+      await refresh();
+    });
+    testing.render(<Notice t={t} />);
+    testing.fireEvent.click(testing.screen.getByRole("button", { name: "sandboxSetUp" }));
+    expect(testing.screen.getByText("sandboxConfirmBodyMac")).toBeTruthy();
+    expect(translations.en.sandboxConfirmBodyMac).toMatch(/kernel.*4\.3 GB/);
+    testing.cleanup();
   });
 });
 

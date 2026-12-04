@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
+import { NO_SANDBOX, commandSandbox, installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -11,6 +11,7 @@ const UNAVAILABLE = {
   kvmDenied: "sandboxUnavailableKvmDenied",
   noHypervisor: "sandboxUnavailableNoHypervisor",
   noLauncher: "sandboxUnavailableNoLauncher",
+  launcherBlocked: "sandboxUnavailableLauncherBlocked",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",
   noWsl: "sandboxUnavailableNoWsl",
@@ -106,7 +107,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}
-          body={t("sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
+          body={t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
           confirmLabel={t("sandboxConfirmDownload")}
           cancelLabel={t("cancel")}
           tone="primary"

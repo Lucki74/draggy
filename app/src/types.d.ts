@@ -1536,6 +1536,7 @@ export type SandboxStatus =
         | "kvmDenied"
         | "noHypervisor"
         | "noLauncher"
+        | "launcherBlocked"
         | "noLibkrun"
         | "noZstd"
         | "noWsl"

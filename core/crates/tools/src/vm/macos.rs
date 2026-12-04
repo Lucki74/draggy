@@ -26,6 +26,7 @@ pub struct Setup {
     /// What answers whether the hypervisor is available, sysctl unless a test sets it.
     sysctl: PathBuf,
     hypervisor: OnceLock<bool>,
+    launches: OnceLock<bool>,
 }
 
 /// One pinned file and where it lives once installed.
@@ -42,6 +43,7 @@ impl Setup {
             launcher,
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
             hypervisor: OnceLock::new(),
+            launches: OnceLock::new(),
         }
     }
 
@@ -58,6 +60,16 @@ impl Setup {
             let args = ["-n".to_owned(), "kern.hv_support".to_owned()];
             spawn::output_blocking(&self.sysctl.to_string_lossy(), &args)
                 .is_ok_and(|output| output.stdout.trim_ascii() == b"1")
+        })
+    }
+
+    /// Whether macOS lets the launcher run, as it does not when Gatekeeper blocks it: without arguments it only prints
+    /// its usage and exits 64. Asked once per run of the program, so a blocked launcher is not started per command.
+    fn launches(&self, launcher: &Path) -> bool {
+        *self.launches.get_or_init(|| {
+            let ran = spawn::output_blocking(&launcher.to_string_lossy(), &[]);
+            tracing::info!(target: "tools.vm", ?ran, "sandbox launcher checked");
+            ran.is_ok_and(|output| output.status.code() == Some(64))
         })
     }
 
@@ -115,20 +127,25 @@ impl Setup {
                 reason: Unavailable::NoHypervisor,
             };
         }
-        if !self.launcher.as_ref().is_some_and(|path| path.is_file()) {
+        let Some(launcher) = self.launcher.as_ref().filter(|path| path.is_file()) else {
             return Status::Unavailable {
                 reason: Unavailable::NoLauncher,
             };
-        }
+        };
         let bytes: u64 = wanted
             .iter()
             .filter(|file| !file.path.is_file())
             .map(|file| file.download.size)
             .sum();
-        if bytes == 0 {
-            return Status::Ready;
+        if bytes > 0 {
+            return Status::Missing { bytes };
         }
-        Status::Missing { bytes }
+        if !self.launches(launcher) {
+            return Status::Unavailable {
+                reason: Unavailable::LauncherBlocked,
+            };
+        }
+        Status::Ready
     }
 
     /// Fetches each missing file with `fetch`, checks its SHA-256 against the pin, then unpacks the root disk. Run it
@@ -383,11 +400,12 @@ mod tests {
         program
     }
 
-    /// A setup in `dir` on a Mac with the hypervisor, whose launcher exists when `installed`.
+    /// A setup in `dir` on a Mac with the hypervisor, whose launcher exists when `installed` and runs as the real one
+    /// does without arguments.
     fn setup(dir: &Path, installed: bool) -> Setup {
         let launcher = dir.join("draggy-sandbox");
         if installed {
-            std::fs::write(&launcher, "").expect("writes");
+            spawn::write_program(&launcher, "#!/bin/sh\nexit 64\n");
         }
         Setup::new(dir.join("vm"), Some(launcher)).with_sysctl(sysctl(dir, "1"))
     }
@@ -471,6 +489,41 @@ mod tests {
             [config.vz.kernel, config.vz.initramfs, config.vz.root_disk],
             [kernel.path, initramfs.path, disk.path]
         );
+    }
+
+    /// Gatekeeper kills a blocked program before it runs. Commands then ask first instead of each trying the VM.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn a_launcher_macos_does_not_let_run_is_reported_once() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let started = dir.path().join("started");
+        let launcher = dir.path().join("blocked");
+        let script = format!("#!/bin/sh\necho >> '{}'\nkill -9 $$\n", started.display());
+        spawn::write_program(&launcher, &script);
+        let setup =
+            Setup::new(dir.path().join("vm"), Some(launcher)).with_sysctl(sysctl(dir.path(), "1"));
+        assert!(
+            matches!(setup.status(), Status::Missing { .. }),
+            "not started before the download"
+        );
+        assert!(!started.exists());
+        for file in setup.wanted().expect("pinned") {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        for _ in 0..3 {
+            assert_eq!(
+                setup.status(),
+                Status::Unavailable {
+                    reason: Unavailable::LauncherBlocked
+                }
+            );
+        }
+        let times = std::fs::read_to_string(&started)
+            .expect("started")
+            .lines()
+            .count();
+        assert_eq!(times, 1, "started once, not per status read");
     }
 
     #[cfg(target_arch = "aarch64")]

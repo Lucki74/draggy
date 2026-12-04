@@ -26,6 +26,7 @@ describe("permission mode texts", () => {
     ["an Intel Mac", { state: "macos" }],
     ["a Mac before the sandbox is downloaded", { state: "missing", bytes: 1 }],
     ["a Mac that cannot run VMs", { state: "unavailable", reason: "noHypervisor" }],
+    ["a Mac whose launcher macOS does not let start", { state: "unavailable", reason: "launcherBlocked" }],
     ["a Mac before its status arrives", { state: "loading" }],
   ])("on %s claim no sandbox, in every language", async (_mac, status) => {
     const keys = await modeTextsOn(MAC, status);
