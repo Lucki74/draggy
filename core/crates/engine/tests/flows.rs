@@ -3193,3 +3193,154 @@ async fn a_transient_download_failure_keeps_the_available_release_recorded() {
     );
     assert!(meta.get("failedTags").is_none());
 }
+
+/// An install that fails other than by a build that does not start is tried again at the next three-day check or at
+/// once when the user presses Install (`force`), not at every check.
+#[tokio::test]
+async fn a_build_whose_install_failed_is_downloaded_again_only_on_install_or_after_three_days() {
+    let cases: [(&str, &[u8], &[&'static str]); 2] = [
+        ("checksum mismatch", b"xyz", VULKAN_FILES),
+        // An unpack that cannot write its files, as on a full disk.
+        ("disk error", b"abc", &["missing/llama-server"]),
+    ];
+    for (case, body, files) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let (platform, llama, mut net) = b200_waits(user_data.path());
+        net.body = body.to_vec();
+        let runner = ScriptedRunner::new(STARTS.to_vec());
+        let extract = FakeExtract {
+            files: files.to_vec(),
+        };
+        let policy = Mutex::new(UrlPolicy::new());
+        let clock = || now();
+        let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+        let check = |force: bool, at: i64| {
+            check_for_update(
+                &kit,
+                &platform,
+                user_data.path(),
+                8.0,
+                false,
+                force,
+                may,
+                at,
+            )
+        };
+
+        for n in 0..5 {
+            let status = check(false, now() + n * 6 * HOUR_MS)
+                .await
+                .expect("check answers");
+            assert!(
+                matches!(status, UpdateStatus::Failed { ref tag, .. } if tag == "b200"),
+                "{case}, check {n}: {status:?}"
+            );
+        }
+        assert_eq!(net.downloads.load(Ordering::Relaxed), 1, "{case}");
+        assert_eq!(tag_in(&llama).as_deref(), Some("b100"), "{case}");
+
+        check(true, now() + 30 * HOUR_MS)
+            .await
+            .expect("Install answers");
+        assert_eq!(net.downloads.load(Ordering::Relaxed), 2, "{case}");
+
+        check(false, now() + 30 * HOUR_MS + 3 * 24 * HOUR_MS)
+            .await
+            .expect("check answers");
+        assert_eq!(net.downloads.load(Ordering::Relaxed), 3, "{case}");
+    }
+}
+
+/// A model start replaces a CPU engine on a PC with a card, so the updater does not download a CPU build for it.
+#[tokio::test]
+async fn the_updater_leaves_a_cpu_engine_on_a_pc_with_a_card_to_the_model_start() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"cpu"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &[
+            "llama-b200-bin-ubuntu-x64.tar.gz",
+            "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
+        ],
+    )]);
+    let net = FakeNet::new(&listing, b"abc");
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: vec!["llama-server"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+
+    assert_eq!(status.ok(), Some(UpdateStatus::Recent));
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+}
+
+/// Another install that replaced the engine during the download (a model-start repair) wins: the build downloaded for
+/// the old engine is dropped, not swapped over it.
+#[tokio::test]
+async fn a_build_downloaded_for_an_engine_replaced_meanwhile_is_not_swapped_in() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+    let asks = AtomicUsize::new(0);
+    // The second ask comes after the download.
+    let replaced_meanwhile = || {
+        if asks.fetch_add(1, Ordering::Relaxed) == 1 {
+            write(
+                &llama.join("engine.json"),
+                r#"{"tag":"b150","variant":"cuda-12.4"}"#,
+            );
+        }
+        std::future::ready(true)
+    };
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        replaced_meanwhile,
+        now(),
+    )
+    .await;
+
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Available {
+            tag: "b200".to_owned()
+        })
+    );
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b150"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+}

@@ -87,19 +87,24 @@ fn wants_cuda_upgrade(platform: &Platform, gpu: GpuProfile) -> bool {
 
 /// What to ask the release picker for so it returns a build of `kind`. A ROCm folder keeps ROCm once its probe said it
 /// uses the card; until then a model start probes it first. A Vulkan or CPU folder moves to CUDA with an NVIDIA driver.
+/// None for a CPU folder on a PC with a card: a model start replaces it, so an update of it would be wasted.
 fn build_for_kind(
     platform: &Platform,
     kind: &str,
     meta: &Map<String, Value>,
     gpu: GpuProfile,
-) -> (GpuProfile, RunnerOptions) {
+) -> Option<(GpuProfile, RunnerOptions)> {
     let card = GpuProfile {
         vram_gb: gpu.vram_gb.max(1.0),
         nvidia: false,
         cuda13: false,
     };
-    match kind {
+    let repaired_at_start = meta.get("variant").and_then(Value::as_str) == Some("cpu")
+        && gpu.vram_gb > 0.0
+        && !(platform.os == Os::Windows && platform.arch == Arch::Arm64);
+    Some(match kind {
         "vulkan" | "cpu" if wants_cuda_upgrade(platform, gpu) => (gpu, RunnerOptions::default()),
+        "cpu" if repaired_at_start => return None,
         "vulkan" => (card, RunnerOptions::default()),
         "rocm" if card_probe::recorded(meta) == Some(true) => (card, RunnerOptions { rocm: true }),
         "cpu" => (
@@ -110,7 +115,7 @@ fn build_for_kind(
             RunnerOptions::default(),
         ),
         _ => (gpu, RunnerOptions::current()),
-    }
+    })
 }
 
 /// Reads the build number from `--version` output, old ("version: 6789 (abc)") or new ("version: 0.25.1 (build 11146, commit abc)"). 0 when absent.
@@ -260,6 +265,17 @@ where
     if recent && recorded.is_none() {
         return Ok(UpdateStatus::Recent);
     }
+    // After a failed install the build is tried again at the next three-day check, or at once when the user presses
+    // Install (`force`), so a build that keeps failing is not downloaded at every check.
+    if recent
+        && meta.contains_key("failedAt")
+        && let Some(entry) = &recorded
+    {
+        return Ok(UpdateStatus::Failed {
+            tag: entry.tag_name.clone(),
+            error: "the last install of this build failed".to_owned(),
+        });
+    }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
     let cuda_upgrade = wants_cuda_upgrade(platform, gpu);
@@ -277,7 +293,9 @@ where
         }
     };
     let kind = installed_kind(platform, &llama_dir, &meta, vram_gb, nvidia);
-    let (profile, options) = build_for_kind(platform, &kind, &meta, gpu);
+    let Some((profile, options)) = build_for_kind(platform, &kind, &meta, gpu) else {
+        return Ok(UpdateStatus::Recent);
+    };
     let pick_with_failed = |entry: &Release, failed: &[String]| {
         let picked =
             pick_release_assets_with(platform.os, platform.arch, &entry.assets, &profile, options);
@@ -313,11 +331,10 @@ where
     let found_release = if let Some(entry) = cached_release {
         Some(entry)
     } else {
-        // Read up to RELEASE_PAGES (#382); re-read engine.json inside the predicate so a tag marked failed during the
-        // fetch is skipped immediately.
+        // Read up to RELEASE_PAGES (#382).
+        let failed = failed_tags(&meta);
         let matched = newest_release(kit.downloader, kit.policy, |entry| {
-            let latest_failed = failed_tags(&read_engine_meta(&llama_dir));
-            pick_with_failed(entry, &latest_failed).is_some()
+            pick_with_failed(entry, &failed).is_some()
         })
         .await?;
         meta = read_engine_meta(&llama_dir);
@@ -325,6 +342,7 @@ where
         matched.and_then(|entry| pick_with_failed(&entry, &failed))
     };
     meta.remove("available");
+    meta.remove("failedAt");
     let Some(release) = found_release else {
         checked(&mut meta, fetched);
         return Ok(unchanged(None, fetched));
@@ -393,8 +411,14 @@ where
             Ok(UpdateStatus::Installed { tag, variant })
         }
         Ok(None) => {
-            tracing::info!(target: "engine.update", tag = tag.as_str(), "a server started during the download; the build waits for the next check");
-            checked(&mut meta, fetched);
+            tracing::info!(target: "engine.update", tag = tag.as_str(), "the engine was in use or replaced during the download; the build waits for the next check");
+            // Read again: a model-start repair may have rewritten engine.json meanwhile.
+            let mut latest = read_engine_meta(&llama_dir);
+            latest.insert(
+                "available".to_owned(),
+                serde_json::to_value(&release).unwrap_or(Value::Null),
+            );
+            checked(&mut latest, fetched);
             Ok(UpdateStatus::Available { tag })
         }
         Err(error) => {
@@ -408,15 +432,17 @@ where
                 BinaryError::NoGpuBackend(_) | BinaryError::DoesNotStart(_)
             ) {
                 latest.remove("available");
+                latest.remove("failedAt");
                 let mut list = failed_tags(&latest);
                 list.push(tag.clone());
                 latest.insert("failedTags".to_owned(), tags_value(&list));
             } else {
-                // Keep the found release recorded on transient errors so retries do not lose it.
+                // Keep the found release recorded so Install can retry it.
                 latest.insert(
                     "available".to_owned(),
                     serde_json::to_value(&release).unwrap_or(Value::Null),
                 );
+                latest.insert("failedAt".to_owned(), Value::from(iso_from_ms(now)));
             }
             checked(&mut latest, fetched);
             Ok(UpdateStatus::Failed {
@@ -502,6 +528,15 @@ where
         if let Err(error) = remove_tree(&stage.join("_work")) {
             tracing::warn!(target: "engine.update", kind = ?error.kind(), "downloaded archives not removed");
         }
+        return Ok(None);
+    }
+    // A model-start repair may have replaced the folder during the download; this build was picked for the old one.
+    let live = read_engine_meta(&platform.engine_dir(user_data));
+    if ["tag", "variant"]
+        .iter()
+        .any(|key| live.get(*key) != meta.get(*key))
+    {
+        remove_tree(stage)?;
         return Ok(None);
     }
     let mut record = read_engine_meta(&out_dir);
