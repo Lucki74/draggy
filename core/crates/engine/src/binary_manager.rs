@@ -5,7 +5,7 @@ use std::fs;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::card_probe;
 use crate::command::{CommandRunner, ProcessSpec, run_text};
 use crate::js;
 use crate::platform::{Arch, Os, Platform};
@@ -24,6 +25,8 @@ use draggy_web::policy::UrlPolicy;
 /// The most GitHub hands out per page, so a settled build is still in the list on a busy week.
 pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
+/// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
+const RELEASE_PAGES: usize = 3;
 const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
@@ -386,20 +389,15 @@ impl RunnerOptions {
     }
 }
 
-/// Picks the GPU backend the engine folder can run, with the options the shell set.
+/// Picks the GPU backend the engine folder can run. A Windows ROCm build counts once the probe saw it use the card.
 pub fn detect_gpu_runner(
     platform: &Platform,
     llama_dir: &Path,
     vram_gb: f64,
     nvidia: bool,
 ) -> GpuRunner {
-    detect_gpu_runner_with(
-        platform,
-        llama_dir,
-        vram_gb,
-        nvidia,
-        RunnerOptions::current(),
-    )
+    let rocm = card_probe::recorded(&read_engine_meta(llama_dir)) == Some(true);
+    detect_gpu_runner_with(platform, llama_dir, vram_gb, nvidia, RunnerOptions { rocm })
 }
 
 /// Picks the GPU backend the engine folder can run. Sub-folder layouts come from Ollama installs, flat ones from llama.cpp releases.
@@ -495,7 +493,13 @@ pub fn engine_environment(
     }
     let delimiter = platform.delimiter().to_string();
     let mut path_parts = dirs.clone();
-    path_parts.push(platform.env.get("PATH").to_owned());
+    // Windows names it `Path`, and `Env` matches names exactly.
+    let inherited = platform
+        .env
+        .entries()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map_or("", |(_, value)| value);
+    path_parts.push(inherited.to_owned());
     let mut env = vec![("PATH".to_owned(), path_parts.join(&delimiter))];
     if platform.os != Os::Windows {
         let mut library_parts = dirs.clone();
@@ -921,6 +925,7 @@ fn unwrap_dir(dir: &Path) -> io::Result<PathBuf> {
 
 /// Downloads the engine for this machine from `wanted`, or from the newest release that has one. Checks the published
 /// sha256, unpacks each archive and returns the folder with the release tag and build variant.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_engine<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
@@ -928,6 +933,7 @@ pub async fn download_engine<R, D, X>(
     profile: GpuProfile,
     options: RunnerOptions,
     wanted: Option<&Release>,
+    server_in_place: bool,
     progress: &(dyn Fn(DownloadProgress) + Sync),
 ) -> Result<DownloadedEngine, BinaryError>
 where
@@ -938,27 +944,24 @@ where
     let release = match wanted {
         Some(release) => release.clone(),
         None => {
-            let releases: Vec<Release> =
-                fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
             let now = (kit.clock)();
             // llama.cpp flags every build a prerelease, so only drafts are skipped.
-            releases
-                .into_iter()
-                .find(|entry| {
-                    !entry.draft
-                        && settled(entry.published_at.as_deref(), now)
-                        && verifiable(
-                            &pick_release_assets_with(
-                                platform.os,
-                                platform.arch,
-                                &entry.assets,
-                                &profile,
-                                options,
-                            ),
-                            now,
-                        )
-                })
-                .ok_or(BinaryError::NoRelease)?
+            newest_release(kit.downloader, kit.policy, |entry| {
+                !entry.draft
+                    && settled(entry.published_at.as_deref(), now)
+                    && verifiable(
+                        &pick_release_assets_with(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                            options,
+                        ),
+                        now,
+                    )
+            })
+            .await?
+            .ok_or(BinaryError::NoRelease)?
         }
     };
     let picked = pick_release_assets_with(
@@ -971,6 +974,10 @@ where
     let (Some(main), variant) = (picked.main, picked.variant.clone().unwrap_or_default()) else {
         return Err(BinaryError::NoRelease);
     };
+    // A server in place already runs on the processor, or nothing would be installed, so a CPU build changes nothing.
+    if server_in_place && variant == "cpu" {
+        return Err(BinaryError::NoGpuBackend(release.tag_name));
+    }
     let assets: Vec<&Asset> = [Some(main), picked.extra].into_iter().flatten().collect();
     let total: u64 = assets.iter().map(|asset| asset.size).sum();
     tracing::info!(
@@ -1037,6 +1044,25 @@ where
         tag: release.tag_name,
         variant,
     })
+}
+
+/// The newest release `wanted` accepts, reading the next page only while none on the pages so far does.
+pub async fn newest_release<D: Downloader>(
+    downloader: &D,
+    policy: &Mutex<UrlPolicy>,
+    wanted: impl Fn(&Release) -> bool,
+) -> Result<Option<Release>, BinaryError> {
+    for page in 1..=RELEASE_PAGES {
+        let url = format!("{RELEASES_URL}&page={page}");
+        let releases: Vec<Release> = fetch_json(downloader, policy, &url).await?;
+        if releases.is_empty() {
+            break;
+        }
+        if let Some(release) = releases.into_iter().find(&wanted) {
+            return Ok(Some(release));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether a release or file time is at least three days old. A missing time counts as now.
@@ -1137,15 +1163,22 @@ where
     outcome
 }
 
-/// The server a model start runs: a missing engine, or a Windows ROCm one while no server is `serving`, is installed
-/// first; `install` gets a line saying which, and when it fails the engine found is kept.
-pub async fn server_for_start<F>(
+/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a Windows
+/// ROCm build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
+/// install fails the engine found is kept; `install` gets a line saying why it runs.
+#[allow(clippy::too_many_arguments)]
+pub async fn server_for_start<R, F>(
+    runner: &R,
     platform: &Platform,
     user_data: &Path,
+    vram_gb: f64,
+    nvidia: bool,
     serving: bool,
+    tried: &AtomicBool,
     install: impl FnOnce(&'static str) -> F,
 ) -> Result<PathBuf, SetupFailure>
 where
+    R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
     let found = find_llama_binary(platform, user_data);
@@ -1156,11 +1189,15 @@ where
             "found the engine an interrupted update left aside; putting it back"
         }
         None => "found no engine; installing it",
-        // Windows refuses to move the folder of a running server, so the repair waits for a start with none running.
-        Some(_) if !serving && is_windows_rocm(platform, &own) => {
-            "replacing the Windows ROCm engine with the Vulkan build"
+        // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
+        Some(binary) if serving => {
+            return Ok(binary.clone());
         }
-        Some(binary) => return Ok(binary.clone()),
+        // A repair whose download failed would otherwise wait on the network at every start.
+        Some(binary) => match repair_reason(runner, platform, user_data, vram_gb, nvidia).await {
+            Some(reason) if !tried.swap(true, Ordering::Relaxed) => reason,
+            _ => return Ok(binary.clone()),
+        },
     };
     match install(reason).await {
         SetupOutcome::Ready { binary_path, .. } => Ok(binary_path),
@@ -1168,11 +1205,39 @@ where
     }
 }
 
-/// Windows ROCm builds lack hipBLAS and run on the CPU, and the Windows runner table skips them.
-fn is_windows_rocm(platform: &Platform, llama_dir: &Path) -> bool {
-    let meta = read_engine_meta(llama_dir);
+/// Why the build `engine.json` records in Draggy's own folder is replaced at a model start, or None to keep it.
+async fn repair_reason(
+    runner: &impl CommandRunner,
+    platform: &Platform,
+    user_data: &Path,
+    vram_gb: f64,
+    nvidia: bool,
+) -> Option<&'static str> {
+    // Windows on Arm has no GPU build to move to.
+    if vram_gb <= 0.0 || (platform.os == Os::Windows && platform.arch == Arch::Arm64) {
+        return None;
+    }
+    let llama_dir = platform.engine_dir(user_data);
+    let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
-    platform.os == Os::Windows && (variant.starts_with("rocm") || variant.starts_with("hip"))
+    if variant == "cpu" {
+        return Some("replacing the CPU engine with a build for the graphics card");
+    }
+    if platform.os != Os::Windows || !(variant.starts_with("rocm") || variant.starts_with("hip")) {
+        return None;
+    }
+    // Two starts at once would both run the probe.
+    let one_probe = INSTALL.lock().await;
+    let works =
+        card_probe::uses_card(runner, platform, user_data, &llama_dir, vram_gb, nvidia).await;
+    drop(one_probe);
+    if works? {
+        tracing::info!(target: "engine.binary", variant, "the ROCm engine computes on the card; keeping it");
+        return None;
+    }
+    Some(
+        "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
+    )
 }
 
 async fn run_setup<R, D, X>(
@@ -1200,6 +1265,7 @@ where
         profile,
         RunnerOptions::current(),
         None,
+        llama_dir.join(platform.server_name()).exists(),
         progress,
     )
     .await?;
@@ -1239,6 +1305,19 @@ mod tests {
             name: name.to_owned(),
             ..Asset::default()
         }
+    }
+
+    #[test]
+    fn the_engine_keeps_the_windows_path_after_its_own_folders() {
+        use crate::platform::Env;
+        let platform = Platform::new(
+            Os::Windows,
+            Arch::X64,
+            Env::new([("Path", r"C:\AMD\ROCm\bin")]),
+        );
+        let engine = engine_environment(&platform, Path::new(r"C:\data"), 0.0, None, false);
+        let path = engine.env.iter().find(|(key, _)| key == "PATH").unwrap();
+        assert!(path.1.ends_with(r";C:\AMD\ROCm\bin"), "{}", path.1);
     }
 
     #[test]

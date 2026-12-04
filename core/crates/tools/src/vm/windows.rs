@@ -26,7 +26,11 @@ const REBOOT_PENDING: &str =
 /// Written when the user asked for the whole setup, so the import continues on its own after the restart.
 const REQUESTED: &str = "setup-requested";
 /// Windows' code for a UAC prompt the user declined (ERROR_CANCELLED), which the install script exits with.
-const DECLINED: i32 = 1223;
+pub const DECLINED: i32 = 1223;
+/// What `wsl.exe` runs with as administrator, here and in the installer's `nsis/hooks.nsi`; a test compares the two.
+pub const INSTALL_ARGS: &str = "--install --no-distribution";
+/// The same for a WSL too old for containers.
+pub const UPDATE_ARGS: &str = "--update";
 /// What WSL says when it cannot start its VM. The second came, measured, with Virtual Machine Platform off.
 const NO_VIRTUALIZATION: [&str; 3] = [
     "HCS_E_HYPERV_NOT_INSTALLED",
@@ -40,7 +44,7 @@ pub struct Setup {
     dir: PathBuf,
     /// %ProgramFiles%\WSL, where WSL 3 puts `wsl.exe` and `wslc.exe`.
     wsl: PathBuf,
-    /// %SystemRoot%\System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
+    /// System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
     system: PathBuf,
     /// The pinned tarball, or for tests another file.
     pin: Option<Download>,
@@ -49,9 +53,7 @@ pub struct Setup {
 
 impl Setup {
     pub fn new(dir: PathBuf) -> Self {
-        let root = std::env::var_os("SystemRoot")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        Self::with_dirs(dir, wslc::wsl_dir(), root.join("System32"))
+        Self::with_dirs(dir, wslc::wsl_dir(), system_dir())
     }
 
     /// For tests: WSL and System32 stand in from other folders.
@@ -206,31 +208,71 @@ impl Setup {
             .is_ok_and(|output| output.success)
     }
 
-    /// Installs WSL, or updates one too old for containers, as administrator: Windows shows its UAC prompt. Run it
-    /// only after the user agreed; Windows then needs a restart, after which `install` imports the image.
-    pub async fn install_wsl(&self) -> Result<(), String> {
+    /// Installs WSL, or updates one too old for containers, as administrator through PowerShell: Windows shows its
+    /// UAC prompt. Run it only after the user agreed.
+    pub async fn install_wsl(&self) -> Result<(), WslSetupError> {
+        let powershell = self.powershell();
+        self.install_wsl_with(|wsl, args| async move {
+            let script = elevate_script(&wsl, args);
+            let ran = run(
+                &powershell,
+                &["-NoProfile", "-NonInteractive", "-Command", &script],
+                IMPORT,
+            )
+            .await?;
+            Ok((ran.code, ran.text))
+        })
+        .await
+    }
+
+    /// The installer's WSL step: `elevate` runs `wsl.exe` with these arguments as administrator. As there, `wslc.exe`
+    /// decides whether it worked, and the marker lets the import finish by itself after a restart.
+    pub async fn install_wsl_with<E, Fut>(&self, elevate: E) -> Result<(), WslSetupError>
+    where
+        E: FnOnce(PathBuf, &'static str) -> Fut,
+        Fut: Future<Output = Result<(Option<i32>, String), String>>,
+    {
         self.forget();
         let Status::NeedsWsl { reason, .. } = self.status().await else {
             return Ok(());
         };
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        std::fs::write(self.requested(), "").map_err(|error| error.to_string())?;
-        let script = elevate_script(&self.system.join("wsl.exe"), reason);
-        let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
-        let output = run(&self.powershell(), &args, IMPORT).await;
+        let args = if reason == Unavailable::WslOld {
+            UPDATE_ARGS
+        } else {
+            INSTALL_ARGS
+        };
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|error| WslSetupError::Failed(error.to_string()))?;
+        std::fs::write(self.requested(), "")
+            .map_err(|error| WslSetupError::Failed(error.to_string()))?;
+        let ended = elevate(self.system.join("wsl.exe"), args).await;
         self.forget();
-        let output = output.inspect_err(|_| {
-            let _ = std::fs::remove_file(self.requested());
-        })?;
-        if !output.success {
-            let _ = std::fs::remove_file(self.requested());
-            return Err(install_failure(output.code, &output.text));
+        if self.wslc().is_file() {
+            tracing::info!(target: "tools.vm", "wsl installed");
+            return Ok(());
         }
-        if !self.wslc().is_file() {
-            return Err("WSL's installer finished, but WSL containers are still missing.".into());
+        let _ = std::fs::remove_file(self.requested());
+        let code = ended.as_ref().ok().and_then(|(code, _)| *code);
+        let failure = match ended {
+            Ok((code, said)) => install_failure(code, &said),
+            Err(error) => WslSetupError::Failed(error),
+        };
+        // The elevated wsl.exe's own words cannot be read back, so Windows' connectivity names the usual cause.
+        if !matches!(code, Some(0 | DECLINED)) && self.offline().await {
+            return Err(WslSetupError::Offline(failure.to_string()));
         }
-        tracing::info!(target: "tools.vm", "wsl installed");
-        Ok(())
+        Err(failure)
+    }
+
+    /// Whether Windows reports no internet on any network, which WSL's installer needs. A failed reading is not offline.
+    async fn offline(&self) -> bool {
+        let script = "Get-NetConnectionProfile | ForEach-Object { $_.IPv4Connectivity; $_.IPv6Connectivity }";
+        let args = ["-NoProfile", "-NonInteractive", "-Command", script];
+        run(&self.powershell(), &args, PROBE)
+            .await
+            .is_ok_and(|output| {
+                output.success && !output.stdout.lines().any(|line| line.trim() == "Internet")
+            })
     }
 
     /// Downloads the image with `fetch`, checks its SHA-256 against the pin and imports it into the user's WSL
@@ -366,29 +408,51 @@ async fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Ran, Stri
     wslc::run_within(program, args, limit).await.map(Ran::from)
 }
 
-/// PowerShell that starts WSL's install elevated, so Windows shows its UAC prompt, and passes its exit code on. A
-/// declined prompt exits with DECLINED from the error's code: Start-Process would drop the code, and the words vary.
-fn elevate_script(wsl: &Path, reason: Unavailable) -> String {
-    let args = if reason == Unavailable::WslOld {
-        "--update"
-    } else {
-        "--install --no-distribution"
-    };
+/// PowerShell that starts WSL's install elevated and hidden, so Windows shows its UAC prompt and no console, and passes
+/// its exit code on. A declined prompt exits with DECLINED: Start-Process would drop the code, and the words vary.
+fn elevate_script(wsl: &Path, args: &str) -> String {
     format!(
         "$s = New-Object Diagnostics.ProcessStartInfo -Property @{{ FileName = '{}'; Arguments = '{args}'; \
-         Verb = 'runas'; UseShellExecute = $true }}; try {{ $p = [Diagnostics.Process]::Start($s) }} \
+         Verb = 'runas'; UseShellExecute = $true; WindowStyle = 'Hidden' }}; try {{ $p = [Diagnostics.Process]::Start($s) }} \
          catch {{ $e = $_.Exception; while ($e -and $e -isnot [ComponentModel.Win32Exception]) {{ $e = $e.InnerException }}; \
          if ($e.NativeErrorCode -eq {DECLINED}) {{ exit {DECLINED} }}; throw }}; $p.WaitForExit(); exit $p.ExitCode",
         wsl.display().to_string().replace('\'', "''")
     )
 }
 
+/// Why WSL's step did not set it up.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WslSetupError {
+    /// The user answered No at the UAC prompt.
+    Declined,
+    /// It failed, with this error, while Windows reported no internet, which WSL's installer downloads WSL from.
+    Offline(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for WslSetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Declined => {
+                f.write_str("Windows did not get administrator rights, so WSL was not installed.")
+            }
+            Self::Offline(error) => write!(
+                f,
+                "{error} Windows reports no internet connection, which WSL's installer needs to download WSL."
+            ),
+            Self::Failed(error) => f.write_str(error),
+        }
+    }
+}
+
 /// Why the elevated install failed, from its exit code: Windows words the declined prompt in the user's language.
-fn install_failure(code: Option<i32>, said: &str) -> String {
-    if code == Some(DECLINED) {
-        "Windows did not get administrator rights, so WSL was not installed.".into()
-    } else {
-        format!("WSL's installer failed: {said}")
+fn install_failure(code: Option<i32>, said: &str) -> WslSetupError {
+    match code {
+        Some(DECLINED) => WslSetupError::Declined,
+        Some(0) => WslSetupError::Failed(
+            "WSL's installer finished, but WSL containers are still missing.".into(),
+        ),
+        _ => WslSetupError::Failed(format!("WSL's installer failed: {said}")),
     }
 }
 
@@ -409,9 +473,53 @@ fn container_names(listed: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
+/// System32 as Windows reports it. SystemRoot is the user's to change, and the UAC prompt must name the real `wsl.exe`.
+fn system_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(dir) = known_folders::get_known_folder_path(known_folders::KnownFolder::System) {
+        return dir;
+    }
+    PathBuf::from(r"C:\Windows\System32")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BOGUS_ROOT: &str = "DRAGGY_BOGUS_SYSTEM_ROOT";
+
+    /// Reruns itself with SystemRoot pointing elsewhere, since this edition makes changing the environment unsafe.
+    #[tokio::test]
+    async fn system32_does_not_follow_system_root() {
+        if let Some(bogus) = std::env::var_os(BOGUS_ROOT) {
+            let system = Setup::new(PathBuf::new()).system;
+            assert!(!system.starts_with(&bogus), "{system:?}");
+            // Windows reports the folder in either case, "System32" or "system32".
+            let name = system.to_string_lossy().to_lowercase();
+            assert!(name.ends_with("system32"), "{system:?}");
+            #[cfg(windows)]
+            assert!(system.join("cmd.exe").is_file(), "{system:?}");
+            return;
+        }
+        let bogus = tempfile::tempdir().expect("tempdir");
+        let me = std::env::current_exe().expect("test binary");
+        let args = [
+            "vm::windows::tests::system32_does_not_follow_system_root",
+            "--exact",
+        ];
+        let child = spawn::spawn_hidden(&me, &args, |command| {
+            command
+                .env(BOGUS_ROOT, bogus.path())
+                .env("SystemRoot", bogus.path());
+        })
+        .expect("starts");
+        let output = child.wait_with_output().await.expect("runs");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+    }
 
     #[test]
     fn the_image_is_named_after_the_pinned_tarball() {
@@ -443,14 +551,14 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let french = "Start-Process : L'opération a été annulée par l'utilisateur.";
         assert_eq!(
             install_failure(Some(DECLINED), french),
-            "Windows did not get administrator rights, so WSL was not installed."
+            WslSetupError::Declined
         );
         let english = "The operation was canceled by the user.";
         assert_eq!(
             install_failure(Some(1), english),
-            format!("WSL's installer failed: {english}")
+            WslSetupError::Failed(format!("WSL's installer failed: {english}"))
         );
-        let script = elevate_script(Path::new("wsl.exe"), Unavailable::NoWsl);
+        let script = elevate_script(Path::new("wsl.exe"), INSTALL_ARGS);
         assert!(
             script.contains("if ($e.NativeErrorCode -eq 1223) { exit 1223 }; throw"),
             "{script}"
@@ -460,7 +568,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
     #[test]
     fn the_install_is_elevated_by_full_path_and_an_old_wsl_is_updated() {
         let wsl = Path::new(r"C:\Windows\System32\wsl.exe");
-        let install = elevate_script(wsl, Unavailable::NoWsl);
+        let install = elevate_script(wsl, INSTALL_ARGS);
         assert!(
             install.contains(r"FileName = 'C:\Windows\System32\wsl.exe'"),
             "{install}"
@@ -470,9 +578,32 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             "{install}"
         );
         assert!(
-            elevate_script(wsl, Unavailable::WslOld)
-                .contains("Arguments = '--update'; Verb = 'runas'")
+            elevate_script(wsl, UPDATE_ARGS).contains("Arguments = '--update'; Verb = 'runas'")
         );
+        assert!(install.contains("WindowStyle = 'Hidden'"), "{install}");
+    }
+
+    /// The app's button and the installer run one step: the same `wsl.exe`, arguments, elevation and marker.
+    #[test]
+    fn the_installer_runs_the_same_wsl_step() {
+        let hooks = include_str!("../../../../../app/src-tauri/nsis/hooks.nsi");
+        for line in [
+            // The gate that keeps updates and silent installs from ever asking for elevation.
+            r#"${If} $UpdateMode <> 1"#.to_owned(),
+            r#"${AndIf} $PassiveMode <> 1"#.to_owned(),
+            r#"${AndIfNot} ${Silent}"#.to_owned(),
+            r#"!insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy""#.to_owned(),
+            r#"${IfNot} ${FileExists} "${WSL_DIR}\wslc.exe""#.to_owned(),
+            format!(r#"StrCpy $0 "{INSTALL_ARGS}""#),
+            format!(
+                r#"${{IfThen}} ${{FileExists}} "${{WSL_DIR}}\wsl.exe" ${{|}} StrCpy $0 "{UPDATE_ARGS}" ${{|}}"#
+            ),
+            r#"ExecShellWait "runas" "${SYSTEM_DIR}\wsl.exe" "$0""#.to_owned(),
+            r#"${If} ${FileExists} "${WSL_DIR}\wslc.exe""#.to_owned(),
+            format!(r#"FileOpen $1 "${{DATA_DIR}}\sandbox\wsl\{REQUESTED}" w"#),
+        ] {
+            assert!(hooks.contains(&line), "hooks.nsi lacks {line}");
+        }
     }
 
     /// Stand-ins for WSL's and Windows' programs: shell scripts under the `.exe` names, each logging its call.
@@ -745,7 +876,113 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             "echo 'Le service ne répond pas.' >&2; exit 1",
         );
         let error = broken.setup().install_wsl().await.expect_err("failed");
-        assert_eq!(error, "WSL's installer failed: Le service ne répond pas.");
+        assert_eq!(
+            error,
+            WslSetupError::Failed("WSL's installer failed: Le service ne répond pas.".into())
+        );
+        assert!(!broken.setup().resume_pending());
+    }
+
+    /// What the elevated step was called with, and a fake that answers `code` and leaves `wslc.exe` when told to.
+    #[cfg(unix)]
+    async fn elevated_once(
+        machine: &fake::Machine,
+        code: i32,
+        installs: bool,
+    ) -> (Vec<(PathBuf, &'static str)>, Result<(), WslSetupError>) {
+        let calls = Mutex::new(Vec::new());
+        let result = machine
+            .setup()
+            .install_wsl_with(|wsl, args| {
+                calls.lock().expect("lock").push((wsl, args));
+                if installs {
+                    machine.program("wsl/wslc.exe", "exit 1");
+                }
+                async move { Ok((Some(code), String::new())) }
+            })
+            .await;
+        (calls.into_inner().expect("lock"), result)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_elevated_step_runs_the_installers_arguments_and_a_no_changes_nothing() {
+        let machine = fake::Machine::new();
+        let (calls, result) = elevated_once(&machine, DECLINED, false).await;
+        assert_eq!(calls, [(machine.path("system/wsl.exe"), INSTALL_ARGS)]);
+        assert_eq!(result, Err(WslSetupError::Declined));
+        assert!(!machine.setup().resume_pending(), "no marker after a No");
+
+        machine.program("wsl/wsl.exe", "exit 0");
+        let (calls, result) = elevated_once(&machine, 0, true).await;
+        assert_eq!(calls, [(machine.path("system/wsl.exe"), UPDATE_ARGS)]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            machine.setup().resume_pending(),
+            "the import resumes by itself"
+        );
+
+        let (calls, result) = elevated_once(&machine, 0, true).await;
+        assert!(calls.is_empty(), "WSL is set up, so nothing is elevated");
+        assert_eq!(result, Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_install_while_windows_reports_no_internet_says_so() {
+        let machine = fake::Machine::new();
+        let powershell = "system/WindowsPowerShell/v1.0/powershell.exe";
+        for (connectivity, offline) in [
+            ("echo LocalNetwork; echo NoTraffic", true),
+            ("exit 0", true),
+            ("echo NoTraffic; echo Internet", false),
+            (
+                "echo 'Get-NetConnectionProfile : introuvable' >&2; exit 1",
+                false,
+            ),
+        ] {
+            machine.program(powershell, connectivity);
+            let (_, result) = elevated_once(&machine, 1, false).await;
+            let Err(error) = result else {
+                panic!("installed");
+            };
+            assert_eq!(
+                matches!(error, WslSetupError::Offline(_)),
+                offline,
+                "{connectivity}: {error}"
+            );
+        }
+        assert!(machine.calls().contains("Get-NetConnectionProfile"));
+        machine.program(powershell, "exit 0");
+        let (_, result) = elevated_once(&machine, DECLINED, false).await;
+        assert_eq!(
+            result,
+            Err(WslSetupError::Declined),
+            "a No is not called offline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_install_that_fails_while_windows_reports_no_internet_keeps_its_own_failure() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            "echo LocalNetwork; echo NoTraffic",
+        );
+        let result = machine
+            .setup()
+            .install_wsl_with(|_, _| async { Ok((Some(1), "Le service ne répond pas.".into())) })
+            .await;
+        let Err(error) = result else {
+            panic!("installed");
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("WSL's installer failed: Le service ne répond pas."),
+            "{error}"
+        );
     }
 
     /// The containers `sweep_runs` removed when Get-Process answers with `processes`.

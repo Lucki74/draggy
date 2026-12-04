@@ -10,7 +10,7 @@ import { SETTINGS_KEY } from "../storage";
 import { putOff } from "../updates/offer";
 import type { AppSettings, UpdaterState } from "../types";
 
-/** The Updates tab: each state the main process can report, the versions of each part, and offline. */
+/** The Updates tab: each state the main process can report and the versions of each part. */
 
 const t = (key: string) => translations.en[key] ?? key;
 
@@ -31,6 +31,7 @@ let api: {
   state: UpdaterState;
   check: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
+  installEngine: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
   image: { name: string; suite: string } | null;
 };
@@ -52,6 +53,7 @@ beforeEach(() => {
     state: base({}),
     check: vi.fn(async () => api.state),
     install: vi.fn(async () => api.state),
+    installEngine: vi.fn(async () => api.state),
     engineBuild: "b11146",
     image: { name: "trixie-20261130", suite: "trixie" },
   };
@@ -64,6 +66,7 @@ beforeEach(() => {
         state: async () => api.state,
         check: api.check,
         install: api.install,
+        installEngine: api.installEngine,
         onState: (callback: (state: UpdaterState) => void) => {
           listeners.push(callback);
           return () => {};
@@ -174,19 +177,29 @@ describe("the Updates tab", () => {
     expect(screen.getByRole("button", { name: "Install and restart" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("names a newer engine build it found and did not install, with nothing to press", async () => {
+  it("names a newer engine build with an Install button even when auto-update is off (U24)", async () => {
+    settings = { ...defaultSettings, autoUpdate: false };
     await show({ status: "current", engine: "b11203" });
     expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
     expect(screen.getByText("b11146")).toBeTruthy();
     expect(screen.getByText("b11203")).toBeTruthy();
     expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    await act(async () => screen.getByRole("button", { name: "Install" }).click());
+    expect(api.installEngine).toHaveBeenCalledOnce();
   });
 
   it("keeps a newer engine build on the tab when its install failed, and says so", async () => {
     await show({ status: "current", engine: "b11203", engineFailed: true });
     expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
     expect(screen.getByText("The install failed. Something went wrong. Diagnostics has the details.")).toBeTruthy();
+  });
+
+  it("tells the user to stop the running model when engine install is busy", async () => {
+    await show({ status: "current", engine: "b11203", engineBusy: true });
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
+    expect(screen.getByText("Stop the running local model before installing this engine update.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("names the reason a check failed and the last one that worked", async () => {
@@ -210,16 +223,42 @@ describe("the Updates tab", () => {
     expect(screen.getByText("GitHub did not send the update. Try again later.")).toBeTruthy();
   });
 
-  it("says the computer is offline and comes back when it is online", async () => {
+  it("keeps checking enabled even when navigator.onLine is false", async () => {
+    setOnline(false);
+    const checked = at(1, 22, 40);
+    await show({ status: "current", checkedAt: checked });
+    expect(screen.getByText("Draggy is up to date")).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+    const button = screen.getByRole("button", { name: "Check for updates" });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    await act(async () => button.click());
+    expect(api.check).toHaveBeenCalledOnce();
+  });
+
+  it("asks on opening even when navigator.onLine is false", async () => {
+    setOnline(false);
+    await show({ status: "idle" });
+    expect(api.check).toHaveBeenCalledOnce();
+    expect(screen.getByText("Checking for updates…")).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+  });
+
+  it("shows the actual network failure when a check fails while navigator.onLine is false", async () => {
     setOnline(false);
     const checked = at(1, 22, 40);
     await show({ status: "error", failed: "check", reason: "unreachable", checkedAt: checked });
-    expect(screen.getByText("This computer is offline")).toBeTruthy();
-    expect(screen.getByText(`Draggy checks again once it is back online. Last checked yesterday at ${clock(checked)}.`)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Check for updates" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("The check failed")).toBeTruthy();
+    expect(
+      screen.getByText(
+        `Draggy could not reach GitHub. Check the internet connection, and any proxy or firewall. Last successful check yesterday at ${clock(checked)}.`,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    await act(async () => retry.click());
+    expect(api.check).toHaveBeenCalledOnce();
 
-    setOnline(true);
-    await act(async () => window.dispatchEvent(new Event("online")));
     await push({ status: "current", checkedAt: checked });
     expect(screen.getByText("Draggy is up to date")).toBeTruthy();
   });
@@ -254,18 +293,16 @@ describe("the Updates tab", () => {
 });
 
 describe("the update state", () => {
-  it("maps every status, offline only while nothing is on its way in", () => {
-    const kind = (status: UpdaterState["status"], online = true) => updatesKind(base({ status }), online);
+  it("maps every updater status to its display kind", () => {
+    const kind = (status: UpdaterState["status"]) => updatesKind(base({ status }));
     expect(kind("current")).toBe("current");
     expect(kind("idle")).toBe("checking");
     expect(kind("checking")).toBe("checking");
     expect(kind("available")).toBe("available");
-    expect(kind("downloading", false)).toBe("available");
+    expect(kind("downloading")).toBe("available");
     expect(kind("installing")).toBe("available");
     expect(kind("error")).toBe("failed");
-    expect(kind("current", false)).toBe("offline");
-    expect(kind("error", false)).toBe("offline");
-    expect(kind("disabled", false)).toBe("disabled");
+    expect(kind("disabled")).toBe("disabled");
   });
 
   it("writes older days as a date", () => {

@@ -4,13 +4,12 @@ import type { UpdaterState } from "../types";
 type Translate = (key: string) => string;
 
 /** What the status row shows. "available" covers the download and install that follow it. */
-export type UpdatesKind = "disabled" | "offline" | "checking" | "current" | "available" | "failed";
+export type UpdatesKind = "disabled" | "checking" | "current" | "available" | "failed";
 
-export function updatesKind(state: UpdaterState | null, online: boolean): UpdatesKind {
+export function updatesKind(state: UpdaterState | null): UpdatesKind {
   const status = state?.status ?? "checking";
   if (status === "disabled") return "disabled";
   if (["available", "downloading", "installing"].includes(status)) return "available";
-  if (!online) return "offline";
   if (status === "current") return "current";
   if (status === "error") return "failed";
   return "checking";

@@ -16,7 +16,6 @@
       "binaries/ffprobe"
     ],
     "resources": {
-      "../sandbox/target/release/draggy-sandbox.exe": null,
       "binaries/node-res/node": "node/node",
       "binaries/npm/": "npm/"
     },

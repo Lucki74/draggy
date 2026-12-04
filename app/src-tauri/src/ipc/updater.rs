@@ -28,6 +28,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "updater:state" => state);
     register!(registry, "updater:check" => check_now);
     register!(registry, "updater:install" => install);
+    register!(registry, "updater:install-engine" => install_engine_now);
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -48,6 +49,10 @@ pub struct State {
     engine: Option<String>,
     /// Whether the last try to install `engine` failed.
     engine_failed: bool,
+    /// Whether the user clicked Install on `engine` and it is downloading/swapping now.
+    engine_installing: bool,
+    /// Whether the user asked to install `engine` while a local model server was still running.
+    engine_busy: bool,
     checked_at: Option<i64>,
 }
 
@@ -64,6 +69,8 @@ impl State {
             reason: None,
             engine: None,
             engine_failed: false,
+            engine_installing: false,
+            engine_busy: false,
             checked_at: None,
         }
     }
@@ -108,6 +115,8 @@ impl State {
                     size,
                     engine: self.engine.take(),
                     engine_failed: self.engine_failed,
+                    engine_installing: self.engine_installing,
+                    engine_busy: self.engine_busy,
                     ..Self::idle()
                 };
             }
@@ -116,6 +125,8 @@ impl State {
                     status: "current",
                     engine: self.engine.take(),
                     engine_failed: self.engine_failed,
+                    engine_installing: self.engine_installing,
+                    engine_busy: self.engine_busy,
                     ..Self::idle()
                 }
             }
@@ -124,6 +135,33 @@ impl State {
                 self.status = "error";
                 self.failed = Some("check");
                 self.reason = Some(reason);
+            }
+        }
+    }
+
+    /// Applies an engine update check outcome to the state shown on the Updates tab.
+    /// Background `Recent` leaves a standing notice or failure intact so it does not vanish inside the three-day window.
+    fn apply_engine_status(&mut self, status: UpdateStatus, user_triggered: bool) {
+        self.engine_installing = false;
+        match status {
+            UpdateStatus::Recent if !user_triggered => {}
+            UpdateStatus::Available { tag } => {
+                self.engine = Some(tag);
+                self.engine_failed = false;
+                self.engine_busy = user_triggered;
+            }
+            UpdateStatus::Failed { tag, .. } => {
+                self.engine = Some(tag);
+                self.engine_failed = true;
+                self.engine_busy = false;
+            }
+            UpdateStatus::NoEngine
+            | UpdateStatus::Recent
+            | UpdateStatus::Current { .. }
+            | UpdateStatus::Installed { .. } => {
+                self.engine = None;
+                self.engine_failed = false;
+                self.engine_busy = false;
             }
         }
     }
@@ -172,6 +210,23 @@ async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let now = snapshot();
     if may_install(now.status, now.version.as_deref(), &current_version(&app)) {
         start_install(&app);
+    }
+    Ok(json!(published(&app)))
+}
+
+/// Installs a newer local engine build on the user's explicit button press, even with auto-update off (U24).
+async fn install_engine_now(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let snap = snapshot();
+    if snap.engine.is_some() {
+        if super::gguf::is_serving(&app).await {
+            set(&app, |s| {
+                s.engine_busy = true;
+                s.engine_failed = false;
+            });
+        } else {
+            // Reuse the cached `available` release unless retrying after a failure.
+            run_engine_update(&app, snap.engine_failed, true, true);
+        }
     }
     Ok(json!(published(&app)))
 }
@@ -358,32 +413,50 @@ fn check_engine(app: &AppHandle, force: bool) {
     let auto = app
         .try_state::<AppState>()
         .is_some_and(|state| auto_update(&state.storage));
-    if ENGINE_CHECKING.swap(true, Ordering::SeqCst) {
+    run_engine_update(app, force, auto, false);
+}
+
+/// Releases `ENGINE_CHECKING` on normal completion or panic.
+struct EngineCheckGuard;
+
+impl EngineCheckGuard {
+    fn try_acquire() -> Option<Self> {
+        (!ENGINE_CHECKING.swap(true, Ordering::SeqCst)).then_some(Self)
+    }
+}
+
+impl Drop for EngineCheckGuard {
+    fn drop(&mut self) {
+        ENGINE_CHECKING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn run_engine_update(app: &AppHandle, force: bool, allow_install: bool, user_triggered: bool) {
+    let Some(guard) = EngineCheckGuard::try_acquire() else {
         return;
+    };
+    if user_triggered {
+        set(app, |s| {
+            s.engine_installing = true;
+            s.engine_failed = false;
+            s.engine_busy = false;
+        });
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let status = super::gguf::check_engine(&app, force, auto).await;
-        ENGINE_CHECKING.store(false, Ordering::SeqCst);
+        let _guard = guard;
+        let status = super::gguf::check_engine(&app, force, allow_install).await;
         // A check that got no answer leaves the last one on the tab.
         if let Some(status) = status {
-            let (available, failed) = engine_shown(status);
+            set(&app, |s| s.apply_engine_status(status, user_triggered));
+        } else if user_triggered {
             set(&app, |s| {
-                s.engine = available;
-                s.engine_failed = failed;
+                s.engine_installing = false;
+                s.engine_failed = true;
+                s.engine_busy = false;
             });
         }
     });
-}
-
-/// The engine build the tab names, and whether installing it failed. A failure stays until a later check installs it or
-/// finds nothing newer.
-fn engine_shown(status: UpdateStatus) -> (Option<String>, bool) {
-    match status {
-        UpdateStatus::Available { tag } => (Some(tag), false),
-        UpdateStatus::Failed { tag, .. } => (Some(tag), true),
-        _ => (None, false),
-    }
 }
 
 fn offer(app: &AppHandle, update: Update) {
@@ -748,16 +821,54 @@ mod tests {
 
     #[test]
     fn a_failed_engine_install_stays_named_on_the_tab() {
-        let failed = UpdateStatus::Failed {
-            tag: "b12870".to_owned(),
-            error: "swap refused".to_owned(),
-        };
-        assert_eq!(engine_shown(failed), (Some("b12870".to_owned()), true));
-        let found = UpdateStatus::Available {
-            tag: "b12870".to_owned(),
-        };
-        assert_eq!(engine_shown(found), (Some("b12870".to_owned()), false));
-        assert_eq!(engine_shown(UpdateStatus::Recent), (None, false));
-        assert_eq!(json!(State::idle())["engineFailed"], false);
+        let idle = json!(State::idle());
+        assert_eq!(idle["engineFailed"], false);
+        assert_eq!(idle["engineInstalling"], false);
+        assert_eq!(idle["engineBusy"], false);
+
+        let mut state = State::idle();
+        state.apply_engine_status(
+            UpdateStatus::Failed {
+                tag: "b12870".to_owned(),
+                error: "swap refused".to_owned(),
+            },
+            false,
+        );
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_failed);
+        assert!(!state.engine_busy);
+
+        // A background check inside the three-day window leaves the standing failure on the tab.
+        state.apply_engine_status(UpdateStatus::Recent, false);
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_failed);
+
+        // User clicking Install while a model starts mid-download marks the engine busy.
+        state.apply_engine_status(
+            UpdateStatus::Available {
+                tag: "b12870".to_owned(),
+            },
+            true,
+        );
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(!state.engine_failed);
+        assert!(state.engine_busy);
+
+        // App update settle keeps the busy engine state intact.
+        state.settle(false, Answer::Current);
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_busy);
+
+        // Installing clears the notice and busy flag.
+        state.apply_engine_status(
+            UpdateStatus::Installed {
+                tag: "b12870".to_owned(),
+                variant: "vulkan".to_owned(),
+            },
+            true,
+        );
+        assert_eq!(state.engine, None);
+        assert!(!state.engine_failed);
+        assert!(!state.engine_busy);
     }
 }

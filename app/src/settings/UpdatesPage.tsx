@@ -43,13 +43,6 @@ function statusText(kind: UpdatesKind, state: UpdaterState | null, t: Translate)
   switch (kind) {
     case "disabled":
       return { icon: "info", tone: "text-text-tertiary", label: t("updatesDisabled"), description: "" };
-    case "offline":
-      return {
-        icon: "wifi-slash",
-        tone: "text-text-tertiary",
-        label: t("updateOffline"),
-        description: joined(t("updateOfflineBody"), checkedLine("updateLastChecked", state, t)),
-      };
     case "checking":
       return {
         icon: "circle-notch",
@@ -112,7 +105,6 @@ export interface EngineInfo {
 
 export interface UpdatesViewProps {
   state: UpdaterState | null;
-  online: boolean;
   version: string | null;
   engine: EngineInfo | null;
   image: { name: string; suite: string } | null;
@@ -121,12 +113,24 @@ export interface UpdatesViewProps {
   onAutoUpdate: (on: boolean) => void;
   onCheck: () => void;
   onInstall: () => void;
+  onInstallEngine?: () => void;
 }
 
 /** The tab itself, on plain values, so every state can be drawn without the main process. */
-export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall }: UpdatesViewProps) {
+export function UpdatesView({
+  state,
+  version,
+  engine,
+  image,
+  autoUpdate,
+  t,
+  onAutoUpdate,
+  onCheck,
+  onInstall,
+  onInstallEngine,
+}: UpdatesViewProps) {
   const later = useLaterVersion();
-  const kind = updatesKind(state, online);
+  const kind = updatesKind(state);
   const status = statusText(kind, state, t);
   const next = kind === "available" ? (state?.version ?? null) : null;
   const offered = state?.status === "available";
@@ -172,7 +176,13 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
         {state?.engine && (
           <Row
             label={t("updateEngineAvailable").replace("{tag}", state.engine)}
-            description={state.engineFailed ? `${t("updateInstallFailed")}. ${t("updateReasonOther")}` : undefined}
+            description={
+              state.engineFailed
+                ? `${t("updateInstallFailed")}. ${t("updateReasonOther")}`
+                : state.engineBusy
+                  ? t("updateEngineBusy")
+                  : undefined
+            }
             icon={
               state.engineFailed ? (
                 <Icon name="warning-circle" size={20} className="text-danger" />
@@ -180,7 +190,13 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
                 <Icon name="download-simple" size={20} className="text-accent-ink" />
               )
             }
-          />
+          >
+            {onInstallEngine && (
+              <Button tone="primary" onClick={onInstallEngine} disabled={Boolean(state.engineInstalling)}>
+                {state.engineInstalling ? t("updateEngineInstalling") : t("updateEngineInstall")}
+              </Button>
+            )}
+          </Row>
         )}
         <Row label={t("updateChannel")}>
           <Value>{t("updateChannelReleases")}</Value>
@@ -216,20 +232,6 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
   );
 }
 
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
-}
-
 const logged = () => swallowed("settings", "the main process already logged this call");
 
 export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
@@ -237,15 +239,10 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
   const [state, setState] = useState<UpdaterState | null>(null);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
   const [image, setImage] = useState<{ name: string; suite: string } | null>(null);
-  const online = useOnline();
 
   useEffect(() => {
     const api = window.draggy;
     api?.appInfo().then((info) => setVersion(info.version)).catch(logged());
-    api?.gguf
-      ?.status()
-      .then((status) => setEngine({ tag: status.engineBuild ?? null, runner: status.hasBinary ? (status.runnerType ?? null) : null }))
-      .catch(logged());
     api?.sandbox?.image().then(setImage).catch(logged());
     const updater = api?.updater;
     if (!updater) return;
@@ -255,17 +252,26 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
         setState(current);
         // Nothing has been asked since launch, so the tab asks rather than show an old answer. The user did not
         // ask, so the engine keeps its own pace.
-        if (current.status === "idle" && navigator.onLine) updater.check({ auto: true }).then(setState).catch(logged());
+        if (current.status === "idle") updater.check({ auto: true }).then(setState).catch(logged());
       })
       .catch(logged());
     return updater.onState(setState);
   }, []);
 
+  useEffect(() => {
+    const api = window.draggy;
+    if (!api?.gguf?.status) return;
+    if (state?.engineInstalling) return;
+    api.gguf
+      .status()
+      .then((status) => setEngine({ tag: status.engineBuild ?? null, runner: status.hasBinary ? (status.runnerType ?? null) : null }))
+      .catch(logged());
+  }, [state]);
+
   const updater = window.draggy?.updater;
   return (
     <UpdatesView
       state={state}
-      online={online}
       version={version}
       engine={engine}
       image={image}
@@ -274,6 +280,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
       onCheck={() => updater?.check().then(setState).catch(logged())}
       onInstall={() => updater?.install().then(setState).catch(logged())}
+      onInstallEngine={() => updater?.installEngine?.().then(setState).catch(logged())}
     />
   );
 }

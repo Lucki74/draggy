@@ -18,7 +18,7 @@ L'agent exécute les commandes et scripts dans le dossier du projet via le volet
 
 ## Le dossier du chat
 
-Sous Windows, chaque conversation de Chat a son propre dossier. Les fichiers que le modèle crée y sont enregistrés, et ses commandes s'y exécutent, dans le [bac à sable](doc:permissions#sandbox) et sans réseau une fois celui-ci en place. Un Python livré avec Draggy est disponible : les scripts tournent sans rien installer. **Ouvrir le dossier du chat** l'ouvre dans l'Explorateur, le volet Fichiers liste son contenu, et un fichier s'ouvre dans un onglet d'aperçu modifiable. Le dossier est supprimé avec le chat.
+Sous Windows, chaque conversation de Chat a son propre dossier. Les fichiers que le modèle crée y sont enregistrés, et ses commandes s'y exécutent, dans le [bac à sable](doc:permissions#sandbox) et sans réseau une fois celui-ci en place. Le bac à sable a Python 3 : les scripts y tournent sans rien installer. **Ouvrir le dossier du chat** l'ouvre dans l'Explorateur, le volet Fichiers liste son contenu, et un fichier s'ouvre dans un onglet d'aperçu modifiable. Le dossier est supprimé avec le chat.
 
 ## Vos propres documents
 

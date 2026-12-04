@@ -12,13 +12,15 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::binary_manager::{
-    BinaryError, Downloader, Extractor, GpuProfile, RELEASES_URL, Release, RunnerOptions, Toolkit,
-    build_number, detect_gpu_runner, download_engine, engine_environment, fetch_json, gpu_profile,
-    iso_from_ms, make_executable, ms_from_iso, pick_release_assets_with, read_engine_meta,
-    recover_engine, remove_tree, replace_engine, settled, verifiable, write_engine_meta,
+    BinaryError, Downloader, Extractor, GpuProfile, Release, RunnerOptions, Toolkit, build_number,
+    detect_gpu_runner, detect_gpu_runner_with, download_engine, engine_environment, gpu_profile,
+    iso_from_ms, make_executable, ms_from_iso, newest_release, pick_release_assets_with,
+    read_engine_meta, recover_engine, remove_tree, replace_engine, settled, verifiable,
+    write_engine_meta,
 };
+use crate::card_probe;
 use crate::command::{CommandRunner, ProcessSpec};
-use crate::platform::{Os, Platform};
+use crate::platform::{Arch, Os, Platform};
 
 const CHECK_EVERY_MS: i64 = 3 * 24 * 3600 * 1000;
 const FAILED_TAG_LIMIT: usize = 20;
@@ -34,9 +36,12 @@ fn staging_dir(llama_dir: &Path) -> PathBuf {
     PathBuf::from(format!("{}.update-staging", llama_dir.display()))
 }
 
-/// The kind of build a variant names: "cuda-12.4" is "cuda", "rocm-10.0" is "rocm", "vulkan" stays "vulkan".
+/// The kind of build a variant names: "cuda-12.4" is "cuda", "rocm-10.0" or "hip" is "rocm", "vulkan" stays "vulkan".
 fn kind_of(variant: &str) -> &str {
-    variant.split('-').next().unwrap_or("")
+    match variant.split('-').next().unwrap_or("") {
+        "hip" => "rocm",
+        other => other,
+    }
 }
 
 /// The kind of build installed, even for an engine installed before engine.json existed.
@@ -58,22 +63,49 @@ pub fn installed_kind(
         .to_owned()
 }
 
-/// Whether `wanted` is the kind of build installed. The updater never changes the kind; a release without it is skipped.
+/// Whether `wanted` is the kind of build installed (strict check without driver upgrade).
 pub fn keeps_kind(installed: &str, wanted: &str) -> bool {
-    kind_of(installed) == kind_of(wanted)
+    keeps_kind_for(installed, wanted, false)
 }
 
-/// What to ask the release picker for so it returns a build of `kind`. A Linux ROCm folder gets the ROCm build although a
-/// new install gets Vulkan; a Windows ROCm folder is left to the repair at a model start.
-fn build_for_kind(platform: &Platform, kind: &str, gpu: GpuProfile) -> (GpuProfile, RunnerOptions) {
+/// Whether `wanted` is acceptable for an engine of `installed` kind.
+/// Same kind normally passes; per U26 (13b), when `cuda_upgrade` is true (x64 Linux/Windows with an NVIDIA driver),
+/// a Vulkan or CPU folder moves to CUDA rather than staying on Vulkan/CPU.
+pub fn keeps_kind_for(installed: &str, wanted: &str, cuda_upgrade: bool) -> bool {
+    let have = kind_of(installed);
+    let next = kind_of(wanted);
+    if cuda_upgrade && matches!(have, "vulkan" | "cpu") {
+        return next == "cuda";
+    }
+    have == next
+}
+
+/// Whether this host can move a Vulkan or CPU folder to CUDA (U26).
+fn wants_cuda_upgrade(platform: &Platform, gpu: GpuProfile) -> bool {
+    gpu.nvidia && gpu.vram_gb > 0.0 && platform.arch == Arch::X64 && platform.os != Os::MacOs
+}
+
+/// What to ask the release picker for so it returns a build of `kind`.
+/// Linux ROCm (U25) and Windows ROCm folders whose card probe passed (U20) keep ROCm; Vulkan/CPU moves to CUDA when
+/// an NVIDIA driver is present (U26). An unprobed or failing Windows ROCm folder is left to the repair at a model start.
+fn build_for_kind(
+    platform: &Platform,
+    kind: &str,
+    meta: &Map<String, Value>,
+    gpu: GpuProfile,
+) -> (GpuProfile, RunnerOptions) {
     let card = GpuProfile {
         vram_gb: gpu.vram_gb.max(1.0),
         nvidia: false,
         cuda13: false,
     };
+    let working_win_rocm = platform.os == Os::Windows && card_probe::recorded(meta) == Some(true);
     match kind {
+        "vulkan" | "cpu" if wants_cuda_upgrade(platform, gpu) => (gpu, RunnerOptions::default()),
         "vulkan" => (card, RunnerOptions::default()),
-        "rocm" if platform.os == Os::Linux => (card, RunnerOptions { rocm: true }),
+        "rocm" if platform.os == Os::Linux || working_win_rocm => {
+            (card, RunnerOptions { rocm: true })
+        }
         "cpu" => (
             GpuProfile {
                 vram_gb: 0.0,
@@ -234,32 +266,23 @@ where
     }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
-    let releases = if recent {
-        // A build found inside the three days is taken from the record, without the list.
-        recorded.into_iter().collect()
-    } else {
-        let releases: Vec<Release> = fetch_json(kit.downloader, kit.policy, RELEASES_URL).await?;
-        // Read after the fetch: a refused build may have been written meanwhile.
-        meta = read_engine_meta(&llama_dir);
-        releases
-    };
-    let checked = |meta: &mut Map<String, Value>| {
-        if !recent {
+    let cuda_upgrade = wants_cuda_upgrade(platform, gpu);
+    let checked = |meta: &mut Map<String, Value>, fetched: bool| {
+        if fetched {
             meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
         }
         write_engine_meta(&llama_dir, meta);
     };
-    let unchanged = |tag: Option<String>| {
-        if recent {
+    let unchanged = |tag: Option<String>, fetched: bool| {
+        if !fetched {
             UpdateStatus::Recent
         } else {
             UpdateStatus::Current { tag }
         }
     };
-    let failed = failed_tags(&meta);
     let kind = installed_kind(platform, &llama_dir, &meta, vram_gb, nvidia);
-    let (profile, options) = build_for_kind(platform, &kind, gpu);
-    let pick = |entry: &Release| {
+    let (profile, options) = build_for_kind(platform, &kind, &meta, gpu);
+    let pick_with_failed = |entry: &Release, failed: &[String]| {
         let picked =
             pick_release_assets_with(platform.os, platform.arch, &entry.assets, &profile, options);
         let allowed = !entry.draft
@@ -270,7 +293,7 @@ where
             && picked
                 .variant
                 .as_deref()
-                .is_some_and(|variant| keeps_kind(&kind, variant));
+                .is_some_and(|variant| keeps_kind_for(&kind, variant, cuda_upgrade));
         allowed.then(|| Release {
             assets: [picked.main, picked.extra]
                 .into_iter()
@@ -280,10 +303,35 @@ where
             ..entry.clone()
         })
     };
+    let cached_release = if recent {
+        // A build found inside the three days is taken from the record without fetching the list,
+        // unless hardware or failed-tag state changed so the recorded assets no longer fit.
+        let failed = failed_tags(&meta);
+        recorded
+            .as_ref()
+            .and_then(|entry| pick_with_failed(entry, &failed))
+    } else {
+        None
+    };
+    let fetched = cached_release.is_none();
+    let found_release = if let Some(entry) = cached_release {
+        Some(entry)
+    } else {
+        // Read up to RELEASE_PAGES (#382); re-read engine.json inside the predicate so a tag marked failed during the
+        // fetch is skipped immediately.
+        let matched = newest_release(kit.downloader, kit.policy, |entry| {
+            let latest_failed = failed_tags(&read_engine_meta(&llama_dir));
+            pick_with_failed(entry, &latest_failed).is_some()
+        })
+        .await?;
+        meta = read_engine_meta(&llama_dir);
+        let failed = failed_tags(&meta);
+        matched.and_then(|entry| pick_with_failed(&entry, &failed))
+    };
     meta.remove("available");
-    let Some(release) = releases.iter().find_map(pick) else {
-        checked(&mut meta);
-        return Ok(unchanged(None));
+    let Some(release) = found_release else {
+        checked(&mut meta, fetched);
+        return Ok(unchanged(None, fetched));
     };
     let have_build = match meta
         .get("tag")
@@ -302,12 +350,12 @@ where
         build => build,
     };
     if build_number(&release.tag_name) <= have_build {
-        checked(&mut meta);
+        checked(&mut meta, fetched);
         let tag = meta
             .get("tag")
             .and_then(Value::as_str)
             .map_or_else(|| format!("b{have_build}"), str::to_owned);
-        return Ok(unchanged(Some(tag)));
+        return Ok(unchanged(Some(tag), fetched));
     }
     // Only this machine's files are kept, so a later check can install it without the 8.8 MB list.
     meta.insert(
@@ -316,7 +364,7 @@ where
     );
     let tag = release.tag_name.clone();
     if !may_install().await {
-        checked(&mut meta);
+        checked(&mut meta, fetched);
         return Ok(UpdateStatus::Available { tag });
     }
 
@@ -334,7 +382,6 @@ where
         &stage,
         &release,
         (profile, options),
-        &kind,
         vram_gb,
         nvidia,
         &meta,
@@ -351,7 +398,7 @@ where
         }
         Ok(None) => {
             tracing::info!(target: "engine.update", tag = tag.as_str(), "a server started during the download; the build waits for the next check");
-            checked(&mut meta);
+            checked(&mut meta, fetched);
             Ok(UpdateStatus::Available { tag })
         }
         Err(error) => {
@@ -360,16 +407,22 @@ where
                 tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
             }
             let mut latest = read_engine_meta(&llama_dir);
-            latest.remove("available");
             if matches!(
                 error,
                 BinaryError::NoGpuBackend(_) | BinaryError::DoesNotStart(_)
             ) {
+                latest.remove("available");
                 let mut list = failed_tags(&latest);
                 list.push(tag.clone());
                 latest.insert("failedTags".to_owned(), tags_value(&list));
+            } else {
+                // Keep the found release recorded on transient errors so retries do not lose it.
+                latest.insert(
+                    "available".to_owned(),
+                    serde_json::to_value(&release).unwrap_or(Value::Null),
+                );
             }
-            checked(&mut latest);
+            checked(&mut latest, fetched);
             Ok(UpdateStatus::Failed {
                 tag,
                 error: error.to_string(),
@@ -400,7 +453,6 @@ async fn install_release<R, D, X, F, Fut>(
     stage: &Path,
     release: &Release,
     (profile, options): (GpuProfile, RunnerOptions),
-    kind: &str,
     vram_gb: f64,
     nvidia: bool,
     meta: &Map<String, Value>,
@@ -424,12 +476,16 @@ where
             profile,
             options,
             Some(release),
+            false,
             &|_| {},
         )
         .await?;
         let staged_server = out_dir.join(platform.server_name());
-        let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;
-        let wants_gpu = vram_gb > 0.0 && kind != "cpu" && platform.os != Os::MacOs;
+        // Pass `options` so an unprobed staged ROCm folder (no `usesCard` yet for the new tag) is not read as cpu.
+        let runner_type =
+            detect_gpu_runner_with(platform, &out_dir, vram_gb, nvidia, options).runner_type;
+        let wants_gpu =
+            vram_gb > 0.0 && !downloaded.variant.starts_with("cpu") && platform.os != Os::MacOs;
         if wants_gpu && runner_type == "cpu" {
             return Err(BinaryError::NoGpuBackend(downloaded.tag));
         }
@@ -438,6 +494,7 @@ where
         if !probe_engine(kit.runner, &staged_server, &env).await.ok {
             return Err(BinaryError::DoesNotStart(downloaded.tag));
         }
+        // Leave `usesCard` unset on the new build: for Windows ROCm, the next model start runs card_probe on the new tag.
         let mut record = Map::new();
         record.insert("tag".to_owned(), Value::from(downloaded.tag));
         record.insert("variant".to_owned(), Value::from(downloaded.variant));
@@ -499,15 +556,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_build_keeps_its_kind() {
+    fn a_build_keeps_its_kind_and_moves_to_cuda_with_nvidia() {
         assert!(keeps_kind("cuda-12.4", "cuda-13.1"));
         assert!(keeps_kind("rocm", "rocm-7.1"));
+        assert!(keeps_kind("hip", "rocm-7.1"));
         assert!(keeps_kind("vulkan", "vulkan"));
         assert!(!keeps_kind("cuda-12", "vulkan"));
         assert!(!keeps_kind("rocm", "vulkan"));
         assert!(!keeps_kind("vulkan", "cuda-12.4"));
         assert!(!keeps_kind("cpu", "vulkan"));
         assert!(!keeps_kind("vulkan", "cpu"));
+        // U26 (13b): Vulkan or CPU moves to CUDA once an NVIDIA driver is present, rather than staying on Vulkan/CPU.
+        assert!(keeps_kind_for("vulkan", "cuda-12.4", true));
+        assert!(keeps_kind_for("cpu", "cuda-12.8", true));
+        assert!(!keeps_kind_for("vulkan", "vulkan", true));
+        assert!(!keeps_kind_for("cpu", "cpu", true));
+        assert!(!keeps_kind_for("rocm", "cuda-12.4", true));
+        assert!(keeps_kind_for("rocm", "rocm-7.1", true));
+        assert!(!keeps_kind_for("vulkan", "cuda-12.4", false));
     }
 
     #[test]

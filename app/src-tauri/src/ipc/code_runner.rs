@@ -99,11 +99,6 @@ fn minimal_env(workdir: &Path) -> Vec<(OsString, OsString)> {
     ]
 }
 
-/// The node sidecar, which runs JavaScript programs and stdio servers.
-fn node_program() -> String {
-    crate::mcp::node_path().to_string_lossy().into_owned()
-}
-
 /// The bundled Python, then real installs on PATH. Windows Store aliases in WindowsApps are never tried.
 fn python_candidates(resource_dir: Option<&Path>, path_var: &OsStr) -> Vec<PathBuf> {
     let (python, py) = if cfg!(windows) {
@@ -153,12 +148,14 @@ async fn python_program(app: &AppHandle) -> Option<String> {
 async fn run_code(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let data_dir = crate::paths::data_dir(std::env::var_os("APPDATA")).map_err(IpcError::Failed)?;
     let python = python_program(&app).await;
+    let node = crate::mcp::node_path(app.path().resource_dir().ok().as_deref());
     Ok(execute(
         &data_dir.join("code_runs"),
         args.first(),
         args.get(1),
         args.get(2),
         python,
+        &node,
     )
     .await)
 }
@@ -170,6 +167,7 @@ async fn execute(
     source: Option<&Value>,
     timeout: Option<&Value>,
     python: Option<String>,
+    node: &Path,
 ) -> Value {
     let name = text(language);
     let Some(kind) = Language::parse(&name) else {
@@ -195,7 +193,7 @@ async fn execute(
                 });
             }
         },
-        Language::JavaScript => node_program(),
+        Language::JavaScript => node.to_string_lossy().into_owned(),
     };
 
     let workdir = runs_dir.join(random_name());
