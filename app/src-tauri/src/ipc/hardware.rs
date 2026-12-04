@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use draggy_engine::command::{ProcessRunner, run_text};
 use draggy_engine::hardware_probe::{BenchContext, BenchRun, FileBench, Progress};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -152,35 +151,48 @@ async fn cancel_benchmark(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ip
     Ok(Value::Bool(engines_of(&app).probe.cancel_benchmark()))
 }
 
-/// Whether Python can run here, as the code runner's first call asks.
-async fn runner_probe(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let mut found: Option<&str> = None;
-    for candidate in ["python", "py"] {
-        if run_text(&ProcessRunner, candidate, &["--version"], 5000)
-            .await
-            .is_some()
-        {
-            found = Some(candidate);
-            break;
-        }
-    }
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
-    };
+/// Whether Python can run here, found the same way the code runner finds it.
+async fn runner_probe(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let found = super::code_runner::python_program(&app).await;
     Ok(json!({
         "success": true,
         "python": found.is_some(),
         "pythonCommand": found,
         "javascript": true,
-        "platform": format!("win32 {arch}"),
+        "platform": runner_platform(),
     }))
+}
+
+/// Node's name for this system and processor, as runner.cjs reported it.
+fn runner_platform() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    format!("{os} {arch}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runner_reports_the_system_it_runs_on() {
+        let os = if cfg!(windows) {
+            "win32 "
+        } else if cfg!(target_os = "macos") {
+            "darwin "
+        } else {
+            "linux "
+        };
+        assert!(runner_platform().starts_with(os), "{}", runner_platform());
+    }
 
     #[test]
     fn each_benchmark_outcome_maps_to_the_electron_shape() {
