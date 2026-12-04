@@ -8,15 +8,31 @@ Var DraggyInstallOver
 !macro NSIS_HOOK_PREINSTALL
   ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
   nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
-  ${If} ${FileExists} "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
-    ExecWait '"$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe" /S _?=$LOCALAPPDATA\Programs\Draggy'
-    Delete "$LOCALAPPDATA\Programs\Draggy\Uninstall Draggy.exe"
-    RMDir "$LOCALAPPDATA\Programs\Draggy"
-  ${EndIf}
-  ${If} ${FileExists} "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
-    ExecWait '"$PROGRAMFILES64\Draggy\Uninstall Draggy.exe" /S _?=$PROGRAMFILES64\Draggy'
-    Delete "$PROGRAMFILES64\Draggy\Uninstall Draggy.exe"
-    RMDir "$PROGRAMFILES64\Draggy"
+  !insertmacro DRAGGY_REMOVE_ELECTRON "$LOCALAPPDATA\Programs\Draggy"
+  !insertmacro DRAGGY_REMOVE_ELECTRON "$PROGRAMFILES64\Draggy"
+!macroend
+
+; The Electron uninstaller deletes Draggy.lnk on the desktop and in the Start menu, and an update (/UPDATE) makes
+; no shortcuts, so the ones there before it ran are made again. Uses $R0 and $R1; SetLnkAppUserModelId uses $0 to $5.
+!macro DRAGGY_REMOVE_ELECTRON DIR
+  ${If} ${FileExists} "${DIR}\Uninstall Draggy.exe"
+    StrCpy $R0 0
+    StrCpy $R1 0
+    ${IfThen} ${FileExists} "$DESKTOP\Draggy.lnk" ${|} StrCpy $R0 1 ${|}
+    ${IfThen} ${FileExists} "$SMPROGRAMS\Draggy.lnk" ${|} StrCpy $R1 1 ${|}
+    ExecWait '"${DIR}\Uninstall Draggy.exe" /S _?=${DIR}'
+    Delete "${DIR}\Uninstall Draggy.exe"
+    RMDir "${DIR}"
+    ${If} $R0 = 1
+    ${AndIfNot} ${FileExists} "$DESKTOP\Draggy.lnk"
+      CreateShortcut "$DESKTOP\Draggy.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro SetLnkAppUserModelId "$DESKTOP\Draggy.lnk"
+    ${EndIf}
+    ${If} $R1 = 1
+    ${AndIfNot} ${FileExists} "$SMPROGRAMS\Draggy.lnk"
+      CreateShortcut "$SMPROGRAMS\Draggy.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\Draggy.lnk"
+    ${EndIf}
   ${EndIf}
 !macroend
 
