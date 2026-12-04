@@ -64,7 +64,7 @@ APPDATA=/tmp/draggy-dev npx tauri dev
 npx tauri build --debug
 ```
 
-Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/build-ffmpeg-mac.sh` fills by building the LGPL source pinned in `scripts/ffmpeg-pin-macos.json` for both architectures (a few minutes); only a debug build falls back to the `ffmpeg` on `PATH`.
+Tauri merges `src-tauri/tauri.macos.conf.json` over `tauri.conf.json` on macOS. It builds an `.app`, drops the sandbox launcher and the NSIS settings, points the updater at the macOS feed, and stages sidecars with `scripts/stage-sidecars-mac.sh`. ffmpeg and ffprobe come from `vendor/ffmpeg/`, which `scripts/build-ffmpeg-mac.sh` fills by building the LGPL source pinned in `scripts/ffmpeg-pin-macos.json` for both architectures (a few minutes; it needs only Xcode's command line tools, whose Python 3.9 runs the pinned meson, and fetches and builds its own nasm, pkgconf and ninja); only a debug build falls back to the `ffmpeg` on `PATH`.
 
 Without `APPDATA` the data folder is `~/Library/Application Support/Draggy`, the usual macOS data folder. Set `APPDATA` to keep a dev run away from it; the data then goes to `$APPDATA/Draggy`. `APPDATA` does not move the webview's storage: WKWebView keeps it in `~/Library/WebKit/<bundle id>`, or `~/Library/WebKit/draggy-win` under `tauri dev`. The bundle id is `com.draggy.app`, the same as the retired Swift app's, so do not open a built `.app` on a Mac that still has the Swift app's data.
 

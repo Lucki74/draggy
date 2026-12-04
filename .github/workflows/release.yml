@@ -194,7 +194,8 @@ jobs:
       - name: Fetch the pinned sidecars
         run: bash scripts/fetch-sidecars-unix.sh mac
 
-      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source; only a pin or script change rebuilds it.
+      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache is saved only when
+      # the job succeeds and expires after 7 days unread, so a pin change, a failed run or a quiet week rebuilds it.
       - name: Restore the LGPL ffmpeg build
         id: ffmpeg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

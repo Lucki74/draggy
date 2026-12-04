@@ -35,6 +35,12 @@ const handListed = [
     url: ffmpeg.url,
     note: `Ships as the ffmpeg and ffprobe sidecars (${ffmpeg.build}); FFmpeg source at https://github.com/FFmpeg/FFmpeg`,
   },
+  {
+    name: "dav1d",
+    license: "BSD-2-Clause",
+    url: "https://code.videolan.org/videolan/dav1d",
+    note: "Linked into the ffmpeg and ffprobe sidecars on every system to decode AV1",
+  },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>
   [name, `License: ${license}`, `Source: ${url}`, `Note: ${note}`].join("\n"),

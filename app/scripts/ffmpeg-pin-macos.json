@@ -5,7 +5,7 @@
   "tools": {
     "nasm": { "url": "https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz", "sha256": "87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d" },
     "pkgconf": { "url": "https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz", "sha256": "d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4" },
-    "meson": { "url": "https://github.com/mesonbuild/meson/releases/download/1.12.1/meson-1.12.1.tar.gz", "sha256": "ab0a6ca09f8ef70c564c8241fb5a23957886a0b53fb58412b5e07eaf07dba743" },
+    "meson": { "url": "https://github.com/mesonbuild/meson/releases/download/1.11.2/meson-1.11.2.tar.gz", "sha256": "698feae069cef3ecd4d7aaf281d7df359bdfcf555a9a1564383d3b913fa8a736" },
     "ninja": { "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip", "sha256": "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b" }
   }
 }

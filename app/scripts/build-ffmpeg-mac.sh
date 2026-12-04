@@ -3,6 +3,19 @@
 # Writes vendor/ffmpeg/<tool> (arm64) and <tool>-x64, the names stage-sidecars-mac.sh reads. Usage: build-ffmpeg-mac.sh [out dir]
 set -euo pipefail
 
+# The pinned meson runs on Python 3.7 or newer, which Xcode's command line tools include.
+python=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
+  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 7))' 2>/dev/null; then
+    python="$(command -v "$candidate")"
+    break
+  fi
+done
+if [ -z "$python" ]; then
+  echo "build-ffmpeg-mac.sh needs Python 3.7 or newer on PATH (Xcode's command line tools include one)" >&2
+  exit 1
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 pin="$here/ffmpeg-pin-macos.json"
 out="${1:-$here/../vendor/ffmpeg}"
@@ -37,13 +50,12 @@ mkdir -p "$tools/bin"
 (cd "$work/src/tools.nasm" && ./configure -q --prefix="$tools" && make -s -j"$jobs" nasm && cp nasm "$tools/bin/")
 (cd "$work/src/tools.pkgconf" && ./configure -q --prefix="$tools" --disable-shared && make -s -j"$jobs" && make -s install)
 cp "$work/src/tools.ninja/ninja" "$tools/bin/"
-printf '#!/bin/sh\nexec python3 "%s/meson.py" "$@"\n' "$work/src/tools.meson" > "$tools/bin/meson"
+printf '#!/bin/sh\nexec "%s" "%s/meson.py" "$@"\n' "$python" "$work/src/tools.meson" > "$tools/bin/meson"
 chmod +x "$tools/bin/meson"
 export PATH="$tools/bin:$PATH"
 
-# Draggy only probes videos and reads video frames (core/crates/media), so audio decoding and devices stay out.
-# extract_extradata gives the decoder the headers that transport and program streams carry in-band.
-# The raw video demuxers are not for files: their probes name the video codec inside MPEG program and transport streams.
+# Video only, as core/crates/media never decodes audio. The raw video demuxers and extract_extradata let
+# MPEG program and transport streams name their video codec and hand the decoder its in-band headers.
 demuxers=mov,matroska,avi,asf,flv,mpegps,mpegts,ogg,mpegvideo,m4v,h264,hevc,av1
 decoders=h264,hevc,vp8,vp9,libdav1d,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,mpeg1video,mpeg2video
 decoders="$decoders,h263,h263p,flv,vp6,vp6f,vp6a,theora,mjpeg,mjpegb,prores,png,dnxhd,dvvideo,rawvideo,qtrle,svq1,svq3,cinepak"
@@ -71,7 +83,8 @@ cpu = '$cpu'
 endian = 'little'
 EOF
   meson setup "$work/dav1d-build-$arch" "$work/src/dav1d" --cross-file "$cross" --prefix "$prefix" --libdir lib \
-    --buildtype release --default-library static -Denable_tools=false -Denable_tests=false -Denable_examples=false
+    --buildtype release --default-library static --wrap-mode=nodownload \
+    -Denable_tools=false -Denable_tests=false -Denable_examples=false
   ninja -C "$work/dav1d-build-$arch" install
 
   # Each architecture builds in its own copy of the tree, so the configure line holds no build paths.
