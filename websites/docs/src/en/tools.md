@@ -18,7 +18,7 @@ The agent runs shell commands and scripts in the project folder through the term
 
 ## The chat folder
 
-On Windows, each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, in the [sandbox](doc:permissions#sandbox) with no network once it is set up. A Python that ships with Draggy is available, so scripts run without installing anything. **Open chat folder** opens it in Explorer, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
+On Windows, each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, in the [sandbox](doc:permissions#sandbox) with no network once it is set up. The sandbox has Python 3, so scripts run there without installing anything. **Open chat folder** opens it in Explorer, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
 
 ## Your own documents
 

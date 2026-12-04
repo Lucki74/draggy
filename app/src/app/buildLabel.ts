@@ -1,9 +1,14 @@
+/** N for a `3.0.N` version, 0 for a build from source, null for any other version. */
+export function buildNumber(version: string | null | undefined): number | null {
+  const match = /^3\.0\.(\d+)$/.exec(version ?? "");
+  return match ? Number(match[1]) : null;
+}
+
 /** `3.0.N` is build N, `3.0.0` is a build from source, anything else keeps its version. */
 export function buildLabel(version: string | null | undefined, t: (key: string) => string): string {
   if (!version) return "";
-  const match = /^3\.0\.(\d+)$/.exec(version);
-  if (!match) return `v${version}`;
-  const number = Number(match[1]);
+  const number = buildNumber(version);
+  if (number === null) return `v${version}`;
   return number > 0 ? t("buildNumber").replace("{n}", String(number)) : t("devBuild");
 }
 

@@ -1,6 +1,6 @@
 /** The command sandbox as the renderer sees it, a VM on Linux and a WSL container on Windows: one status shared by
- * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS answers `none` and
- * nothing here changes how it runs commands. */
+ * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS has no sandbox and
+ * answers `macos`. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
@@ -11,6 +11,8 @@ export interface SandboxState {
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
+  /** WSL's step failed while Windows reported no internet, which the notice says in place of the exit code. */
+  wslOffline: boolean;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
   bootFailure: string | null;
   /** The open chat's project, whose git notice shows. */
@@ -19,10 +21,14 @@ export interface SandboxState {
   gitNotices: Record<string, SandboxGitNotice>;
 }
 
+/** macOS, where Draggy has no command sandbox, known before the status arrives so texts can say so from the start. */
+export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+
 let state: SandboxState = {
-  status: { state: "none" },
+  status: { state: "loading" },
   installing: false,
   failure: null,
+  wslOffline: false,
   bootFailure: null,
   workspaceId: null,
   gitNotices: {},
@@ -52,8 +58,8 @@ export async function refreshSandbox(): Promise<void> {
   try {
     const status = await api.status();
     publish({ status });
-    // The Draggy installer set up WSL before Windows restarted, so the download goes on by itself, once: a failure
-    // stays in the notice with its button.
+    // WSL's step ran, from the installer or the notice, so the download goes on by itself, once, right away or after
+    // the restart: a failure stays in the notice with its button.
     if (status.state === "missing" && status.resume === true && !resumed) {
       resumed = true;
       void installSandbox();
@@ -63,11 +69,36 @@ export async function refreshSandbox(): Promise<void> {
   }
 }
 
+/** Windows: runs the installer's WSL step, which shows Windows' administrator prompt. Call it only after the user
+ * agreed. A No at the prompt changes nothing; when no restart is needed, the download follows at once. */
+export async function installWsl(): Promise<void> {
+  const api = window.draggy?.sandbox;
+  if (!api || state.installing) return;
+  publish({ installing: true, failure: null, wslOffline: false });
+  let installed = false;
+  try {
+    const answer = await api.installWsl();
+    installed = answer.success;
+    publish({
+      failure: answer.success || answer.declined === true ? null : (answer.error ?? ""),
+      wslOffline: answer.offline === true,
+    });
+  } catch (error) {
+    logRendererError("sandbox", "WSL install failed", error);
+    publish({ failure: String(error) });
+  } finally {
+    publish({ installing: false });
+    await refreshSandbox();
+  }
+  // The user agreed to the download with WSL, so it follows at once unless Windows waits for a restart.
+  if (installed && state.status.state === "missing") await installSandbox();
+}
+
 /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
 export async function installSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api || state.installing) return;
-  publish({ installing: true, failure: null });
+  publish({ installing: true, failure: null, wslOffline: false });
   try {
     const answer = await api.install();
     publish({ failure: answer.success ? null : (answer.error ?? "") });
@@ -94,13 +125,22 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run on Linux and Windows: the sandbox, on this computer after a yes because no sandbox
- * can start, or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined
- * on macOS. */
+/** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
+ * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
+ * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
+ * the boot all read this. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
-  if (status.state === "none") return undefined;
+  if (status.state === "loading") return undefined;
+  if (status.state === "macos") return "mac";
   if (yolo) return "host";
   return status.state === "ready" ? "vm" : "none";
+}
+
+/** Where a turn's commands run, read when the turn starts. Only a Mac waits for the status: elsewhere the WSL probe can
+ * take a minute, and a turn that starts first goes on as it did before the status existed. */
+export async function commandPlace(yolo: boolean): Promise<CommandSandbox | undefined> {
+  if (state.status.state === "loading" && NO_SANDBOX) await refreshSandbox();
+  return commandSandbox(state.status, yolo);
 }
 
 /** A VM's first start takes seconds, so it boots as soon as a chat whose commands go to it is open. The chat's git

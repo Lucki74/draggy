@@ -33,6 +33,8 @@ export interface FakeApi {
   bootOpen: Channel<string>;
   /** Main asking the renderer to show the Browser pane. */
   browserPaneOpen: Channel<void>;
+  /** The engine and model downloads' shared progress channel. */
+  ggufProgress: Channel<Record<string, unknown>>;
   /** What the pane told main, in order: rectangles and visibility. */
   paneCalls: unknown[];
   updaterState: Record<string, unknown>;
@@ -65,11 +67,13 @@ export function installFakeDraggyApi(): FakeApi {
   const mcp = new Channel<Record<string, unknown>>();
   const bootOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
+  const ggufProgress = new Channel<Record<string, unknown>>();
   const fake: FakeApi = {
     updater,
     mcp,
     bootOpen,
     browserPaneOpen,
+    ggufProgress,
     paneCalls: [],
     updaterState: { status: "idle", version: null, percent: 0, error: null },
     install: vi.fn(async () => ({})),
@@ -83,6 +87,10 @@ export function installFakeDraggyApi(): FakeApi {
   };
 
   const api = {
+    // No sandbox image is set up; the rest of the sandbox bridge answers like any other stub.
+    sandbox: new Proxy({ image: async () => null } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
     providers: {
       list: async () => [],
       catalog: async () => [],
@@ -118,6 +126,9 @@ export function installFakeDraggyApi(): FakeApi {
     // returns, and the catch-all below answers with a promise.
     onBootModel: () => () => {},
     onBootOpen: bootOpen.subscribe,
+    gguf: new Proxy({ onProgress: ggufProgress.subscribe } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
     onDownloadProgress: () => () => {},
     onBeforeQuit: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),

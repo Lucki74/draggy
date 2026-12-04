@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { isCodeFile, isImageFile, isMarkdownFile } from "../canvas/drafts";
 import type { DirectoryEntry, GitChange, GitChangeKind, GitStatus } from "../types";
 import { swallowed } from "../logger";
+import { OpenOutsideContext } from "../chat/openFileContext";
 
 interface FileTreeProps {
   workspaceId: string;
@@ -125,6 +126,7 @@ export default function FileTree({
     return map;
   }, [gitStatus]);
 
+  const openOutside = useContext(OpenOutsideContext);
   const pathMenu = (entry: DirectoryEntry): MenuEntry[] => {
     const path = entry.path;
     return [
@@ -142,7 +144,7 @@ export default function FileTree({
       id: "editor",
       label: t("openInEditor"),
       icon: <Icon name="arrow-square-out" size={14} />,
-      onSelect: () => void window.draggy?.files?.open?.(workspaceId, path),
+      onSelect: () => openOutside(path, workspaceId),
     },
     {
       id: "reveal",

@@ -240,7 +240,6 @@ impl Recycler for TrashBin {
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "fs:list" => fs_list);
     register!(registry, "fs:read" => fs_read);
-    register!(registry, "fs:open" => fs_open);
     register!(registry, "fs:reveal" => fs_reveal);
     register!(registry, "fs:write" => fs_write);
     register!(registry, "fs:edit" => fs_edit);
@@ -251,6 +250,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "read-created-file" => read_created_file);
     register!(registry, "list-created-files" => list_created_files);
     register!(registry, "open-created-files" => open_created_files);
+    register!(registry, "open-file" => open_file);
     register!(registry, "reveal-created-file" => reveal_created_file);
     register!(registry, "delete-created-file" => delete_created_file);
 }
@@ -388,23 +388,29 @@ mod watcher_tests {
     use super::{ignored_change, is_change};
     use notify::{RecursiveMode, Watcher};
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    /// Events until the stream has been quiet for 500 ms, giving up after 10 s.
-    fn settle(events: &mpsc::Receiver<notify::Event>) -> Vec<notify::Event> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    /// Writes the file `name` and returns the events before its own.
+    fn until_marker(
+        root: &std::path::Path,
+        events: &mpsc::Receiver<notify::Event>,
+        name: &str,
+    ) -> Vec<notify::Event> {
+        std::fs::write(root.join(name), "").unwrap();
         let mut seen = Vec::new();
-        while let Ok(event) = events.recv_timeout(Duration::from_millis(500)) {
-            seen.push(event);
-            if Instant::now() > deadline {
-                break;
+        loop {
+            let event = events
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the marker write was never reported");
+            if event.paths.iter().any(|path| path.ends_with(name)) {
+                return seen;
             }
+            seen.push(event);
         }
-        seen
     }
 
-    /// The changes a real watcher reports while `act` runs in a fresh repository, as the handler names them.
-    fn reported(act: impl FnOnce(&std::path::Path)) -> Vec<String> {
+    /// The changes a real watcher reports from `act` until the write of `end` in a fresh repository, as the handler names them.
+    fn reported(act: impl FnOnce(&std::path::Path), end: &str) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
@@ -440,12 +446,18 @@ mod watcher_tests {
             })
             .unwrap();
         watcher.watch(root, RecursiveMode::Recursive).unwrap();
-        // FSEvents can deliver the setup writes after the watch starts; drop them before acting.
-        settle(&events);
+        // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
+        until_marker(root, &events, "before");
         act(root);
-        settle(&events)
+        until_marker(root, &events, end)
             .into_iter()
             .flat_map(|event| event.paths)
+            .filter(|path| !path.ends_with("before"))
+            // FSEvents has no read events, so git status shows only under .git; setup writes can surface at any time.
+            .filter(|path| {
+                !cfg!(target_os = "macos")
+                    || !(path.ends_with("readme.md") || path.ends_with("new.txt"))
+            })
             .map(|path| {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
                 rel.replace('\\', "/")
@@ -463,11 +475,9 @@ mod watcher_tests {
                 .output()
                 .unwrap();
         };
-        assert_eq!(reported(status), Vec::<String>::new());
-        assert!(
-            !reported(|root| std::fs::write(root.join("readme.md"), "changed\n").unwrap())
-                .is_empty()
-        );
+        assert_eq!(reported(status, "after"), Vec::<String>::new());
+        // Returning means the write of a file no setup step touched was reported, awaited by name since FSEvents may reorder.
+        reported(|_| {}, "fresh.txt");
     }
 
     #[test]
@@ -611,31 +621,6 @@ fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String
             "bytes": opened.bytes,
         }),
     })
-}
-
-async fn fs_open(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let workspace = arg_text(args.first());
-    let target = arg_text(args.get(1));
-    let opener_app = app.clone();
-    run(&app, "open", move |s| {
-        answer(open_now(&opener_app, s, &workspace, &target))
-    })
-    .await
-}
-
-/// A script or an installer is shown in its folder, so a click never runs it.
-fn open_now(app: &AppHandle, s: &Services, workspace: &str, target: &str) -> Result<Value, String> {
-    let found = s.ops.locate(workspace, target).map_err(|e| e.to_string())?;
-    if is_executable(&path_text(&found)) {
-        app.opener()
-            .reveal_item_in_dir(&found)
-            .map_err(|e| e.to_string())?;
-        return Ok(json!({ "success": true, "revealed": true }));
-    }
-    app.opener()
-        .open_path(path_text(&found), None::<&str>)
-        .map_err(|e| e.to_string())?;
-    Ok(json!({ "success": true }))
 }
 
 async fn fs_reveal(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1209,6 +1194,162 @@ async fn open_created_files(app: AppHandle, _args: Vec<Value>) -> Result<Value, 
     .await
 }
 
+/// What a click on Open does with a path the checks let through.
+#[derive(Debug, PartialEq, Eq)]
+enum Opening {
+    Open(PathBuf),
+    Reveal(PathBuf),
+}
+
+/// Why Open did nothing. The renderer words each one with the file's name.
+#[derive(Debug, PartialEq, Eq)]
+enum Refused {
+    Missing,
+    Outside,
+    NotFile,
+}
+
+impl Refused {
+    fn code(&self) -> &'static str {
+        match self {
+            Refused::Missing => "missing",
+            Refused::Outside => "refused",
+            Refused::NotFile => "notFile",
+        }
+    }
+}
+
+/// The Open buttons. The project comes from the workspace's stored root, never from a path the page sends.
+async fn open_file(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let raw = arg_text(args.first());
+    let workspace = arg_text(args.get(1));
+    let opener_app = app.clone();
+    run(&app, "open-file", move |s| {
+        let roots = if workspace.is_empty() {
+            Vec::new()
+        } else {
+            s.folders(&workspace)
+        };
+        let launched = match opening(&s.data, &roots, &s.guard, &raw) {
+            Ok(Opening::Reveal(path)) => {
+                opener_app.opener().reveal_item_in_dir(&path).map(|()| true)
+            }
+            Ok(Opening::Open(path)) => opener_app
+                .opener()
+                .open_path(path_text(&path), None::<&str>)
+                .map(|()| false),
+            Err(refused) => return json!({ "success": false, "reason": refused.code() }),
+        };
+        match launched {
+            Ok(revealed) => json!({ "success": true, "revealed": revealed }),
+            Err(error) => {
+                json!({ "success": false, "reason": "failed", "error": error.to_string() })
+            }
+        }
+    })
+    .await
+}
+
+/// A file Draggy made in its own folders, or one inside the chat's project. The check runs on the real path with
+/// every link followed, and that same path is what opens. Folders and anything that runs code are only shown.
+fn opening(data: &Path, roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<Opening, Refused> {
+    let raw = raw.trim();
+    let real = made_by_draggy(data, raw).unwrap_or_else(|| in_project(roots, guard, raw))?;
+    let meta = fs::metadata(&real).map_err(|_| Refused::Missing)?;
+    if has_stream(&real) || !(meta.is_file() || meta.is_dir()) {
+        return Err(Refused::NotFile);
+    }
+    let no_extension = real.extension().is_none();
+    if meta.is_dir()
+        || is_executable(&path_text(&real))
+        || (no_extension && marked_executable(&meta))
+    {
+        return Ok(Opening::Reveal(real));
+    }
+    Ok(Opening::Open(real))
+}
+
+/// A path under the output folder or the chats folder, with credential names below it refused as in the project.
+/// None when it names neither, so the project rule decides.
+fn made_by_draggy(data: &Path, raw: &str) -> Option<Result<PathBuf, Refused>> {
+    if raw.is_empty() {
+        return None;
+    }
+    let asked = lexical(&absolute(Path::new(raw)));
+    let dir = [created_dir(data), data.join("chats")]
+        .into_iter()
+        .find(|dir| names_inside(dir, &asked))?;
+    let real = match fs::canonicalize(&asked) {
+        Ok(real) => real,
+        Err(_) => return Some(Err(Refused::Missing)),
+    };
+    let still_inside = fs::canonicalize(&dir).is_ok_and(|dir| {
+        fs_guard::is_inside(&dir, &real)
+            && !real
+                .iter()
+                .skip(dir.iter().count())
+                .any(|part| fs_guard::is_denied_name(&part.to_string_lossy()))
+    });
+    Some(if still_inside {
+        Ok(real)
+    } else {
+        Err(Refused::Outside)
+    })
+}
+
+/// A file in the project, resolved by the file tools' guard. A path that does not even name the project is refused
+/// before the disk is touched, so a share on another machine is never contacted.
+fn in_project(roots: &[PathBuf], guard: &Guard, raw: &str) -> Result<PathBuf, Refused> {
+    let named = roots.iter().find_map(|root| {
+        let asked = lexical(&absolute(&root.join(raw)));
+        names_inside(root, &asked).then_some((root, asked))
+    });
+    let Some((root, asked)) = named.filter(|_| !raw.is_empty()) else {
+        return Err(Refused::Outside);
+    };
+    if !asked.exists() {
+        return Err(Refused::Missing);
+    }
+    let options = ResolveOptions {
+        must_exist: true,
+        create_parents: false,
+        op: "open",
+    };
+    guard
+        .resolve_within(std::slice::from_ref(root), raw, options)
+        .map_err(|_| Refused::Outside)
+}
+
+/// Whether `asked` lies below `dir` as written or below its real path. Only `dir` is looked up on disk.
+fn names_inside(dir: &Path, asked: &Path) -> bool {
+    is_inside(&lexical(&absolute(dir)), asked)
+        || fs::canonicalize(dir).is_ok_and(|real| is_inside(&real, asked))
+}
+
+/// macOS runs a file with no extension in Terminal when it is marked executable. A named type opens by its type.
+#[cfg(unix)]
+fn marked_executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.is_file() && meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn marked_executable(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// Windows reads `name:stream` as a hidden part of a file. Elsewhere a colon is an ordinary character.
+#[cfg(windows)]
+fn has_stream(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(':'))
+}
+
+#[cfg(not(windows))]
+fn has_stream(_path: &Path) -> bool {
+    false
+}
+
 async fn reveal_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let raw = arg_text(args.first());
     let opener_app = app.clone();
@@ -1434,5 +1575,313 @@ mod project_path_tests {
         assert!(!stays_in_project("../cat.png"));
         assert!(!stays_in_project("art/../../cat.png"));
         assert!(!stays_in_project("/etc/cat.png"));
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    /// Draggy's data folder, a project and a folder elsewhere, side by side, with the guard the app builds.
+    struct Disk {
+        _tmp: tempfile::TempDir,
+        data: PathBuf,
+        project: PathBuf,
+        elsewhere: PathBuf,
+        guard: Guard,
+    }
+
+    impl Disk {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let base = linked_base(tmp.path());
+            let [data, project, elsewhere] =
+                ["Draggy", "project", "elsewhere"].map(|name| base.join(name));
+            for dir in [&data, &project, &elsewhere] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            let guard = Guard::new([data.clone()]);
+            Self {
+                _tmp: tmp,
+                data,
+                project,
+                elsewhere,
+                guard,
+            }
+        }
+
+        fn open(&self, raw: impl AsRef<Path>) -> Result<Opening, Refused> {
+            let roots = std::slice::from_ref(&self.project);
+            opening(
+                &self.data,
+                roots,
+                &self.guard,
+                &raw.as_ref().to_string_lossy(),
+            )
+        }
+
+        fn open_without_project(&self, raw: impl AsRef<Path>) -> Result<Opening, Refused> {
+            opening(
+                &self.data,
+                &[],
+                &self.guard,
+                &raw.as_ref().to_string_lossy(),
+            )
+        }
+    }
+
+    /// On Unix the folders sit behind a link, as macOS's `/var` is, so paths as written differ from real ones.
+    #[cfg(unix)]
+    fn linked_base(tmp: &Path) -> PathBuf {
+        fs::create_dir(tmp.join("real")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("real"), tmp.join("link")).unwrap();
+        tmp.join("link")
+    }
+
+    #[cfg(not(unix))]
+    fn linked_base(tmp: &Path) -> PathBuf {
+        tmp.to_path_buf()
+    }
+
+    fn write(path: &Path) -> PathBuf {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "echo hi").unwrap();
+        fs::canonicalize(path).unwrap()
+    }
+
+    #[test]
+    fn a_project_file_opens_at_its_real_path() {
+        let disk = Disk::new();
+        let real = write(&disk.project.join("notes.txt"));
+        assert_eq!(
+            disk.open(disk.project.join("notes.txt")),
+            Ok(Opening::Open(real.clone()))
+        );
+        assert_eq!(disk.open("notes.txt"), Ok(Opening::Open(real.clone())));
+        assert_eq!(disk.open(&real), Ok(Opening::Open(real)));
+    }
+
+    #[test]
+    fn a_path_out_of_the_project_is_refused() {
+        let disk = Disk::new();
+        let secret = write(&disk.elsewhere.join("secret.txt"));
+        write(&disk.project.join("notes.txt"));
+        assert_eq!(disk.open(&secret), Err(Refused::Outside));
+        assert_eq!(disk.open("../elsewhere/secret.txt"), Err(Refused::Outside));
+        assert_eq!(
+            disk.open(disk.project.join("../elsewhere/secret.txt")),
+            Err(Refused::Outside)
+        );
+        assert_eq!(
+            disk.open_without_project(disk.project.join("notes.txt")),
+            Err(Refused::Outside)
+        );
+        assert_eq!(disk.open(""), Err(Refused::Outside));
+    }
+
+    #[test]
+    fn credentials_and_draggy_storage_in_the_project_are_refused() {
+        let disk = Disk::new();
+        write(&disk.project.join(".env"));
+        write(&disk.project.join(".ssh/id_ed25519"));
+        assert_eq!(disk.open(".env"), Err(Refused::Outside));
+        assert_eq!(disk.open(".ssh/id_ed25519"), Err(Refused::Outside));
+    }
+
+    #[test]
+    fn scripts_installers_and_launchers_are_revealed_wherever_they_are() {
+        let disk = Disk::new();
+        for name in [
+            "run.sh",
+            "run.bat",
+            "RUN.CMD",
+            "setup.exe",
+            "setup.msi",
+            "a.lnk",
+            "a.url",
+            "a.scf",
+            "a.library-ms",
+            "a.settingcontent-ms",
+            "a.desktop",
+            "a.command",
+            "a.terminal",
+            "a.AppImage",
+            "a.deb",
+            "a.py",
+        ] {
+            let in_project = write(&disk.project.join(name));
+            assert_eq!(disk.open(name), Ok(Opening::Reveal(in_project)), "{name}");
+            let made = write(&created_dir(&disk.data).join(name));
+            assert_eq!(
+                disk.open_without_project(&made),
+                Ok(Opening::Reveal(made.clone())),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn folders_and_app_bundles_are_revealed_not_opened() {
+        let disk = Disk::new();
+        let bundle = disk.project.join("Thing.app");
+        write(&bundle.join("Contents/MacOS/Thing"));
+        assert_eq!(
+            disk.open("Thing.app"),
+            Ok(Opening::Reveal(fs::canonicalize(&bundle).unwrap()))
+        );
+        let folder = disk.project.join("docs");
+        fs::create_dir_all(&folder).unwrap();
+        assert_eq!(
+            disk.open("docs"),
+            Ok(Opening::Reveal(fs::canonicalize(&folder).unwrap()))
+        );
+    }
+
+    #[test]
+    fn files_draggy_made_open_as_before() {
+        let disk = Disk::new();
+        let made = write(&created_dir(&disk.data).join("report.docx"));
+        assert_eq!(
+            disk.open_without_project(&made),
+            Ok(Opening::Open(made.clone()))
+        );
+        assert_eq!(disk.open(&made), Ok(Opening::Open(made)));
+        let in_chat = write(&disk.data.join("chats/abc123/table.csv"));
+        assert_eq!(
+            disk.open_without_project(&in_chat),
+            Ok(Opening::Open(in_chat))
+        );
+        let other = write(&disk.data.join("settings.json"));
+        assert_eq!(disk.open_without_project(&other), Err(Refused::Outside));
+        assert_eq!(disk.open(&other), Err(Refused::Outside));
+    }
+
+    #[test]
+    fn credentials_in_draggys_folders_are_refused() {
+        let disk = Disk::new();
+        let env = write(&disk.data.join("chats/other/.env"));
+        assert_eq!(disk.open(&env), Err(Refused::Outside));
+        let key = write(&created_dir(&disk.data).join(".ssh/notes.txt"));
+        assert_eq!(disk.open_without_project(&key), Err(Refused::Outside));
+    }
+
+    #[test]
+    fn a_file_that_is_gone_says_so() {
+        let disk = Disk::new();
+        assert_eq!(disk.open("gone.txt"), Err(Refused::Missing));
+        let gone = created_dir(&disk.data).join("gone.txt");
+        assert_eq!(disk.open_without_project(gone), Err(Refused::Missing));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_project_or_output_folder_are_refused() {
+        use std::os::unix::fs::symlink;
+        let disk = Disk::new();
+        let secret = write(&disk.elsewhere.join("secret.txt"));
+        symlink(&secret, disk.project.join("link.txt")).unwrap();
+        symlink(&disk.elsewhere, disk.project.join("dir-link")).unwrap();
+        symlink("/dev/null", disk.project.join("null.txt")).unwrap();
+        fs::create_dir_all(created_dir(&disk.data)).unwrap();
+        symlink(&secret, created_dir(&disk.data).join("made.txt")).unwrap();
+        assert_eq!(disk.open("link.txt"), Err(Refused::Outside));
+        assert_eq!(disk.open("dir-link/secret.txt"), Err(Refused::Outside));
+        assert_eq!(disk.open("null.txt"), Err(Refused::Outside));
+        let made = created_dir(&disk.data).join("made.txt");
+        assert_eq!(disk.open_without_project(made), Err(Refused::Outside));
+        let inside = write(&disk.project.join("real.txt"));
+        symlink(&inside, disk.project.join("alias.txt")).unwrap();
+        assert_eq!(disk.open("alias.txt"), Ok(Opening::Open(inside)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_marked_executable_or_a_special_file_is_never_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = Disk::new();
+        let tool = write(&disk.project.join("tool"));
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(disk.open("tool"), Ok(Opening::Reveal(tool)));
+        let _socket =
+            std::os::unix::net::UnixListener::bind(disk.project.join("pipe.txt")).unwrap();
+        assert_eq!(disk.open("pipe.txt"), Err(Refused::NotFile));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_marked_executable_opens_by_its_type() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = Disk::new();
+        let report = write(&disk.project.join("report.pdf"));
+        fs::set_permissions(&report, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(disk.open("report.pdf"), Ok(Opening::Open(report)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_path_through_proc_is_refused() {
+        let disk = Disk::new();
+        let real = write(&disk.project.join("notes.txt"));
+        let through_proc = format!("/proc/self/root{}", real.display());
+        assert_eq!(disk.open(through_proc), Err(Refused::Outside));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_path_tricks_never_launch() {
+        let disk = Disk::new();
+        let notes = write(&disk.project.join("notes.txt"));
+        let script = write(&disk.project.join("run.bat"));
+        write(&disk.elsewhere.join("secret.txt"));
+        assert_eq!(
+            disk.open(r"\\server\share\notes.txt"),
+            Err(Refused::Outside)
+        );
+        assert_eq!(disk.open(r"C:notes.txt"), Err(Refused::Outside));
+        let verbatim = format!(r"\\?\{}\..\elsewhere\secret.txt", disk.project.display());
+        assert_eq!(disk.open(verbatim), Err(Refused::Outside));
+        assert_eq!(disk.open("NOTES.TXT"), Ok(Opening::Open(notes.clone())));
+        assert_eq!(disk.open("notes.txt. "), Ok(Opening::Open(notes)));
+        assert_eq!(disk.open("run.bat."), Ok(Opening::Reveal(script.clone())));
+        assert_eq!(disk.open("RUN.BAT"), Ok(Opening::Reveal(script)));
+        fs::write(disk.project.join("notes.txt:hidden.bat"), "echo hi").unwrap();
+        assert!(!matches!(
+            disk.open("notes.txt:hidden.bat"),
+            Ok(Opening::Open(_))
+        ));
+    }
+
+    /// `X~1.BAT` can name `x.batfoo`; the long name is what opens, so the short one's type never decides.
+    #[cfg(windows)]
+    #[test]
+    fn a_short_name_opens_as_its_long_name() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let disk = Disk::new();
+        let long = write(&disk.project.join("x.batfoo"));
+        let wide: Vec<u16> = disk
+            .project
+            .join("x.batfoo")
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let mut short = vec![0u16; 1024];
+        // SAFETY: both buffers live for the call and `short` holds 1024 units.
+        let len = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
+        let short = PathBuf::from(std::ffi::OsString::from_wide(&short[..len]));
+        let Some(short_name) = short
+            .file_name()
+            .filter(|name| Some(*name) != long.file_name())
+        else {
+            eprintln!("8.3 names are off on this volume; nothing to check");
+            return;
+        };
+        assert_eq!(
+            disk.open(disk.project.join(short_name)),
+            Ok(Opening::Open(long))
+        );
+        // Short folder names do not name the project as written, so the whole short path is refused.
+        assert_eq!(disk.open(&short), Err(Refused::Outside));
     }
 }
