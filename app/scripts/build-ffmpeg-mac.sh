@@ -56,10 +56,21 @@ export PATH="$tools/bin:$PATH"
 
 # Video only, as core/crates/media never decodes audio. The raw video demuxers and extract_extradata let
 # MPEG program and transport streams name their video codec and hand the decoder its in-band headers.
-demuxers=mov,matroska,avi,asf,flv,mpegps,mpegts,ogg,mpegvideo,m4v,h264,hevc,av1
-decoders=h264,hevc,vp8,vp9,libdav1d,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,mpeg1video,mpeg2video
-decoders="$decoders,h263,h263p,flv,vp6,vp6f,vp6a,theora,mjpeg,mjpegb,prores,png,dnxhd,dvvideo,rawvideo,qtrle,svq1,svq3,cinepak"
-parsers=h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,vc1,h263,mjpeg,dnxhd,dvd_nav,aac,aac_latm,ac3,mpegaudio,opus,vorbis,flac
+demuxers=mov,matroska,avi,asf,flv,mpegps,mpegts,ogg,mpegvideo,m4v,h264,hevc,av1,vvc
+# Every native video decoder whose codec has a tag in these containers (riff.c, isom_tags.c, matroska.c),
+# so files that open on Windows and Linux open here too. dav1d replaces the native, hardware-only AV1 decoder.
+decoders=libdav1d,aasc,agm,aic,amv,apv,arbc,asv1,asv2,aura,aura2,avrn,avrp,avui,cavs,cdtoons,cfhd,cinepak
+decoders="$decoders,clearvideo,cljr,cllc,cscd,cyuv,dirac,dnxhd,dpx,dvvideo,dxtory,dxv,eightbps,escape130,exr,ffv1,ffvhuff"
+decoders="$decoders,fic,flashsv,flashsv2,flic,flv,fmvc,fourxm,fraps,frwu,g2m,gif,h261,h263,h263i,h263p,h264,hap,hevc,hq_hqa"
+decoders="$decoders,hqx,huffyuv,hymt,imm4,imm5,imm6,indeo2,indeo3,indeo4,indeo5,jpeg2000,jpegls,kgv1,kmvc,lagarith,lead,loco"
+decoders="$decoders,lscr,m101,magicyuv,media100,mimic,mjpeg,mjpegb,mpeg1video,mpeg2video,mpeg4,mpegvideo,msa1,mscc,msmpeg4v1"
+decoders="$decoders,msmpeg4v2,msmpeg4v3,msrle,mss1,mss2,msvideo1,mszh,mts2,mv30,mvdv,mvha,mwsc,notchlc,pixlet,png,prores"
+decoders="$decoders,prores_raw,prosumer,qdraw,qpeg,qtrle,r10k,r210,rasc,rawvideo,rpza,rscc,rtv1,rv10,rv20,rv30,rv40,rv60"
+decoders="$decoders,scpr,screenpresso,sgi,sgirle,sheervideo,smc,snow,sp5x,speedhq,srgc,svq1,svq3,targa,targa_y216,tdsc"
+decoders="$decoders,theora,tiff,truemotion1,truemotion2,truemotion2rt,tscc,tscc2,ulti,utvideo,v210,vble,vc1,vc1image,vcr1"
+decoders="$decoders,vmix,vmnc,vp3,vp4,vp5,vp6,vp6a,vp6f,vp7,vp8,vp9,vqc,vvc,wcmv,wmv1,wmv2,wmv3,wmv3image,wnv1,xan_wc4,xl"
+decoders="$decoders,y41p,ylc,yuv4,zero12v,zerocodec,zlib,zmbv"
+parsers=h264,hevc,vvc,vp8,vp9,av1,mpeg4video,mpegvideo,vc1,h263,mjpeg,dnxhd,cavsvideo,dirac,dvd_nav,aac,aac_latm,ac3,mpegaudio,opus,vorbis,flac
 filters=scale,format,fps,trim,pad,setsar,setpts,concat,tile
 
 for arch in arm64 x86_64; do
