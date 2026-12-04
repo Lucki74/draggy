@@ -1181,6 +1181,7 @@ where
     R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
+    // Not under `INSTALL`: an update's swap can land before the spawn; Windows refuses that rename, Linux runs the new build.
     let found = find_llama_binary(platform, user_data);
     let own = platform.engine_dir(user_data);
     let reason = match &found {
