@@ -1398,7 +1398,10 @@ async fn a_model_start_says_why_it_installs() {
     };
 
     let empty = tempfile::tempdir().expect("temp dir");
-    assert_eq!(reason(empty.path().to_path_buf()).await, "found no engine");
+    assert_eq!(
+        reason(empty.path().to_path_buf()).await,
+        "found no engine; installing it"
+    );
     let rocm = tempfile::tempdir().expect("temp dir");
     engine_left_by(
         &platform.engine_dir(rocm.path()),
@@ -1408,7 +1411,7 @@ async fn a_model_start_says_why_it_installs() {
     );
     assert_eq!(
         reason(rocm.path().to_path_buf()).await,
-        "found a Windows ROCm engine, which runs on the CPU"
+        "replacing the Windows ROCm engine with the Vulkan build"
     );
 }
 
@@ -1455,7 +1458,10 @@ async fn a_mac_that_ran_homebrews_llama_server_moves_to_draggys_engine() {
     })
     .await;
     assert_eq!(offline.map_err(|f| f.cause), Err("unreachable"));
-    assert_eq!(*seen.lock().expect("lock"), "found no engine");
+    assert_eq!(
+        *seen.lock().expect("lock"),
+        "found no engine; installing it"
+    );
 
     let online = server_for_start(&platform, user_data.path(), false, |_| async {
         write(&own, "x");
@@ -1489,4 +1495,20 @@ async fn a_rocm_repair_downloads_vulkan_and_never_adopts_a_server_on_path() {
     assert_eq!(meta.get("variant").and_then(|v| v.as_str()), Some("vulkan"));
     assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
     assert!(!llama.join("ggml-base.dll").exists());
+}
+
+#[tokio::test]
+async fn an_engine_left_only_in_the_old_folder_is_put_back() {
+    // A kill between the two renames of a replacement leaves the engine in `llama.old` and none in `llama`.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    let old = PathBuf::from(format!("{}.old", llama.display()));
+    write(&old.join("llama-server"), "x");
+    let offline = FakeNet::new("", b"abc");
+
+    let started = start_with(&offline, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(offline.downloads.load(Ordering::Relaxed), 0);
+    assert!(!old.exists());
 }

@@ -297,11 +297,12 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     }
     let platform = host_platform();
     // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
-    let serving = engines.llama().await.status().running;
+    // The chat and embedding servers both run from the engine folder.
+    let serving = engines.llama().await.status().running || engines.embed.running();
     let installed = server_for_start(&platform, &engines.user_data, serving, |reason| {
         state
             .diag
-            .info("gguf", &format!("gguf:start {reason}; installing it"), None);
+            .info("gguf", &format!("gguf:start {reason}"), None);
         install_engine(&app)
     })
     .await;
