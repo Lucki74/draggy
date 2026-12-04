@@ -4,7 +4,7 @@ description: "Ce que le modèle peut exécuter, dans quel shell, et ce que couvr
 section: control
 ---
 
-Dans Code, le modèle exécute des commandes dans le dossier du projet : git, gh, gestionnaires de paquets, tests, compilations. **Demander d'abord** et **Accepter les modifications** lancent d'eux-mêmes les commandes en lecture seule et demandent pour les autres, avec la commande complète affichée avant. **Turbo** et **YOLO** les lancent sans demander. Plan seulement refuse les commandes. Sous Windows et Linux, elles s'exécutent dans un [bac à sable](doc:permissions#sandbox).
+Dans Code, le modèle exécute des commandes dans le dossier du projet : git, gh, gestionnaires de paquets, tests, compilations. **Demander d'abord** et **Accepter les modifications** lancent d'eux-mêmes les commandes en lecture seule et demandent pour les autres, avec la commande complète affichée avant. **Turbo** et **YOLO** les lancent sans demander. Plan seulement refuse les commandes. Sous Windows, sous Linux et sur les Mac Apple silicon, elles s'exécutent dans un [bac à sable](doc:permissions#sandbox).
 
 ## Quel shell
 

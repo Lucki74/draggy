@@ -4,7 +4,7 @@ description: "Qué puede ejecutar el modelo, en qué shell y qué cubre un permi
 section: control
 ---
 
-En Code, el modelo ejecuta comandos en la carpeta del proyecto: git, gh, gestores de paquetes, pruebas, compilaciones. **Preguntar antes** y **Aceptar cambios** ejecutan solos los comandos de solo lectura y preguntan por el resto, con el comando completo mostrado antes. **Turbo** y **YOLO** los ejecutan sin preguntar. **Solo planificar** rechaza los comandos. En Windows y Linux se ejecutan en un [entorno aislado](doc:permissions#sandbox).
+En Code, el modelo ejecuta comandos en la carpeta del proyecto: git, gh, gestores de paquetes, pruebas, compilaciones. **Preguntar antes** y **Aceptar cambios** ejecutan solos los comandos de solo lectura y preguntan por el resto, con el comando completo mostrado antes. **Turbo** y **YOLO** los ejecutan sin preguntar. **Solo planificar** rechaza los comandos. En Windows, Linux y los Mac con Apple silicon se ejecutan en un [entorno aislado](doc:permissions#sandbox).
 
 ## Qué shell
 

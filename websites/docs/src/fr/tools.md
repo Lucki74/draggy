@@ -14,7 +14,7 @@ Les types de fichiers exécutables et de scripts sont refusés lors de la créat
 
 ## Exécuter du code
 
-L'agent exécute les commandes et scripts dans le dossier du projet via le volet de terminal. Sous Windows et Linux, ils s'exécutent dans un [bac à sable](doc:permissions#sandbox). Chaque commande suit le mode d'autorisation actif. Une commande longue passe en tâche d'arrière-plan, que le modèle peut lire, attendre ou arrêter.
+L'agent exécute les commandes et scripts dans le dossier du projet via le volet de terminal. Sous Windows, sous Linux et sur les Mac Apple silicon, ils s'exécutent dans un [bac à sable](doc:permissions#sandbox). Chaque commande suit le mode d'autorisation actif. Une commande longue passe en tâche d'arrière-plan, que le modèle peut lire, attendre ou arrêter.
 
 ## Le dossier du chat
 
