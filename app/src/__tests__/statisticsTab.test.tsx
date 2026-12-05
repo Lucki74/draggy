@@ -110,12 +110,12 @@ describe("the Statistics tab", () => {
     await waitFor(() => expect(accountStatus.mock.calls.filter(([id]) => id === "claude")).toHaveLength(2));
   });
 
-  it("says Offline for every plan when the network is down", async () => {
+  it("shows the plan's limits even when navigator.onLine is false", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     install({ summary: today, statuses: { claude } });
     render(<StatisticsTab t={en} />);
-    expect(await screen.findByText(en("planOffline"))).toBeTruthy();
-    expect(screen.queryByText("66%")).toBeNull();
+    expect(await screen.findByText("66%")).toBeTruthy();
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
   });
 
   it("shows a readout with exact values when a bar segment, a speed row or a plan window is hovered", async () => {
