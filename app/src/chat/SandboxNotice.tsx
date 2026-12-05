@@ -70,6 +70,8 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   if (status.state === "loading" || status.state === "macos" || status.state === "ready") return null;
 
   const host = commands === "host";
+  // The launcher check is kept for the app's run, so after the user allows it only an explicit fresh check sees it.
+  const retry = status.state === "failed" || (status.state === "unavailable" && status.reason === "launcherBlocked");
   const text =
     status.state === "failed"
       ? `${t(host ? "sandboxNoAnswerYolo" : "sandboxNoAnswer")} ${status.error}`
@@ -81,7 +83,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   return (
     <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
       {text}
-      {status.state === "failed" && (
+      {retry && (
         <>
           {" "}
           <button type="button" disabled={checking} onClick={() => void refreshSandbox(true)} className={LINK_BUTTON}>

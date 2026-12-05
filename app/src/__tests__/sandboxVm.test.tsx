@@ -61,6 +61,18 @@ describe("the notice when no VM can run commands", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("offers to check a launcher macOS stopped again, so allowing it needs no restart", async () => {
+    const api = await withStatus({ state: "unavailable", reason: "launcherBlocked" });
+    render(<SandboxNotice t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("sandboxUnavailableLauncherBlocked");
+    api.status.mockResolvedValue({ state: "ready" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(api.status).toHaveBeenLastCalledWith({ fresh: true });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("says nothing when the VM is ready or the system is a Mac, which has no sandbox", async () => {
     await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
