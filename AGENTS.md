@@ -189,7 +189,7 @@ Documentation screenshots come from `npm run shots` (the docs screenshots) and `
 
 - Set `TEMP` and `TMP` to a neutral folder such as `C:\demo` first, so settings screenshots do not show your user name.
 - Look at every generation-dependent shot before publishing it.
-- Each build's release notes replace the previous ones: keep only the notes file for the current build, `RELEASE-NOTES-BUILD-X.md` during preparation and `RELEASE-NOTES-BUILD-<n>.md` once the build number is set.
+- Each build's release notes replace the previous ones: keep only the notes file for the current build, `.github/RELEASE-NOTES-BUILD-X.md` during preparation and `.github/RELEASE-NOTES-BUILD-<n>.md` once the build number is set.
 
 ## Environment notes
 
