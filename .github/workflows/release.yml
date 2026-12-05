@@ -2,7 +2,7 @@ name: Release
 
 # Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
 # than the highest b-N tag, then publishes a release named build-N with the installers, the signed
-# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs and SHA256SUMS.txt.
+# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the sandbox files and SHA256SUMS.txt.
 on:
   workflow_dispatch:
     inputs:
@@ -37,6 +37,51 @@ jobs:
           last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/b-" --jq '.[].ref' \
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
           echo "n=$(( ${last:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+
+  # Every build release carries the sandbox files, built here from their pins; apps download them from b-N.
+  sandbox-image:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-image.yml
+
+  sandbox-krun:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-krun.yml
+
+  sandbox-vz:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-vz.yml
+
+  # The builds let an empty pin hash through for bumps, so this refuses one and anything that differs from its pin.
+  sandbox:
+    needs: [sandbox-image, sandbox-krun, sandbox-vz]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandbox-*
+          path: ${{ runner.temp }}/sandbox
+
+      - name: Check the sandbox files against their pins
+        run: node app/scripts/sandbox-files.mjs "$RUNNER_TEMP/sandbox" "$RUNNER_TEMP/dist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-sandbox
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          compression-level: 0
 
   windows:
     needs: prepare
@@ -258,7 +303,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: prepare
+    needs: [prepare, sandbox-krun]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -291,6 +336,12 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+
+      # The packages carry the libkrun this run built; fetch-krun.sh keeps it because it matches the pin.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-krun
+          path: app/vendor/krun
 
       # vendor/ is git-ignored, so the pinned node, ffmpeg and ffprobe are fetched and checked against
       # node-pin-linux.json and ffmpeg-pin-linux.json. stage-sidecars-linux.sh copies them during the build.
@@ -364,14 +415,20 @@ jobs:
   # Drafting first and publishing last means a failed upload never leaves a half-empty Latest
   # release that installed apps would pick up.
   publish:
-    needs: [prepare, windows, macos, linux]
+    needs: [prepare, windows, macos, linux, sandbox]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # The sandbox check below reads the pins.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: dist-*
           path: out
           merge-multiple: true
 
@@ -387,6 +444,7 @@ jobs:
           done
           ls -1 | grep -qE '^Draggy-[0-9.]+-macos-universal\.zip$' || { echo "::error::macOS zip is missing"; exit 1; }
           grep -q '^version: ' latest.yml || { echo "::error::latest.yml has no version line"; exit 1; }
+          node ../app/scripts/sandbox-files.mjs .
 
       - name: Generate SHA256SUMS.txt
         shell: bash

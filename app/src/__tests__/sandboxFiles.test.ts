@@ -1,0 +1,93 @@
+// @vitest-environment node
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+// @ts-expect-error plain script, no types
+import { collect, pinnedFiles } from "../../scripts/sandbox-files.mjs";
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const made: string[] = [];
+const temp = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-files-"));
+  made.push(dir);
+  return dir;
+};
+afterEach(() => made.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
+
+type Entry = { file: string; size: number; sha256: string };
+type Pins = {
+  image: Record<"amd64" | "arm64", Entry & { disk: Entry }>;
+  krun: Record<"amd64" | "arm64" | "source", Entry>;
+  vz: { release: string; arm64: Record<string, Entry> };
+};
+
+/** Pins naming one small file per slot, each holding its own name; `edit` changes them before they are written. */
+function pins(edit: (pin: Pins) => void = () => {}) {
+  const entry = (file: string) => ({ file, size: file.length, sha256: sha(file) });
+  const pin: Pins = {
+    image: {
+      amd64: { ...entry("i-amd64.tar.zst"), disk: entry("i-amd64.ext4.zst") },
+      arm64: { ...entry("i-arm64.tar.zst"), disk: entry("i-arm64.ext4.zst") },
+    },
+    krun: { amd64: entry("k-amd64.tar.zst"), arm64: entry("k-arm64.tar.zst"), source: entry("k-src.tar.zst") },
+    vz: { release: "sandbox-vz-1", arm64: { Image: entry("Image"), "initramfs.cpio.gz": entry("initramfs.cpio.gz") } },
+  };
+  edit(pin);
+  const dir = temp();
+  for (const [name, value] of Object.entries(pin)) fs.writeFileSync(path.join(dir, `sandbox-${name}-pin.json`), JSON.stringify(value));
+  return dir;
+}
+
+/** The three sandbox artifacts as the release downloads them, one folder each, every file holding its own name. */
+function artifacts(skip = "") {
+  const dir = temp();
+  const groups: Record<string, string[]> = {
+    "sandbox-image": ["i-amd64.tar.zst", "i-amd64.ext4.zst", "i-arm64.tar.zst", "i-arm64.ext4.zst", "SHA256SUMS.txt"],
+    "sandbox-krun": ["k-amd64.tar.zst", "k-arm64.tar.zst", "k-src.tar.zst", "SHA256SUMS.txt"],
+    "sandbox-vz": ["Image", "initramfs.cpio.gz", "SHA256SUMS.txt"],
+  };
+  for (const [group, files] of Object.entries(groups)) {
+    fs.mkdirSync(path.join(dir, group));
+    for (const file of files.filter((name) => name !== skip)) fs.writeFileSync(path.join(dir, group, file), file);
+  }
+  return dir;
+}
+
+describe("sandbox files in a build release", () => {
+  it("names all nine files of the real pins, each with a SHA-256", () => {
+    const files = pinnedFiles(path.join(__dirname, "../../scripts"));
+    expect(files).toHaveLength(9);
+    expect(files.map((f: { file: string }) => f.file)).toContain("Image");
+    for (const { sha256 } of files) expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("copies exactly the pinned files when all of them match", () => {
+    const out = temp();
+    expect(collect(pins(), artifacts(), out)).toEqual([]);
+    expect(fs.readdirSync(out).sort()).toEqual(pinnedFiles(pins()).map((f: { file: string }) => f.file).sort());
+  });
+
+  it("refuses a missing file and copies nothing", () => {
+    const out = path.join(temp(), "out");
+    expect(collect(pins(), artifacts("Image"), out)).toEqual(["Image found 0 times, not once"]);
+    expect(fs.existsSync(out)).toBe(false);
+  });
+
+  it("refuses a file whose SHA-256 differs from its pin", () => {
+    const changed = pins((pin) => (pin.krun.source.sha256 = sha("other")));
+    expect(collect(changed, artifacts())).toEqual([`k-src.tar.zst sha256 ${sha("k-src.tar.zst")} does not match pin ${sha("other")}`]);
+  });
+
+  it("refuses a pin still being bumped, with an empty SHA-256", () => {
+    const bumping = pins((pin) => (pin.image.arm64.disk.sha256 = ""));
+    expect(collect(bumping, artifacts())).toEqual(["i-arm64.ext4.zst has no SHA-256 in its pin"]);
+  });
+
+  it("refuses a file found twice, since either copy could be the one published", () => {
+    const from = artifacts();
+    fs.writeFileSync(path.join(from, "sandbox-image", "Image"), "Image");
+    expect(collect(pins(), from)).toEqual(["Image found 2 times, not once"]);
+  });
+});

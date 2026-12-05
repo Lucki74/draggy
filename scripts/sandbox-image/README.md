@@ -14,7 +14,7 @@ It uses Debian trixie's default ext4 features (`has_journal ext_attr resize_inod
 
 Setup should use it like this:
 
-1. Download `draggy-sandbox-<suite>-<date>-<arch>.ext4.zst` from the release and check its size and SHA-256 against `<arch>.disk` in the pin.
+1. Download `draggy-sandbox-<suite>-<date>-<arch>.ext4.zst` from the build release and check its size and SHA-256 against `<arch>.disk` in the pin.
 2. Unpack it with `zstd -d --sparse <file> -o root.ext4`. With `--sparse`, zstd writes the empty part of the file system as holes, so the disk takes about 800 MB on disk. Without it, zstd 1.5.5 (Ubuntu 24.04) and 1.5.7 write all 8 GiB.
 3. Give `root.ext4` to the VM backend.
 
@@ -41,7 +41,7 @@ It prints the unpacked and compressed sizes. Each file must stay under 500 MB co
 
 ## Check that the build is reproducible
 
-The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline and by hand from the Actions tab. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
+The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside every Release run. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
 
 To compare by hand, build twice into two folders and compare the hashes.
 
@@ -54,7 +54,7 @@ To compare by hand, build twice into two folders and compare the hashes.
 
 ## Publish
 
-Run the workflow by hand on `main` with `publish` checked. It creates a release named `sandbox-image-<snapshot>` with both tarballs, both disks and `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
+The Release workflow builds the image with this workflow and attaches both tarballs and both disks to every `b-N` release, so nothing is published by hand. Until the next build release, set a sandbox up from the run's `sandbox-image` artifact with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
 
 ## Boot it with libkrun (Linux)
 

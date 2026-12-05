@@ -1,6 +1,6 @@
 # Releasing Draggy
 
-Draggy updates itself from GitHub Releases. A build is one run of the Release workflow: it builds the Tauri app for Windows, macOS and Linux, then publishes a release with the installers, the signed Tauri updater feeds and `SHA256SUMS.txt`.
+Draggy updates itself from GitHub Releases. A build is one run of the Release workflow: it builds the Tauri app for Windows, macOS and Linux and the command sandbox's files, then publishes a release with the installers, the signed Tauri updater feeds, the sandbox files and `SHA256SUMS.txt`.
 
 ## Cutting a build
 
@@ -23,7 +23,7 @@ three, so a failure on any system means nothing is published.
 
 The release is created as a draft, the files are uploaded, and only then is it published and marked
 Latest. A failed upload therefore never leaves a half-empty release that installed apps would pick up.
-The publish job checks that every installer and feed is there before it creates the release. `SHA256SUMS.txt` lists every file in the release.
+The publish job checks that every installer and feed is there, and that every sandbox file matches its pin, before it creates the release. `SHA256SUMS.txt` lists every file in the release.
 
 ### Notes
 
@@ -40,8 +40,9 @@ it to `RELEASE-NOTES-BUILD-<n>.md` once the build number is known, and keep only
 gh workflow run release.yml --ref main -f dry_run=true -f notes="dry run"
 ```
 
-A dry run builds all three systems, skips the publish job, and keeps the installers as workflow artifacts. It creates no
-tag and no release, so it does not use up a build number.
+A dry run builds all three systems and the sandbox files, checks those against their pins, skips the publish job, and
+keeps everything as workflow artifacts (`dist-sandbox` holds the sandbox files). It creates no tag and no release, so it
+does not use up a build number.
 
 ## The Windows build
 
@@ -66,6 +67,26 @@ The app is signed ad hoc (`codesign --force --deep --sign -`) and not notarized,
 The Linux job runs on `ubuntu-24.04` in `app/`. `scripts/fetch-sidecars-unix.sh linux` fetches `node`, `ffmpeg` and `ffprobe` and checks them against `scripts/node-pin-linux.json` and `scripts/ffmpeg-pin-linux.json`. `scripts/stage-sidecars-linux.sh` stages them, and `npx tauri build` with the same two release configs builds the `.deb`, `.rpm` and AppImage, each with a `.sig` for the updater. The job renames them to `draggy_3.0.N_amd64.deb`, `draggy-3.0.N-1.x86_64.rpm` and `draggy_3.0.N_amd64.AppImage`, the names draggy.org looks for.
 
 The ffmpeg builds for Windows and Linux are BtbN's `lgpl` builds (LGPL, no x264 or x265), pinned to a month-end `autobuild-*` release, which BtbN keeps for two years, and to the SHA-256 of each archive or executable. A later bump takes another month-end release; the daily ones are deleted after 14 days. No LGPL build for macOS is published, so the release job compiles one: the official FFmpeg source tarball with only the containers and filters Draggy uses, every native video decoder those containers can carry, and dav1d for AV1, all pinned by SHA-256 in `scripts/ffmpeg-pin-macos.json` with the build tools. A bump changes the URLs and hashes there and the version named in `NOTICE` and `scripts/main-licenses.mjs`; check the new tarball's signature on ffmpeg.org first.
+
+## The sandbox files
+
+The command sandbox needs files too big for the installers: the Debian guest image (a tarball WSL imports and a disk the
+Linux and macOS VMs boot, for amd64 and arm64), libkrun with its complete source, and the macOS guest kernel and
+initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.json`, `sandbox-krun-pin.json` and
+`sandbox-vz-pin.json`.
+
+1. Every `b-N` release carries every file the three pins name. The Release workflow builds them itself by calling
+   `sandbox-image.yml`, `sandbox-krun.yml` and `sandbox-vz.yml`, which build each file twice and fail unless the builds
+   agree and match the pin. The `sandbox` job then refuses a pin with no hash and any file that differs from its pin,
+   so nothing is copied from an earlier release. The Linux packages bundle the libkrun that run built.
+2. Apps download a sandbox file from their own release, `releases/download/b-N/<file>`, after the user agrees. A build
+   whose own release does not have it (a development build, a dry run) tries the newest build release next, then the
+   release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
+   file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
+   `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
+3. A changed pin is in no published release until the next build. Until then, set the sandbox up from the files the
+   workflow built, the pull request's artifact or a dry run's `dist-sandbox`, with `draggy sandbox install --from <folder>`.
+   It checks them against the pin too.
 
 ## Signing the updater
 
