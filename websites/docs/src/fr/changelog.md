@@ -24,7 +24,7 @@ Chaque build de Draggy est une release sur GitHub, avec ses notes et ses install
 ## Build 17
 
 - Draggy tourne sur la même app Tauri sous Windows, macOS et Linux.
-- macOS revient avec une seule app universelle pour les Mac Apple silicon et Intel sous macOS 14 ou plus récent. Elle est signée ad hoc : la première fois, faites un clic droit et choisissez **Ouvrir**.
+- Draggy est disponible sur macOS, pour les Mac Apple silicon sous macOS 14 ou plus récent. L'app est signée ad hoc : la première fois, faites un clic droit et choisissez **Ouvrir**.
 - Linux reçoit une AppImage à côté des paquets .deb et .rpm.
 - Chaque système se met à jour depuis son propre flux signé. Sous Windows, la build 16 ne peut pas se mettre à jour seule : installez la build 17 à la main une fois.
 - Les outils vidéo sous macOS et Linux utilisent un ffmpeg intégré.
