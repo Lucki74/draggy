@@ -30,7 +30,7 @@ Sí, con servidores locales. Arranca uno y pulsa Buscar en Ajustes, Proveedores.
 
 ## ¿Pregunta antes de cambiar cosas?
 
-En el modo predeterminado, Aceptar cambios, las ediciones normales de archivos pasan sin preguntar, pero mover y borrar archivos preguntan antes. Los comandos de solo lectura se ejecutan solos en un entorno aislado en Windows y Linux, y cualquier otro comando pregunta antes. En el modo Preguntar antes, también se pregunta antes de cada edición. Turbo sigue adelante dentro de la carpeta del proyecto y pregunta antes de salir de ella. YOLO no pregunta nada y no tiene entorno aislado. Solo planificar no cambia nada. Las ediciones hechas por el modelo se pueden deshacer; un comando no, y los archivos borrados van a la papelera del sistema.
+En el modo predeterminado, Aceptar cambios, las ediciones normales de archivos pasan sin preguntar, pero mover y borrar archivos preguntan antes. Los comandos de solo lectura se ejecutan solos en un entorno aislado en Windows, Linux y los Mac con Apple silicon, y cualquier otro comando pregunta antes. En el modo Preguntar antes, también se pregunta antes de cada edición. Turbo sigue adelante dentro de la carpeta del proyecto y pregunta antes de salir de ella. YOLO no pregunta nada y no tiene entorno aislado. Solo planificar no cambia nada. Las ediciones hechas por el modelo se pueden deshacer; un comando no, y los archivos borrados van a la papelera del sistema.
 
 ## ¿Por qué mi ordenador me avisa al abrirlo?
 

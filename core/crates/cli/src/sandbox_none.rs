@@ -1,4 +1,4 @@
-//! The command sandbox runs only on Linux for now; elsewhere commands run on this computer, as before.
+//! The command sandbox runs only on Linux, macOS and Windows; elsewhere commands run on this computer, as before.
 
 use std::path::Path;
 
@@ -7,9 +7,9 @@ use tokio::runtime::Handle;
 
 use crate::run::Notices;
 
-const ONLY_LINUX: &str = "draggy: the command sandbox runs only on Linux for now.";
+const UNSUPPORTED: &str = "draggy: the command sandbox runs only on Linux, macOS and Windows.";
 
-/// Never made off Linux.
+/// Never made on this system.
 #[derive(Clone)]
 pub enum Vm {}
 
@@ -22,14 +22,15 @@ impl Vm {
 /// No VM, and no notice: an empty reason, unless the network was asked for.
 pub fn open(_: &Handle, _: &Path, network: bool, _: Notices) -> Result<Vm, String> {
     Err(if network {
-        "--network needs the command sandbox, which runs only on Linux for now".to_owned()
+        "--network needs the command sandbox, which runs only on Linux, macOS and Windows"
+            .to_owned()
     } else {
         String::new()
     })
 }
 
 pub fn status() -> u8 {
-    eprintln!("{ONLY_LINUX}");
+    eprintln!("{UNSUPPORTED}");
     1
 }
 

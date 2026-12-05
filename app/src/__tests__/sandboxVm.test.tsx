@@ -61,6 +61,18 @@ describe("the notice when no VM can run commands", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("offers to check a launcher macOS stopped again, so allowing it needs no restart", async () => {
+    const api = await withStatus({ state: "unavailable", reason: "launcherBlocked" });
+    render(<SandboxNotice t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("sandboxUnavailableLauncherBlocked");
+    api.status.mockResolvedValue({ state: "ready" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(api.status).toHaveBeenLastCalledWith({ fresh: true });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("says nothing when the VM is ready or the system is a Mac, which has no sandbox", async () => {
     await withStatus({ state: "ready" });
     const { container, unmount } = render(<SandboxNotice t={t} />);
@@ -419,6 +431,25 @@ describe("what a sandbox did to git", () => {
     expect(container.textContent).toBe("");
     act(() => publishGitNotice("project-9", { ...none, planted: ["/p/.git"] }));
     expect(container.textContent).toContain("sandboxGitPlanted /p/.git");
+  });
+});
+
+describe("the download question on a Mac", () => {
+  it("names the kernel and the space the unpacked disk takes", async () => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" });
+    vi.stubGlobal("draggy", { sandbox: { status: vi.fn(async () => ({ state: "missing", bytes: 187_321_208 })) } });
+    const testing = await import("@testing-library/react");
+    const { refreshSandbox: refresh } = await import("../app/sandbox");
+    const { SandboxNotice: Notice } = await import("../chat/SandboxNotice");
+    await testing.act(async () => {
+      await refresh();
+    });
+    testing.render(<Notice t={t} />);
+    testing.fireEvent.click(testing.screen.getByRole("button", { name: "sandboxSetUp" }));
+    expect(testing.screen.getByText("sandboxConfirmBodyMac")).toBeTruthy();
+    expect(translations.en.sandboxConfirmBodyMac).toMatch(/kernel.*4\.3 GB/);
+    testing.cleanup();
   });
 });
 

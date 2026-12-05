@@ -1,6 +1,6 @@
-/** The command sandbox as the renderer sees it, a VM on Linux and a WSL container on Windows: one status shared by
- * the chat notice, the first-run setup, the settings page and the agent's tool environment. macOS has no sandbox and
- * answers `macos`. */
+/** The command sandbox as the renderer sees it, a VM on Linux and Apple silicon Macs and a WSL container on Windows:
+ * one status shared by the chat notice, the first-run setup, the settings page and the agent's tool environment. An
+ * Intel Mac has no sandbox and answers `macos`. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
@@ -23,7 +23,8 @@ export interface SandboxState {
   gitNotices: Record<string, SandboxGitNotice>;
 }
 
-/** macOS, where Draggy has no command sandbox, known before the status arrives so texts can say so from the start. */
+/** macOS, known before the status arrives: commands run on the Mac until its sandbox VM is ready, and on an Intel Mac
+ * always, so texts can say so from the start. */
 export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
 
 let state: SandboxState = {
@@ -139,7 +140,7 @@ export function useGitNotice(): SandboxGitNotice | null {
 }
 
 /** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
- * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
+ * computer without asking in YOLO, or on an Intel Mac. Undefined until the status is read: a Mac then offers no command tools,
  * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
  * the boot all read this. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {

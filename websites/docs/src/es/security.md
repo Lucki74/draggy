@@ -30,7 +30,7 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-En Windows y Linux, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. Donde no hay entorno aislado, como en macOS, y en **YOLO**, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
+En Windows, Linux y los Mac con Apple silicon, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. En **YOLO**, y donde no hay entorno aislado, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
 
 ## Servidores remotos y lo que alcanzan
 
