@@ -295,7 +295,19 @@ fn adopt_login_path() {
     }
 }
 
+/// WebKit's heap spins on its locks from a realtime IPC thread, so under load the kernel's RT limit kills Draggy.
+/// `Malloc` set to anything makes WebKit use the system heap, whose locks sleep; a user's own value is kept.
+#[cfg(target_os = "linux")]
+fn needs_system_heap(current: Option<std::ffi::OsString>) -> bool {
+    current.is_none()
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if needs_system_heap(std::env::var_os("Malloc")) {
+        // SAFETY: runs first in run(), before any thread starts or WebKit reads the environment.
+        unsafe { std::env::set_var("Malloc", "1") };
+    }
     #[cfg(unix)]
     adopt_login_path();
     // The port must be known before the window, so the CSP can name the gateway's origin.
@@ -498,6 +510,13 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn webkit_uses_the_system_heap_unless_the_user_chose() {
+        assert!(needs_system_heap(None));
+        assert!(!needs_system_heap(Some("0".into())));
+    }
 
     #[test]
     fn the_minimum_is_clamped_to_a_small_work_area() {

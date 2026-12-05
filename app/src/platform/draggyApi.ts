@@ -289,7 +289,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: (runId) => ipc.invoke("hooks:cancel", runId),
     },
     sandbox: {
-      status: () => ipc.invoke("sandbox:status"),
+      status: (options) => ipc.invoke("sandbox:status", options),
       image: () => ipc.invoke("sandbox:image"),
       install: () => ipc.invoke("sandbox:install"),
       installWsl: () => ipc.invoke("sandbox:installWsl"),
