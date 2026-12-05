@@ -1,3 +1,6 @@
+import { ProviderIcon } from "../providers/ProviderIcon";
+import { familyOf } from "./modelFamily";
+import { useOrgAvatar } from "./useOrgAvatar";
 import { Pairs } from "./Readout";
 import { duration, figurePairs, seriesColor, speedText, type Look } from "./format";
 import { firstToken, writingSpeed, type ModelLine } from "./statistics";
@@ -24,11 +27,28 @@ export function ModelBadge({ name, size = 18 }: { name: string; size?: number })
   );
 }
 
+/** A model's icon: its family's logo, else a cloud provider's, else its Hugging Face organization's avatar. */
+export function ModelMark({ line, size = 18 }: { line: ModelLine; size?: number }) {
+  const family = familyOf(line.name);
+  const provider = !line.local && line.providerType ? line.providerType : null;
+  const avatar = useOrgAvatar(family || provider ? null : line.org);
+  const box = { width: size, height: size };
+  if (family || provider) {
+    return (
+      <span className="inline-flex flex-shrink-0 items-center justify-center" style={box}>
+        <ProviderIcon type={family ?? provider ?? undefined} name={line.name} size="w-full h-full" />
+      </span>
+    );
+  }
+  if (avatar) return <img src={avatar} alt="" aria-hidden="true" className="flex-shrink-0 rounded-[5px] object-cover" style={box} />;
+  return <ModelBadge name={line.name} size={size} />;
+}
+
 export function ModelName({ line, badge = 18 }: { line: ModelLine; badge?: number }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Swatch slot={line.slot} />
-      <ModelBadge name={line.name} size={badge} />
+      <ModelMark line={line} size={badge} />
       <span className="truncate font-mono text-[0.75rem]">{line.name}</span>
     </span>
   );
