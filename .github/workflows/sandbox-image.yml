@@ -1,7 +1,6 @@
 name: Sandbox image
 
 # Builds the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
-# release.yml calls it and attaches the image to the build release.
 on:
   pull_request:
     paths:

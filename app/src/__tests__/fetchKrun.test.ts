@@ -11,7 +11,6 @@ const script = path.join(__dirname, "../../scripts/fetch-krun.sh");
 const made: string[] = [];
 afterEach(() => made.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
-// A curl that serves $LATEST for the newest build release and $OLD for any other URL; empty means 404.
 const fakeCurl = `#!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
 echo "$url" >> "$ASKED"
@@ -20,7 +19,6 @@ case "$url" in */latest/download/*) body="$LATEST" ;; *) body="$OLD" ;; esac
 printf '%s' "$body" > "$out"
 `;
 
-/** Runs a copy of fetch-krun.sh against a pin for `krun` bytes; returns its exit status, the URLs asked and the file. */
 function run(served: { latest?: string; old?: string }, already?: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fetch-krun-"));
   made.push(root);

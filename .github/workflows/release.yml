@@ -38,7 +38,6 @@ jobs:
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
           echo "n=$(( ${last:-0} + 1 ))" >> "$GITHUB_OUTPUT"
 
-  # Every build release carries the sandbox files, built here from their pins; apps download them from b-N.
   sandbox-image:
     needs: prepare
     permissions:
@@ -57,8 +56,7 @@ jobs:
       contents: read
     uses: $/.github/workflows/sandbox-vz.yml
 
-  # The builds let an empty pin hash through for bumps, so this refuses one and anything that differs from its pin.
-  sandbox:
+  sandbox-pins:
     needs: [sandbox-image, sandbox-krun, sandbox-vz]
     runs-on: ubuntu-24.04
     permissions:
@@ -337,8 +335,8 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
 
-      # The packages carry the libkrun this run built; fetch-krun.sh keeps it because it matches the pin.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Take the libkrun this run built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sandbox-krun
           path: app/vendor/krun
@@ -415,13 +413,12 @@ jobs:
   # Drafting first and publishing last means a failed upload never leaves a half-empty Latest
   # release that installed apps would pick up.
   publish:
-    needs: [prepare, windows, macos, linux, sandbox]
+    needs: [prepare, windows, macos, linux, sandbox-pins]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      # The sandbox check below reads the pins.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

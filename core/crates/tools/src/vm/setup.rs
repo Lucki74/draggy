@@ -13,7 +13,6 @@ const VZ_PIN: &str = include_str!("../../../../../app/scripts/sandbox-vz-pin.jso
 const PACKAGE: &str = include_str!("../../../../../app/package.json");
 const RELEASES: &str = "https://github.com/Lucki74/draggy/releases";
 
-/// The release job sets the version to `3.0.N` before it builds, so N names this build's `b-N` release.
 #[derive(Deserialize)]
 struct Package {
     version: String,
@@ -86,7 +85,6 @@ pub enum ImageKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
     pub url: String,
-    /// Tried in order when `url` fails or sends other bytes.
     pub fallbacks: Vec<String>,
     pub file: String,
     pub size: u64,
@@ -168,31 +166,36 @@ pub fn pinned(kind: ImageKind) -> Option<Download> {
     if file.file.is_empty() {
         return None;
     }
-    let old = format!("sandbox-image-{}", pin.snapshot);
-    Some(release_file(file.file, file.size, file.sha256, &old))
+    let legacy_release = format!("sandbox-image-{}", pin.snapshot);
+    Some(release_file(
+        file.file,
+        file.size,
+        file.sha256,
+        &legacy_release,
+    ))
 }
 
-/// Where a sandbox file is fetched from, in order: this build's own release, the newest build release, then
-/// `old`, the release that held it before build releases did. Drop `old` once those releases are deleted.
-fn sources(version: &str, file: &str, old: &str) -> Vec<String> {
-    let own = version
-        .rsplit_once('.')
-        .and_then(|(_, n)| n.parse::<u64>().ok())
-        .filter(|&n| n > 0)
-        .map(|n| format!("{RELEASES}/download/b-{n}/{file}"));
+fn sources(version: &str, file: &str, legacy_release: &str) -> Vec<String> {
+    let own = build_number(version).map(|n| format!("{RELEASES}/download/b-{n}/{file}"));
     own.into_iter()
         .chain([
             format!("{RELEASES}/latest/download/{file}"),
-            format!("{RELEASES}/download/{old}/{file}"),
+            format!("{RELEASES}/download/{legacy_release}/{file}"),
         ])
         .collect()
 }
 
-fn release_file(file: String, size: u64, sha256: String, old: &str) -> Download {
+/// The release job sets the version to `3.0.N`; a development build's 0 has no release.
+fn build_number(version: &str) -> Option<u64> {
+    let (_, n) = version.rsplit_once('.')?;
+    n.parse().ok().filter(|&n| n > 0)
+}
+
+fn release_file(file: String, size: u64, sha256: String, legacy_release: &str) -> Download {
     let version = serde_json::from_str::<Package>(PACKAGE)
         .map(|package| package.version)
         .unwrap_or_default();
-    let mut urls = sources(&version, &file, old).into_iter();
+    let mut urls = sources(&version, &file, legacy_release).into_iter();
     Download {
         url: urls.next().unwrap_or_default(),
         fallbacks: urls.collect(),
@@ -228,8 +231,6 @@ fn vz_pin() -> Option<BootFiles> {
     })
 }
 
-/// Fetches `download` into `dir` with `fetch` from its `url`, then each fallback, until one gives the pinned SHA-256.
-/// A file that does not match is deleted. Returns the checked file, or the first source's error.
 pub async fn fetch_checked<F, Fut>(
     dir: &Path,
     fetch: &F,
@@ -239,7 +240,7 @@ where
     F: Fn(Download, PathBuf) -> Fut,
     Fut: Future<Output = Result<(), String>>,
 {
-    let mut first = None;
+    let mut first_error = None;
     for url in std::iter::once(&download.url).chain(&download.fallbacks) {
         let source = Download {
             url: url.clone(),
@@ -250,11 +251,11 @@ where
             Ok(part) => return Ok(part),
             Err(error) => {
                 tracing::warn!(target: "tools.vm", %url, %error, "sandbox download failed");
-                first.get_or_insert(error);
+                first_error.get_or_insert(error);
             }
         }
     }
-    Err(first.unwrap_or_default())
+    Err(first_error.unwrap_or_default())
 }
 
 async fn fetch_one<F, Fut>(dir: &Path, fetch: &F, download: &Download) -> Result<PathBuf, String>
@@ -316,8 +317,8 @@ mod tests {
             assert!(!image.file.ends_with(".ext4.zst") || kind == ImageKind::Disk);
             let mut urls = vec![image.url];
             urls.extend(image.fallbacks);
-            let old = format!("sandbox-image-{snapshot}");
-            assert_eq!(urls, sources(&version, &image.file, &old));
+            let legacy_release = format!("sandbox-image-{snapshot}");
+            assert_eq!(urls, sources(&version, &image.file, &legacy_release));
             assert_eq!(image.sha256.len(), 64);
         }
     }
@@ -358,7 +359,6 @@ mod tests {
         }
     }
 
-    /// Serves `right` from `good`, other bytes from `wrong`, and fails every other URL; records the order asked.
     async fn fetch_from(
         download: &Download,
         right: &'static [u8],
@@ -420,7 +420,7 @@ mod tests {
             (&boot.initramfs, "initramfs.cpio.gz"),
         ] {
             assert_eq!(
-                download.fallbacks.last().expect("old release"),
+                download.fallbacks.last().expect("legacy release"),
                 &format!("{BASE}/download/{}/{file}", boot.release)
             );
             assert_eq!(download.file, file);

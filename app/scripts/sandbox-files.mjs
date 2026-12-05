@@ -1,5 +1,3 @@
-// The sandbox files a build release carries: every file the three sandbox pins name, checked against its SHA-256.
-//   sandbox-files.mjs <dir> [<out>]   finds each pinned file under <dir>, fails unless all match, copies them to <out>
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -7,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const pin = (dir, name) => JSON.parse(readFileSync(join(dir, `sandbox-${name}-pin.json`), "utf8"));
 
-/** Every file the image, libkrun and kernel pins name, as `{ file, sha256 }`. */
 export function pinnedFiles(dir) {
   const image = pin(dir, "image");
   const krun = pin(dir, "krun");
@@ -21,8 +18,7 @@ export function pinnedFiles(dir) {
   ].map(({ file, sha256 }) => ({ file, sha256 }));
 }
 
-/** Checks each pinned file found under `from`; returns one line per problem, and copies the files to `out` if none. */
-export function collect(pins, from, out) {
+export function checkAndCopy(pins, from, out) {
   const found = new Map();
   for (const entry of readdirSync(from, { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) found.set(entry.name, [...(found.get(entry.name) ?? []), join(entry.parentPath, entry.name)]);
@@ -48,7 +44,7 @@ export function collect(pins, from, out) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [from, out] = process.argv.slice(2);
   if (!from) throw new Error("usage: sandbox-files.mjs <dir> [<out>]");
-  const problems = collect(import.meta.dirname, from, out);
+  const problems = checkAndCopy(import.meta.dirname, from, out);
   for (const problem of problems) console.error(`::error::${problem}`);
   if (problems.length) process.exit(1);
   console.log(`${pinnedFiles(import.meta.dirname).length} sandbox files match their pins`);

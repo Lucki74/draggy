@@ -70,7 +70,6 @@ for arch in $arches; do
   done
 done
 
-# libkrun for the Linux VM sandbox. stage-sidecars-linux.sh unpacks it.
 if [ "$os" = linux ]; then
   bash "$here/fetch-krun.sh"
 fi

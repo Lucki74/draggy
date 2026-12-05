@@ -77,7 +77,7 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
 
 1. Every `b-N` release carries every file the three pins name. The Release workflow builds them itself by calling
    `sandbox-image.yml`, `sandbox-krun.yml` and `sandbox-vz.yml`, which build each file twice and fail unless the builds
-   agree and match the pin. The `sandbox` job then refuses a pin with no hash and any file that differs from its pin,
+   agree and match the pin. The `sandbox-pins` job then refuses a pin with no hash and any file that differs from its pin,
    so nothing is copied from an earlier release. The Linux packages bundle the libkrun that run built.
 2. Apps download a sandbox file from their own release, `releases/download/b-N/<file>`, after the user agrees. A build
    whose own release does not have it (a development build, a dry run) tries the newest build release next, then the

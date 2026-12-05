@@ -1,7 +1,6 @@
 name: Sandbox libkrun
 
 # Builds libkrun and libkrunfw for the command sandbox twice per architecture and fails unless both builds are identical.
-# release.yml calls it, bundles libkrun in the Linux packages and attaches all three files to the build release.
 on:
   pull_request:
     paths:

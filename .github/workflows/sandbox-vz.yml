@@ -1,7 +1,6 @@
 name: Sandbox kernel
 
 # Builds the arm64 kernel and initramfs for the macOS command sandbox twice and fails unless both builds are identical.
-# release.yml calls it and attaches both files to the build release.
 on:
   pull_request:
     paths:
