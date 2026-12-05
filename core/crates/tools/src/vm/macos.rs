@@ -507,7 +507,12 @@ mod tests {
             "{error}"
         );
         let fetched = fetched.into_inner().expect("log");
-        assert_eq!(fetched.len(), 1, "the install stops at the first bad file");
+        let sources = 1 + setup.download().expect("pinned").fallbacks.len();
+        assert_eq!(
+            fetched.len(),
+            sources,
+            "the install stops at the first bad file, after each of its sources"
+        );
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
     }

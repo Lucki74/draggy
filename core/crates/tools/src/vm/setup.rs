@@ -10,7 +10,14 @@ use sha2::{Digest, Sha256};
 const IMAGE_PIN: &str = include_str!("../../../../../app/scripts/sandbox-image-pin.json");
 #[cfg(any(target_os = "macos", test))]
 const VZ_PIN: &str = include_str!("../../../../../app/scripts/sandbox-vz-pin.json");
-const RELEASES: &str = "https://github.com/Lucki74/draggy/releases/download";
+const PACKAGE: &str = include_str!("../../../../../app/package.json");
+const RELEASES: &str = "https://github.com/Lucki74/draggy/releases";
+
+/// The release job sets the version to `3.0.N` before it builds, so N names this build's `b-N` release.
+#[derive(Deserialize)]
+struct Package {
+    version: String,
+}
 
 #[derive(Deserialize)]
 struct Pinned {
@@ -79,6 +86,8 @@ pub enum ImageKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
     pub url: String,
+    /// Tried in order when `url` fails or sends other bytes.
+    pub fallbacks: Vec<String>,
     pub file: String,
     pub size: u64,
     pub sha256: String,
@@ -159,12 +168,38 @@ pub fn pinned(kind: ImageKind) -> Option<Download> {
     if file.file.is_empty() {
         return None;
     }
-    Some(Download {
-        url: format!("{RELEASES}/sandbox-image-{}/{}", pin.snapshot, file.file),
-        file: file.file,
-        size: file.size,
-        sha256: file.sha256,
-    })
+    let old = format!("sandbox-image-{}", pin.snapshot);
+    Some(release_file(file.file, file.size, file.sha256, &old))
+}
+
+/// Where a sandbox file is fetched from, in order: this build's own release, the newest build release, then
+/// `old`, the release that held it before build releases did. Drop `old` once those releases are deleted.
+fn sources(version: &str, file: &str, old: &str) -> Vec<String> {
+    let own = version
+        .rsplit_once('.')
+        .and_then(|(_, n)| n.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .map(|n| format!("{RELEASES}/download/b-{n}/{file}"));
+    own.into_iter()
+        .chain([
+            format!("{RELEASES}/latest/download/{file}"),
+            format!("{RELEASES}/download/{old}/{file}"),
+        ])
+        .collect()
+}
+
+fn release_file(file: String, size: u64, sha256: String, old: &str) -> Download {
+    let version = serde_json::from_str::<Package>(PACKAGE)
+        .map(|package| package.version)
+        .unwrap_or_default();
+    let mut urls = sources(&version, &file, old).into_iter();
+    Download {
+        url: urls.next().unwrap_or_default(),
+        fallbacks: urls.collect(),
+        file,
+        size,
+        sha256,
+    }
 }
 
 /// The pinned image's name, like `trixie-20261130`, and its Debian suite.
@@ -183,11 +218,8 @@ pub fn boot_files() -> Option<BootFiles> {
 #[cfg(any(target_os = "macos", test))]
 fn vz_pin() -> Option<BootFiles> {
     let pin: VzPin = serde_json::from_str(VZ_PIN).ok()?;
-    let download = |file: &str, hashed: Hashed| Download {
-        url: format!("{RELEASES}/{}/{file}", pin.release),
-        file: file.to_owned(),
-        size: hashed.size,
-        sha256: hashed.sha256,
+    let download = |file: &str, hashed: Hashed| {
+        release_file(file.to_owned(), hashed.size, hashed.sha256, &pin.release)
     };
     Some(BootFiles {
         kernel: download("Image", pin.arm64.kernel),
@@ -196,13 +228,36 @@ fn vz_pin() -> Option<BootFiles> {
     })
 }
 
-/// Fetches `download` into `dir` with `fetch` and checks its SHA-256 against the pin. A file that does not match is
-/// deleted. Returns the checked file.
+/// Fetches `download` into `dir` with `fetch` from its `url`, then each fallback, until one gives the pinned SHA-256.
+/// A file that does not match is deleted. Returns the checked file, or the first source's error.
 pub async fn fetch_checked<F, Fut>(
     dir: &Path,
     fetch: &F,
     download: &Download,
 ) -> Result<PathBuf, String>
+where
+    F: Fn(Download, PathBuf) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    let mut first = None;
+    for url in std::iter::once(&download.url).chain(&download.fallbacks) {
+        let source = Download {
+            url: url.clone(),
+            fallbacks: Vec::new(),
+            ..download.clone()
+        };
+        match fetch_one(dir, fetch, &source).await {
+            Ok(part) => return Ok(part),
+            Err(error) => {
+                tracing::warn!(target: "tools.vm", %url, %error, "sandbox download failed");
+                first.get_or_insert(error);
+            }
+        }
+    }
+    Err(first.unwrap_or_default())
+}
+
+async fn fetch_one<F, Fut>(dir: &Path, fetch: &F, download: &Download) -> Result<PathBuf, String>
 where
     F: Fn(Download, PathBuf) -> Fut,
     Fut: Future<Output = Result<(), String>>,
@@ -217,7 +272,6 @@ where
         .map_err(|error| error.to_string())?;
     if hash != download.sha256 {
         let _ = std::fs::remove_file(&part);
-        tracing::warn!(target: "tools.vm", file = %download.file, "download does not match its pin");
         return Err(format!(
             "{} does not match its pinned SHA-256, so it was deleted.",
             download.file
@@ -243,24 +297,104 @@ fn sha256_file(path: &Path) -> io::Result<String> {
 mod tests {
     use super::*;
 
+    const BASE: &str = "https://github.com/Lucki74/draggy/releases";
+
     #[test]
-    fn both_files_come_from_the_pinned_releases() {
+    fn both_image_files_come_from_this_builds_release_then_the_others() {
+        let version = serde_json::from_str::<Package>(PACKAGE)
+            .expect("version")
+            .version;
+        let snapshot = serde_json::from_str::<ImagePin>(IMAGE_PIN)
+            .expect("pin")
+            .snapshot;
         for (kind, end) in [
             (ImageKind::Disk, ".ext4.zst"),
             (ImageKind::Tarball, ".tar.zst"),
         ] {
             let image = pinned(kind).expect("pinned");
-            assert!(
-                image.url.starts_with(
-                    "https://github.com/Lucki74/draggy/releases/download/sandbox-image-"
-                ),
-                "{}",
-                image.url
-            );
-            assert!(image.url.ends_with(end), "{}", image.url);
+            assert!(image.file.ends_with(end), "{}", image.file);
             assert!(!image.file.ends_with(".ext4.zst") || kind == ImageKind::Disk);
+            let mut urls = vec![image.url];
+            urls.extend(image.fallbacks);
+            let old = format!("sandbox-image-{snapshot}");
+            assert_eq!(urls, sources(&version, &image.file, &old));
             assert_eq!(image.sha256.len(), 64);
         }
+    }
+
+    #[test]
+    fn a_numbered_build_tries_its_own_release_first() {
+        assert_eq!(
+            sources("3.0.19", "Image", "sandbox-vz-1"),
+            [
+                format!("{BASE}/download/b-19/Image"),
+                format!("{BASE}/latest/download/Image"),
+                format!("{BASE}/download/sandbox-vz-1/Image"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_build_without_a_number_starts_at_the_newest_build() {
+        for version in ["3.0.0", "dev", ""] {
+            assert_eq!(
+                sources(version, "Image", "sandbox-vz-1"),
+                [
+                    format!("{BASE}/latest/download/Image"),
+                    format!("{BASE}/download/sandbox-vz-1/Image"),
+                ],
+                "{version}"
+            );
+        }
+    }
+
+    fn sourced(urls: &[&str], body: &[u8]) -> Download {
+        Download {
+            url: urls[0].to_owned(),
+            fallbacks: urls[1..].iter().map(|url| (*url).to_owned()).collect(),
+            file: "disk".to_owned(),
+            size: body.len() as u64,
+            sha256: hex::encode(Sha256::digest(body)),
+        }
+    }
+
+    /// Serves `right` from `good`, other bytes from `wrong`, and fails every other URL; records the order asked.
+    async fn fetch_from(
+        download: &Download,
+        right: &'static [u8],
+    ) -> (Result<PathBuf, String>, Vec<String>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("dir");
+        let asked = std::sync::Mutex::new(Vec::new());
+        let fetch = |source: Download, dest: PathBuf| {
+            asked.lock().expect("asked").push(source.url.clone());
+            async move {
+                match source.url.as_str() {
+                    "good" => std::fs::write(&dest, right).map_err(|error| error.to_string()),
+                    "wrong" => std::fs::write(&dest, b"other").map_err(|error| error.to_string()),
+                    url => Err(format!("{url}: 404 Not Found")),
+                }
+            }
+        };
+        let result = fetch_checked(dir.path(), &fetch, download).await;
+        (result, asked.into_inner().expect("asked"), dir)
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_different_file_moves_on_to_the_next_source() {
+        let download = sourced(&["own", "wrong", "good", "never"], b"disk");
+        let (result, asked, _dir) = fetch_from(&download, b"disk").await;
+        let part = result.expect("fetched");
+        assert_eq!(std::fs::read(part).expect("read"), b"disk");
+        assert_eq!(asked, ["own", "wrong", "good"]);
+    }
+
+    #[tokio::test]
+    async fn when_every_source_fails_the_first_error_is_reported_and_nothing_is_kept() {
+        let download = sourced(&["own", "wrong"], b"disk");
+        let (result, asked, dir) = fetch_from(&download, b"disk").await;
+        assert_eq!(result.expect_err("fails"), "own: 404 Not Found");
+        assert_eq!(asked, ["own", "wrong"]);
+        assert!(!dir.path().join("disk.part").exists());
     }
 
     #[test]
@@ -277,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn the_boot_files_come_from_the_release_the_vz_pin_names() {
+    fn the_boot_files_fall_back_to_the_release_the_vz_pin_names() {
         assert_eq!(boot_files().is_some(), std::env::consts::ARCH == "aarch64");
         let boot = vz_pin().expect("pinned");
         assert!(boot.release.starts_with("sandbox-vz-"), "{}", boot.release);
@@ -286,11 +420,8 @@ mod tests {
             (&boot.initramfs, "initramfs.cpio.gz"),
         ] {
             assert_eq!(
-                download.url,
-                format!(
-                    "https://github.com/Lucki74/draggy/releases/download/{}/{file}",
-                    boot.release
-                )
+                download.fallbacks.last().expect("old release"),
+                &format!("{BASE}/download/{}/{file}", boot.release)
             );
             assert_eq!(download.file, file);
             assert_eq!(download.sha256.len(), 64);

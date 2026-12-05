@@ -882,6 +882,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         use sha2::Digest;
         Download {
             url: "https://example.invalid/draggy-sandbox-test-amd64.tar.zst".into(),
+            fallbacks: Vec::new(),
             file: "draggy-sandbox-test-amd64.tar.zst".into(),
             size: body.len() as u64,
             sha256: hex::encode(sha2::Sha256::digest(body.as_bytes())),

@@ -388,7 +388,8 @@ mod tests {
             "{error}"
         );
         let fetched = fetched.into_inner().expect("log");
-        assert_eq!(fetched.len(), 1);
+        let sources = 1 + setup.download().expect("pinned").fallbacks.len();
+        assert_eq!(fetched.len(), sources, "each source is tried once");
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
     }
@@ -406,6 +407,7 @@ mod tests {
         );
         let setup = setup(dir.path(), true).with_download(Download {
             url: "https://example.invalid/root.ext4.zst".into(),
+            fallbacks: Vec::new(),
             file: "root.ext4.zst".into(),
             size: 4,
             sha256: hex::encode(sha2::Sha256::digest(b"disk")),
