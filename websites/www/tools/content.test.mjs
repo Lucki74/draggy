@@ -224,3 +224,20 @@ test("styles come from files only: the policy allows inline style attributes but
   const blocks = builtPages(out).filter((file) => /<style[\s>]/i.test(read(file)));
   assert.deepEqual(blocks.map((file) => relative(out, file)), []);
 });
+
+/* ---------- macOS ---------- */
+
+/** Draggy supports Apple silicon Macs only, and Lucki asked that no text say macOS "is back" (#392). */
+test("no page, locale, release note or the README offers Draggy for Intel Macs or says macOS is back", () => {
+  const notes = JSON.parse(read(join(root, "release.json"))).recent.flatMap((entry) => [...entry.notes.updates, ...entry.notes.fixes]);
+  const lines = [
+    ...jsonFiles(join(root, "tools", "locales")).flatMap((file) => Object.values(JSON.parse(read(file)))),
+    ...htmlFiles(join(root, "tools", "pages")).flatMap((file) => read(file).split("\n")),
+    ...read(join(root, "tools", "build.mjs")).split("\n"),
+    ...read(join(root, "..", "..", "README.md")).split("\n"),
+    ...notes,
+  ];
+  const intelMac = lines.filter((line) => /intel/i.test(line) && /\bmac|apple silicon/i.test(line));
+  const comeback = lines.filter((line) => /macos[^.]*\b(is back|come back)\b/i.test(line));
+  assert.deepEqual([...intelMac, ...comeback], []);
+});
