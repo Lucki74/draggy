@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -87,5 +88,13 @@ describe("sandbox files in a build release", () => {
     const from = artifacts();
     fs.writeFileSync(path.join(from, "sandbox-image", "Image"), "Image");
     expect(checkAndCopy(pins(), from)).toEqual(["Image found 2 times, not once"]);
+  });
+
+  it("checks when run through a symlinked path", () => {
+    const link = path.join(temp(), "sandbox-files.mjs");
+    fs.symlinkSync(path.join(__dirname, "../../scripts/sandbox-files.mjs"), link);
+    const run = spawnSync(process.execPath, [link, temp()], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("found 0 times, not once");
   });
 });
