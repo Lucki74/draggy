@@ -47,14 +47,15 @@ fn data_dir(app: &AppHandle) -> PathBuf {
     app.state::<AppState>().storage.data_dir().to_path_buf()
 }
 
-async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await)
+async fn sandbox_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let fresh = flag(args.first(), "fresh");
+    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref(), fresh).await)
 }
 
 /// The pinned image's name, when it is the one set up here; otherwise null.
 async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let ready =
-        vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await["state"] == "ready";
+        vm::status(&data_dir(&app), resource_dir(&app).as_deref(), false).await["state"] == "ready";
     Ok(draggy_tools::vm::setup::image_name()
         .filter(|_| ready)
         .map_or(

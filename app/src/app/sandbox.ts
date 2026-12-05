@@ -8,6 +8,8 @@ import type { SandboxGitNotice, SandboxStatus } from "../types";
 
 export interface SandboxState {
   status: SandboxStatus;
+  /** A status check is out, so another is not sent. */
+  checking: boolean;
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
@@ -27,6 +29,7 @@ export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS 
 
 let state: SandboxState = {
   status: { state: "loading" },
+  checking: false,
   installing: false,
   failure: null,
   wslOffline: false,
@@ -53,11 +56,13 @@ export function useSandbox(): SandboxState {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-export async function refreshSandbox(): Promise<void> {
+/** Asks for the status. `fresh` makes WSL be asked again at once instead of core answering from a recent failure. */
+export async function refreshSandbox(fresh = false): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api) return;
+  publish({ checking: true });
   try {
-    const status = await api.status();
+    const status = await api.status(fresh ? { fresh: true } : undefined);
     publish({ status });
     // WSL's step ran, from the installer or the notice, so the download goes on by itself, once, right away or after
     // the restart: a failure stays in the notice with its button.
@@ -67,7 +72,15 @@ export async function refreshSandbox(): Promise<void> {
     }
   } catch (error) {
     logRendererError("sandbox", "status failed", error);
+  } finally {
+    publish({ checking: false });
   }
+}
+
+/** A sandbox that did not answer may answer now. Asks again in the background, so the turn goes on with what is known;
+ * core answers from its last check until 30 s have passed, so a broken WSL is not asked on every message. */
+export function recheckSandbox(): void {
+  if (state.status.state === "failed" && !state.checking) void refreshSandbox();
 }
 
 /** Windows: runs the installer's WSL step, which shows Windows' administrator prompt. Call it only after the user
