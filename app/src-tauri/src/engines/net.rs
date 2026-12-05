@@ -18,6 +18,8 @@ impl NetDownloader {
         let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(30))
+            // A stalled download would otherwise hold the engine check for the whole session.
+            .read_timeout(Duration::from_secs(60))
             .build()?;
         Ok(Self { client })
     }
