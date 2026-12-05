@@ -1,6 +1,7 @@
 import React from "react";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
+import { keyLabel } from "./shortcuts";
 
 export interface ShortcutsSheetProps {
   open: boolean;
@@ -18,51 +19,48 @@ interface ShortcutGroup {
   items: ShortcutItem[];
 }
 
-/** Shows the full keyboard map grouped by task, opened with Ctrl+/.
- * Uses standard modifier keys and platform conventions. */
+/** Shows the full keyboard map grouped by task, opened with Mod+/. */
 export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
-  const mod = "Ctrl";
-
   const groups: ShortcutGroup[] = [
     {
       title: t("shortcutsSectionGeneral"),
       items: [
-        { label: t("commandPalette"), keys: [`${mod}+K`, `${mod}+Shift+P`] },
-        { label: t("keyboardShortcuts"), keys: [`${mod}+/`] },
-        { label: t("settings"), keys: [`${mod}+,`] },
-        { label: t("toggleSidebar"), keys: [`${mod}+B`] },
+        { label: t("commandPalette"), keys: [keyLabel("Mod+K"), keyLabel("Mod+Shift+P")] },
+        { label: t("keyboardShortcuts"), keys: [keyLabel("Mod+/")] },
+        { label: t("settings"), keys: [keyLabel("Mod+,")] },
+        { label: t("toggleSidebar"), keys: [keyLabel("Mod+B")] },
         { label: t("stopGenerating"), keys: ["Esc"] },
       ],
     },
     {
       title: t("shortcutsSectionNavigation"),
       items: [
-        { label: t("newDiscussion"), keys: [`${mod}+N`] },
-        { label: `${t("chatMode")} / ${t("codeMode")}`, keys: [`${mod}+Shift+X`] },
-        { label: t("nextSession"), keys: [`${mod}+Tab`] },
-        { label: t("previousSession"), keys: [`${mod}+Shift+Tab`] },
-        { label: t("viewMode"), keys: [`${mod}+O`] },
+        { label: t("newDiscussion"), keys: [keyLabel("Mod+N")] },
+        { label: `${t("chatMode")} / ${t("codeMode")}`, keys: [keyLabel("Mod+Shift+X")] },
+        { label: t("nextSession"), keys: [keyLabel("Ctrl+Tab")] },
+        { label: t("previousSession"), keys: [keyLabel("Ctrl+Shift+Tab")] },
+        { label: t("viewMode"), keys: [keyLabel("Mod+O")] },
       ],
     },
     {
       title: t("shortcutsSectionPanes"),
       items: [
-        { label: t("projectFiles"), keys: [`${mod}+Shift+F`] },
-        { label: t("diffPane"), keys: [`${mod}+Shift+D`] },
-        { label: t("browser"), keys: [`${mod}+Shift+B`] },
-        { label: t("plan"), keys: [`${mod}+Shift+L`] },
-        { label: t("terminal"), keys: [`${mod}+Shift+T`] },
-        { label: t("sendToBackground"), keys: [`${mod}+Alt+B`] },
-        { label: t("closePane"), keys: [`${mod}+\\`] },
-        { label: t("talk"), keys: [`${mod}+Shift+Space`] },
+        { label: t("projectFiles"), keys: [keyLabel("Mod+Shift+F")] },
+        { label: t("diffPane"), keys: [keyLabel("Mod+Shift+D")] },
+        { label: t("browser"), keys: [keyLabel("Mod+Shift+B")] },
+        { label: t("plan"), keys: [keyLabel("Mod+Shift+L")] },
+        { label: t("terminal"), keys: [keyLabel("Mod+Shift+T")] },
+        { label: t("sendToBackground"), keys: [keyLabel("Mod+Alt+B")] },
+        { label: t("closePane"), keys: [keyLabel("Mod+\\")] },
+        { label: t("talk"), keys: [keyLabel("Mod+Shift+Space")] },
       ],
     },
     {
       title: t("shortcutsSectionComposer"),
       items: [
-        { label: t("permissionMode"), keys: [`${mod}+Shift+M`] },
-        { label: t("model"), keys: [`${mod}+Shift+I`] },
-        { label: t("effort"), keys: [`${mod}+Shift+E`] },
+        { label: t("permissionMode"), keys: [keyLabel("Mod+Shift+M")] },
+        { label: t("model"), keys: [keyLabel("Mod+Shift+I")] },
+        { label: t("effort"), keys: [keyLabel("Mod+Shift+E")] },
         { label: t("mentionFiles"), keys: ["@"] },
       ],
     },

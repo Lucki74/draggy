@@ -531,6 +531,7 @@ fn prompts(input: &Value) -> Value {
                 memory: memory.as_ref(),
                 skills: &skills,
                 model: input["model"].as_str(),
+                cloud: None,
             }))
         }
         "time" => json!(current_time_note(

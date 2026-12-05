@@ -28,8 +28,8 @@ pub const RELEASES_URL: &str =
 /// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
 const RELEASE_PAGES: usize = 3;
 const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
-/// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
-const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
+/// llama.cpp publishes several builds a day; one that survives a day has not been pulled.
+const SETTLE_MS: i64 = 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
 pub const META_FILE: &str = "engine.json";
 const NVIDIA_LINUX_DRIVER: [&str; 5] = [
@@ -1065,7 +1065,7 @@ pub async fn newest_release<D: Downloader>(
     Ok(None)
 }
 
-/// Whether a release or file time is at least three days old. A missing time counts as now.
+/// Whether a release or file time is at least a day old. A missing time counts as now.
 pub fn settled(time: Option<&str>, now: i64) -> bool {
     now - time.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
 }
@@ -1080,7 +1080,7 @@ fn published_sha256(asset: &Asset) -> Option<&str> {
 }
 
 /// Whether the build has a main file and every file it needs has a published sha256, comes from llama.cpp's own
-/// release downloads and was not replaced in the last three days.
+/// release downloads and was not replaced in the last day.
 pub fn verifiable(picked: &Picked<'_>, now: i64) -> bool {
     picked.main.is_some()
         && [picked.main, picked.extra].iter().flatten().all(|asset| {

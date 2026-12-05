@@ -320,7 +320,7 @@ async fn first_install_paged(pages: Vec<String>) -> (SetupOutcome, Option<String
     )
 }
 
-/// A full page of 100 releases, all published within the last three days.
+/// A full page of 100 releases, all published within the last day.
 fn fresh_page(first_build: u64) -> String {
     let entries: Vec<String> = (0..100)
         .map(|i| {
@@ -328,7 +328,7 @@ fn fresh_page(first_build: u64) -> String {
             let name = format!("llama-{tag}{LINUX_CPU}");
             release_at(
                 &tag,
-                now() - HOUR_MS / 2 * i as i64,
+                now() - HOUR_MS / 5 * i as i64,
                 &[&name],
                 Some(ABC_SHA256),
             )
@@ -395,7 +395,7 @@ const HOUR_MS: i64 = 3600 * 1000;
 const LINUX_CPU: &str = "-bin-ubuntu-x64.tar.gz";
 
 #[tokio::test]
-async fn a_first_install_waits_three_days_after_a_release_is_published() {
+async fn a_first_install_waits_a_day_after_a_release_is_published() {
     let listing = releases(&[
         release_at(
             "b600",
@@ -405,11 +405,11 @@ async fn a_first_install_waits_three_days_after_a_release_is_published() {
         ),
         release_at(
             "b550",
-            now() - 71 * HOUR_MS,
+            now() - 23 * HOUR_MS,
             &[&format!("llama-b550{LINUX_CPU}")],
             Some(ABC_SHA256),
         ),
-        release("b500", 3, now(), &[&format!("llama-b500{LINUX_CPU}")]),
+        release("b500", 1, now(), &[&format!("llama-b500{LINUX_CPU}")]),
     ]);
     let (outcome, tag, _) = first_install(&listing).await;
     assert!(
@@ -473,7 +473,7 @@ async fn a_first_install_passes_over_a_settled_release_without_a_file_for_this_m
 
 #[tokio::test]
 async fn a_first_install_follows_the_same_file_rules_as_an_update() {
-    // A file replaced on an old release waits three days too, and a file from outside llama.cpp's releases is never taken.
+    // A file replaced on an old release waits a day too, and a file from outside llama.cpp's releases is never taken.
     let replaced = release("b600", 9, now(), &[&format!("llama-b600{LINUX_CPU}")]).replace(
         r#""updated_at":"#,
         &format!(
@@ -742,7 +742,7 @@ async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
     let listing = releases(&[
         release(
             "b300",
-            1,
+            0,
             now(),
             &["llama-b300-bin-ubuntu-vulkan-x64.tar.gz"],
         ),
@@ -2103,7 +2103,7 @@ async fn a_model_start_that_cannot_install_says_why_and_leaves_no_engine() {
         (
             releases(&[release(
                 "b500",
-                1,
+                0,
                 now(),
                 &[&format!("llama-b500{LINUX_CPU}")],
             )]),
@@ -2388,8 +2388,8 @@ async fn a_rocm_engine_whose_probe_could_not_run_is_kept_and_asked_again() {
 async fn a_repair_is_tried_once_per_app_run() {
     let local = tempfile::tempdir().expect("temp dir");
     let platform = windows_with(local.path(), "");
-    // GitHub unreachable, then a release younger than three days.
-    for listing in [String::new(), windows_listing(1)] {
+    // GitHub unreachable, then a release younger than a day.
+    for listing in [String::new(), windows_listing(0)] {
         for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
             let user_data = tempfile::tempdir().expect("temp dir");
             engine_left_by(
@@ -2565,8 +2565,8 @@ async fn a_model_start_replaces_a_cpu_engine_on_a_pc_with_a_card() {
 
 #[tokio::test]
 async fn a_model_start_keeps_the_old_engine_when_the_new_one_cannot_be_fetched() {
-    // Offline, then a release younger than three days.
-    for listing in [String::new(), windows_listing(1)] {
+    // Offline, then a release younger than a day.
+    for listing in [String::new(), windows_listing(0)] {
         for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
             let user_data = tempfile::tempdir().expect("temp dir");
             let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());

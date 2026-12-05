@@ -40,6 +40,16 @@
       "expected": "unsupported-architecture"
     },
     {
+      "name": "a tokenizer the engine does not know is an unsupported model, not a corrupt file",
+      "input": {
+        "lines": [
+          "llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'",
+          "srv    load_model: failed to load model, 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf'"
+        ]
+      },
+      "expected": "unsupported-architecture"
+    },
+    {
       "name": "bad magic is a corrupt GGUF",
       "input": {
         "lines": [

@@ -12,7 +12,7 @@ The model can pick `pwsh`, `powershell`, `cmd`, `bash` or `sh`. If it picks none
 
 ## Background tool commands
 
-When the model runs a command as a tool, it runs in the background with no interactive prompt. Prompts and pagers are turned off (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). A command still running after two minutes moves to a background task; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> sends one there on demand.
+When the model runs a command as a tool, it runs in the background with no interactive prompt. Prompts and pagers are turned off (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). A command still running after two minutes moves to a background task; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd><kbd>Alt</kbd><kbd>B</kbd> on macOS) sends one there on demand.
 
 ## The terminal pane
 

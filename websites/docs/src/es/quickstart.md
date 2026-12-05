@@ -25,7 +25,7 @@ Escribe en el cuadro de texto del lado Chat y envía. Draggy carga el modelo en 
 
 ## 4. Abrir un proyecto en Code
 
-Para trabajar con archivos, pasa a Code con <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>X</kbd> y dale una carpeta de [proyecto](doc:projects). En el modo por defecto pregunta antes de ejecutar un comando, y cada edición se puede deshacer. [Permisos](doc:permissions) describe los modos.
+Para trabajar con archivos, pasa a Code con <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Mayús</kbd><kbd>X</kbd> en macOS) y dale una carpeta de [proyecto](doc:projects). En el modo por defecto pregunta antes de ejecutar un comando, y cada edición se puede deshacer. [Permisos](doc:permissions) describe los modos.
 
 ## Siguientes pasos
 

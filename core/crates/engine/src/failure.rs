@@ -26,7 +26,7 @@ const FAILURE_CAUSES: [(&str, &str); 7] = [
     ),
     (
         "unsupported-architecture",
-        r"unknown model architecture|unsupported .*architecture|unknown .*architecture",
+        r"unknown model architecture|unsupported .*architecture|unknown .*architecture|unknown pre-tokenizer type",
     ),
     (
         "corrupt-gguf",

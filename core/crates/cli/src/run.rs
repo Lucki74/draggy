@@ -783,6 +783,7 @@ mod tests {
             memory: None,
             skills: &[],
             model: None,
+            cloud: None,
         });
         let note = prompt
             .split("\n\n")

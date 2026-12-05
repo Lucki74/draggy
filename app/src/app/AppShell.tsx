@@ -109,6 +109,7 @@ import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, useSandbox, useVmBoot } from "./sandbox";
+import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
 
@@ -589,8 +590,7 @@ export default function AppShell({
   // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const modifier = e.ctrlKey || e.metaKey;
-      if (!modifier || e.altKey) return;
+      if (!modHeld(e) || e.altKey) return;
 
       if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
         e.preventDefault();
@@ -922,7 +922,7 @@ export default function AppShell({
   useEffect(() => {
     if (!canChangeView) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "o") return;
+      if (!modHeld(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "o") return;
       e.preventDefault();
       const next = nextView(transcriptView);
       setTranscriptView(next);
@@ -1089,7 +1089,7 @@ export default function AppShell({
 
   useEffect(() => {
     const handleShortcuts = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
+      if (!modHeld(e) || !e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "f") {
         e.preventDefault();
@@ -1119,7 +1119,7 @@ export default function AppShell({
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
     const handleTerminal = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || !e.shiftKey || e.key.toLowerCase() !== "t" || !active.rootPath) return;
+      if (!modHeld(e) || e.altKey || !e.shiftKey || e.key.toLowerCase() !== "t" || !active.rootPath) return;
       e.preventDefault();
       void openShell();
     };
@@ -1133,7 +1133,7 @@ export default function AppShell({
   // Ctrl+Alt+B sends the command the agent is running to the background.
   useEffect(() => {
     const handleBackground = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey || e.key.toLowerCase() !== "b") return;
+      if (!modHeld(e) || !e.altKey || e.shiftKey || pressedKey(e) !== "b") return;
       const runId = latestForeground();
       if (!runId) return;
       e.preventDefault();
@@ -1146,7 +1146,7 @@ export default function AppShell({
   // Ctrl+\ closes the active pane in the dock.
   useEffect(() => {
     const handleClosePane = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key !== "\\") return;
+      if (!modHeld(e) || e.altKey || e.shiftKey || e.key !== "\\") return;
       if (currentDockLayout.active) {
         e.preventDefault();
         updateDockLayout(closePane(currentDockLayout, currentDockLayout.active));
@@ -1183,7 +1183,7 @@ export default function AppShell({
         label: mode === "code" && codeHome ? t("newProject") : mode === "code" ? t("newSession") : t("newDiscussion"),
         category: t("paletteSectionActions"),
         icon: "plus",
-        shortcut: "Ctrl+N",
+        shortcut: keyLabel("Mod+N"),
         onSelect: () => {
           setPaletteOpen(false);
           if (mode === "code" && codeHome) handleNewProject();
@@ -1195,7 +1195,7 @@ export default function AppShell({
         label: t("toggleSidebar"),
         category: t("paletteSectionActions"),
         icon: "sidebar-simple",
-        shortcut: "Ctrl+B",
+        shortcut: keyLabel("Mod+B"),
         onSelect: () => {
           setPaletteOpen(false);
           toggleSidebar();
@@ -1206,7 +1206,7 @@ export default function AppShell({
         label: mode === "chat" ? t("codeMode") : t("chatMode"),
         category: t("paletteSectionActions"),
         icon: mode === "chat" ? "code" : "chat-circle",
-        shortcut: "Ctrl+Shift+X",
+        shortcut: keyLabel("Mod+Shift+X"),
         onSelect: () => {
           setPaletteOpen(false);
           handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1233,7 +1233,7 @@ export default function AppShell({
         label: t("keyboardShortcuts"),
         category: t("paletteSectionActions"),
         icon: "keyboard",
-        shortcut: "Ctrl+/",
+        shortcut: keyLabel("Mod+/"),
         onSelect: () => {
           setPaletteOpen(false);
           setShortcutsOpen(true);
@@ -1244,7 +1244,7 @@ export default function AppShell({
         label: t("projectFiles"),
         category: t("paletteSectionPanes"),
         icon: "folder-simple",
-        shortcut: "Ctrl+Shift+F",
+        shortcut: keyLabel("Mod+Shift+F"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenFiles();
@@ -1255,7 +1255,7 @@ export default function AppShell({
         label: t("diffPane"),
         category: t("paletteSectionPanes"),
         icon: "git-diff",
-        shortcut: "Ctrl+Shift+D",
+        shortcut: keyLabel("Mod+Shift+D"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenDiff();
@@ -1266,7 +1266,7 @@ export default function AppShell({
         label: t("browser"),
         category: t("paletteSectionPanes"),
         icon: "globe-simple",
-        shortcut: "Ctrl+Shift+B",
+        shortcut: keyLabel("Mod+Shift+B"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenBrowser();
@@ -1279,7 +1279,7 @@ export default function AppShell({
               label: t("terminal"),
               category: t("paletteSectionPanes"),
               icon: "terminal-window" as const,
-              shortcut: "Ctrl+Shift+T",
+              shortcut: keyLabel("Mod+Shift+T"),
               onSelect: () => {
                 setPaletteOpen(false);
                 void openShell();
@@ -1294,7 +1294,7 @@ export default function AppShell({
               label: t("closePane"),
               category: t("paletteSectionPanes"),
               icon: "x" as const,
-              shortcut: "Ctrl+\\",
+              shortcut: keyLabel("Mod+\\"),
               onSelect: () => {
                 setPaletteOpen(false);
                 if (currentDockLayout.active) updateDockLayout(closePane(currentDockLayout, currentDockLayout.active));
@@ -1307,7 +1307,7 @@ export default function AppShell({
         label: t("plan"),
         category: t("paletteSectionPanes"),
         icon: "check",
-        shortcut: "Ctrl+Shift+L",
+        shortcut: keyLabel("Mod+Shift+L"),
         onSelect: () => {
           setPaletteOpen(false);
           updateDockLayout(openPane(currentDockLayout, "plan"));
