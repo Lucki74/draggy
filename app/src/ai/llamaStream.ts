@@ -1,7 +1,7 @@
 import { safeJsonParse } from "../utils";
 import { tokenRate, wallTotalMs, type GenerationMetrics } from "../llama";
 import { readTokenUsage } from "../stats/tokenUsage";
-import type { EngineResult } from "./engineErrors";
+import { engineUnreachable, type EngineResult } from "./engineErrors";
 import { scopeToTarget } from "./providers";
 import type { DraggyRef, ProviderState } from "./providers";
 
@@ -491,4 +491,6 @@ export async function* sseToLlamaChunks(
     }
     if (ended) break;
   }
+  // Every reply ends with a finish or [DONE]; a stream that closes before either lost its engine mid-answer.
+  if (!yieldedDone) throw new Error(engineUnreachable());
 }

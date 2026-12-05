@@ -136,6 +136,10 @@ fn unavailable(reason: Unavailable) -> String {
         Unavailable::KvmDenied => {
             "this user cannot open /dev/kvm; add yourself to the kvm group".to_owned()
         }
+        Unavailable::NoHypervisor => {
+            "virtualization is not available on this Mac; it may itself be a VM without nested virtualization"
+                .to_owned()
+        }
         Unavailable::NoLauncher => {
             "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
         }

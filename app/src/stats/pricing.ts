@@ -5,10 +5,22 @@ import { parseRef } from "../ai/providers";
 import { swallowed } from "../logger";
 import type { GenerationMetrics } from "../llama";
 import type { MetricRow, ProviderInstance, TurnCost } from "../types";
-import type { LegacyPrice, LocalPrice } from "./costSummary";
 import { pricedModelOf, type BaseModelSources } from "./baseModel";
 import { costKindOf, costOf, costOfPasses, lookupPrice, PRICE_PROVIDER_OF_VENDOR, UNKNOWN_COST, type Cost, type CostKind, type PriceTable } from "./cost";
 import { sumTokenUsage, type TokenUsage } from "./tokenUsage";
+
+/** A turn priced after the fact, from its model name. Always an estimate. */
+export type LegacyPrice =
+  | { kind: "billed" | "account"; providerId: string | null; micros: number }
+  | { kind: "local"; providerId: string | null }
+  | null;
+
+/** What a local row's tokens would have cost on the cloud model it is built on. */
+export interface LocalPrice {
+  micros: number;
+  /** The priced cloud model id, such as an OpenRouter id. */
+  priceId: string;
+}
 
 /** The columns a MetricRow gains once a turn is priced. */
 export type CostFields = TurnCost;

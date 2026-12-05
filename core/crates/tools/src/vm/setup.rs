@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const IMAGE_PIN: &str = include_str!("../../../../../app/scripts/sandbox-image-pin.json");
+#[cfg(any(target_os = "macos", test))]
+const VZ_PIN: &str = include_str!("../../../../../app/scripts/sandbox-vz-pin.json");
 const RELEASES: &str = "https://github.com/Lucki74/draggy/releases/download";
 
 #[derive(Deserialize)]
@@ -33,6 +35,39 @@ struct ImagePin {
     arm64: ImageBuild,
 }
 
+/// A file the vz pin names by its key.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Deserialize)]
+struct Hashed {
+    size: u64,
+    sha256: String,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Deserialize)]
+struct VzBuild {
+    #[serde(rename = "Image")]
+    kernel: Hashed,
+    #[serde(rename = "initramfs.cpio.gz")]
+    initramfs: Hashed,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Deserialize)]
+struct VzPin {
+    release: String,
+    arm64: VzBuild,
+}
+
+/// What Virtualization.framework boots the root disk with, from the release the vz pin names.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BootFiles {
+    pub release: String,
+    pub kernel: Download,
+    pub initramfs: Download,
+}
+
 /// Which of an architecture's pinned files to fetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageKind {
@@ -53,12 +88,14 @@ pub struct Download {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Unavailable {
-    /// Neither x86_64 nor arm64.
+    /// Neither x86_64 nor arm64, or on macOS not arm64, the only kind a guest kernel is pinned for.
     Arch,
     /// No /dev/kvm: virtualization is off or the machine is itself a VM without nesting.
     NoKvm,
     /// /dev/kvm exists but this user may not open it.
     KvmDenied,
+    /// macOS: the hypervisor is not available, as on a Mac that is itself a VM without nested virtualization.
+    NoHypervisor,
     /// The draggy-sandbox launcher is not installed next to the program.
     NoLauncher,
     /// libkrun is not installed with the program.
@@ -135,6 +172,28 @@ pub fn image_name() -> Option<(String, String)> {
     let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
     let day = pin.snapshot.get(..8)?;
     Some((format!("{}-{day}", pin.suite), pin.suite))
+}
+
+/// The pinned kernel and initramfs, which exist only for arm64.
+#[cfg(any(target_os = "macos", test))]
+pub fn boot_files() -> Option<BootFiles> {
+    (arch()? == "arm64").then(vz_pin).flatten()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn vz_pin() -> Option<BootFiles> {
+    let pin: VzPin = serde_json::from_str(VZ_PIN).ok()?;
+    let download = |file: &str, hashed: Hashed| Download {
+        url: format!("{RELEASES}/{}/{file}", pin.release),
+        file: file.to_owned(),
+        size: hashed.size,
+        sha256: hashed.sha256,
+    };
+    Some(BootFiles {
+        kernel: download("Image", pin.arm64.kernel),
+        initramfs: download("initramfs.cpio.gz", pin.arm64.initramfs),
+        release: pin.release,
+    })
 }
 
 /// Fetches `download` into `dir` with `fetch` and checks its SHA-256 against the pin. A file that does not match is
@@ -215,5 +274,27 @@ mod tests {
                 .contains(&name),
             "{name}"
         );
+    }
+
+    #[test]
+    fn the_boot_files_come_from_the_release_the_vz_pin_names() {
+        assert_eq!(boot_files().is_some(), std::env::consts::ARCH == "aarch64");
+        let boot = vz_pin().expect("pinned");
+        assert!(boot.release.starts_with("sandbox-vz-"), "{}", boot.release);
+        for (download, file) in [
+            (&boot.kernel, "Image"),
+            (&boot.initramfs, "initramfs.cpio.gz"),
+        ] {
+            assert_eq!(
+                download.url,
+                format!(
+                    "https://github.com/Lucki74/draggy/releases/download/{}/{file}",
+                    boot.release
+                )
+            );
+            assert_eq!(download.file, file);
+            assert_eq!(download.sha256.len(), 64);
+            assert!(download.size > 0);
+        }
     }
 }

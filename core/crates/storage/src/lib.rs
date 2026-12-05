@@ -26,7 +26,7 @@ use rusqlite::Connection;
 pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
-pub use metrics::{Metric, MetricInput};
+pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
 pub use research::{
     NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, hash_text, retention_days,
     to_match,

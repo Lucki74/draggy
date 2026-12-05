@@ -293,6 +293,8 @@ export interface CommandResult {
   notice?: string;
   /** Linux sandbox VM: what the guest did to git in the project so far. */
   gitNotice?: SandboxGitNotice;
+  /** Why the sandbox did not run the command, so the step says it in the user's language. */
+  sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
   background?: boolean;
@@ -930,6 +932,43 @@ export interface ApiCompletionResult {
 }
 
 /** One finished turn, as the statistics page counts it. Never leaves this machine. */
+/** How finely the store sums turns: hours until a week of data, days up to a month, months beyond. */
+export type MetricUnit = "hour" | "day" | "month";
+
+/** One model's turns in one local time bucket, summed by the store. */
+export interface MetricGroup {
+  /** "2026-12-02 14", "2026-12-02" or "2026-12". */
+  bucket: string;
+  model: string;
+  providerId: string | null;
+  kind: string | null;
+  replies: number;
+  promptTokens: number;
+  responseTokens: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  /** The sum of the known costs, over `priced` turns. */
+  costMicros: number | null;
+  priced: number;
+  estimated: boolean;
+  responseMs: number;
+  firstTokenMs: number;
+  firstTokenCount: number;
+}
+
+export interface MetricSummary {
+  unit: MetricUnit;
+  /** The first turn in the range. */
+  firstAt: number | null;
+  /** The first turn ever kept. */
+  recordedSince: number | null;
+  chats: number;
+  groups: MetricGroup[];
+}
+
 export interface MetricRow {
   recordedAt: number;
   workspaceId?: string | null;
@@ -1463,11 +1502,17 @@ export interface DiscoveredServer {
   guessed: boolean;
 }
 
-/** A plan's usage window as the vendor reports it; `window` in minutes, `resetsAt` in epoch seconds. */
+/** One limit window of a subscription plan, as Claude Code or Codex reports it; `resetsAt` in epoch seconds. */
 export interface AccountLimit {
-  window: number | null;
+  id: string;
+  kind: "session" | "weekly" | "monthly";
+  /** The model a weekly limit applies to, such as "Fable"; null for the plan-wide windows. */
+  model: string | null;
   usedPercent: number;
   resetsAt: number | null;
+  windowMins: number | null;
+  /** Extra usage only: money spent and the cap, in minor units. */
+  spend: { usedMinor: number; limitMinor: number; currency: string; exponent: number } | null;
 }
 
 export interface AccountStatus {
@@ -1475,6 +1520,8 @@ export interface AccountStatus {
   email?: string;
   plan?: string;
   limits?: AccountLimit[];
+  /** The plan's limits could not be read this time. */
+  limitsFailed?: boolean;
   cancelled?: boolean;
   error?: string | null;
   /** Signed in before through a route that no longer exists, so the account needs the new sign-in. */
@@ -2052,6 +2099,8 @@ declare global {
         record: (row: MetricRow) => Promise<{ success: boolean }>;
         /** Turns recorded since a time, newest first. */
         list: (since?: number) => Promise<{ success: boolean; rows?: MetricRow[] }>;
+        /** Turns in `[since, until)` summed per model and local time bucket. */
+        summary: (since: number, until: number) => Promise<{ success: boolean; summary?: MetricSummary | null }>;
         clear: () => Promise<{ success: boolean; removed?: number }>;
       };
 
@@ -2232,7 +2281,7 @@ declare global {
 
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
-        status: () => Promise<SandboxStatus>;
+        status: (options?: { fresh?: boolean }) => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
@@ -2490,6 +2539,8 @@ declare global {
         accountSignOut: (id: string) => Promise<ProviderResult<object>>;
         /** Never downloads the runtime: one not installed yet answers signed out. */
         accountStatus: (id: string) => Promise<ProviderResult<{ status: AccountStatus }>>;
+        /** A signed-in plan's limit windows; slower than the status, so read after it. */
+        accountLimits: (id: string) => Promise<ProviderResult<Pick<AccountStatus, "limits" | "limitsFailed">>>;
         onAccountProgress: (callback: (progress: AccountProgress) => void) => Unsubscribe;
         onModelsChanged: (callback: (change: { id: string; added: string[] }) => void) => Unsubscribe;
       };

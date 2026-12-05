@@ -54,7 +54,7 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
 }
 
 /// How long one wslc call may take. Its first call after WSL's VM stopped boots it, 10 to 40 s on a busy machine.
-pub const ANSWER: Duration = Duration::from_secs(90);
+pub const ANSWER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 90 });
 /// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with one of these error codes.
 const BOOT_FAILED: [&str; 2] = ["E_FAIL", "ERROR_TIMEOUT"];
 /// What `wslc exec` says, in every language, with exit code 1 when its container no longer exists.
@@ -331,11 +331,15 @@ pub async fn run_within<S: AsRef<OsStr>>(
     match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
-        Err(_) => Err(format!(
-            "{} did not answer in {} s",
-            program.display(),
-            limit.as_secs()
-        )),
+        Err(_) => {
+            let error = format!(
+                "{} did not answer in {} s",
+                program.display(),
+                limit.as_secs()
+            );
+            tracing::warn!(target: "tools.vm", %error, "no answer");
+            Err(error)
+        }
     }
 }
 
@@ -352,7 +356,11 @@ pub async fn call<S: AsRef<OsStr>>(
         let failed_boot = [&output.stdout, &output.stderr]
             .iter()
             .any(|stream| boot_failed(&String::from_utf8_lossy(stream)));
-        if output.status.success() || tries == TRIES || !failed_boot {
+        if output.status.success() || !failed_boot {
+            return Ok(output);
+        }
+        if tries == TRIES {
+            tracing::warn!(target: "tools.vm", tries, "WSL's VM did not boot");
             return Ok(output);
         }
         tracing::info!(target: "tools.vm", tries, "WSL's VM did not boot, trying again");
@@ -724,6 +732,45 @@ mod tests {
         assert_eq!(error, format!("{} did not answer in 1 s", wslc.display()));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(calls(dir.path()), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_retry_the_last_failed_boot_and_a_timeout_leave_a_line_in_the_log() {
+        use draggy_diagnostics::{Config, Diagnostics, Level, LogFile, SystemClock, TracingBridge};
+        let logs = tempfile::tempdir().expect("temp dir");
+        let config = Config {
+            app_level: Level::Info,
+            debug_level: Level::Debug,
+            scopes: Vec::new(),
+            session_id: "test".into(),
+            pid: 1,
+            max_bytes: draggy_diagnostics::DEFAULT_MAX_BYTES,
+        };
+        let clock = Arc::new(SystemClock::default());
+        let diagnostics = Arc::new(Diagnostics::open(logs.path(), config, clock));
+        // With one subscriber, tracing marks a call site unused when another test's thread reaches it first; two stop that.
+        let _second =
+            tracing::subscriber::set_default(tracing::subscriber::NoSubscriber::default());
+        let _log = tracing::subscriber::set_default(TracingBridge::new(Arc::clone(&diagnostics)));
+
+        let booting = tempfile::tempdir().expect("temp dir");
+        let wslc = fake_wslc(booting.path(), FAILED_BOOT);
+        call(&wslc, &["image", "list"], ANSWER)
+            .await
+            .expect("answers");
+        let wedged = tempfile::tempdir().expect("temp dir");
+        let wslc = fake_wslc(wedged.path(), "exec sleep 30");
+        let _ = call(&wslc, &["image", "list"], Duration::from_secs(1)).await;
+        let log = diagnostics.read_tail(LogFile::App, None);
+        let lines = |said: &str| log.lines().filter(|line| line.contains(said)).count();
+        assert_eq!(
+            lines("did not boot, trying again"),
+            TRIES as usize - 1,
+            "{log}"
+        );
+        assert_eq!(lines("WSL's VM did not boot {"), 1, "{log}");
+        assert_eq!(lines("no answer"), 1, "{log}");
     }
 
     #[test]

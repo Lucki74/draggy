@@ -310,6 +310,22 @@ export function AccountRow({
     };
   }, [id]);
 
+  // Claude's status comes without the limits, which take a second, slower read.
+  const needsLimits = signedIn && status?.limits === undefined && !status?.limitsFailed;
+  useEffect(() => {
+    if (!id || !needsLimits) return;
+    let live = true;
+    void window.draggy?.providers
+      ?.accountLimits?.(id)
+      .then((answer) => {
+        if (live && answer.success) setStatus((now) => (now?.signedIn ? { ...now, limits: answer.limits, limitsFailed: answer.limitsFailed } : now));
+      })
+      .catch(swallowed("providers", "best effort, the row shows the plan without its limits"));
+    return () => {
+      live = false;
+    };
+  }, [id, needsLimits]);
+
   useEffect(() => {
     if (!id || !signedIn || !(open || instance?.enabled)) return;
     let live = true;

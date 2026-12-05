@@ -2,5 +2,6 @@
 //! conversation holds in them, and the supervisor that keeps one alive only while it is wanted.
 
 pub mod env;
+pub mod limits;
 pub mod supervisor;
 pub mod threads;

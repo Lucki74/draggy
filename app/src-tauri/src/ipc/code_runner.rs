@@ -130,7 +130,7 @@ fn python_candidates(resource_dir: Option<&Path>, path_var: &OsStr) -> Vec<PathB
 }
 
 /// The first candidate that answers to `--version`, as the runner probe finds it.
-async fn python_program(app: &AppHandle) -> Option<String> {
+pub(super) async fn python_program(app: &AppHandle) -> Option<String> {
     let resource = app.path().resource_dir().ok();
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     for candidate in python_candidates(resource.as_deref(), &path_var) {
