@@ -73,6 +73,7 @@ pub fn end_job(pid: u32) -> bool {
 /// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended
 /// and runs only once it is in its job, so nothing it starts can escape the job.
 pub fn spawn_command(mut command: Command) -> io::Result<Child> {
+    remove_withheld_var(command.as_std_mut());
     let suspended = cfg!(windows) && ADOPTER.get().is_some();
     #[cfg(windows)]
     if suspended {
@@ -686,13 +687,14 @@ pub fn spawn_task_blocking(
     spawn_std(command)
 }
 
-/// Runs a short command to the end on the calling thread and returns its output.
+/// Runs a short command to the end on the calling thread and returns its output. Stderr is discarded, so a
+/// background process the command leaves holding it cannot keep the call waiting.
 pub fn output_blocking<S: AsRef<OsStr>>(
     program: &str,
     args: &[S],
 ) -> io::Result<std::process::Output> {
     let mut command = std::process::Command::new(program);
-    command.args(args);
+    command.args(args).stderr(Stdio::null());
     remove_withheld_var(&mut command);
     #[cfg(windows)]
     {
@@ -782,6 +784,14 @@ mod tests {
         .await
         .expect("sh runs");
         assert_eq!(String::from_utf8_lossy(&hidden.stdout), "|1");
+        let mut replaced = hidden_command("/bin/sh", &["-c", script], |_| {});
+        replaced.env_clear().envs(env);
+        let replaced = spawn_command(replaced)
+            .expect("sh runs")
+            .wait_with_output()
+            .await
+            .expect("sh ends");
+        assert_eq!(String::from_utf8_lossy(&replaced.stdout), "|1");
         let task = spawn_task_blocking(
             Path::new("/bin/sh"),
             &["-c".into(), script.into()],
