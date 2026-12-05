@@ -18,7 +18,7 @@ static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
 
 /// The sandbox's folder under the app data: the root disk and each running VM's copy of it. `lib_dir` is the
 /// folder of the libkrun that ships with the program.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Setup {
     dir: PathBuf,
     launcher: Option<PathBuf>,
@@ -26,6 +26,10 @@ pub struct Setup {
     kvm: PathBuf,
     /// Where `zstd` is looked for, PATH unless a test sets it.
     path: Option<std::ffi::OsString>,
+    /// The pinned root disk, or for tests another file.
+    pin: Option<Download>,
+    /// Held by an install: a second one, as after a page reload, waits and then finds the disk unpacked.
+    installing: tokio::sync::Mutex<()>,
 }
 
 impl Setup {
@@ -36,6 +40,8 @@ impl Setup {
             lib_dir,
             kvm: PathBuf::from("/dev/kvm"),
             path: std::env::var_os("PATH"),
+            pin: pinned(ImageKind::Disk),
+            installing: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -60,7 +66,13 @@ impl Setup {
 
     /// The root disk for this machine's architecture, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        pinned(ImageKind::Disk)
+        self.pin.clone()
+    }
+
+    /// For tests: a file of their own stands in for the pinned root disk.
+    pub fn with_download(mut self, download: Download) -> Self {
+        self.pin = Some(download);
+        self
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -125,6 +137,7 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        let _one_at_a_time = self.installing.lock().await;
         let image = self
             .download()
             .ok_or("The sandbox does not run on this processor.")?;
@@ -378,6 +391,37 @@ mod tests {
         assert_eq!(fetched.len(), 1);
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
+    }
+
+    /// Two requests at once, as after a page reload during the setup: one download and one unpack serve both.
+    #[tokio::test]
+    async fn an_install_asked_for_twice_at_once_unpacks_once() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let unpacks = dir.path().join("unpacks");
+        let zstd = dir.path().join("bin").join("zstd");
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\nsleep 1\ncp \"$4\" \"$6\"\n",
+            unpacks.display()
+        );
+        let setup = setup(dir.path(), true).with_download(Download {
+            url: "https://example.invalid/root.ext4.zst".into(),
+            file: "root.ext4.zst".into(),
+            size: 4,
+            sha256: hex::encode(sha2::Sha256::digest(b"disk")),
+        });
+        spawn::write_program(&zstd, &script);
+        let fetches = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |_: Download, dest: PathBuf| {
+            fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { std::fs::write(dest, "disk").map_err(|error| error.to_string()) }
+        };
+        let (first, second) = tokio::join!(setup.install(fetch), setup.install(fetch));
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert_eq!(fetches.into_inner(), 1);
+        let unpacked = std::fs::read_to_string(&unpacks).unwrap_or_default();
+        assert_eq!(unpacked.lines().count(), 1);
+        assert_eq!(setup.status(), Status::Ready);
     }
 
     #[test]
