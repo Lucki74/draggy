@@ -203,6 +203,8 @@ describe("who is answering", () => {
     const prompt = buildSystemPrompt(SETTINGS, MODE, CHAT, null, [], "qwen3:8b");
 
     expect(prompt).toContain("The model answering is qwen3:8b, inside Draggy.");
+    expect(prompt).toContain("When asked which model you are, answer qwen3:8b.");
+    expect(prompt).not.toContain("so never guess its name");
     expect(prompt).toContain("on this computer");
     expect(prompt).not.toContain("harness developed by");
   });
