@@ -55,11 +55,14 @@ function artifacts(skip = "") {
 }
 
 describe("sandbox files in a build release", () => {
-  it("names all nine files of the real pins, each with a SHA-256", () => {
+  it("names all nine files of the real pins, each with a size and a SHA-256", () => {
     const files = pinnedFiles(path.join(__dirname, "../../scripts"));
     expect(files).toHaveLength(9);
     expect(files.map((f: { file: string }) => f.file)).toContain("Image");
-    for (const { sha256 } of files) expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    for (const { size, sha256 } of files) {
+      expect(size).toBeGreaterThan(0);
+      expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
   });
 
   it("copies exactly the pinned files when all of them match", () => {
@@ -96,5 +99,10 @@ describe("sandbox files in a build release", () => {
     const run = spawnSync(process.execPath, [link, temp()], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("found 0 times, not once");
+  });
+
+  it("refuses a file whose size differs from its pin", () => {
+    const wrong = pins((pin) => (pin.vz.arm64.Image.size = 6));
+    expect(checkAndCopy(wrong, artifacts())).toEqual(["Image is 5 bytes, not the pinned 6"]);
   });
 });

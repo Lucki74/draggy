@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,8 +14,8 @@ export function pinnedFiles(dir) {
     krun.amd64,
     krun.arm64,
     krun.source,
-    ...Object.entries(vz.arm64).map(([file, { sha256 }]) => ({ file, sha256 })),
-  ].map(({ file, sha256 }) => ({ file, sha256 }));
+    ...Object.entries(vz.arm64).map(([file, { size, sha256 }]) => ({ file, size, sha256 })),
+  ].map(({ file, size, sha256 }) => ({ file, size, sha256 }));
 }
 
 export function checkAndCopy(pins, from, out) {
@@ -24,13 +24,15 @@ export function checkAndCopy(pins, from, out) {
     if (entry.isFile()) found.set(entry.name, [...(found.get(entry.name) ?? []), join(entry.parentPath, entry.name)]);
   }
   const problems = [];
-  const files = pinnedFiles(pins).map(({ file, sha256 }) => {
+  const files = pinnedFiles(pins).map(({ file, size, sha256 }) => {
     const paths = found.get(file) ?? [];
+    const bytes = paths.length === 1 && statSync(paths[0]).size;
     if (!sha256) problems.push(`${file} has no SHA-256 in its pin`);
     else if (paths.length !== 1) problems.push(`${file} found ${paths.length} times, not once`);
+    else if (bytes !== size) problems.push(`${file} is ${bytes} bytes, not the pinned ${size}`);
     else {
-      const got = createHash("sha256").update(readFileSync(paths[0])).digest("hex");
-      if (got !== sha256) problems.push(`${file} sha256 ${got} does not match pin ${sha256}`);
+      const hash = createHash("sha256").update(readFileSync(paths[0])).digest("hex");
+      if (hash !== sha256) problems.push(`${file} sha256 ${hash} does not match pin ${sha256}`);
     }
     return paths[0];
   });
