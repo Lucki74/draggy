@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/icons/Icon";
+import Logo from "../Logo";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { logSwallow, swallowed } from "../logger";
@@ -142,9 +143,13 @@ function ProviderCell({ line, instances, look }: { line: ModelLine; instances: P
   if (line.local) {
     return (
       <span className="inline-flex items-center gap-1.5 text-text-secondary">
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule-strong)]">
-          <Icon name="cpu" size={11} />
-        </span>
+        {line.providerId ? (
+          <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule-strong)]">
+            <Icon name="cpu" size={11} />
+          </span>
+        ) : (
+          <Logo className="h-4 w-4 text-text-primary" />
+        )}
         {look.t("statsLocal")}
       </span>
     );
