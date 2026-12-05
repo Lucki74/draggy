@@ -72,7 +72,7 @@ Draggy выбирает самую крупную модель, которая �
 | От 128 ГБ | Qwen 3.8 Flash-Next, Q3 | Qwen 3.8 Flash-Next |
 | От 192 ГБ | DeepSeek V4 Flash, Q3 | DeepSeek V4 Flash |
 
-Mac с процессором Intel не относится к Apple silicon. Draggy подбирает для него модели по правилам из раздела «Windows и Linux» выше.
+На macOS Draggy поддерживает только Apple silicon. Mac с процессором Intel не поддерживаются.
 
 ## Как читать показатель GPU
 
@@ -84,4 +84,4 @@ Mac с процессором Intel не относится к Apple silicon. Dr
 
 ## Модель [talk](doc:glossary#talk)
 
-[Голосовой режим](doc:voice) использует собственную модель, которую задают в `Settings → Chat → Talk`.
+[Голосовой режим](doc:voice) отвечает моделью чата. Чтобы задать ему другую, выберите её в `Settings → Chat → Talk`.

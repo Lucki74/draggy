@@ -12,6 +12,7 @@ import { installFakeDraggyApi } from "./helpers/draggyApi";
 import { THEME_PALETTES } from "../onboarding/palettes";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
+import { formatBytes } from "../formatBytes";
 import type { AppSettings, Language } from "../types";
 
 const en = (key: string) => translations.en[key];
@@ -85,6 +86,49 @@ function Harness({
   );
 }
 
+/** What Talk fetches on first use for English without WebGPU (jsdom has none), byte sizes from Hugging Face. */
+const VOICE_FILES: Record<string, number> = {
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/config.json": 922,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/generation_config.json": 147,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/preprocessor_config.json": 128,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/tokenizer.json": 3761754,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/tokenizer_config.json": 135735,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model_quantized.onnx": 20513063,
+  "draggy://models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx": 42498870,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/tts.json": 8253,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/unicode_indexer.json": 277676,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/duration_predictor.onnx": 3700147,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/text_encoder.onnx": 36416150,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/vector_estimator.onnx": 256534781,
+  "draggy://models/Supertone/supertonic-3/resolve/main/onnx/vocoder.onnx": 101424195,
+  "draggy://models/Supertone/supertonic-3/resolve/main/voice_styles/F1.json": 292046,
+};
+/** The same for French, which Whisper Base hears. */
+const FRENCH_VOICE_FILES: Record<string, number> = {
+  "draggy://models/onnx-community/whisper-base/resolve/main/config.json": 2243,
+  "draggy://models/onnx-community/whisper-base/resolve/main/generation_config.json": 3832,
+  "draggy://models/onnx-community/whisper-base/resolve/main/preprocessor_config.json": 339,
+  "draggy://models/onnx-community/whisper-base/resolve/main/tokenizer.json": 2480466,
+  "draggy://models/onnx-community/whisper-base/resolve/main/tokenizer_config.json": 282682,
+  "draggy://models/onnx-community/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx": 23201314,
+  "draggy://models/onnx-community/whisper-base/resolve/main/onnx/decoder_model_merged_quantized.onnx": 53693315,
+  ...Object.fromEntries(Object.entries(VOICE_FILES).filter(([url]) => url.includes("supertonic"))),
+};
+const VOICE_BYTES = Object.values(VOICE_FILES).reduce((sum, bytes) => sum + bytes, 0);
+
+/** Records each URL fetched; with `hold`, every answer waits for release(). */
+function stubVoiceFetch({ hold = false } = {}) {
+  const fetched = Object.assign([] as string[], { release: () => {} });
+  let open: Promise<void> = Promise.resolve();
+  if (hold) open = new Promise((resolve) => (fetched.release = resolve));
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(String(url));
+    await open;
+    return new Response(new Uint8Array(1));
+  });
+  return fetched;
+}
+
 const continueButton = (t = en) => screen.getByRole("button", { name: t("onbContinue") }) as HTMLButtonElement;
 
 async function toLocalStep(t = en) {
@@ -102,6 +146,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   localStorage.clear();
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
@@ -328,21 +373,48 @@ describe("the preferences step", () => {
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
   });
 
-  it("queues a ticked extra behind the model", async () => {
+  it("queues the speech recognizer and the Supertonic voice behind the model, and no chat model", async () => {
     const { api, order, finish } = freshMachine();
-    const onFinish = vi.fn();
-    render(<Harness onFinish={onFinish} />);
+    const fetched = stubVoiceFetch();
+    render(<Harness onFinish={() => {}} />);
     await toPreferences();
+
+    // The row's size is what the download below fetches.
+    const row = screen.getByText(en("onbExtraVoice"), { selector: "label" }).parentElement!;
+    expect(row.textContent).toContain(formatBytes(VOICE_BYTES, "en"));
 
     fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(api.gguf.downloadModel).toHaveBeenCalled());
-    expect(order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
+    expect(fetched).toHaveLength(0);
 
     finish("gpt-oss-20b-GGUF.gguf");
-    // A 12 GB card gets Gemma 4 12B for voice.
-    await waitFor(() => expect(order).toContain("download gemma-4-12b-it-GGUF.gguf"));
+    await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
+    expect(order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
+  });
+
+  it("downloads the recognizer the row names after the language changes", async () => {
+    const { finish } = freshMachine();
+    const fetched = stubVoiceFetch();
+    render(<Harness onFinish={() => {}} />);
+    await toPreferences();
+    fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+
+    for (let step = 0; step < 4; step++) fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
+    await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
+    fireEvent.click(screen.getByRole("button", { name: en("language") }));
+    fireEvent.click(screen.getByRole("option", { name: "Français" }));
+    for (const heading of ["onbSourceTitle", "onbModelTitle", "onbPrefsTitle", "onbReadyTitle"]) {
+      await waitFor(() => expect(continueButton(fr).disabled).toBe(false));
+      fireEvent.click(continueButton(fr));
+      await screen.findByRole("heading", { name: fr(heading) });
+    }
+
+    finish("gpt-oss-20b-GGUF.gguf");
+    await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(FRENCH_VOICE_FILES).sort()));
   });
 
   it("queues the image model the card and RAM can carry, into the image folder", async () => {
@@ -389,19 +461,20 @@ describe("an extra still downloading at Start", () => {
     await waitFor(() => expect(continueButton().disabled).toBe(false));
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbPrefsTitle") });
+    const fetched = stubVoiceFetch({ hold: true });
     fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
     machine.finish("gpt-oss-20b-GGUF.gguf");
-    await waitFor(() => expect(machine.order).toContain("download gemma-4-12b-it-GGUF.gguf"));
+    await waitFor(() => expect(fetched).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: en("onbStart") }));
     expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
-    // Asked for again by the model manager, which the main process joins to the transfer under way.
-    await waitFor(() =>
-      expect(machine.order.filter((entry) => entry === "download gemma-4-12b-it-GGUF.gguf")).toHaveLength(2),
-    );
+    // The voice parts carry on in the app; the model manager is never asked for a chat model.
+    fetched.release();
+    await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
+    expect(machine.order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
   });
 });
 

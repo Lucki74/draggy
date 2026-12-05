@@ -43,13 +43,6 @@ function statusText(kind: UpdatesKind, state: UpdaterState | null, t: Translate)
   switch (kind) {
     case "disabled":
       return { icon: "info", tone: "text-text-tertiary", label: t("updatesDisabled"), description: "" };
-    case "offline":
-      return {
-        icon: "wifi-slash",
-        tone: "text-text-tertiary",
-        label: t("updateOffline"),
-        description: joined(t("updateOfflineBody"), checkedLine("updateLastChecked", state, t)),
-      };
     case "checking":
       return {
         icon: "circle-notch",
@@ -112,7 +105,6 @@ export interface EngineInfo {
 
 export interface UpdatesViewProps {
   state: UpdaterState | null;
-  online: boolean;
   version: string | null;
   engine: EngineInfo | null;
   image: { name: string; suite: string } | null;
@@ -124,9 +116,9 @@ export interface UpdatesViewProps {
 }
 
 /** The tab itself, on plain values, so every state can be drawn without the main process. */
-export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall }: UpdatesViewProps) {
+export function UpdatesView({ state, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall }: UpdatesViewProps) {
   const later = useLaterVersion();
-  const kind = updatesKind(state, online);
+  const kind = updatesKind(state);
   const status = statusText(kind, state, t);
   const next = kind === "available" ? (state?.version ?? null) : null;
   const offered = state?.status === "available";
@@ -203,20 +195,6 @@ export function UpdatesView({ state, online, version, engine, image, autoUpdate,
   );
 }
 
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
-}
-
 const logged = () => swallowed("settings", "the main process already logged this call");
 
 export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
@@ -224,7 +202,6 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
   const [state, setState] = useState<UpdaterState | null>(null);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
   const [image, setImage] = useState<{ name: string; suite: string } | null>(null);
-  const online = useOnline();
 
   useEffect(() => {
     const api = window.draggy;
@@ -241,7 +218,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       .then((current) => {
         setState(current);
         // Nothing has been asked since launch, so the tab asks rather than show an old answer.
-        if (current.status === "idle" && navigator.onLine) updater.check().then(setState).catch(logged());
+        if (current.status === "idle") updater.check().then(setState).catch(logged());
       })
       .catch(logged());
     return updater.onState(setState);
@@ -251,7 +228,6 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
   return (
     <UpdatesView
       state={state}
-      online={online}
       version={version}
       engine={engine}
       image={image}

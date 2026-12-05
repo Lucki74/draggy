@@ -8,7 +8,7 @@ import { textSizePx } from "../app/settings";
 import { displayModelName } from "../llama";
 import { MODE_KEY, type AppMode } from "../app/modes";
 import { writeLocalStorage } from "../utils";
-import { tierFor } from "../voice/talkModel";
+import { speechDevice, voiceParts, type SpeechDevice } from "../voice/voiceParts";
 import { installedMatch, tierForEmbed } from "../embedModel";
 import { adoptInstalled, planFirstDownload, type FirstDownloadPlan } from "../boot/bootSequence";
 import { getRecommendedImageModel } from "../images/imageRecommendations";
@@ -49,17 +49,19 @@ interface Surroundings {
   /** Files of the image models already installed, for spotting the image rung on disk. */
   imageFiles: string[];
   modelsDir: string;
+  /** Which recognizer weights Talk will load here, which sets the Voice download's size. */
+  speechDevice: SpeechDevice;
 }
 
 const EXTRA_KINDS = ["voice", "library", "image"] as const;
 const EXTRA_LABELS = { voice: "onbExtraVoice", library: "onbExtraLibrary", image: "onbExtraImage" } as const;
 
-/** The extra each kind downloads on this machine, as its own feature would size it on first use. */
+/** The extra each kind downloads on this machine, as its own feature would size it on first use.
+ * Voice is the recognizer and the Supertonic voice only: Talk answers with the chat model. */
 function extraTiers(specs: SystemSpecs | null | undefined) {
   const vram = specs?.vram ?? 0;
   const image = getRecommendedImageModel(vram, { platform: specs?.platform, arch: specs?.arch, ram: specs?.ram, cpuModel: specs?.cpu });
   return {
-    voice: tierFor(vram),
     library: tierForEmbed(vram),
     image: { model: image.filename, reference: image.reference, label: image.label, downloadGB: image.sizeGB },
   };
@@ -126,18 +128,19 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   const loadSurroundings = useCallback(() => {
     if (!loadingRef.current) {
       loadingRef.current = (async () => {
-        const [plan, installed, status, listing, images] = await Promise.all([
+        const [plan, installed, status, listing, images, device] = await Promise.all([
           planFirstDownload(api ?? {}),
           api ? adoptInstalled(api, settings.modelName) : Promise.resolve(null),
           api?.gguf?.status().catch(swallowed("onboarding", "the main process already logged this call", null)),
           api?.gguf?.listModels().catch(swallowed("onboarding", "installed models unknown: treated as none", [])),
           api?.sd?.status().catch(swallowed("onboarding", "the main process already logged this call", null)),
+          speechDevice(),
         ]);
         const installedFiles = (listing ?? []).map((entry) => entry.filename);
         const imageFiles = (images?.models ?? [])
           .filter((entry) => entry.installed)
           .flatMap((entry) => entry.files.map((file) => file.filename));
-        const loaded = { plan, installed, installedFiles, imageFiles, modelsDir: status?.modelsDir ?? "" };
+        const loaded = { plan, installed, installedFiles, imageFiles, modelsDir: status?.modelsDir ?? "", speechDevice: device };
         setSurroundings(loaded);
         setChoice(
           (current) =>
@@ -195,21 +198,26 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
 
   const goTo = useCallback((target: StepId) => setStep(target), []);
 
+  const voice = useMemo(
+    () => surroundings && voiceParts(settings.language, surroundings.speechDevice, settings.neuralVoice),
+    [surroundings, settings.language, settings.neuralVoice],
+  );
+
   const offers = useMemo((): Record<ExtraKind, ExtraOffer | null> => {
-    if (!surroundings) return { voice: null, library: null, image: null };
+    if (!surroundings || !voice) return { voice: null, library: null, image: null };
     const tiers = extraTiers(surroundings.plan.specs);
     const offer = (tier: { model: string; reference: string; label: string; downloadGB: number }): ExtraOffer => ({
       label: tier.label,
       sizeBytes: tier.downloadGB * 1e9,
-      // The chosen model can double as the voice one, and then there is nothing to fetch.
       installed: Boolean(installedMatch(tier.model, surroundings.installedFiles)) || tier.reference === choice?.reference,
     });
     return {
-      voice: offer(tiers.voice),
+      // Files already in the cache are served from it, so nothing tells this offer apart as installed.
+      voice: { label: voice.label, sizeBytes: voice.parts.reduce((sum, part) => sum + part.bytes, 0), installed: false },
       library: offer(tiers.library),
       image: { ...offer(tiers.image), installed: surroundings.imageFiles.includes(tiers.image.model) },
     };
-  }, [surroundings, choice]);
+  }, [surroundings, voice, choice]);
 
   const chooseMode = useCallback((next: AppMode) => {
     setMode(next);
@@ -221,9 +229,13 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     if (step === "local" && choice) download.chooseModel(choice.reference, choice.installed);
     // The engine still installs for the Library and voice; no model of Draggy's own is fetched.
     if (step === "provider" && path === "provider") download.withoutModel();
-    if (step === "preferences" && surroundings) {
+    if (step === "preferences" && surroundings && voice) {
+      for (const extra of download.extras) {
+        if (extra.kind === "voice" && (!extrasChosen.voice || extra.reference !== voice.reference)) download.dropExtra(extra.reference);
+      }
+      if (extrasChosen.voice) download.queueExtra(voice.reference, voice.label, "voice", voice.parts);
       const tiers = extraTiers(surroundings.plan.specs);
-      for (const kind of EXTRA_KINDS) {
+      for (const kind of ["library", "image"] as const) {
         const tier = tiers[kind];
         if (extrasChosen[kind] && !offers[kind]?.installed) {
           download.queueExtra(tier.reference, tier.label, kind === "image" ? "image" : "model");
@@ -232,7 +244,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
       }
     }
     setStep(nextStep(steps, step));
-  }, [step, flowState, choice, download, path, steps, surroundings, extrasChosen, offers]);
+  }, [step, flowState, choice, download, path, steps, surroundings, voice, extrasChosen, offers]);
 
   const back = useCallback(() => setStep((current) => previousStep(steps, current)), [steps]);
 

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { swallowed } from "../logger";
 
-/** Checks for updates when the computer comes back online, as the Updates tab promises. The main
- * process ignores the call while first-run setup holds updates. */
+/** Re-checks for updates when the system reports a connection again. The main process ignores the
+ * call while first-run setup holds updates. */
 export function useRecheckOnline() {
   useEffect(() => {
     const recheck = () => {

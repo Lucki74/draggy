@@ -27,6 +27,8 @@ case "$os" in
   *) echo "unknown system $os" >&2; exit 1 ;;
 esac
 mkdir -p "$vendor/node" "$vendor/ffmpeg"
+# npm is replaced on every run so it follows a node pin change.
+rm -rf "$vendor/node/npm"
 version="$(field "$node_pin" version)"
 
 for arch in $arches; do
@@ -41,7 +43,6 @@ for arch in $arches; do
   echo "fetched node $version ($arch)"
   # npm is plain JavaScript, so one copy serves every architecture.
   if [ ! -f "$vendor/node/npm/bin/npm-cli.js" ]; then
-    rm -rf "$vendor/node/npm"
     cp -R "$work/${archive%.tar.*}/lib/node_modules/npm" "$vendor/node/npm"
     echo "fetched npm from node $version"
   fi

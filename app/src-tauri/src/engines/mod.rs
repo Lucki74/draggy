@@ -17,6 +17,7 @@ pub mod tier_planner;
 pub mod tier_stats;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use draggy_engine::binary_manager::{engine_environment, has_nvidia_driver};
@@ -98,6 +99,8 @@ pub struct Engines {
     pub colibri: colibri::ColibriServer,
     pub sd: sd_server::SdServer,
     pub embed: embed_server::EmbedServer,
+    /// Set once a model start has tried to repair the engine; the next app run tries again.
+    pub repair_tried: AtomicBool,
 }
 
 pub fn host_platform() -> Platform {
@@ -152,6 +155,7 @@ impl Engines {
             colibri: colibri::ColibriServer::new(),
             sd: sd_server::SdServer::new(),
             embed: embed_server::EmbedServer::new(),
+            repair_tried: AtomicBool::new(false),
         }
     }
 

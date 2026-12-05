@@ -5,15 +5,16 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_engine::binary_manager::{
-    BinaryError, Downloader, Extractor, SetupFailure, SetupOutcome, Toolkit, download_engine,
-    ensure_engine_ready, ms_from_iso, read_engine_meta, server_for_start,
+    BinaryError, Downloader, Extractor, SetupFailure, SetupOutcome, Toolkit, detect_gpu_runner,
+    download_engine, ensure_engine_ready, ms_from_iso, read_engine_meta, server_for_start,
 };
+use draggy_engine::card_probe;
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
 use draggy_engine::cpu_topology::{CpuTopology, detect, mac_topology};
 use draggy_engine::engine_updater::{UpdateStatus, check_for_update, probe_engine};
@@ -29,6 +30,7 @@ use draggy_web::policy::UrlPolicy;
 struct ScriptedRunner {
     table: Vec<(&'static str, bool, &'static str)>,
     seen: Mutex<Vec<String>>,
+    timeouts: Mutex<Vec<Duration>>,
 }
 
 impl ScriptedRunner {
@@ -36,6 +38,7 @@ impl ScriptedRunner {
         Self {
             table,
             seen: Mutex::new(Vec::new()),
+            timeouts: Mutex::new(Vec::new()),
         }
     }
 }
@@ -46,6 +49,10 @@ impl CommandRunner for ScriptedRunner {
         self.seen
             .lock()
             .map(|mut seen| seen.push(line.clone()))
+            .ok();
+        self.timeouts
+            .lock()
+            .map(|mut limits| limits.push(spec.timeout))
             .ok();
         let (_, success, stdout) = self.table.iter().find(|(key, _, _)| line.contains(key))?;
         Some(CommandOutput {
@@ -608,6 +615,7 @@ async fn a_file_without_a_checksum_is_never_unpacked() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -650,6 +658,7 @@ async fn a_checksum_that_does_not_match_stops_the_download() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -684,6 +693,7 @@ async fn a_download_from_an_untrusted_address_is_refused_before_it_starts() {
         stage.path(),
         profile,
         Some(&entry),
+        false,
         &no_progress,
     )
     .await;
@@ -1316,9 +1326,16 @@ async fn start_with(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFai
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = toolkit(&runner, net, &extract, &policy, &clock);
-    server_for_start(&platform, user_data, || {
-        ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress)
-    })
+    server_for_start(
+        &runner,
+        &platform,
+        user_data,
+        0.0,
+        false,
+        false,
+        &AtomicBool::new(false),
+        |_| ensure_engine_ready(&kit, &platform, user_data, 0.0, false, &no_progress),
+    )
     .await
 }
 
@@ -1449,4 +1466,579 @@ async fn a_model_start_cut_off_mid_download_leaves_nothing_installed_and_the_nex
         Some("b500")
     );
     assert!(!PathBuf::from(format!("{}.staging", llama.display())).exists());
+}
+
+/// What a ROCm build's `llama-bench` prints when it computed on the card.
+const BENCH_ON_THE_CARD: &str =
+    r#"{"backends": "ROCm", "gpu_info": "AMD Radeon RX 7900 XT", "avg_ts": 9000.0}"#;
+/// What it prints when it could not load its GPU backend and ran on the processor.
+const BENCH_ON_THE_CPU: &str = r#"{"backends": "CPU", "gpu_info": "", "avg_ts": 900.0}"#;
+
+/// A model start with no server running, on a PC with a 20 GB card, as the app runs it, in an app run of its own.
+async fn start_on(
+    platform: &Platform,
+    runner: &ScriptedRunner,
+    net: &FakeNet,
+    user_data: &Path,
+    nvidia: bool,
+) -> Result<PathBuf, SetupFailure> {
+    let app_run = AtomicBool::new(false);
+    start_in_run(platform, runner, net, user_data, nvidia, &app_run).await
+}
+
+/// The same start inside an app run that `tried` stands for.
+async fn start_in_run(
+    platform: &Platform,
+    runner: &ScriptedRunner,
+    net: &FakeNet,
+    user_data: &Path,
+    nvidia: bool,
+    tried: &AtomicBool,
+) -> Result<PathBuf, SetupFailure> {
+    let server = platform.server_name();
+    let backend = if platform.os == Os::Windows {
+        "ggml-vulkan.dll"
+    } else {
+        "libggml-vulkan.so"
+    };
+    let extract = FakeExtract {
+        files: vec![server, backend],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(runner, net, &extract, &policy, &clock);
+    server_for_start(
+        runner,
+        platform,
+        user_data,
+        20.0,
+        nvidia,
+        false,
+        tried,
+        |_| ensure_engine_ready(&kit, platform, user_data, 20.0, nvidia, &no_progress),
+    )
+    .await
+}
+
+/// A model start on a Windows PC with an AMD card and no NVIDIA driver, whose `llama-bench` answers from `bench`.
+async fn start_on_windows_with(
+    bench: Vec<(&'static str, bool, &'static str)>,
+    net: &FakeNet,
+    user_data: &Path,
+) -> Result<PathBuf, SetupFailure> {
+    let local = tempfile::tempdir().expect("temp dir");
+    let runner = ScriptedRunner::new(bench);
+    start_on(
+        &windows_with(local.path(), ""),
+        &runner,
+        net,
+        user_data,
+        false,
+    )
+    .await
+}
+
+/// The same start where the ROCm build cannot use the card, as llama.cpp's Windows zip ships.
+async fn start_on_windows(net: &FakeNet, user_data: &Path) -> Result<PathBuf, SetupFailure> {
+    start_on_windows_with(
+        vec![("llama-bench", true, BENCH_ON_THE_CPU)],
+        net,
+        user_data,
+    )
+    .await
+}
+
+fn probes(runner: &ScriptedRunner) -> usize {
+    let seen = runner.seen.lock().expect("lock");
+    seen.iter()
+        .filter(|line| line.contains("llama-bench"))
+        .count()
+}
+
+/// The app's engine folder as an earlier install left it: the server, one backend and `engine.json`.
+fn engine_left_by(llama: &Path, server: &str, backend: &str, variant: &str) {
+    write(&llama.join(server), "x");
+    write(&llama.join(backend), "x");
+    write(
+        &llama.join("engine.json"),
+        &format!(r#"{{"tag":"b400","variant":"{variant}"}}"#),
+    );
+}
+
+fn variant(llama: &Path) -> Option<String> {
+    read_engine_meta(llama)
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+}
+
+fn windows_listing(age_days: i64) -> String {
+    releases(&[release(
+        "b500",
+        age_days,
+        now(),
+        &[
+            "llama-b500-bin-win-rocm-10.0-x64.zip",
+            "llama-b500-bin-win-vulkan-x64.zip",
+            "llama-b500-bin-win-cpu-x64.zip",
+            "llama-b500-bin-win-cuda-12.4-x64.zip",
+            "cudart-llama-bin-win-cuda-12.4-x64.zip",
+            "llama-b500-bin-ubuntu-vulkan-x64.tar.gz",
+            "llama-b500-bin-ubuntu-x64.tar.gz",
+        ],
+    )])
+}
+
+#[tokio::test]
+async fn a_model_start_replaces_a_rocm_engine_that_cannot_use_the_card_with_vulkan() {
+    // The zip as shipped runs on the processor; a build whose rocBLAS lacks the card's kernels aborts, also after
+    // naming the card; a run out of time reads as failed too.
+    let cases = [
+        vec![("llama-bench", true, BENCH_ON_THE_CPU)],
+        vec![("llama-bench", false, "")],
+        vec![("llama-bench", false, BENCH_ON_THE_CARD)],
+    ];
+    for bench in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+
+        let started = start_on_windows_with(bench, &net, user_data.path()).await;
+
+        assert_eq!(started, Ok(llama.join("llama-server.exe")));
+        assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+        assert_eq!(variant(&llama).as_deref(), Some("vulkan"));
+        assert!(llama.join("ggml-vulkan.dll").exists());
+        assert!(!llama.join("ggml-hip.dll").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_working_rocm_engine_is_never_replaced() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CARD)]);
+
+    for _ in 0..2 {
+        let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+        assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    }
+
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+    assert!(llama.join("ggml-hip.dll").exists());
+    assert_eq!(variant(&llama).as_deref(), Some("rocm-10.0"));
+    // The app runs it as a GPU engine, and setup finds nothing to install.
+    let runner_type = detect_gpu_runner(&platform, &llama, 20.0, false).runner_type;
+    assert_eq!(runner_type, "rocm");
+    let kit_runner = ScriptedRunner::new(vec![]);
+    let extract = FakeExtract { files: vec![] };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(&kit_runner, &net, &extract, &policy, &clock);
+    let setup =
+        ensure_engine_ready(&kit, &platform, user_data.path(), 20.0, false, &no_progress).await;
+    assert!(matches!(
+        setup,
+        SetupOutcome::Ready {
+            runner_type: "rocm",
+            ..
+        }
+    ));
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_rocm_engine_whose_probe_could_not_run_is_kept_and_asked_again() {
+    // `llama-bench` did not start, then the model file could not be written: neither says anything about the card.
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+    fs::create_dir(format!("{}.probe.gguf", llama.display())).expect("dir in the way");
+    let again = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(again, Ok(llama.join("llama-server.exe")));
+    assert_eq!(probes(&runner), 1);
+    assert_eq!(net.texts.load(Ordering::Relaxed), 0);
+    assert!(llama.join("ggml-hip.dll").exists());
+    assert_eq!(card_probe::recorded(&read_engine_meta(&llama)), None);
+}
+
+#[tokio::test]
+async fn a_repair_is_tried_once_per_app_run() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    // GitHub unreachable, then a release younger than three days.
+    for listing in [String::new(), windows_listing(1)] {
+        for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
+            let user_data = tempfile::tempdir().expect("temp dir");
+            engine_left_by(
+                &platform.engine_dir(user_data.path()),
+                "llama-server.exe",
+                backend,
+                old,
+            );
+            let net = FakeNet::new(&listing, b"abc");
+            let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CPU)]);
+            let requests =
+                || net.texts.load(Ordering::Relaxed) + net.downloads.load(Ordering::Relaxed);
+
+            let app_run = AtomicBool::new(false);
+            let mut counts = vec![];
+            for _ in 0..3 {
+                let _ =
+                    start_in_run(&platform, &runner, &net, user_data.path(), false, &app_run).await;
+                counts.push(requests());
+            }
+            let next_run = AtomicBool::new(false);
+            let _ =
+                start_in_run(&platform, &runner, &net, user_data.path(), false, &next_run).await;
+            counts.push(requests());
+
+            let first = counts[0];
+            assert!(first > 0, "{old}");
+            assert_eq!(counts, vec![first, first, first, 2 * first], "{old}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cpu_engine_is_never_replaced_by_another_cpu_build() {
+    // The newest settled release has no Vulkan zip, so a repair would pick the CPU zip again.
+    let listing = releases(&[release(
+        "b500",
+        10,
+        now(),
+        &["llama-b500-bin-win-cpu-x64.zip"],
+    )]);
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-cpu.dll", "cpu");
+    let net = FakeNet::new(&listing, b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        read_engine_meta(&llama).get("tag").and_then(|v| v.as_str()),
+        Some("b400")
+    );
+}
+
+#[tokio::test]
+async fn a_repair_downloads_and_never_adopts_a_server_found_elsewhere() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let ollama = local
+        .path()
+        .join("Programs")
+        .join("Ollama")
+        .join("lib")
+        .join("ollama");
+    write(&ollama.join("llama-server.exe"), "x");
+    write(&ollama.join("ggml-base.dll"), "x");
+    write(&ollama.join("vulkan").join("ggml-vulkan.dll"), "x");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-cpu.dll", "cpu");
+    let net = FakeNet::new(&windows_listing(10), b"abc");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = start_on(&platform, &runner, &net, user_data.path(), false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(variant(&llama).as_deref(), Some("vulkan"));
+}
+
+#[tokio::test]
+async fn the_probe_answer_is_not_asked_twice_for_the_same_engine() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let offline = FakeNet::new("", b"abc");
+    for bench in [BENCH_ON_THE_CARD, BENCH_ON_THE_CPU] {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = platform.engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+        let runner = ScriptedRunner::new(vec![("llama-bench", true, bench)]);
+
+        for _ in 0..3 {
+            let started = start_on(&platform, &runner, &offline, user_data.path(), false).await;
+            assert_eq!(started, Ok(llama.join("llama-server.exe")));
+        }
+        assert_eq!(probes(&runner), 1, "{bench}");
+
+        // Another build in the same folder is asked again.
+        let mut meta = read_engine_meta(&llama);
+        meta.insert("tag".to_owned(), "b401".into());
+        let text = serde_json::to_string(&meta).expect("json");
+        fs::write(llama.join("engine.json"), text).expect("write");
+        let _ = start_on(&platform, &runner, &offline, user_data.path(), false).await;
+        assert_eq!(probes(&runner), 2, "{bench}");
+    }
+}
+
+#[tokio::test]
+async fn the_probe_has_a_time_limit_and_leaves_no_model_behind() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-hip.dll", "rocm-10.0");
+    let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CARD)]);
+
+    let _ = start_on(
+        &platform,
+        &runner,
+        &FakeNet::new("", b""),
+        user_data.path(),
+        false,
+    )
+    .await;
+
+    let limits = runner.timeouts.lock().expect("lock").clone();
+    assert_eq!(limits.len(), 1);
+    assert!(limits[0] > Duration::ZERO && limits[0] <= Duration::from_secs(60));
+    let left: Vec<_> = fs::read_dir(llama.parent().expect("parent"))
+        .expect("read")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(left, vec![std::ffi::OsString::from("llama")]);
+}
+
+#[tokio::test]
+async fn a_model_start_replaces_a_cpu_engine_on_a_pc_with_a_card() {
+    let local = tempfile::tempdir().expect("temp dir");
+    // No NVIDIA driver takes Vulkan on both systems; an NVIDIA driver takes CUDA, as a first install would.
+    let cases = [
+        (windows_with(local.path(), ""), false, "vulkan", 1),
+        (linux(), false, "vulkan", 1),
+        (windows_with(local.path(), ""), true, "cuda-12.4", 2),
+    ];
+    for (platform, nvidia, wanted, downloads) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = platform.engine_dir(user_data.path());
+        let old_backend = if platform.os == Os::Windows {
+            "ggml-cpu.dll"
+        } else {
+            "libggml-cpu.so"
+        };
+        engine_left_by(&llama, platform.server_name(), old_backend, "cpu");
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+        let runner = ScriptedRunner::new(vec![]);
+
+        let started = start_on(&platform, &runner, &net, user_data.path(), nvidia).await;
+
+        assert_eq!(started, Ok(llama.join(platform.server_name())), "{wanted}");
+        assert_eq!(net.downloads.load(Ordering::Relaxed), downloads, "{wanted}");
+        assert_eq!(variant(&llama).as_deref(), Some(wanted));
+        assert!(!llama.join(old_backend).exists(), "{wanted}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_start_keeps_the_old_engine_when_the_new_one_cannot_be_fetched() {
+    // Offline, then a release younger than three days.
+    for listing in [String::new(), windows_listing(1)] {
+        for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
+            let user_data = tempfile::tempdir().expect("temp dir");
+            let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+            engine_left_by(&llama, "llama-server.exe", backend, old);
+            let net = FakeNet::new(&listing, b"abc");
+
+            let started = start_on_windows(&net, user_data.path()).await;
+
+            assert_eq!(started, Ok(llama.join("llama-server.exe")), "{old}");
+            assert_eq!(net.downloads.load(Ordering::Relaxed), 0, "{old}");
+            assert!(llama.join(backend).exists(), "{old}");
+            assert_eq!(variant(&llama).as_deref(), Some(old));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_model_start_on_an_engine_the_repair_does_not_concern_makes_no_request() {
+    let cases = [
+        ("vulkan", "ggml-vulkan.dll"),
+        ("cuda-12.4", "ggml-cuda.dll"),
+        ("adopted", "ggml-cpu.dll"),
+    ];
+    for (variant, backend) in cases {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = windows_with(user_data.path(), "").engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", backend, variant);
+        let net = FakeNet::new(&windows_listing(10), b"abc");
+
+        let started = start_on_windows(&net, user_data.path()).await;
+
+        assert_eq!(started, Ok(llama.join("llama-server.exe")), "{variant}");
+        assert_eq!(net.texts.load(Ordering::Relaxed), 0, "{variant}");
+    }
+
+    // A CPU build with no card to use, and on Windows on Arm, which has no GPU build.
+    let local = tempfile::tempdir().expect("temp dir");
+    let arm = Platform::new(
+        Os::Windows,
+        Arch::Arm64,
+        Env::new([("LOCALAPPDATA", local.path().to_string_lossy().into_owned())]),
+    );
+    for (platform, vram) in [(windows_with(local.path(), ""), 0.0), (arm, 20.0)] {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let llama = platform.engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", "ggml-cpu.dll", "cpu");
+        let runner = ScriptedRunner::new(vec![]);
+        let started = server_for_start(
+            &runner,
+            &platform,
+            user_data.path(),
+            vram,
+            false,
+            false,
+            &AtomicBool::new(false),
+            |_| async { panic!("a CPU engine was set up again") },
+        )
+        .await;
+        assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    }
+
+    // A Linux ROCm folder keeps ROCm and is not probed.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server", "libggml-hip.so", "rocm-10.0");
+    let runner = ScriptedRunner::new(vec![]);
+
+    let started = server_for_start(
+        &runner,
+        &linux(),
+        user_data.path(),
+        20.0,
+        false,
+        false,
+        &AtomicBool::new(false),
+        |_| async { panic!("a Linux ROCm engine was set up again") },
+    )
+    .await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(probes(&runner), 0);
+}
+
+#[tokio::test]
+async fn an_engine_is_not_replaced_while_its_server_runs() {
+    // Windows refuses to move a folder whose server is running, so a repair then would download for nothing.
+    for (old, backend) in [("rocm-10.0", "ggml-hip.dll"), ("cpu", "ggml-cpu.dll")] {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let local = tempfile::tempdir().expect("temp dir");
+        let platform = windows_with(local.path(), "");
+        let llama = platform.engine_dir(user_data.path());
+        engine_left_by(&llama, "llama-server.exe", backend, old);
+        let runner = ScriptedRunner::new(vec![]);
+
+        let started = server_for_start(
+            &runner,
+            &platform,
+            user_data.path(),
+            20.0,
+            false,
+            true,
+            &AtomicBool::new(false),
+            |_| async { panic!("a repair started while the server runs") },
+        )
+        .await;
+
+        assert_eq!(started, Ok(llama.join("llama-server.exe")), "{old}");
+        assert_eq!(probes(&runner), 0, "{old}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_start_says_why_it_installs() {
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let reason = |user_data: PathBuf| {
+        let platform = &platform;
+        async move {
+            let runner = ScriptedRunner::new(vec![("llama-bench", true, BENCH_ON_THE_CPU)]);
+            let seen = Mutex::new("");
+            let _ = server_for_start(
+                &runner,
+                platform,
+                &user_data,
+                20.0,
+                false,
+                false,
+                &AtomicBool::new(false),
+                |why| {
+                    *seen.lock().expect("lock") = why;
+                    async {
+                        SetupOutcome::NotReady(SetupFailure {
+                            error: "offline".to_owned(),
+                            cause: "unreachable",
+                        })
+                    }
+                },
+            )
+            .await;
+            seen.into_inner().expect("lock")
+        }
+    };
+
+    let empty = tempfile::tempdir().expect("temp dir");
+    assert_eq!(
+        reason(empty.path().to_path_buf()).await,
+        "found no engine; installing it"
+    );
+    for (old, backend, why) in [
+        (
+            "rocm-10.0",
+            "ggml-hip.dll",
+            "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
+        ),
+        (
+            "cpu",
+            "ggml-cpu.dll",
+            "replacing the CPU engine with a build for the graphics card",
+        ),
+    ] {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        engine_left_by(
+            &platform.engine_dir(user_data.path()),
+            "llama-server.exe",
+            backend,
+            old,
+        );
+        assert_eq!(reason(user_data.path().to_path_buf()).await, why);
+    }
+}
+
+#[tokio::test]
+async fn an_engine_left_only_in_the_old_folder_is_put_back() {
+    // A kill between the two renames of a replacement leaves the engine in `llama.old` and none in `llama`.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = linux().engine_dir(user_data.path());
+    let old = PathBuf::from(format!("{}.old", llama.display()));
+    write(&old.join("llama-server"), "x");
+    let offline = FakeNet::new("", b"abc");
+
+    let started = start_with(&offline, user_data.path()).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(offline.downloads.load(Ordering::Relaxed), 0);
+    assert!(!old.exists());
 }

@@ -2,6 +2,7 @@
 //! on, and what its output and failures say. Shells run the processes; this crate decides what to run.
 
 pub mod binary_manager;
+pub mod card_probe;
 pub mod colibri_runtime;
 pub mod command;
 pub mod cpu_topology;

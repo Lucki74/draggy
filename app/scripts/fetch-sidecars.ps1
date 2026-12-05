@@ -1,5 +1,7 @@
 # Fetches the pinned node.exe (with npm), ffmpeg.exe, and ffprobe.exe for Windows into vendor/ and checks every SHA-256.
 $ErrorActionPreference = 'Stop'
+# The progress bar slows Invoke-WebRequest and Expand-Archive many times over in Windows PowerShell 5.1.
+$ProgressPreference = 'SilentlyContinue'
 Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility, Microsoft.PowerShell.Archive -ErrorAction Stop
 
 $here = $PSScriptRoot
@@ -29,6 +31,7 @@ try {
   $nodeZipName = "node-$nodeVer-win-x64.zip"
   $nodeZip = Join-Path $work $nodeZipName
   Invoke-WebRequest -Uri "https://nodejs.org/dist/$nodeVer/$nodeZipName" -OutFile $nodeZip -UseBasicParsing
+  Assert-Sha256 $nodeZip $nodePin.archiveSha256
   $nodeExtract = Join-Path $work 'node'
   Expand-Archive -LiteralPath $nodeZip -DestinationPath $nodeExtract -Force
   $nodeRoot = Join-Path $nodeExtract "node-$nodeVer-win-x64"
@@ -37,16 +40,16 @@ try {
   Copy-Item -LiteralPath $nodeExe -Destination (Join-Path $nodeDir 'node.exe') -Force
   Write-Output "fetched node $nodeVer"
 
+  # Replaced on every run so npm follows a node pin change.
   $npmDest = Join-Path $nodeDir 'npm'
-  if (-not (Test-Path (Join-Path $npmDest 'bin\npm-cli.js'))) {
-    if (Test-Path $npmDest) { Remove-Item -Recurse -Force $npmDest }
-    Copy-Item -Recurse -Force -LiteralPath (Join-Path $nodeRoot 'node_modules\npm') -Destination $npmDest
-    Write-Output "fetched npm from node $nodeVer"
-  }
+  if (Test-Path $npmDest) { Remove-Item -Recurse -Force $npmDest }
+  Copy-Item -Recurse -Force -LiteralPath (Join-Path $nodeRoot 'node_modules\npm') -Destination $npmDest
+  Write-Output "fetched npm from node $nodeVer"
 
   $ffPin = Get-Content -Raw (Join-Path $here 'ffmpeg-pin.json') | ConvertFrom-Json
-  $ffZip = Join-Path $work 'ffmpeg.zip'
+  $ffZip = Join-Path $work (Split-Path -Leaf $ffPin.source)
   Invoke-WebRequest -Uri $ffPin.source -OutFile $ffZip -UseBasicParsing
+  Assert-Sha256 $ffZip $ffPin.archiveSha256
   $ffExtract = Join-Path $work 'ffmpeg'
   Expand-Archive -LiteralPath $ffZip -DestinationPath $ffExtract -Force
 

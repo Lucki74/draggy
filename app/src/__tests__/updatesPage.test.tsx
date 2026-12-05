@@ -10,7 +10,7 @@ import { SETTINGS_KEY } from "../storage";
 import { putOff } from "../updates/offer";
 import type { AppSettings, UpdaterState } from "../types";
 
-/** The Updates tab: each state the main process can report, the versions of each part, and offline. */
+/** The Updates tab: each state the main process can report and the versions of each part. */
 
 const t = (key: string) => translations.en[key] ?? key;
 
@@ -195,16 +195,42 @@ describe("the Updates tab", () => {
     expect(screen.getByText("GitHub did not send the update. Try again later.")).toBeTruthy();
   });
 
-  it("says the computer is offline and comes back when it is online", async () => {
+  it("keeps checking enabled even when navigator.onLine is false", async () => {
+    setOnline(false);
+    const checked = at(1, 22, 40);
+    await show({ status: "current", checkedAt: checked });
+    expect(screen.getByText("Draggy is up to date")).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+    const button = screen.getByRole("button", { name: "Check for updates" });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    await act(async () => button.click());
+    expect(api.check).toHaveBeenCalledOnce();
+  });
+
+  it("asks on opening even when navigator.onLine is false", async () => {
+    setOnline(false);
+    await show({ status: "idle" });
+    expect(api.check).toHaveBeenCalledOnce();
+    expect(screen.getByText("Checking for updates…")).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+  });
+
+  it("shows the actual network failure when a check fails while navigator.onLine is false", async () => {
     setOnline(false);
     const checked = at(1, 22, 40);
     await show({ status: "error", failed: "check", reason: "unreachable", checkedAt: checked });
-    expect(screen.getByText("This computer is offline")).toBeTruthy();
-    expect(screen.getByText(`Draggy checks again once it is back online. Last checked yesterday at ${clock(checked)}.`)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Check for updates" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("The check failed")).toBeTruthy();
+    expect(
+      screen.getByText(
+        `Draggy could not reach GitHub. Check the internet connection, and any proxy or firewall. Last successful check yesterday at ${clock(checked)}.`,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("This computer is offline")).toBeNull();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    await act(async () => retry.click());
+    expect(api.check).toHaveBeenCalledOnce();
 
-    setOnline(true);
-    await act(async () => window.dispatchEvent(new Event("online")));
     await push({ status: "current", checkedAt: checked });
     expect(screen.getByText("Draggy is up to date")).toBeTruthy();
   });
@@ -239,18 +265,16 @@ describe("the Updates tab", () => {
 });
 
 describe("the update state", () => {
-  it("maps every status, offline only while nothing is on its way in", () => {
-    const kind = (status: UpdaterState["status"], online = true) => updatesKind(base({ status }), online);
+  it("maps every updater status to its display kind", () => {
+    const kind = (status: UpdaterState["status"]) => updatesKind(base({ status }));
     expect(kind("current")).toBe("current");
     expect(kind("idle")).toBe("checking");
     expect(kind("checking")).toBe("checking");
     expect(kind("available")).toBe("available");
-    expect(kind("downloading", false)).toBe("available");
+    expect(kind("downloading")).toBe("available");
     expect(kind("installing")).toBe("available");
     expect(kind("error")).toBe("failed");
-    expect(kind("current", false)).toBe("offline");
-    expect(kind("error", false)).toBe("offline");
-    expect(kind("disabled", false)).toBe("disabled");
+    expect(kind("disabled")).toBe("disabled");
   });
 
   it("writes older days as a date", () => {

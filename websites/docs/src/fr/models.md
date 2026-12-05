@@ -72,7 +72,7 @@ Un Mac n'a pas de mémoire vidéo séparée : Draggy utilise 75 % de sa mémoire
 | À partir de 128 Go | Qwen 3.8 Flash-Next, Q3 | Qwen 3.8 Flash-Next |
 | À partir de 192 Go | DeepSeek V4 Flash, Q3 | DeepSeek V4 Flash |
 
-Un Mac à processeur Intel n'est pas un Mac Apple silicon. Draggy dimensionne ses modèles avec les règles de la section Windows et Linux ci-dessus.
+Sur macOS, Draggy prend en charge Apple silicon uniquement. Les Mac à processeur Intel ne sont pas pris en charge.
 
 ## Lire le chiffre GPU
 
@@ -84,4 +84,4 @@ Le bouton corbeille supprime un modèle, même celui qu'un rôle utilise. Ce rô
 
 ## Le modèle vocal
 
-Le [mode vocal](doc:voice) utilise son propre modèle, réglé dans `Paramètres → Chat → [Parler](doc:glossary#talk)`.
+Le [mode vocal](doc:voice) répond avec le modèle du chat. Pour lui en donner un autre, choisissez-le dans `Paramètres → Chat → [Parler](doc:glossary#talk)`.

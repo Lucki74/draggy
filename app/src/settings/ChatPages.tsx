@@ -297,7 +297,7 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
             label={t("talkModel")}
             value={settings.voiceModel}
             options={[
-              { id: "", label: t("automatic") },
+              { id: "", label: t("sameAsActiveModel") },
               ...selectableModels(manager.installed).map((entry) => ({
                 id: entry.name,
                 label: entry.name,

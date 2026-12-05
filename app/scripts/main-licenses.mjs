@@ -41,6 +41,12 @@ const handListed = [
     url: "https://code.videolan.org/videolan/dav1d",
     note: "Linked into the ffmpeg and ffprobe sidecars on every system to decode AV1",
   },
+  {
+    name: "Python",
+    license: "PSF-2.0",
+    url: "https://www.python.org/downloads/source/",
+    note: "The embeddable Python 3.14 ships in the Windows installer's python folder",
+  },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>
   [name, `License: ${license}`, `Source: ${url}`, `Note: ${note}`].join("\n"),
