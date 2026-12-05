@@ -29,6 +29,10 @@ known-folders = "1"
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal", "process"] }
 
+# Unpacks the sandbox's root disk on macOS, which ships no zstd.
+[target.'cfg(target_os = "macos")'.dependencies]
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+
 [dev-dependencies]
 draggy-diagnostics = { path = "../diagnostics" }
 draggy-testkit = { path = "../testkit" }
