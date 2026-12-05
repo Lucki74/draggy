@@ -12,8 +12,14 @@ fn names_the_model_without_a_canned_reply() {
 fn a_local_file_gives_its_model_name() {
     let note = model_identity_note(Some("Qwen4-35B-A3B-UD-Q4_K_XL.gguf"), None);
     assert!(note.contains("say so plainly: Qwen4-35B-A3B, running on llama.cpp."));
-    assert_eq!(local_model_name("models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"), "Qwen4-35B-A3B");
-    assert_eq!(local_model_name("Llama-3.1-8B-Instruct.IQ3_XS.gguf"), "Llama-3.1-8B-Instruct");
+    assert_eq!(
+        local_model_name("models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"),
+        "Qwen4-35B-A3B"
+    );
+    assert_eq!(
+        local_model_name("Llama-3.1-8B-Instruct.IQ3_XS.gguf"),
+        "Llama-3.1-8B-Instruct"
+    );
     assert_eq!(local_model_name("gemma-3-4b-it-BF16.gguf"), "gemma-3-4b-it");
 }
 
@@ -31,7 +37,9 @@ fn an_unknown_provider_makes_no_price_claim() {
     let note = model_identity_note(Some("@lan/llama3"), None);
     assert!(note.contains("You are llama3, running on lan inside Draggy."));
     assert!(note.contains("never state a price"));
-    assert!(model_identity_note(Some("@lan/llama3"), Some(false)).contains("server of the user's own"));
+    assert!(
+        model_identity_note(Some("@lan/llama3"), Some(false)).contains("server of the user's own")
+    );
 }
 
 #[test]

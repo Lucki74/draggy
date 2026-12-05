@@ -304,7 +304,12 @@ pub struct SystemPromptInput<'a> {
 pub fn model_identity_note(model: Option<&str>, cloud: Option<bool>) -> String {
     let clean = |text: &str| -> String {
         let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        collapsed.chars().take(80).collect::<String>().trim().to_owned()
+        collapsed
+            .chars()
+            .take(80)
+            .collect::<String>()
+            .trim()
+            .to_owned()
     };
     let model = model.unwrap_or_default();
     let mut name = clean(model);
@@ -329,11 +334,14 @@ pub fn model_identity_note(model: Option<&str>, cloud: Option<bool>) -> String {
             ),
         }
     } else {
-        let file = clean(&local_model_name(model.strip_prefix("gguf:").unwrap_or(model)));
+        let file = clean(&local_model_name(
+            model.strip_prefix("gguf:").unwrap_or(model),
+        ));
         if !file.is_empty() {
             name = file;
         }
-        "It runs on this computer in Draggy's local engine, so replies cost nothing per request.".to_owned()
+        "It runs on this computer in Draggy's local engine, so replies cost nothing per request."
+            .to_owned()
     };
     format!(
         "<model_identity>
@@ -366,7 +374,11 @@ pub fn local_model_name(file: &str) -> String {
     if bytes.len() >= 15 {
         let tail = &bytes[bytes.len() - 15..];
         let digits = |range: std::ops::Range<usize>| tail[range].iter().all(u8::is_ascii_digit);
-        if tail[0] == b'-' && digits(1..6) && tail[6..10].eq_ignore_ascii_case(b"-of-") && digits(10..15) {
+        if tail[0] == b'-'
+            && digits(1..6)
+            && tail[6..10].eq_ignore_ascii_case(b"-of-")
+            && digits(10..15)
+        {
             name = &name[..name.len() - 15];
         }
     }
