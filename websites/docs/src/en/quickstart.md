@@ -25,7 +25,7 @@ Write in the composer on the Chat side and send it. Draggy loads the model into 
 
 ## 4. Open a project in Code
 
-To work on files, switch to Code with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> and give it a [project](doc:projects) folder. In the default mode it asks before it runs a command, and every edit can be undone. [Permissions](doc:permissions) describes the modes.
+To work on files, switch to Code with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>X</kbd> on macOS) and give it a [project](doc:projects) folder. In the default mode it asks before it runs a command, and every edit can be undone. [Permissions](doc:permissions) describes the modes.
 
 ## Where to go next
 

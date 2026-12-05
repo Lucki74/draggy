@@ -4,7 +4,7 @@ description: "Two sides, each with its own history, model and settings."
 section: use
 ---
 
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> switches between them.
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>X</kbd> on macOS) switches between them.
 
 Nothing set on one side reaches the other. Code works inside one folder and shows every change as a diff.
 
@@ -22,7 +22,7 @@ Nothing set on one side reaches the other. Code works inside one folder and show
 | --- | --- |
 | Off / Low / Medium / High / Max | How hard the model thinks. Off turns reasoning off rather than asking for less. |
 | On / Off | Whether it may use the web. |
-| Model name | The model answering. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> opens the model menu. |
+| Model name | The model answering. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> on macOS) opens the model menu. |
 | Context wheel | How full the window is. Click for the breakdown. |
 
 Type `/` for slash commands: `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, or any enabled [skill](doc:glossary#skill). `/permissions`, `/memory` and `/init` work in Code only.
@@ -49,7 +49,7 @@ Below it, **Subagent models** has three rows, **Weak**, **Medium** and **Strong*
 
 ## Queueing messages
 
-While a reply is generating, type a follow-up and press <kbd>Enter</kbd> to steer: the note goes into the running reply. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to queue it for the next turn, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> to interrupt and send now. Queued messages are saved, so they survive a restart. A steer note can be taken back with **Take back and edit** before the next turn, then changed.
+While a reply is generating, type a follow-up and press <kbd>Enter</kbd> to steer: the note goes into the running reply. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to queue it for the next turn, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> to interrupt and send now. On macOS, press <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>. Queued messages are saved, so they survive a restart. A steer note can be taken back with **Take back and edit** before the next turn, then changed.
 
 ## Rewinding to a message {#rewind}
 

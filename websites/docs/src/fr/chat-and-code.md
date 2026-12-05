@@ -4,7 +4,7 @@ description: "Deux côtés, chacun avec son historique, son modèle et ses régl
 section: use
 ---
 
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> passe de l'un à l'autre.
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>X</kbd> sur macOS) passe de l'un à l'autre.
 
 Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossier et montre chaque changement sous forme de diff.
 
@@ -22,7 +22,7 @@ Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossi
 | --- | --- |
 | Désactivé / Faible / Moyen / Élevé / Maximum | Combien le modèle réfléchit. Désactivé coupe le raisonnement plutôt que d'en demander moins. |
 | Activé / Désactivé | S'il peut chercher sur le web. |
-| Nom du modèle | Le modèle qui répond. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> ouvre le menu des modèles. |
+| Nom du modèle | Le modèle qui répond. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> sur macOS) ouvre le menu des modèles. |
 | Roue de contexte | Le remplissage de la fenêtre. Cliquez pour le détail. |
 
 Tapez `/` pour les commandes : `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, ou toute [compétence](doc:glossary#skill) activée. `/permissions`, `/memory` et `/init` fonctionnent dans Code seulement.
@@ -49,7 +49,7 @@ En dessous, **Modèles des sous-agents** a trois lignes, **Faible**, **Moyen** e
 
 ## File d'attente des messages
 
-Pendant qu'une réponse se génère, écrivez la suite et appuyez sur <kbd>Entrée</kbd> pour l'orienter : la note entre dans la réponse en cours. Appuyez sur <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> pour la mettre en file d'attente pour le tour suivant, ou sur <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Entrée</kbd> pour interrompre et envoyer maintenant. Les messages en file d'attente sont enregistrés, donc ils survivent à un redémarrage. Une note de guidage peut être reprise avec **Reprendre pour modifier** avant le tour suivant, puis modifiée.
+Pendant qu'une réponse se génère, écrivez la suite et appuyez sur <kbd>Entrée</kbd> pour l'orienter : la note entre dans la réponse en cours. Appuyez sur <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> pour la mettre en file d'attente pour le tour suivant, ou sur <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Entrée</kbd> pour interrompre et envoyer maintenant. Sur macOS, appuyez sur <kbd>⌘</kbd> au lieu de <kbd>Ctrl</kbd>. Les messages en file d'attente sont enregistrés, donc ils survivent à un redémarrage. Une note de guidage peut être reprise avec **Reprendre pour modifier** avant le tour suivant, puis modifiée.
 
 ## Revenir à un message {#rewind}
 

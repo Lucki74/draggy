@@ -4,7 +4,7 @@ description: "Dos lados, cada uno con su historial, su modelo y sus ajustes."
 section: use
 ---
 
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> cambia entre uno y otro.
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>X</kbd> en macOS) cambia entre uno y otro.
 
 Lo que ajustas en un lado no llega al otro. Code trabaja dentro de una sola carpeta y muestra cada cambio como una diferencia.
 
@@ -22,7 +22,7 @@ Lo que ajustas en un lado no llega al otro. Code trabaja dentro de una sola carp
 | --- | --- |
 | Desactivado / Bajo / Medio / Alto / Máximo | Cuánto piensa el modelo. Desactivado apaga el razonamiento en lugar de pedir menos. |
 | Activado / Desactivado | Si puede buscar en la web. |
-| Nombre del modelo | El modelo que responde. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> abre el menú de modelos. |
+| Nombre del modelo | El modelo que responde. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> en macOS) abre el menú de modelos. |
 | Rueda de contexto | Cuánto se ha llenado la ventana. Haz clic para ver el desglose. |
 
 Escribe `/` para los comandos: `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, o cualquier [habilidad](doc:glossary#skill) activada. `/permissions`, `/memory` e `/init` funcionan solo en Code.
@@ -49,7 +49,7 @@ Debajo, **Modelos de los subagentes** tiene tres filas, **Débil**, **Medio** y 
 
 ## Cola de mensajes
 
-Mientras se genera una respuesta, escribe un seguimiento y pulsa <kbd>Enter</kbd> para añadirlo a la respuesta en curso. Pulsa <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para ponerlo en cola para el siguiente turno, o <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>Enter</kbd> para interrumpir y enviar al instante. Los mensajes en cola se guardan, así que siguen ahí tras reiniciar. Una nota de guía se puede retirar con **Retirar y editar** antes del siguiente turno, y luego cambiarla.
+Mientras se genera una respuesta, escribe un seguimiento y pulsa <kbd>Enter</kbd> para añadirlo a la respuesta en curso. Pulsa <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para ponerlo en cola para el siguiente turno, o <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>Enter</kbd> para interrumpir y enviar al instante. En macOS, pulsa <kbd>⌘</kbd> en lugar de <kbd>Ctrl</kbd>. Los mensajes en cola se guardan, así que siguen ahí tras reiniciar. Una nota de guía se puede retirar con **Retirar y editar** antes del siguiente turno, y luego cambiarla.
 
 ## Volver a un mensaje {#rewind}
 
