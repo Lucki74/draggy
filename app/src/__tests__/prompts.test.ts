@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { commandSandbox } from "../app/sandbox";
-import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, modelIdentityNote, VM_NETWORK_PROMPTS } from "../prompts";
+import { buildSystemPrompt, COMMAND_PLACE_PROMPTS, localModelName, modelIdentityNote, VM_NETWORK_PROMPTS } from "../prompts";
 import { registerBuiltinTools } from "../tools/builtin";
 import { registerCommandTools } from "../tools/commands";
 import { registerFileTools } from "../tools/files";
@@ -202,21 +202,30 @@ describe("who is answering", () => {
   it("names a local model without a canned reply", () => {
     const prompt = buildSystemPrompt(SETTINGS, MODE, CHAT, null, [], "qwen3:8b");
 
-    expect(prompt).toContain("The model answering is qwen3:8b, inside Draggy.");
+    expect(prompt).toContain("You are qwen3:8b, running on llama.cpp inside Draggy.");
+    expect(prompt).not.toContain("so never guess its name");
     expect(prompt).toContain("on this computer");
     expect(prompt).not.toContain("harness developed by");
   });
 
-  it("tells a cloud model it is not local and not free", () => {
-    const note = modelIdentityNote("@openrouter/openai/gpt-oss-20b", true);
+  it("gives a local file's model name and engine", () => {
+    expect(modelIdentityNote("Qwen4-35B-A3B-UD-Q4_K_XL.gguf")).toContain("say so plainly: Qwen4-35B-A3B, running on llama.cpp.");
+    expect(localModelName("models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")).toBe("Qwen4-35B-A3B");
+    expect(localModelName("Llama-3.1-8B-Instruct.IQ3_XS.gguf")).toBe("Llama-3.1-8B-Instruct");
+    expect(localModelName("gemma-3-4b-it-BF16.gguf")).toBe("gemma-3-4b-it");
+  });
 
-    expect(note).toContain("The model answering is openai/gpt-oss-20b");
-    expect(note).toContain("not on this computer");
+  it("tells a cloud model it is not local and not free", () => {
+    const note = modelIdentityNote("@openrouter/deepseek/deepseek-v4.1-flash", true);
+
+    expect(note).toContain("say so plainly: deepseek-v4.1-flash, running on openrouter.");
+    expect(note).toContain("not this computer");
     expect(note).toContain("never state a price or say a reply is free");
     expect(note).not.toContain("cost nothing");
   });
 
   it("makes no price claim when the provider is unknown", () => {
+    expect(modelIdentityNote("@lan/llama3")).toContain("You are llama3, running on lan inside Draggy.");
     expect(modelIdentityNote("@lan/llama3")).toContain("never state a price");
     expect(modelIdentityNote("@lan/llama3", false)).toContain("server of the user's own");
   });
