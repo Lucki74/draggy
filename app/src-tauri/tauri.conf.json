@@ -44,11 +44,19 @@
     },
     "publisher": "The Draggy authors",
     "copyright": "Copyright © 2026 The Draggy authors",
+    "category": "DeveloperTool",
+    "shortDescription": "A local AI assistant and coding agent",
     "windows": {
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
-        "installerHooks": "nsis/hooks.nsi"
+        "installerHooks": "nsis/hooks.nsi",
+        "languages": [
+          "English",
+          "French",
+          "Spanish",
+          "Russian"
+        ]
       }
     }
   },

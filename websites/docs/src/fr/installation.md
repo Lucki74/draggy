@@ -8,7 +8,7 @@ section: start
 
 Un ordinateur capable d'exécuter des modèles de langage [quantifiés](doc:glossary#quantization). Une carte graphique est facultative. Elle rend en général les réponses plus rapides.
 
-- Windows 10 ou 11 (64 bits), macOS 14 Sonoma ou plus récent (Intel ou Apple silicon), ou Linux 64 bits avec WebKitGTK 4.1, comme Ubuntu 24.04 ou Fedora 40.
+- Windows 10 ou 11 (64 bits), macOS 14 Sonoma ou plus récent (Apple silicon uniquement), ou Linux 64 bits avec WebKitGTK 4.1, comme Ubuntu 24.04 ou Fedora 40.
 - Mémoire : au moins 4 Go (Qwen 3.5 2B). Recommandé : 16 Go (Qwen 3.5 9B).
 - Espace disque libre égal à 1,5 fois la taille du modèle : environ 0,8 Go pour le plus petit modèle, 9 Go pour Qwen 3.5 9B.
 - Carte graphique : facultative. Recommandé : 8 Go de mémoire vidéo avec au moins 10 Go de mémoire système.
@@ -19,7 +19,7 @@ Téléchargez le programme d'installation ou le paquet pour votre système d'exp
 
 > [!PLATFORMS]
 > - Windows: Lancez `draggy_3.0.N_setup.exe`. Il s'installe uniquement pour votre compte utilisateur, dans `%LOCALAPPDATA%\Programs\Draggy`. SmartScreen peut bloquer le programme d'installation, car la build n'est pas encore signée avec un certificat d'éditeur. Sélectionnez Informations complémentaires, puis Exécuter quand même. Lors d'une première installation, si WSL manque, le programme d'installation l'installe aussi pour le [bac à sable](doc:permissions#sandbox) des commandes : Windows demande les droits administrateur, et le bac à sable fonctionne après un redémarrage.
-> - macOS: Téléchargez le `.zip` universel, qui fonctionne sur les Mac Intel et Apple silicon. Décompressez-le et placez Draggy dans Applications. L'application est signée ad hoc et non notarisée : au premier lancement, passez par Réglages système → Confidentialité et sécurité → Ouvrir quand même. Vous pouvez aussi lancer `xattr -dr com.apple.quarantine /Applications/Draggy.app` dans le Terminal.
+> - macOS: Téléchargez le `.zip` pour les Mac Apple silicon. Décompressez-le et placez Draggy dans Applications. L'application est signée ad hoc et non notarisée : au premier lancement, passez par Réglages système → Confidentialité et sécurité → Ouvrir quand même. Vous pouvez aussi lancer `xattr -dr com.apple.quarantine /Applications/Draggy.app` dans le Terminal.
 > - Linux: Installez le .deb avec `sudo apt install ./fichier.deb`, ou le .rpm avec `sudo dnf install ./fichier.rpm`. Pour l'AppImage, lancez `chmod +x` dessus, puis démarrez-la. Les paquets nécessitent WebKitGTK 4.1.
 
 Chaque version contient un fichier `SHA256SUMS.txt`, si vous préférez vérifier plutôt que faire confiance.
