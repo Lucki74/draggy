@@ -1,0 +1,106 @@
+name: Labels
+
+# Adds area, platform and AI labels to PRs from the files they change, and to issues from their form answers.
+# It only adds labels, so ones set by hand stay. Priority, status and build labels stay manual.
+on:
+  # Fork PRs need pull_request_target to get a token that can label. The job never checks out or runs PR code:
+  # it reads the file list and the body through the API.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, edited, synchronize, reopened]
+  issues:
+    types: [opened, edited]
+
+permissions: {}
+
+jobs:
+  pull-request:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            const areas = [
+              ['chat', ['app/src/chat/']],
+              ['code projects', ['app/src/project/', 'app/src/diff/', 'app/src/terminal/']],
+              ['plans', ['app/src/plan/', 'app/src/routines/', 'app/src/tasks/']],
+              ['browser', ['app/src/browser/', 'app/src-tauri/src/browser/']],
+              ['research', ['app/src/research/', 'core/crates/web/']],
+              ['document search', ['core/crates/documents/']],
+              ['image generation', ['app/src/images/', 'app/src-tauri/src/images/']],
+              ['voice', ['app/src/voice/', 'app/src-tauri/src/tts/']],
+              ['extensions', ['app/src/extensions/', 'app/src/skills/', 'app/src-tauri/src/mcp/', 'core/crates/mcp/']],
+              ['sandbox', ['app/sandbox/', 'app/src-tauri/src/terminals/', 'core/crates/tools/src/vm/']],
+              ['providers', ['app/src/providers/', 'core/crates/providers/']],
+              ['engines', ['app/src-tauri/src/engines/', 'app/src-tauri/src/models/', 'core/crates/engine/', 'core/crates/models/']],
+              ['settings', ['app/src/settings/']],
+              ['install and updates', ['app/src/updates/', 'app/src-tauri/nsis/', 'app/src-tauri/tauri']],
+              ['cli', ['core/crates/cli/']],
+              ['website', ['websites/www/']],
+              ['docs site', ['websites/docs/']],
+              ['ci', ['.github/']],
+              ['docs', ['docs/', 'README', 'AGENTS.md']],
+            ];
+            const platforms = [
+              ['windows', /windows|win32|nsis|wslc?\b|\.ps1$/i],
+              ['macos', /macos|darwin/i],
+              ['linux', /linux|krun|appimage/i],
+            ];
+            const labels = new Set();
+            let appCode = false;
+            for (const { filename } of files) {
+              for (const [label, prefixes] of areas) {
+                if (prefixes.some((prefix) => filename.startsWith(prefix))) labels.add(label);
+              }
+              if (filename.startsWith('app/') || filename.startsWith('core/')) {
+                appCode = true;
+                for (const [label, pattern] of platforms) {
+                  if (pattern.test(filename)) labels.add(label);
+                }
+              }
+            }
+            if (appCode && !platforms.some(([label]) => labels.has(label))) labels.add('all platforms');
+            if (/^\s*-\s*\[x\]\s*Made with AI/im.test(pr.body ?? '')) labels.add('ai assisted');
+            if (labels.size) {
+              await github.rest.issues.addLabels({ ...context.repo, issue_number: pr.number, labels: [...labels] });
+            }
+
+  issue:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // The body is read from the event payload here, never put into a shell line.
+            const issue = context.payload.issue;
+            const answer = (heading) => {
+              const match = (issue.body ?? '').match(new RegExp(`^### ${heading}\\s*\\n+([^#]*)`, 'm'));
+              return match ? match[1].trim() : '';
+            };
+            const areas = ['chat', 'code projects', 'plans', 'browser', 'research', 'document search',
+              'image generation', 'voice', 'extensions', 'sandbox', 'providers', 'engines', 'settings',
+              'install and updates', 'cli'];
+            const labels = new Set();
+            const area = answer('Area').toLowerCase();
+            if (areas.includes(area)) labels.add(area);
+            const platform = `${answer('Platform')} ${answer('Platforms')}`.toLowerCase();
+            if (platform.includes('all three')) labels.add('all platforms');
+            if (platform.includes('windows')) labels.add('windows');
+            if (platform.includes('macos')) labels.add('macos');
+            if (platform.includes('linux')) labels.add('linux');
+            if (labels.size) {
+              await github.rest.issues.addLabels({ ...context.repo, issue_number: issue.number, labels: [...labels] });
+            }

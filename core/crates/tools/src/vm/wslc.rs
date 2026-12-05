@@ -35,7 +35,9 @@ const RUN_MARK: &str = "DRAGGY_RUN";
 const INIT: &str =
     "import os,time\nwhile True:\n try: os.wait()\n except ChildProcessError: time.sleep(1)";
 /// The command comes on stdin, which has no length limit unlike the Windows command line, and runs with no input.
-const RUN: &str = r#"c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
+/// It prints STARTED first, so anything before it on either stream is wslc's own text, not the run's.
+const RUN: &str = r#"printf '\001' && c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
+const STARTED: char = '\u{1}';
 /// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
 /// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
@@ -55,6 +57,8 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
 pub const ANSWER: Duration = Duration::from_secs(90);
 /// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with one of these error codes.
 const BOOT_FAILED: [&str; 2] = ["E_FAIL", "ERROR_TIMEOUT"];
+/// What `wslc exec` says, in every language, with exit code 1 when its container no longer exists.
+const CONTAINER_GONE: &str = "WSLC_E_CONTAINER_NOT_FOUND";
 /// Calls in all for one whose boot failed. On a test machine with every core busy, up to six boots in a row failed.
 pub(super) const TRIES: u32 = 5;
 /// Measured: a boot within 5 s of the last VM's stop worked 10 of 59 times, one 5 to 30 s later 30 of 52.
@@ -198,6 +202,11 @@ impl Sandbox for WslcSandbox {
         }
         let status = child.wait().await.map_err(SandboxError::Agent)?;
         guard.args = None;
+        // WSL forgets its containers when its service restarts; then wslc fails before the run started.
+        let said = sink.before_start();
+        if !sink.started && status.code() == Some(1) && said.contains(CONTAINER_GONE) {
+            return Err(SandboxError::Gone(said.trim().to_owned()));
+        }
         Ok(sink.finish(Some(exit_from(status.code()))))
     }
 
@@ -376,6 +385,9 @@ struct Sink<'a> {
     stderr: Capture,
     live: [LiveStream; 2],
     output: Option<&'a mpsc::Sender<(Stream, String)>>,
+    /// Whether RUN printed STARTED. What came before is held, so a run that never started can be dropped.
+    started: bool,
+    held: Vec<(Stream, String)>,
 }
 
 impl<'a> Sink<'a> {
@@ -388,10 +400,33 @@ impl<'a> Sink<'a> {
                 LiveStream::new(Stream::Stderr),
             ],
             output,
+            started: false,
+            held: Vec::new(),
         }
     }
 
     fn push(&mut self, stream: Stream, text: &str) {
+        if self.started {
+            return self.forward(stream, text);
+        }
+        match (stream, text.strip_prefix(STARTED)) {
+            (Stream::Stdout, Some(rest)) => {
+                self.started = true;
+                for (stream, text) in std::mem::take(&mut self.held) {
+                    self.forward(stream, &text);
+                }
+                self.forward(stream, rest);
+            }
+            _ => self.held.push((stream, text.to_owned())),
+        }
+    }
+
+    /// What wslc printed before the run started.
+    fn before_start(&self) -> String {
+        self.held.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    fn forward(&mut self, stream: Stream, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -405,7 +440,10 @@ impl<'a> Sink<'a> {
         }
     }
 
-    fn finish(self, exit: Option<wire::Exit>) -> ExecOutput {
+    fn finish(mut self, exit: Option<wire::Exit>) -> ExecOutput {
+        for (stream, text) in std::mem::take(&mut self.held) {
+            self.forward(stream, &text);
+        }
         ExecOutput {
             cancelled: exit.is_none(),
             exit,
@@ -755,6 +793,30 @@ mod tests {
             format!("http://127.0.0.1:{PROXY_PORT}")
         )));
         assert_eq!(env.last(), Some(&("HTTP_PROXY".into(), "mine".into())));
+    }
+
+    /// wslc's own text comes before RUN's start mark and is held; after the mark everything goes out as it comes.
+    #[test]
+    fn text_before_the_start_mark_is_held_and_the_mark_dropped() {
+        let (sender, mut live) = mpsc::channel(16);
+        let mut sink = Sink::new(CaptureLimits::unbounded(), Some(&sender));
+        sink.push(Stream::Stderr, "wslc: ");
+        assert!(live.try_recv().is_err(), "held until the run starts");
+        assert_eq!(sink.before_start(), "wslc: ");
+        sink.push(Stream::Stdout, "\u{1}out\n");
+        sink.push(Stream::Stderr, "err\n");
+        let output = sink.finish(None);
+        assert_eq!(output.stdout.head, "out\n");
+        assert_eq!(output.stderr.head, "wslc: err\n");
+        let mut sent = Vec::new();
+        while let Ok((_, text)) = live.try_recv() {
+            sent.push(text);
+        }
+        assert_eq!(sent, ["wslc: ", "out\n", "err\n"]);
+
+        let mut never = Sink::new(CaptureLimits::unbounded(), None);
+        never.push(Stream::Stderr, "Container 'x' not found.\n");
+        assert_eq!(never.finish(None).stderr.head, "Container 'x' not found.\n");
     }
 
     #[test]
