@@ -113,6 +113,18 @@ describe("engineFailure", () => {
     });
     expect(buried).toContain("/error#unsupported-architecture");
 
+    // A tokenizer newer than the engine is an old engine, not a corrupt file.
+    const tokenizer = engineFailure({
+      kind: "stopped-loading",
+      params: {
+        model: "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        code: "1",
+        reason: "srv load_model: failed to load model",
+        log: "E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'\nE srv load_model: failed to load model",
+      },
+    });
+    expect(tokenizer).toContain("/error#unsupported-architecture");
+
     const unknown = engineFailure({
       kind: "stopped-loading",
       params: { model: "big.gguf", code: "3", reason: "something nobody has seen" },
