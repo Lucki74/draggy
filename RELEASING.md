@@ -50,7 +50,7 @@ The Windows job runs on `windows-latest` in `app/`. It:
 1. Fetches the pinned `node.exe` into `vendor/node/` and checks its SHA-256 against `scripts/node-pin.json`.
 2. Runs `npm run stage:sidecars`, which copies that `node.exe` into `src-tauri/binaries/`.
 3. Runs `npm run check`.
-4. Runs `npm run tauri:build`, which builds the NSIS installer with `src-tauri/tauri.release.conf.json`. That file adds the embedded sandbox launcher and turns on `createUpdaterArtifacts`, so the build also writes a `.sig` next to the setup.
+4. Runs `npm run tauri:build`, which builds the NSIS installer with `src-tauri/tauri.release.conf.json`. That file adds the bundled Python from `vendor/python/` and turns on `createUpdaterArtifacts`, so the build also writes a `.sig` next to the setup.
 5. Renames the setup to `draggy_3.0.N_setup.exe` and writes the Tauri updater feed, `latest-windows.json`.
 
 Build inputs are the Rust crate in `src-tauri/`, the React app in `src/`, and the `node.exe` sidecar. The installer is per-user (`installMode: currentUser`).
