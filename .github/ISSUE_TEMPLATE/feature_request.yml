@@ -1,7 +1,7 @@
 name: Feature request
-description: Suggest an idea or improvement for draggy.
+description: Suggest an idea or improvement for Draggy.
 title: "[Feature]: "
-labels: ["enhancement"]
+labels: ["feature"]
 body:
   - type: textarea
     id: problem
@@ -26,25 +26,38 @@ body:
       description: Other approaches or workarounds you've thought about.
 
   - type: dropdown
-    id: feature-area
+    id: area
     attributes:
-      label: Feature area
+      label: Area
       options:
         - Chat
         - Code projects
-        - Plans and background tasks
-        - Browser pane
-        - Web search and research
+        - Plans
+        - Browser
+        - Research
         - Document search
         - Image generation
-        - Voice and talk
-        - Extensions (MCP and skills)
-        - Commands and permissions
-        - Cloud providers and sign-in
-        - Local models and engines
-        - Settings and appearance
-        - Installation and updates
+        - Voice
+        - Extensions
+        - Sandbox
+        - Providers
+        - Engines
+        - Settings
+        - Install and updates
+        - CLI
         - Other
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platforms
+      description: Features ship on Windows, macOS and Linux together. Pick one only if it is about that platform.
+      options:
+        - All three
+        - Windows
+        - macOS
+        - Linux
+      default: 0
 
   - type: checkboxes
     id: checklist
