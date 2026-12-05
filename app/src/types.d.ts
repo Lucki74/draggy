@@ -363,6 +363,16 @@ export interface UpdaterState {
   failed?: "check" | "download" | "install" | null;
   /** Why, as a code: timeout, unreachable, server, feed or other. */
   reason?: string | null;
+  /** A newer local engine build that was found and not installed: auto-update is off or a model is running. */
+  engine?: string | null;
+  /** The last try to install `engine` failed; Diagnostics has why. */
+  engineFailed?: boolean;
+  /** True while the user-triggered engine update is downloading or swapping in. */
+  engineInstalling?: boolean;
+  /** True when the user asked to install `engine` while a local model server was still running. */
+  engineBusy?: boolean;
+  /** The build the last engine check installed. */
+  engineInstalled?: string | null;
   /** When a check last got an answer, in milliseconds. */
   checkedAt?: number | null;
 }
@@ -1715,7 +1725,7 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
-  /** Install a found update at startup. Checks run either way. */
+  /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
@@ -2377,9 +2387,10 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up. */
+        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up, and the engine keeps its pace. */
         check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
+        installEngine?: () => Promise<UpdaterState>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };
 
