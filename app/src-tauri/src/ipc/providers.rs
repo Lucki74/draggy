@@ -69,6 +69,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:account-submit-code" => account::submit_code);
     register!(registry, "providers:account-sign-out" => account::sign_out);
     register!(registry, "providers:account-status" => account::status);
+    register!(registry, "providers:account-limits" => account::limits);
 }
 
 async fn catalog(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

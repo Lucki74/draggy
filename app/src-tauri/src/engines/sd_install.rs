@@ -60,16 +60,14 @@ pub fn find_server_in(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
         .find_map(|sub| find_server_in(sub, name, depth - 1))
 }
 
-/// An engine binary found on this machine: where it is, its runner and where it came from.
+/// An engine binary in Draggy's own folder, never one on PATH: where it is and its runner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundBinary {
     pub path: PathBuf,
     pub runner: String,
-    /// `app` for a managed install, `path` for a binary on PATH.
-    pub source: &'static str,
 }
 
-/// The installed engine binary: the preferred runner, then the other installed runners, then one on PATH.
+/// The installed engine binary: the preferred runner, then the other installed runners.
 pub fn find_sd_binary(user_data: &Path, preferred: Option<&str>) -> Option<FoundBinary> {
     let root = engine_root(user_data, sd_runner::release_for(Os::Windows));
     let names: Vec<String> = fs::read_dir(&root)
@@ -81,32 +79,15 @@ pub fn find_sd_binary(user_data: &Path, preferred: Option<&str>) -> Option<Found
                 .collect()
         })
         .unwrap_or_default();
-    let managed = sd::order_runners(names, preferred)
+    sd::order_runners(names, preferred)
         .into_iter()
         .find_map(|runner| {
             let server = find_server_in(&root.join(&runner), sd::server_name(true), SEARCH_DEPTH)?;
             Some(FoundBinary {
                 path: server,
                 runner,
-                source: "app",
             })
-        });
-    managed.or_else(|| {
-        let path_value = std::env::var_os("PATH")?;
-        find_on_path(sd::server_name(true), &path_value).map(|path| FoundBinary {
-            path,
-            runner: "external".into(),
-            source: "path",
         })
-    })
-}
-
-/// The first file called `name` in the folders of a PATH value, in PATH order.
-pub fn find_on_path(name: &str, path_value: &std::ffi::OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path_value)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
 }
 
 /// The free video memory of the first NVIDIA GPU in GB, from nvidia-smi. None when it cannot be asked.
@@ -152,21 +133,42 @@ mod lookup_tests {
         assert_eq!(parse_free_mib("n/a\n"), None);
     }
 
-    #[test]
-    fn path_lookup_takes_the_first_folder_with_the_file() {
-        let dir = std::env::temp_dir().join(format!("sd-path-{}", std::process::id()));
-        let empty = dir.join("empty");
-        let with = dir.join("with");
-        fs::create_dir_all(&empty).unwrap();
-        fs::create_dir_all(&with).unwrap();
-        fs::write(with.join("sd-server.exe"), b"x").unwrap();
-        let path = std::env::join_paths([&empty, &with]).unwrap();
-        assert_eq!(
-            find_on_path("sd-server.exe", &path),
-            Some(with.join("sd-server.exe"))
+    const CHILD_DIR: &str = "DRAGGY_TEST_SD_LOOKUP_DIR";
+
+    #[tokio::test]
+    async fn an_sd_server_on_path_is_never_used() {
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            assert_eq!(find_sd_binary(Path::new(&dir), None), None);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(sd::server_name(true)), b"x").unwrap();
+        let mut path = vec![dir.path().to_path_buf()];
+        path.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        // This test runs again in a child with the decoy first on PATH; changing PATH here would race other tests.
+        let name = "engines::sd_install::lookup_tests::an_sd_server_on_path_is_never_used";
+        let exe = std::env::current_exe().unwrap();
+        let output = hidden_command(&exe, &["--exact", name], |command| {
+            command
+                .env("PATH", std::env::join_paths(path).unwrap())
+                .env(CHILD_DIR, dir.path());
+        })
+        .output()
+        .await
+        .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
         );
-        assert_eq!(find_on_path("missing.exe", &path), None);
-        let _ = fs::remove_dir_all(&dir);
+
+        let managed = engine_root(dir.path(), sd_runner::release_for(Os::Windows)).join("vulkan");
+        fs::create_dir_all(&managed).unwrap();
+        fs::write(managed.join(sd::server_name(true)), b"x").unwrap();
+        let found = find_sd_binary(dir.path(), None).unwrap();
+        assert_eq!(found.path, managed.join(sd::server_name(true)));
     }
 }
 

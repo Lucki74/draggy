@@ -6,7 +6,6 @@ const EMPTY: ImageEngineStatus = {
   success: false,
   installed: false,
   runner: null,
-  source: null,
   runners: [],
   defaultRunner: null,
   model: "",
@@ -38,7 +37,7 @@ export function useImageEngine(refreshKey?: unknown): ImageEngineStatus & { refr
     status.success &&
     status.runners.length > 0 &&
     status.models.some((entry) => entry.installed) &&
-    (!status.installed || (status.source === "app" && Boolean(status.defaultRunner) && status.runner !== status.defaultRunner));
+    (!status.installed || (Boolean(status.defaultRunner) && status.runner !== status.defaultRunner));
   useEffect(() => {
     const api = window.draggy?.sd;
     if (!wantsEngine || !api || setupStarted) return;

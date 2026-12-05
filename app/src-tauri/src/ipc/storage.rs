@@ -37,6 +37,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "checkpoint:revert" => checkpoint_revert);
     register!(registry, "checkpoint:status" => checkpoint_status);
     register!(registry, "metrics:list" => metrics_list);
+    register!(registry, "metrics:summary" => metrics_summary);
     register!(registry, "metrics:record" => metrics_record);
     register!(registry, "metrics:clear" => metrics_clear);
     register!(registry, "workspace:list" => workspace_list);
@@ -550,6 +551,20 @@ async fn metrics_list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let empty = json!({ "success": true, "rows": [] });
     with_storage(&app, "metrics", empty, move |storage| {
         Ok(json!({ "success": true, "rows": storage.list_metrics(since)? }))
+    })
+    .await
+}
+
+async fn metrics_summary(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let number = |index: usize| {
+        args.get(index)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+    };
+    let (since, until) = (number(0).unwrap_or(0.0), number(1).unwrap_or(f64::MAX));
+    let empty = json!({ "success": true, "summary": null });
+    with_storage(&app, "metrics", empty, move |storage| {
+        Ok(json!({ "success": true, "summary": storage.summarize_metrics(since, until)? }))
     })
     .await
 }
