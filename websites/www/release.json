@@ -42,7 +42,7 @@
       "notes": {
         "updates": [
           "Draggy now runs on the same Tauri app on Windows, macOS and Linux, with one look, shell and setup everywhere.",
-          "macOS is back as one universal app for Apple silicon and Intel Macs running macOS 14 or newer. It is signed ad hoc, so clear the quarantine flag or use right click, Open the first time.",
+          "Draggy is available on macOS, for Apple silicon Macs running macOS 14 or newer. It is signed ad hoc, so clear the quarantine flag or use right click, Open the first time.",
           "Linux gets an AppImage next to the .deb and .rpm packages.",
           "Every platform now updates itself from its own signed feed. Windows users on build 16 need to install build 17 by hand once; later builds arrive on their own.",
           "Video tools on macOS and Linux use a bundled ffmpeg, so you no longer need to install one.",
@@ -66,7 +66,7 @@
       "html_url": "https://github.com/Lucki74/draggy/releases/tag/b-16",
       "notes": {
         "updates": [
-          "macOS builds are paused for now. This build ships for Windows and Linux only, and macOS will come back in a later build.",
+          "macOS builds are paused for now. This build ships for Windows and Linux only.",
           "Download errors now tell you what to do about a full disk, a folder you can't write to, a bad checksum or a blocked address.",
           "Skills switched on past the 40th can still be used."
         ],
