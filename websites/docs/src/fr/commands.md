@@ -12,7 +12,7 @@ Le modèle peut choisir `pwsh`, `powershell`, `cmd`, `bash` ou `sh`. S'il n'en c
 
 ## Commandes d'outils en arrière-plan
 
-Quand le modèle exécute une commande via un outil, elle tourne en arrière-plan sans invite interactive. Les invites et les pagineurs sont coupés (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). Une commande encore en cours après deux minutes passe en tâche d'arrière-plan ; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> l'envoie en arrière-plan à la demande.
+Quand le modèle exécute une commande via un outil, elle tourne en arrière-plan sans invite interactive. Les invites et les pagineurs sont coupés (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). Une commande encore en cours après deux minutes passe en tâche d'arrière-plan ; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd><kbd>Alt</kbd><kbd>B</kbd> sur macOS) l'envoie en arrière-plan à la demande.
 
 ## Le panneau de terminal
 

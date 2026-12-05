@@ -25,7 +25,7 @@ Au premier lancement, la configuration choisit un modèle adapté à votre maté
 
 ## 4. Ouvrir un projet dans Code
 
-Pour travailler sur des fichiers, passez dans Code avec <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>X</kbd> et donnez-lui un dossier de [projet](doc:projects). Dans le mode par défaut, il demande avant de lancer une commande, et chaque modification peut être annulée. [Permissions](doc:permissions) décrit les modes.
+Pour travailler sur des fichiers, passez dans Code avec <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>X</kbd> (<kbd>⌘</kbd><kbd>Maj</kbd><kbd>X</kbd> sur macOS) et donnez-lui un dossier de [projet](doc:projects). Dans le mode par défaut, il demande avant de lancer une commande, et chaque modification peut être annulée. [Permissions](doc:permissions) décrit les modes.
 
 ## Et ensuite
 

@@ -13,6 +13,7 @@ import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
 import { allSteps } from "../agent/allSteps";
 import type { SettingsTab } from "../settings/pages";
+import { keyLabel } from "../ui/shortcuts";
 
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
@@ -334,7 +335,7 @@ export function Sidebar({
         id: "delete",
         label: t("delete"),
         icon: <Icon name="trash" size={16} />,
-        shortcut: "Del",
+        shortcut: keyLabel("Del"),
         danger: true,
         onSelect: () => setConfirmDeleteId(session.id),
       },
@@ -466,10 +467,10 @@ export function Sidebar({
               <NavRow
                 icon="plus"
                 label={mode === "code" ? (codeHome ? t("newProject") : t("newSession")) : t("newDiscussion")}
-                shortcut="Ctrl+N"
+                shortcut={keyLabel("Mod+N")}
                 onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
               />
-              {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut="Ctrl+K" onClick={onOpenPalette} />}
+              {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut={keyLabel("Mod+K")} onClick={onOpenPalette} />}
               {mode === "chat" && onViewTalk && <NavRow icon="waveform" label={t("talk")} onClick={onViewTalk} />}
             </div>
           </div>
@@ -636,14 +637,14 @@ export function Sidebar({
             <button
               onClick={() => onOpenSettings("general")}
               aria-label={t("settings")}
-              title={`${t("settings")} (Ctrl+,)`}
+              title={`${t("settings")} (${keyLabel("Mod+,")})`}
               className="w-full flex items-center justify-between p-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
                 <Icon name="gear-six" size={16} className="text-text-secondary" />
                 <span>{t("settings")}</span>
               </div>
-              <span className="text-[0.6875rem] text-text-tertiary">Ctrl+,</span>
+              <span className="text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+,")}</span>
             </button>
           </div>
         </div>

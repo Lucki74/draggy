@@ -37,6 +37,7 @@ import type {
 import { allowedEfforts, effectiveEffort, effortColor, EFFORT_ORDER, nextEffort } from "../ai/effort";
 import { EffortSlider } from "./EffortSlider";
 import { EFFORT_LABELS } from "../settings/pages";
+import { keyLabel, modHeld } from "../ui/shortcuts";
 
 const MAX_INPUT_HEIGHT = 200;
 const WEB_MODE_ORDER: AppSettings["webMode"][] = ["on", "off"];
@@ -323,7 +324,7 @@ export function Composer({
     // Claude Code's menu keys: Ctrl+Shift+M mode, Ctrl+Shift+E effort, Ctrl+Shift+I model.
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return;
+            if (!modHeld(event) || !event.shiftKey || event.altKey) return;
             const key = event.key.toLowerCase();
             if (key === "e" && !thinkingUnavailable) {
                 event.preventDefault();
@@ -605,9 +606,9 @@ export function Composer({
                 )}
                 {queued && chat.isGenerating && (
                     <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.75rem] text-text-secondary">
-                        <span className="inline-flex items-center gap-1.5"><Kbd>Enter</Kbd>{t("queueKeyNext")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Enter</Kbd>{t("queueKeyQueue")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Shift+Enter</Kbd>{t("queueKeyInterrupt")}</span>
+                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Enter")}</Kbd>{t("queueKeyNext")}</span>
+                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
+                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
                     </p>
                 )}
 
@@ -776,13 +777,14 @@ export function Composer({
                                 setEditing({ id: last.id, text: last.content });
                                 return;
                             }
-                            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                            if (e.key === "Enter" && modHeld(e)) {
                                 e.preventDefault();
                                 if (chat.isGenerating) sendWhileGenerating(e.shiftKey ? "now" : "queue");
                                 else handleSubmit();
                                 return;
                             }
-                            if (e.key === "Enter" && !e.shiftKey) {
+                            // On macOS Ctrl stays with the system, so Ctrl+Enter is not a send there.
+                            if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey) {
                                 e.preventDefault();
                                 if (chat.isGenerating) sendWhileGenerating("steer");
                                 else handleSubmit();
@@ -852,7 +854,7 @@ export function Composer({
                                                     t(EFFORT_LABELS[settings.effort])
                                                 )
                                             }
-                                            title={`${t("effort")}: ${t(EFFORT_LABELS[settings.effort])} (Ctrl+Shift+E)${sentNote}`}
+                                            title={`${t("effort")}: ${t(EFFORT_LABELS[settings.effort])} (${keyLabel("Mod+Shift+E")})${sentNote}`}
                                         />
                                     )}
                                 >
@@ -887,7 +889,7 @@ export function Composer({
                                                 modelLabel(model)
                                             )
                                         }
-                                        title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (Ctrl+Shift+I)`}
+                                        title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (${keyLabel("Mod+Shift+I")})`}
                                     />
                                 )}
                             >
