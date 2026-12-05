@@ -5,7 +5,7 @@ import ProvidersPage from "../settings/ProvidersPage";
 import { accountSubtitle } from "../providers/accountSubtitle";
 import { fill } from "../onboarding/text";
 import { translations } from "../translations";
-import type { AccountProgress, AccountStatus, ProviderCatalogEntry, ProviderInstance } from "../types";
+import type { AccountLimit, AccountProgress, AccountStatus, ProviderCatalogEntry, ProviderInstance } from "../types";
 
 const en = (key: string) => translations.en[key];
 
@@ -19,9 +19,13 @@ const account = (over: Partial<ProviderInstance> = {}): ProviderInstance => ({
   pinnedModels: [], promptProfile: "auto", modelOverrides: {}, hasKey: false, keyHint: "", needsKey: false, newModels: [], ...over,
 });
 
+function limit(over: Partial<AccountLimit>): AccountLimit {
+  return { id: "five_hour", kind: "session", model: null, usedPercent: 0, resetsAt: null, windowMins: null, spend: null, ...over };
+}
+
 const PRO: AccountStatus = {
   signedIn: true, email: "me@example.com", plan: "pro",
-  limits: [{ window: 300, usedPercent: 23, resetsAt: null }, { window: 10080, usedPercent: 41.4, resetsAt: null }],
+  limits: [limit({ id: "primary", windowMins: 300, usedPercent: 23 }), limit({ id: "secondary", kind: "weekly", windowMins: 10080, usedPercent: 41.4 })],
 };
 
 /** A fake main for the account calls; `signIn` stays pending until the test settles it. */
@@ -47,6 +51,7 @@ function stubMain({ instances = [] as ProviderInstance[], status = { signedIn: f
       models: ["gpt-5.5", "gpt-5.4"].map((model) => ({ id: model, ref: `@${id}/${model}`, capabilities: ["completion"], cloud: true, pinned: false, override: null })),
     })),
     accountStatus: vi.fn(async () => ({ success: true, status })),
+    accountLimits: vi.fn(async (): Promise<unknown> => ({ success: true, limits: [] })),
     accountSignIn: vi.fn(() => new Promise((resolve) => (settle = resolve))),
     accountCancel: vi.fn(async () => ({ success: true })),
     accountSubmitCode: vi.fn(async (_id: string, code: string) => ({ success: true, accepted: code !== "stale" })),
@@ -169,12 +174,38 @@ describe("the Accounts group", () => {
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("chatgpt", { enabled: false }));
     expect(await screen.findByText(en("notSignedIn"))).toBeTruthy();
   });
+
+  it("shows a signed-in account before its limits arrive, then adds them", async () => {
+    const { api } = stubMain({ instances: [account({ enabled: true })], status: { signedIn: true, plan: "max" } });
+    let answer: (value: unknown) => void = () => {};
+    api.accountLimits.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    page();
+    expect(await screen.findByText("Max")).toBeTruthy();
+    await waitFor(() => expect(api.accountLimits).toHaveBeenCalledWith("chatgpt"));
+    await act(async () => answer({ success: true, limits: [limit({ windowMins: 300, usedPercent: 12 })] }));
+    expect(await screen.findByText(`Max · ${fill(en("usageHours"), { count: "5" })} 12%`)).toBeTruthy();
+    expect(api.accountLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the limits again when the status carried them", async () => {
+    const { api } = stubMain({ instances: [account({ enabled: true })], status: PRO });
+    page();
+    await waitFor(() => expect(api.accountStatus).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/^Pro · /)).toBeTruthy();
+    expect(api.accountLimits).not.toHaveBeenCalled();
+  });
 });
 
 describe("an account's subtitle", () => {
   it("shows the plan and each window, or just that it is signed in", () => {
     expect(accountSubtitle({ signedIn: true }, en)).toBe(en("signedIn"));
-    expect(accountSubtitle({ signedIn: true, limits: [{ window: 1440, usedPercent: 5, resetsAt: null }] }, en)).toBe(`${fill(en("usageDays"), { count: "1" })} 5%`);
+    expect(accountSubtitle({ signedIn: true, limits: [limit({ windowMins: 1440, usedPercent: 5 })] }, en)).toBe(`${fill(en("usageDays"), { count: "1" })} 5%`);
+    const max = [
+      limit({ id: "seven_day", kind: "weekly", windowMins: 10080, usedPercent: 66 }),
+      limit({ id: "seven_day_fable", kind: "weekly", model: "Fable", windowMins: 10080, usedPercent: 47 }),
+      limit({ id: "extra", kind: "monthly", usedPercent: 17 }),
+    ];
+    expect(accountSubtitle({ signedIn: true, plan: "max", limits: max }, en)).toBe(`Max · ${en("usageWeek")} 66%`);
     expect(accountSubtitle(null, en)).toBe(en("notSignedIn"));
   });
 });

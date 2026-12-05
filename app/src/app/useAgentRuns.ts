@@ -22,6 +22,7 @@ import { onProvidersChange } from "../providers/useProviders";
 import { turnPricer } from "../stats/pricing";
 import { commandPlace } from "./sandbox";
 import { budgetStop } from "../stats/budgetGuard";
+import { recheckSandbox } from "./sandbox";
 
 interface AgentRunsInput {
   model: string | null;
@@ -120,6 +121,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getPermission: () => input.permission,
     onGrant: (grant) => input.onGrant(grant),
     onFinished: (chatId) => input.onFinished(chatId),
+    onTurnStart: recheckSandbox,
     onIdle: () => {
       void window.draggy?.browserAgent?.release().catch(swallowed("app", "the main process already logged this call"));
     },

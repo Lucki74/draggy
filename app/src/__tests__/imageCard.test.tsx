@@ -142,7 +142,6 @@ describe("the image engine", () => {
     success: true,
     installed: true,
     runner: "cuda",
-    source: "app",
     runners: ["cuda", "vulkan", "cpu"],
     defaultRunner: "cuda",
     model: "",
@@ -159,7 +158,7 @@ describe("the image engine", () => {
 
   it("installs itself once an image model is on disk", async () => {
     const setupEngine = vi.fn(async () => ({ success: true, runner: "cuda" }));
-    bridge().sd.status = async () => status({ installed: false, runner: null, source: null });
+    bridge().sd.status = async () => status({ installed: false, runner: null });
     bridge().sd.setupEngine = setupEngine;
     render(<Probe />);
     await waitFor(() => expect(setupEngine).toHaveBeenCalledTimes(1));

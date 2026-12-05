@@ -23,6 +23,11 @@ Phosphor icons in src/ui/icons come from @phosphor-icons/core (MIT).
 Copyright (c) 2023 Phosphor Icons.
 Their licenses are listed in src/ui/fonts/LICENSE and src/ui/icons/LICENSE.
 
+Plan limit parsing in core/crates/providers/src/account/limits.rs is adapted from
+T3 Code (https://github.com/pingdotgg/t3code), MIT.
+Copyright (c) 2026 T3 Tools Inc.
+Its license is in core/crates/providers/src/account/LICENSE-t3code.
+
 Full license texts for every dependency the app ships are in
 THIRD-PARTY-LICENSES-main.txt (main process) and
 THIRD-PARTY-LICENSES-renderer.txt (renderer bundle), both in the app's

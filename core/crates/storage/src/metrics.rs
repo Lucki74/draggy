@@ -40,6 +40,89 @@ const SELECT: &str =
         reasoning_tokens, cost_micros, cost_source, price_updated_at
    FROM metrics WHERE recorded_at >= ?1 ORDER BY recorded_at DESC LIMIT ?2";
 
+/// Turns summed per local time bucket and model, so a long range never loads every row into the window.
+const GROUPS: &str = "SELECT strftime(?3, recorded_at / 1000, 'unixepoch', 'localtime') AS bucket,
+        model, provider_id, kind, COUNT(*),
+        SUM(prompt_tokens), SUM(response_tokens),
+        SUM(COALESCE(input_tokens, prompt_tokens)), SUM(COALESCE(cache_read_tokens, 0)),
+        SUM(COALESCE(cache_write_tokens, 0)), SUM(COALESCE(output_tokens, response_tokens)),
+        SUM(COALESCE(reasoning_tokens, 0)), SUM(cost_micros), COUNT(cost_micros),
+        MAX(cost_source = 'estimated'), SUM(response_ms), SUM(first_token_ms), COUNT(first_token_ms)
+   FROM metrics WHERE recorded_at >= ?1 AND recorded_at < ?2
+  GROUP BY bucket, model, provider_id, kind ORDER BY bucket";
+
+const SPAN: &str = "SELECT MIN(recorded_at), COUNT(DISTINCT chat_id) FROM metrics
+  WHERE recorded_at >= ?1 AND recorded_at < ?2";
+
+const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+
+/// How finely a summary groups its turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MetricUnit {
+    Hour,
+    Day,
+    Month,
+}
+
+impl MetricUnit {
+    /// Hours until there is a week of data, days up to a month of it, months beyond.
+    pub fn for_span(span_ms: f64) -> Self {
+        if span_ms < 7.0 * DAY_MS {
+            Self::Hour
+        } else if span_ms <= 31.0 * DAY_MS {
+            Self::Day
+        } else {
+            Self::Month
+        }
+    }
+
+    fn format(self) -> &'static str {
+        match self {
+            Self::Hour => "%Y-%m-%d %H",
+            Self::Day => "%Y-%m-%d",
+            Self::Month => "%Y-%m",
+        }
+    }
+}
+
+/// The turns of one model in one bucket. Token sums fall back to the prompt and response counts, as pricing does.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricGroup {
+    /// Local time: "2026-12-02 14", "2026-12-02" or "2026-12".
+    pub bucket: String,
+    pub model: String,
+    pub provider_id: Option<String>,
+    pub kind: Option<String>,
+    pub replies: i64,
+    pub prompt_tokens: f64,
+    pub response_tokens: f64,
+    pub input_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub output_tokens: i64,
+    pub reasoning_tokens: i64,
+    /// The sum of the costs that were known, over `priced` turns.
+    pub cost_micros: Option<i64>,
+    pub priced: i64,
+    pub estimated: bool,
+    pub response_ms: f64,
+    pub first_token_ms: f64,
+    pub first_token_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricSummary {
+    pub unit: MetricUnit,
+    /// The first turn in the range, and the first turn ever kept.
+    pub first_at: Option<f64>,
+    pub recorded_since: Option<f64>,
+    pub chats: i64,
+    pub groups: Vec<MetricGroup>,
+}
+
 /// The columns cost tracking added, each nullable so a row from before costs were kept stays valid.
 pub(crate) const COST_COLUMNS: [(&str, &str); 10] = [
     ("provider_id", "TEXT"),
@@ -259,11 +342,65 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Turns in `[since, until)` summed per model and local time bucket; the bucket size follows how much data
+    /// the range holds, counted up to `until`, and hours need less than a week recorded in all.
+    pub fn summarize_metrics(&self, since: f64, until: f64) -> Result<MetricSummary, StorageError> {
+        let (since, until) = (measure(since).floor(), measure(until).floor());
+        let conn = self.lock()?;
+        let (first_at, chats): (Option<f64>, i64) = conn
+            .prepare_cached(SPAN)?
+            .query_row(params![since, until], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let recorded_since: Option<f64> = conn
+            .prepare_cached("SELECT MIN(recorded_at) FROM metrics")?
+            .query_row([], |row| row.get(0))?;
+        // Hours only until a week has been recorded at all, then by how much of the range holds data.
+        let unit = match MetricUnit::for_span(until - first_at.unwrap_or(until)) {
+            MetricUnit::Hour if until - recorded_since.unwrap_or(until) >= 7.0 * DAY_MS => {
+                MetricUnit::Day
+            }
+            unit => unit,
+        };
+        let groups = conn
+            .prepare_cached(GROUPS)?
+            .query_map(params![since, until, unit.format()], group_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(MetricSummary {
+            unit,
+            first_at,
+            recorded_since,
+            chats,
+            groups,
+        })
+    }
+
     pub fn clear_metrics(&self) -> Result<usize, StorageError> {
         self.write("clearMetrics", |conn| {
             Ok(conn.execute("DELETE FROM metrics", [])?)
         })
     }
+}
+
+fn group_from_row(row: &Row<'_>) -> rusqlite::Result<MetricGroup> {
+    Ok(MetricGroup {
+        bucket: row.get(0)?,
+        model: row.get(1)?,
+        provider_id: row.get(2)?,
+        kind: row.get(3)?,
+        replies: row.get(4)?,
+        prompt_tokens: row.get(5)?,
+        response_tokens: row.get(6)?,
+        input_tokens: row.get(7)?,
+        cache_read_tokens: row.get(8)?,
+        cache_write_tokens: row.get(9)?,
+        output_tokens: row.get(10)?,
+        reasoning_tokens: row.get(11)?,
+        cost_micros: row.get(12)?,
+        priced: row.get(13)?,
+        estimated: row.get::<_, Option<i64>>(14)?.unwrap_or(0) == 1,
+        response_ms: row.get(15)?,
+        first_token_ms: row.get::<_, Option<f64>>(16)?.unwrap_or(0.0),
+        first_token_count: row.get(17)?,
+    })
 }
 
 /// The tools column as `JSON.parse` reads it: any JSON value is kept, and an empty or unreadable one is an empty object.
