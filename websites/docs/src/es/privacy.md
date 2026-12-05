@@ -16,7 +16,7 @@ Draggy no tiene cuenta y no envía telemetría. Las solicitudes que hace, como l
 | Iconos de resultados | El sitio de cada resultado, no un servicio de favicons |
 | Listas del bloqueador de anuncios | GitHub (listas de uBlock Origin, EasyList y AdGuard) y oisd.nl (OISD), en segundo plano mientras el bloqueo está activado |
 | Precios para la visualización de costes y tipos de cambio | GitHub (lista de precios de LiteLLM), OpenRouter (lista de modelos) y api.frankfurter.dev. Solo solicitudes GET, sin datos del chat |
-| Modelos de voz | Hugging Face, solo en el primer uso |
+| Modelos de voz | Hugging Face, en el primer uso, o durante la configuración si marcas Voz |
 | Comprobación y descarga de actualizaciones | Versiones en GitHub |
 | Comprobación de conexión en la primera configuración | Hugging Face, una solicitud, cuando no hay ningún modelo instalado |
 | Extensiones que activas | npm, y luego ese servicio |

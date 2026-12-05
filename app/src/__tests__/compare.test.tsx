@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CompareView } from "../compare/CompareView";
-import { isCloudModel, startCompare } from "../compare/startCompare";
+import { startCompare } from "../compare/startCompare";
 import type { ChatContext } from "../agent/taskManager";
 import type { ToolEnvironment } from "../tools/registry";
 import { translations } from "../translations";
@@ -43,7 +43,6 @@ function started(models: string[], from: ChatSession | undefined = chat()) {
     environment: { projectRoot: "/trip" } as ToolEnvironment,
     models,
     prompt: "And in winter?",
-    isCloud: (model) => model.startsWith("@cloud"),
     rules: [],
     label: (model) => model,
     newId: () => `id-${next++}`,
@@ -65,9 +64,9 @@ describe("starting a compare", () => {
     for (const session of added) expect(session.messages.map((m) => m.content)).toEqual(["Plan a trip", "Where to?"]);
     expect(new Set(added.map((session) => session.id)).size).toBe(3);
     expect(entries.map((entry) => contexts.get(entry.chatId))).toMatchObject([
-      { model: "@cloud/a", cloud: true },
-      { model: "qwen.gguf", cloud: false },
-      { model: "@cloud/b", cloud: true },
+      { model: "@cloud/a" },
+      { model: "qwen.gguf" },
+      { model: "@cloud/b" },
     ]);
     expect(sends.map(([chatId, content]) => [chatId, content])).toEqual(entries.map((entry) => [entry.chatId, "And in winter?"]));
   });
@@ -93,21 +92,6 @@ describe("starting a compare", () => {
   it("runs each column in the source chat's project, whichever is on screen later", () => {
     const { entries, contexts } = started(["@cloud/a", "qwen.gguf"], chat({ workspaceId: "trip" }));
     for (const entry of entries) expect(contexts.get(entry.chatId)).toMatchObject({ workspaceId: "trip", environment: { projectRoot: "/trip" } });
-  });
-
-  it("counts only a provider that is not local as the cloud", () => {
-    const instances = [
-      { id: "openai", kind: "cloud" as const },
-      { id: "ollama", kind: "local" as const },
-      { id: "codex", kind: "account" as const },
-    ];
-    expect(["@openai/gpt", "@ollama/qwen", "@codex/x", "qwen.gguf", "@gone/x"].map((model) => isCloudModel(model, instances))).toEqual([
-      true,
-      false,
-      true,
-      false,
-      false,
-    ]);
   });
 });
 

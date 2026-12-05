@@ -16,7 +16,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Result icons | Each result's own site, not a favicon service |
 | Ad blocker lists | GitHub (uBlock Origin, EasyList and AdGuard lists) and oisd.nl (OISD), in the background while ad blocking is on |
 | Cost display prices and exchange rates | GitHub (LiteLLM price list), OpenRouter (model list) and api.frankfurter.dev. GET requests only, with no chat data |
-| Speech models | Hugging Face, first use only |
+| Speech models | Hugging Face, on first use, or during setup when Voice is ticked |
 | Update checks and downloads | GitHub releases |
 | Connection check at first setup | Hugging Face, one request, when no model is installed |
 | Extensions you switch on | npm, then that service |

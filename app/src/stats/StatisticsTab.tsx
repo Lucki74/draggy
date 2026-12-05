@@ -297,7 +297,6 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
   const [confirming, setConfirming] = useState(false);
   const [summaries, setSummaries] = useState<{ key: string; now: number; since: number; summary: MetricSummary | null; previous: MetricSummary | null } | null>(null);
   const [prices, setPrices] = useState<{ table: PriceTable | null; instances: ProviderInstance[] } | null>(null);
-  const [online, setOnline] = useState(() => navigator.onLine !== false);
   const display = useDisplayMoney();
   const { api: readout, element: readoutElement } = useReadout();
   const { plans, read } = usePlans();
@@ -350,16 +349,6 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
     for (const instance of accounts) read(instance);
   }, [accounts, read]);
 
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-
   const loaded: Loaded | null = useMemo(() => {
     if (!summaries || summaries.key !== key || !prices || !summaries.summary) return null;
     const pricers: Pricers = { priceLegacy: legacyPricer(prices.table, prices.instances), priceLocal: localPricer(prices.table, installedBaseModels) };
@@ -389,7 +378,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
   const money = Boolean(stats && stats.total.costMicros > 0);
   const chartMetric: ChartMetric = money ? metric : "tokens";
   const signedIn = plans.filter((plan) => plan.loading || plan.status?.signedIn !== false);
-  const shownPlans = signedIn.filter((plan) => plan.status === null || plan.status.limitsFailed || !online || (plan.status.limits?.length ?? 0) > 0);
+  const shownPlans = signedIn.filter((plan) => plan.status === null || plan.status.limitsFailed || (plan.status.limits?.length ?? 0) > 0);
 
   return (
     <div className="flex flex-col gap-8 pb-12" onMouseLeave={readout.hide}>
@@ -433,7 +422,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
 
           {shownPlans.length > 0 && (
             <Section title={t("statsPlans")}>
-              <PlanUsage plans={shownPlans} online={online} now={loaded.now} look={look} readout={readout} onRetry={(id) => {
+              <PlanUsage plans={shownPlans} now={loaded.now} look={look} readout={readout} onRetry={(id) => {
                 const instance = accounts.find((item) => item.id === id);
                 if (instance) read(instance);
               }} />

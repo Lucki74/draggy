@@ -1,5 +1,5 @@
 {
-  "description": "GPU runners in preference order. Rust (binary_manager.rs RUNNER_TABLE) and the Windows shell (binaryManager.cjs RUNNER_TABLE) must match this file. The Windows shell reads the windows column only. A null column means the runner does not exist on that OS. rocm rows move ahead of vulkan only when gpu.rocm is on, and on Windows are skipped when it is off.",
+  "description": "GPU runners in preference order. Rust (binary_manager.rs RUNNER_TABLE) and the Windows shell (binaryManager.cjs RUNNER_TABLE) must match this file. The Windows shell reads the windows column only. A null column means the runner does not exist on that OS. rocm rows are off by default (RunnerOptions::current): they come after vulkan, and on Windows they are skipped unless engine.json records that the ROCm build computes on the card. Turned on, they move ahead of vulkan.",
   "rows": [
     {
       "runnerType": "cuda",

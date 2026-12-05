@@ -65,14 +65,12 @@ function LimitRow({ plan, limit, now, look, readout }: { plan: PlanState; limit:
 /** One block per plan, one meter per limit window the vendor reports, in its own order. */
 export default function PlanUsage({
   plans,
-  online,
   now,
   look,
   readout,
   onRetry,
 }: {
   plans: PlanState[];
-  online: boolean;
   now: number;
   look: Look;
   readout: ReadoutApi;
@@ -83,7 +81,7 @@ export default function PlanUsage({
     <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_auto] items-center gap-x-3 rounded-md bg-surface-base px-4 pb-2 text-[0.8125rem] tabular-nums shadow-[0_0_0_1px_var(--rule-strong)]">
       {plans.map((plan, index) => {
         const limits = plan.status?.limits ?? [];
-        const unread = !online ? look.t("planOffline") : plan.status?.limitsFailed ? look.t("planUnread") : null;
+        const unread = plan.status?.limitsFailed ? look.t("planUnread") : null;
         const tier = plan.status?.plan ? plan.status.plan[0].toUpperCase() + plan.status.plan.slice(1) : null;
         return (
           <section key={plan.id} data-plan={plan.id} className="contents">

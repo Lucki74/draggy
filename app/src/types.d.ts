@@ -349,20 +349,20 @@ export interface RunnerProbe {
 }
 
 export interface UpdaterState {
-  status:
-    | "idle"
-    | "disabled"
-    | "checking"
-    | "available"
-    | "current"
-    | "downloading"
-    | "ready"
-    | "installing"
-    | "error";
+  status: "idle" | "disabled" | "checking" | "available" | "current" | "downloading" | "installing" | "error";
   version: string | null;
   percent: number;
   notes: string | null;
-  error: string | null;
+  /** When the update was published, in milliseconds. */
+  releasedAt?: number | null;
+  /** Bytes to download, when the feed says. */
+  size?: number | null;
+  /** With status "error": what failed. */
+  failed?: "check" | "download" | "install" | null;
+  /** Why, as a code: timeout, unreachable, server, feed or other. */
+  reason?: string | null;
+  /** When a check last got an answer, in milliseconds. */
+  checkedAt?: number | null;
 }
 
 export interface BrowserBarState {
@@ -1563,12 +1563,14 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-/** Where the model's commands can run on Linux. */
+/** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
+  | { state: "loading" }
+  | { state: "macos" }
   | { state: "ready" }
-  /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
+  /** `resume` on Windows: WSL's step ran, from the installer or the notice, and only the download is left. */
   | { state: "missing"; bytes: number; resume?: boolean }
-  /** Windows: WSL is missing or too old. The Draggy installer sets it up; the app does not, since it needs administrator rights. */
+  /** Windows: WSL is missing or too old. The installer sets it up, and the notice's button runs the same step. */
   | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
   | {
       state: "unavailable";
@@ -1585,8 +1587,7 @@ export type SandboxStatus =
         | "restartPending";
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string }
-  | { state: "none" };
+  | { state: "failed"; error: string };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -1713,6 +1714,8 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
+  /** Install a found update at startup. Checks run either way. */
+  autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
@@ -1868,7 +1871,14 @@ declare global {
       browserClose: () => Promise<{ ok: true }>;
 
       createFile: (filename: string, content: string, chatId?: string) => Promise<{ success: boolean; filepath?: string; filename?: string; error?: string }>;
-      openFile: (filepath: string) => Promise<string>;
+      /** Opens a file Draggy made, or one in that workspace's project; scripts and folders are only shown. */
+      openFile: (
+        filepath: string,
+        workspaceId?: string,
+      ) => Promise<
+        | { success: true; revealed: boolean }
+        | { success: false; reason: "missing" | "refused" | "notFile" | "failed"; error?: string }
+      >;
       openCreatedFiles: () => Promise<string>;
       listCreatedFiles: () => Promise<{
         success: boolean;
@@ -2040,7 +2050,6 @@ declare global {
           error?: string;
         }>;
         /** Opens a project file in its default app; a runnable file is revealed instead. */
-        open: (workspaceId: string, path: string) => Promise<{ success: boolean; revealed?: boolean; error?: string }>;
         reveal: (workspaceId: string, path: string) => Promise<{ success: boolean; error?: string }>;
         checkpoints: (workspaceId: string) => Promise<{
           success: boolean;
@@ -2264,8 +2273,12 @@ declare global {
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
         status: () => Promise<SandboxStatus>;
+        /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
+        image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
+        /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
+        installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,
@@ -2293,15 +2306,12 @@ declare global {
             autoDetach?: boolean;
             /** Run in the sandbox. The main process ignores this for a chat folder, which is always boxed. */
             sandbox?: boolean;
-            writable?: boolean;
-            writable?: boolean;
-            network?: boolean;
             outsideSandbox?: boolean;
             /** One command as administrator, behind the Windows UAC prompt. YOLO only. */
             elevated?: boolean;
             /** A chat with no project: run in its own folder, in the sandbox, with the network off. */
             chatFolder?: boolean;
-            /** Linux: the sandbox VM gets the network. */
+            /** The sandbox gets the network, through Draggy's proxy. */
             vmNetwork?: boolean;
           },
         ) => Promise<CommandResult>;
@@ -2366,7 +2376,8 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        check: () => Promise<UpdaterState>;
+        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up. */
+        check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };

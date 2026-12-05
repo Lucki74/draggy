@@ -136,7 +136,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     browserClose: () => ipc.invoke("browser-close"),
 
     createFile: (filename, content, chatId) => ipc.invoke("create-file", filename, content, chatId),
-    openFile: (filepath) => ipc.invoke("open-file", filepath),
+    openFile: (filepath, workspaceId) => ipc.invoke("open-file", filepath, workspaceId ?? ""),
     openCreatedFiles: () => ipc.invoke("open-created-files"),
     listCreatedFiles: () => ipc.invoke("list-created-files"),
     readCreatedFile: (filepath) => ipc.invoke("read-created-file", filepath),
@@ -189,7 +189,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
-      open: (workspaceId, path) => ipc.invoke("fs:open", workspaceId, path),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
       checkpoints: (workspaceId) =>
         ipc.invoke("checkpoint:list", workspaceId),
@@ -293,7 +292,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     sandbox: {
       status: () => ipc.invoke("sandbox:status"),
+      image: () => ipc.invoke("sandbox:image"),
       install: () => ipc.invoke("sandbox:install"),
+      installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
     },
@@ -340,7 +341,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     updater: {
       state: () => ipc.invoke("updater:state"),
-      check: () => ipc.invoke("updater:check"),
+      check: (options) => ipc.invoke("updater:check", options),
       install: () => ipc.invoke("updater:install"),
       onState: (callback) => subscribe("updater-state", callback),
     },

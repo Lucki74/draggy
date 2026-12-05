@@ -16,13 +16,12 @@ import type { CloudFailure } from "./cloudVoice";
 import { generateReply, summariseResults } from "./reply";
 import { createSpeaker } from "./speaker";
 import { createSystemVoice, isSystemVoiceSupported } from "./systemVoice";
-import { planTalkModel, provideTalkModel, warmTalkModel } from "./talkModel";
+import { planTalkModel, warmTalkModel } from "./talkModel";
 import { endpointDelay } from "./turnDetector";
 import { createDetector } from "./vad";
 import type { Capture } from "./capture";
 import type { Gate } from "./gate";
 import type { Speaker } from "./speaker";
-import type { TalkPlan } from "./talkModel";
 import { logRendererEvent, logSwallow } from "../logger";
 import type { Detector, DetectorKind } from "./vad";
 import type { VoiceEngine, VoiceEngineId } from "./voiceEngine";
@@ -55,7 +54,7 @@ export interface ConversationView {
   draft: string;
   turns: Utterance[];
   error: string;
-  /** The model answering, which is not always the one that was planned. */
+  /** The model answering. */
   model: string;
   detector: DetectorKind | null;
   voice: VoiceEngineId | null;
@@ -90,12 +89,10 @@ export interface StartupStep {
 
 export interface ConversationConfig {
   language: string;
-  /** The model the user pinned, or empty to size one to the hardware. */
+  /** The model the user pinned, or empty to answer with the chat model. */
   preferredModel: string;
-  /** Answers if the sized model cannot be fetched. */
   chatModel: string;
   installed: string[];
-  vram: number;
   engine: VoiceEngineId;
   systemVoice: string;
   neuralVoice: string;
@@ -114,7 +111,8 @@ export interface ConversationConfig {
 
 export interface ConversationStrings {
   preparing: string;
-  downloadingModel: string;
+  /** Said when neither a pinned nor a chat model is usable. */
+  noModel: string;
   warmingUp: string;
   loadingSpeechModel: string;
   loadingNeuralVoice: string;
@@ -166,12 +164,12 @@ export function emptyConversationView(): ConversationView {
   };
 }
 
-/** What Talk will run, before anything has been downloaded. */
-export function planFor(config: ConversationConfig): TalkPlan {
+/** The model Talk will answer with, or empty when there is none. */
+export function planFor(config: ConversationConfig): string {
   return planTalkModel({
     override: config.preferredModel,
+    chatModel: config.chatModel,
     installed: config.installed,
-    vram: config.vram,
   });
 }
 
@@ -196,6 +194,9 @@ export async function openConversation(
     sounds: config.sounds,
     history: config.history?.length ?? 0,
   });
+  // Before the microphone prompt: without a model there is nothing to talk to.
+  const model = planFor(config);
+  if (!model) throw new Error(hooks.strings.noModel);
   let view: ConversationView = { ...emptyConversationView(), stage: "starting" };
 
   let capture: Capture | null = null;
@@ -621,29 +622,12 @@ export async function openConversation(
     });
     publish({ detector: detector.kind });
 
-    const plan = planFor(config);
-    publish({ model: plan.model });
-
-    if (plan.download) {
-      step(`${hooks.strings.downloadingModel} ${plan.download.label}`, 0, true);
-    }
-
-    const provided = await provideTalkModel(plan, {
-      fallback: config.chatModel,
-      signal: config.signal,
-      onProgress: (progress) =>
-        step(
-          `${hooks.strings.downloadingModel} ${plan.download?.label ?? progress.model}`,
-          progress.percent,
-          true,
-        ),
-    });
-    answering = provided.model;
-    publish({ model: provided.model });
+    answering = model;
+    publish({ model });
 
     // Loading weights takes seconds above a billion parameters, so it runs
     // behind the remaining steps rather than inside the first spoken turn.
-    const warming = warmTalkModel(provided.model);
+    const warming = warmTalkModel(model);
 
     step(hooks.strings.loadingSpeechModel, 0, true);
     await prepareSpeech(
@@ -757,7 +741,7 @@ export async function openConversation(
       engine: engine.id,
       device: view.device,
       detector: detector.kind,
-      model: provided.model,
+      model,
       durMs: Math.round(performance.now() - openedAt),
     });
     publish({ stage: "live", activity: "listening", voice: engine.id });

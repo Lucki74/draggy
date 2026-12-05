@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PERMISSION_MODES } from "../app/modes";
+import { PERMISSION_MODES, YOLO_CONFIRM } from "../app/modes";
 import { Button, Chip, Dialog, Icon, Menu, type MenuEntry } from "../ui";
 import type { PermissionMode } from "../types";
 
@@ -81,7 +81,7 @@ export default function PermissionPicker({
         open={askYolo}
         onClose={() => setAskYolo(false)}
         title={t("permissionAuto")}
-        description={t("permissionYoloConfirm")}
+        description={t(YOLO_CONFIRM)}
         closeLabel={t("closeDialog")}
         width={400}
         actions={

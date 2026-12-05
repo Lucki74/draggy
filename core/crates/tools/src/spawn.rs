@@ -129,6 +129,23 @@ pub fn current_pid() -> u32 {
     std::process::id()
 }
 
+/// Tests: writes an executable script through a child `sh`. A file the test process wrote itself stays "Text file
+/// busy" while a fork from another test thread still holds its write handle.
+#[cfg(all(test, unix))]
+pub(crate) fn write_program(path: &Path, text: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+        ])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("sh runs");
+    assert!(status.success(), "{path:?}");
+}
+
 /// Builds a command that starts hidden. `setup` sets the caller's options first, then the helper pins stdio, kill on
 /// drop, the process group and the console flag, so `setup` cannot switch them off.
 pub fn hidden_command<S: AsRef<OsStr>>(

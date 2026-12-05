@@ -26,11 +26,11 @@ Draggy les refuse quel que soit le mode.
 - Les fichiers comme `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Toute lecture de plus de 2 Mo
 
-Les types de fichiers exécutables et de scripts sont refusés lors de la création d'un document ou à l'ouverture d'un fichier. Les scripts et installateurs s'ouvrent dans leur dossier au lieu de s'exécuter. La liste complète est sur la page [Projets](doc:projects#ce-qui-reste-refusé), et [Outils et capacités](doc:tools#créer-des-fichiers) couvre les documents.
+Les types de fichiers exécutables et de scripts sont refusés lors de la création d'un document ou à l'ouverture d'un fichier. Les scripts et installateurs s'ouvrent dans leur dossier au lieu de s'exécuter. **Ouvrir** n'accepte que les fichiers du projet du chat ou des dossiers de Draggy ; un dossier, ou un fichier sans extension marqué comme exécutable, est lui aussi montré dans son dossier. Des exemples sont sur la page [Projets](doc:projects#ce-qui-reste-refusé), et [Outils et capacités](doc:tools#créer-des-fichiers) couvre les documents.
 
 ## Exécuter du code
 
-Sous Windows et Linux, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet. Le dossier est accessible en écriture dans tous les modes, et le bac à sable n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé, et alors seulement par le proxy de Draggy. Les variables d'environnement dont le nom ressemble à une clé, un jeton ou un mot de passe sont retirées avant le lancement d'une commande dans le bac à sable. Là où il n'y a pas de bac à sable, comme sous macOS, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
+Sous Windows et Linux, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet. Le dossier est accessible en écriture dans tous les modes, et le bac à sable n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé, et alors seulement par le proxy de Draggy. Aucune de vos variables d'environnement n'y parvient. Là où il n'y a pas de bac à sable, comme sous macOS, et en **YOLO**, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
 
 ## Serveurs distants et ce qu'ils atteignent
 

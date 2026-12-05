@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons/Icon";
+import Logo from "../Logo";
 import { Kbd } from "./Kbd";
 import { registerOverlay, wholeWindow } from "./overlays";
 
@@ -8,7 +9,8 @@ export interface PaletteItem {
   label: string;
   category: string;
   hint?: string;
-  icon?: IconName;
+  /** "logo" is the Draggy mark, for what runs on Draggy's own engine. */
+  icon?: IconName | "logo";
   shortcut?: string;
   onSelect: () => void;
 }
@@ -168,7 +170,11 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {item.icon && <Icon name={item.icon} size={16} className="text-text-tertiary flex-shrink-0" />}
+                      {item.icon === "logo" ? (
+                        <Logo className="w-4 h-4 text-text-tertiary flex-shrink-0" />
+                      ) : (
+                        item.icon && <Icon name={item.icon} size={16} className="text-text-tertiary flex-shrink-0" />
+                      )}
                       <span className="truncate font-medium">{item.label}</span>
                       {item.hint && <span className="truncate text-[0.75rem] text-text-tertiary">{item.hint}</span>}
                     </div>

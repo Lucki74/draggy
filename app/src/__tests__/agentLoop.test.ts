@@ -7,6 +7,7 @@ import type { AgentHost, ApprovalRequest, OutOfContextInfo } from "../agent/agen
 import type { Grant } from "../agent/permissions";
 import { parsePlan } from "../plan/plan";
 import { registerPlanTools } from "../tools/plan";
+import { registerCommandTools } from "../tools/commands";
 import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
@@ -14,7 +15,7 @@ import { createHookRunner } from "../agent/hookRunner";
 import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
 import { setRun } from "../research/session";
 import { BUILTIN_TOOLS } from "../tools/builtin";
-import type { ToolEnvironment, ToolSpec } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment, ToolSpec } from "../tools/registry";
 import { forgetContextSize, forgetModelInfo, getModelInfo, warmModel } from "../llama";
 import type {
   ApprovalAnswer,
@@ -27,6 +28,21 @@ import type {
 } from "../types";
 
 const MODEL = "test-model";
+
+// Whether the app runs on a Mac, where commands have no sandbox; read from the user agent in the app.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../app/sandbox", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../app/sandbox")>();
+  return {
+    ...actual,
+    get NO_SANDBOX() {
+      return platform.mac;
+    },
+  };
+});
+afterEach(() => {
+  platform.mac = false;
+});
 
 // Main lists a provider's models with what they can do; these stand in, one with tools and one thinking.
 const TOOL_PROVIDER_MODEL = "@anthropic/claude-tools";
@@ -1293,6 +1309,31 @@ describe("an engine that serves a smaller window than asked", () => {
     expect(starts.at(-1)?.contextSize).toBe(8192);
     expect(requests).toHaveLength(1);
     expect((requests[0] as { options?: { num_ctx?: number } }).options?.num_ctx).toBe(8192);
+  });
+});
+
+describe("a local model whose engine could not be installed", () => {
+  it("tries the start once, not again at a smaller window", async () => {
+    const { starts } = installFetch([{ content: ["ok"] }], []);
+    const draggy = (window as unknown as { draggy: { gguf: { start: unknown } } }).draggy;
+    draggy.gguf.start = async (opts: { modelPath: string; contextSize: number }) => {
+      starts.push(opts);
+      return { success: false, error: "x", kind: "engine-missing", params: { cause: "unreachable" } };
+    };
+
+    const outcome = await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("older ".repeat(12000)), { id: "a1", role: "assistant", content: "noted" }, userMessage("now answer")],
+        signal: new AbortController().signal,
+      },
+      makeHost().host,
+    ).catch((error: unknown) => error);
+
+    expect(starts).toHaveLength(1);
+    expect(String(outcome instanceof Error ? outcome.message : JSON.stringify(outcome))).toContain("could not download the model engine");
   });
 });
 
@@ -3260,65 +3301,113 @@ describe("a stopped reply in history", () => {
   });
 });
 
-describe("commands on Linux, with and without the sandbox VM", () => {
-  async function commandTurn(commandSandbox: "vm" | "none", command: string) {
-    const ran: string[] = [];
-    for (const name of ["run_command", "request_outside_sandbox"]) {
-      registerTool({
-        name,
-        group: "shell",
-        description: name,
-        parameters: { command: { type: "string", description: "Command." } },
-        required: ["command"],
-        usage: "",
-        annotations: { executes: true, outsideSandbox: name === "request_outside_sandbox" },
-        run: async () => {
-          ran.push(name);
-          return `TOOL RESULT (${name}): Exit code 0.`;
-        },
-      });
-    }
-    installFetch(
+describe("commands with and without a sandbox", () => {
+  // The real command tools, so a tool the loop routes to but the environment hides shows up as nothing run.
+  async function commandTurn(
+    commandSandbox: CommandSandbox | undefined,
+    command: string,
+    mode: PermissionMode = "turbo",
+    answer: ApprovalAnswer = "once",
+  ) {
+    registerCommandTools();
+    const run = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    const { requests } = installFetch(
       [{ toolCalls: [{ function: { name: "run_command", arguments: { command } } }] }, { content: ["Done."] }],
       ["tools"],
     );
+    // installFetch stubs window, so the command bridge goes in after it.
+    (window.draggy as Record<string, unknown>).commands = { run, cancel: vi.fn(), onOutput: () => () => {} };
     const base = makeHost();
     const asked: ApprovalRequest[] = [];
     await runAgentTurn(
       {
         model: MODEL,
         settings: SETTINGS,
-        environment: { ...ENVIRONMENT, commandSandbox },
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox },
         messages: [userMessage("go")],
-        permission: { mode: "turbo", grants: [] },
+        permission: { mode, grants: [] },
         signal: new AbortController().signal,
       },
       {
         ...base.host,
         requestApproval: async (request) => {
           asked.push(request);
-          return "once";
+          return answer;
         },
       },
     );
-    return { ran, asked };
+    const offered = ((requests[0].tools as { function: { name: string } }[] | undefined) ?? []).map((tool) => tool.function.name);
+    const options = run.mock.calls.map((call) => (call as unknown[])[3] as Record<string, unknown>);
+    return { options, asked, offered };
   }
 
   it("runs a command in the VM without asking in Turbo", async () => {
-    const { ran, asked } = await commandTurn("vm", "make test");
-    expect(ran).toEqual(["run_command"]);
+    const { options, asked } = await commandTurn("vm", "make test");
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
     expect(asked).toEqual([]);
   });
 
   it("keeps Node tools in the VM, where they do not hang", async () => {
-    const { ran } = await commandTurn("vm", "npm test");
-    expect(ran).toEqual(["run_command"]);
+    const { options } = await commandTurn("vm", "npm test");
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
   });
 
   it("asks before each command when no VM can start", async () => {
-    const { ran, asked } = await commandTurn("none", "make test");
+    const { options, asked } = await commandTurn("none", "make test");
     expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
-    expect(ran).toEqual(["request_outside_sandbox"]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+  });
+
+  it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command on the computer", async (mode) => {
+    const { options, asked, offered } = await commandTurn("mac", "ls -la", mode);
+    expect(asked.map((request) => request.tool)).toEqual(["run_command"]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+    expect(offered).toContain("run_command");
+    expect(offered).not.toContain("request_outside_sandbox");
+    // The user reads the card, so it says nothing of a sandbox the Mac does not have.
+    expect(JSON.stringify(asked)).not.toMatch(/sandbox|\bVM\b/i);
+  });
+
+  it("on macOS runs nothing the user denies", async () => {
+    const { options, asked } = await commandTurn("mac", "make test", "ask", "no");
+    expect(asked).toHaveLength(1);
+    expect(options).toEqual([]);
+  });
+
+  it("on macOS in YOLO, runs a command on the computer without asking", async () => {
+    const { options, asked } = await commandTurn("mac", "make test", "auto");
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(["ask", "turbo", "auto"] as const)("on macOS in %s, offers no command tools and runs nothing while the place is unknown", async (mode) => {
+    platform.mac = true;
+    const { options, asked, offered } = await commandTurn(undefined, "make test", mode);
+    expect(offered.filter((name) => name.includes("command") || name.startsWith("task_") || name.includes("sandbox"))).toEqual([]);
+    expect(options).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  // The WSL probe can take a minute after a restart, so a turn that starts first behaves as it did before the status existed.
+  it.each([
+    ["make test", "turbo", [], ["sandbox"]],
+    ["make test", "ask", ["run_command"], ["sandbox"]],
+    ["npm test", "turbo", [], ["sandbox"]],
+    ["make test", "auto", [], ["outside"]],
+  ] as const)("on Linux and Windows while the status loads, runs %s in %s as it did before", async (command, mode, asks, route) => {
+    const { options, asked, offered } = await commandTurn(undefined, command, mode);
+    expect(offered.filter((name) => name.includes("command") || name.includes("sandbox") || name.startsWith("task_"))).toEqual([
+      "run_command",
+      "request_outside_sandbox",
+      "task_output",
+      "task_list",
+      "task_stop",
+      "task_wait",
+      "task_input",
+    ]);
+    expect(asked.map((request) => request.tool)).toEqual(asks);
+    expect(options.map((place) => ("sandbox" in place ? "sandbox" : "outside"))).toEqual(route);
   });
 });
 

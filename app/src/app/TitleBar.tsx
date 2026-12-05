@@ -17,7 +17,8 @@ const VIEW_LABEL = {
 
 export interface TitleBarProps {
   t: (key: string) => string;
-  projectName?: string;
+  /** Given only while a newer Draggy is available and not put off; opens the Updates tab. */
+  onOpenUpdate?: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   /** Changed-file counts from git status, not line counts. */
@@ -34,10 +35,10 @@ export interface TitleBarProps {
   className?: string;
 }
 
-// Window header containing 16px dragon mark, breadcrumb, diff metrics and views menu.
+// Window header containing 16px dragon mark, update indicator, diff metrics and views menu.
 export function TitleBar({
   t,
-  projectName,
+  onOpenUpdate,
   sidebarOpen,
   onToggleSidebar,
   diffStats,
@@ -87,7 +88,7 @@ export function TitleBar({
       data-tauri-drag-region
       className={`drag-region relative h-10 w-full flex-shrink-0 flex items-center justify-between border-b border-rule bg-surface-canvas text-text-primary select-none ${TITLE_BAR_START} ${TITLE_BAR_END} ${className}`}
     >
-      {/* Left side: dragon mark, sidebar toggle and breadcrumbs */}
+      {/* Left side: dragon mark, sidebar toggle and the update indicator */}
       <div data-tauri-drag-region className="flex items-center min-w-0 gap-2">
         <div data-tauri-drag-region className="w-4 h-4 shrink-0 flex items-center justify-center no-drag">
           <Logo className="w-4 h-4 text-text-primary shrink-0" />
@@ -102,17 +103,16 @@ export function TitleBar({
           className="no-drag"
         />
 
-        {/* The project a code session belongs to */}
-        <div className="flex items-center min-w-0 max-w-[420px] gap-1.5 text-xs font-medium no-drag">
-          {projectName && (
-            <>
-              <span className="truncate min-w-12 max-w-[130px] text-text-secondary shrink">
-                {projectName}
-              </span>
-            </>
-          )}
-
-        </div>
+        {onOpenUpdate && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            className="no-drag inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-pill text-[0.6875rem] font-medium text-accent-ink bg-surface-tint border border-rule hover:bg-surface-raised cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <Icon name="download-simple" size={12} />
+            {t("updateToLatest")}
+          </button>
+        )}
       </div>
 
       {/* Spacer handles window dragging */}

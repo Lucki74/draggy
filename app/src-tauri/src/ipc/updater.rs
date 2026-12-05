@@ -1,6 +1,8 @@
 //! Updater channels: the state stream, the check on request and the install trigger.
 //! Checks run at launch and every six hours; a download starts only when the user asks to install.
+//! With "Auto-update at startup" off, checks still run but nothing installs at launch.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -8,19 +10,17 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-/// Per request, so a stalled connection fails the check instead of holding it forever.
+/// Per request, so a stalled connection fails the check instead of holding it forever. The window names it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CHANNEL: &str = "updater-state";
-const DISABLED_IN_DEV: &str = "Updates are disabled in development.";
-const UNAVAILABLE: &str = "Update support is unavailable.";
-const CHECK_FAILED: &str = "Update check failed.";
-const INSTALL_FAILED: &str = "Update install failed.";
+/// When a check last got an answer, in milliseconds, kept in the data folder.
+const CHECKED_FILE: &str = "last-update-check.txt";
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "updater:state" => state);
@@ -29,12 +29,20 @@ pub fn register_all(registry: &mut Registry) {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct State {
     status: &'static str,
     version: Option<String>,
     percent: u8,
     notes: Option<String>,
-    error: Option<String>,
+    released_at: Option<i64>,
+    /// Bytes to download, when the feed says.
+    size: Option<u64>,
+    /// With status "error": "check", "download" or "install".
+    failed: Option<&'static str>,
+    /// Why, as a code the window words: timeout, unreachable, server, feed or other.
+    reason: Option<&'static str>,
+    checked_at: Option<i64>,
 }
 
 impl State {
@@ -44,67 +52,130 @@ impl State {
             version: None,
             percent: 0,
             notes: None,
-            error: None,
+            released_at: None,
+            size: None,
+            failed: None,
+            reason: None,
+            checked_at: None,
         }
     }
 }
 
-/// An update the check found, with its bytes once the download has finished.
-struct Found {
-    update: Arc<Update>,
-    bytes: Option<Vec<u8>>,
+/// What a check came back with.
+enum Answer {
+    Offer {
+        version: String,
+        notes: Option<String>,
+        released_at: Option<i64>,
+        size: Option<u64>,
+    },
+    Current,
+    Failed(&'static str),
+}
+
+impl State {
+    /// A background re-check of a standing offer keeps it on screen; any other check shows as checking.
+    fn begin_check(&mut self, forced: bool) {
+        if forced || self.status != "available" {
+            self.status = "checking";
+            self.failed = None;
+            self.reason = None;
+        }
+    }
+
+    /// A failed background check leaves a standing offer up: the update it found is still there.
+    fn settle(&mut self, forced: bool, answer: Answer) {
+        match answer {
+            Answer::Offer {
+                version,
+                notes,
+                released_at,
+                size,
+            } => {
+                *self = Self {
+                    status: "available",
+                    version: Some(version),
+                    notes,
+                    released_at,
+                    size,
+                    ..Self::idle()
+                };
+            }
+            Answer::Current => {
+                *self = Self {
+                    status: "current",
+                    ..Self::idle()
+                }
+            }
+            Answer::Failed(_) if !forced && self.status == "available" => {}
+            Answer::Failed(reason) => {
+                self.status = "error";
+                self.failed = Some("check");
+                self.reason = Some(reason);
+            }
+        }
+    }
 }
 
 static STATE: Mutex<State> = Mutex::new(State::idle());
 /// Set by the first `start`, so the launch check runs once whichever of boot or setup comes first.
+/// Until then updates are held, and a check on request does nothing.
 static STARTED: AtomicBool = AtomicBool::new(false);
-static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+static FOUND: Mutex<Option<Arc<Update>>> = Mutex::new(None);
 
-/// What the install channel does for a status: download a found update, install a downloaded one, or nothing.
-#[derive(Debug, PartialEq)]
-enum Plan {
-    Download,
-    Install,
-    Nothing,
+async fn state(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!(published(&app)))
 }
 
-async fn state(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!(snapshot()))
-}
-
-/// The Settings button's check. Leaves a download or a ready install alone, and reports a failure the
-/// background check would keep quiet.
-async fn check_now(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let now = snapshot();
-    if !checkable(now.status) {
-        return Ok(json!(now));
+/// The Settings button's check. Does nothing while updates are held.
+/// `{ auto: true }` is the window's own check on reconnecting, which keeps a standing offer up if it fails.
+async fn check_now(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let auto = args
+        .first()
+        .and_then(|o| o.get("auto"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if STARTED.load(Ordering::SeqCst) {
+        check(&app, !auto).await;
     }
-    check(&app).await;
-    if snapshot().status == "checking" {
-        set(&app, |s| {
-            s.status = "error";
-            s.error = Some(CHECK_FAILED.to_owned());
-        });
-    }
-    Ok(json!(snapshot()))
+    Ok(json!(published(&app)))
 }
 
-/// Whether a check on request may run from this status.
+/// Whether a check may run from this status: not while one runs or an update is on its way in.
 fn checkable(status: &str) -> bool {
-    !matches!(status, "disabled" | "checking" | "downloading" | "ready")
+    !matches!(
+        status,
+        "disabled" | "checking" | "downloading" | "installing"
+    )
 }
 
+/// A background re-check leaves Install enabled, so its answer can arrive after a download started.
+fn answer_lands(status: &str) -> bool {
+    !matches!(status, "downloading" | "installing")
+}
+
+/// Downloads the found update, installs it and restarts. A download starts only here.
 async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let current = current_version(&app);
     let now = snapshot();
-    match plan(now.status, now.version.as_deref(), &current) {
-        Plan::Download => {
-            start_download(&app);
-            Ok(json!(snapshot()))
-        }
-        Plan::Install => Ok(json!(begin_install(&app))),
-        Plan::Nothing => Ok(json!(now)),
+    if may_install(now.status, now.version.as_deref(), &current_version(&app)) {
+        start_install(&app);
     }
+    Ok(json!(published(&app)))
+}
+
+/// The "Auto-update at startup" setting, read from the saved settings so the splash has it before any window.
+pub(crate) fn auto_update(storage: &crate::storage::Db) -> bool {
+    let raw = storage
+        .handle()
+        .and_then(|db| db.get_value(crate::theme::SETTINGS_KEY).ok().flatten());
+    auto_update_in(raw.as_deref())
+}
+
+/// On unless the settings say `autoUpdate: false`; missing or broken settings keep the default.
+fn auto_update_in(raw: Option<&str>) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|settings| settings.get("autoUpdate")?.as_bool())
+        != Some(false)
 }
 
 /// Starts the launch check and the six-hour checks. Disabled in debug builds. Only the first call starts them.
@@ -112,9 +183,18 @@ pub fn start(app: &AppHandle) {
     start_with(app, Duration::ZERO);
 }
 
-/// The six-hour checks without the launch check, which the splash has already run.
-pub fn start_after_launch_check(app: &AppHandle) {
-    start_with(app, CHECK_INTERVAL);
+/// Starts the six-hour checks once the splash is done. The first one waits six hours only if the splash's
+/// launch check left an answer; a timeout, a skip or the "updated" notice leave none.
+pub fn start_after_splash(app: &AppHandle) {
+    start_with(app, first_check_after_splash(&snapshot()));
+}
+
+fn first_check_after_splash(state: &State) -> Duration {
+    if state.status == "idle" {
+        Duration::ZERO
+    } else {
+        CHECK_INTERVAL
+    }
 }
 
 /// The updater with a request timeout, and the exit hook the installer hand-off needs: on Windows the
@@ -132,7 +212,20 @@ pub(crate) fn updater_with(
 
 /// An update the splash found but the user started without, offered in the app like a found one.
 pub(crate) fn adopt(app: &AppHandle, update: Update) {
+    record_check(app);
     offer(app, update);
+}
+
+/// What the splash's launch check found, so the tab shows it: an answer is a check, a failure has its reason.
+pub(crate) fn launch_checked(app: &AppHandle, result: Result<(), &Error>) {
+    let answer = match result {
+        Ok(()) => {
+            record_check(app);
+            Answer::Current
+        }
+        Err(error) => Answer::Failed(reason_of(error)),
+    };
+    set(app, |s| s.settle(true, answer));
 }
 
 fn start_with(app: &AppHandle, first_delay: Duration) {
@@ -140,25 +233,19 @@ fn start_with(app: &AppHandle, first_delay: Duration) {
         return;
     }
     if cfg!(debug_assertions) {
-        set(app, |s| {
-            s.status = "disabled";
-            s.error = Some(DISABLED_IN_DEV.to_owned());
-        });
+        set(app, |s| s.status = "disabled");
         return;
     }
     if app.updater().is_err() {
         warn(app, "updater plugin unavailable", None);
-        set(app, |s| {
-            s.status = "disabled";
-            s.error = Some(UNAVAILABLE.to_owned());
-        });
+        set(app, |s| s.status = "disabled");
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(first_delay).await;
         loop {
-            check(&app).await;
+            check(&app, false).await;
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
@@ -168,18 +255,51 @@ fn snapshot() -> State {
     lock(&STATE).clone()
 }
 
+/// The state with the stored time of the last answered check, as the window gets it.
+fn published(app: &AppHandle) -> State {
+    State {
+        checked_at: checked_file(app).and_then(|file| read_checked(&file)),
+        ..snapshot()
+    }
+}
+
+fn read_checked(file: &Path) -> Option<i64> {
+    std::fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+fn checked_file(app: &AppHandle) -> Option<PathBuf> {
+    let state = app.try_state::<AppState>()?;
+    Some(state.storage.data_dir().join(CHECKED_FILE))
+}
+
+fn record_check(app: &AppHandle) {
+    if let Some(file) = checked_file(app)
+        && let Err(error) = write_checked(&file, crate::engines::now_ms())
+    {
+        warn(app, "last check time not saved", Some(error.to_string()));
+    }
+}
+
+fn write_checked(file: &Path, ms: i64) -> std::io::Result<()> {
+    std::fs::write(file, ms.to_string())
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Applies a change to the state and pushes the result to the window, as `publish` did.
+/// Applies a change to the state and pushes the result to the window.
 fn set(app: &AppHandle, change: impl FnOnce(&mut State)) {
-    let next = {
-        let mut state = lock(&STATE);
-        change(&mut state);
-        state.clone()
-    };
-    emit(app, CHANNEL, json!(next));
+    change(&mut lock(&STATE));
+    emit(app, CHANNEL, json!(published(app)));
+}
+
+fn fail(app: &AppHandle, failed: &'static str, reason: &'static str) {
+    set(app, |s| {
+        s.status = "error";
+        s.failed = Some(failed);
+        s.reason = Some(reason);
+    });
 }
 
 fn current_version(app: &AppHandle) -> String {
@@ -187,67 +307,65 @@ fn current_version(app: &AppHandle) -> String {
 }
 
 // The endpoint is `releases/latest/download/latest-<os>.json`: each b-N release carries every system's feed under its own name.
-async fn check(app: &AppHandle) {
-    set(app, |s| {
-        s.status = "checking";
-        s.error = None;
-    });
-    let updater = match updater_with(app, REQUEST_TIMEOUT) {
-        Ok(updater) => updater,
-        Err(error) => {
-            warn(app, "silent check failed", Some(error.to_string()));
-            return;
-        }
+/// `forced` is a check the user asked for, which shows its failure even over a standing offer.
+async fn check(app: &AppHandle, forced: bool) {
+    if !checkable(snapshot().status) {
+        return;
+    }
+    set(app, |s| s.begin_check(forced));
+    let found = match updater_with(app, REQUEST_TIMEOUT) {
+        Ok(updater) => updater.check().await,
+        Err(error) => Err(error),
     };
-    match updater.check().await {
-        Ok(Some(update)) => offer(app, update),
-        Ok(None) => set(app, |s| {
-            s.status = "current";
-            s.percent = 0;
-        }),
+    if !answer_lands(snapshot().status) {
+        return;
+    }
+    match found {
+        Ok(Some(update)) => {
+            record_check(app);
+            offer(app, update);
+        }
+        Ok(None) => {
+            record_check(app);
+            withdraw(app);
+        }
         Err(error) => {
-            warn(app, "silent check failed", Some(error.to_string()));
-            set(app, |s| {
-                if matches!(s.status, "available" | "downloading") {
-                    s.status = "error";
-                    s.error = Some(CHECK_FAILED.to_owned());
-                }
-            });
+            warn(app, "update check failed", Some(error.to_string()));
+            set(app, |s| s.settle(forced, Answer::Failed(reason_of(&error))));
         }
     }
 }
 
 fn offer(app: &AppHandle, update: Update) {
-    let current = current_version(app);
-    if !is_newer(&update.version, &current) {
-        set(app, |s| {
-            s.status = "current";
-            s.percent = 0;
-        });
-        return;
+    if !is_newer(&update.version, &current_version(app)) {
+        return withdraw(app);
     }
-    let version = update.version.clone();
-    let notes = notes_text(update.body.as_deref());
-    *lock(&FOUND) = Some(Found {
-        update: Arc::new(update),
-        bytes: None,
-    });
-    set(app, |s| {
-        s.status = "available";
-        s.version = Some(version);
-        s.notes = notes;
-    });
+    let answer = Answer::Offer {
+        version: update.version.clone(),
+        notes: notes_text(update.body.as_deref()),
+        released_at: update
+            .date
+            .map(|date| date.unix_timestamp().saturating_mul(1000)),
+        size: feed_size(&update.raw_json, update.download_url.as_str()),
+    };
+    *lock(&FOUND) = Some(Arc::new(update));
+    set(app, |s| s.settle(true, answer));
 }
 
-/// Downloads the found update in the background, publishing progress and the outcome.
-fn start_download(app: &AppHandle) {
-    let Some(update) = lock(&FOUND).as_ref().map(|found| Arc::clone(&found.update)) else {
+/// Nothing newer: an offer made earlier goes, with its version, notes and download.
+fn withdraw(app: &AppHandle) {
+    *lock(&FOUND) = None;
+    set(app, |s| s.settle(true, Answer::Current));
+}
+
+/// Downloads the found update, publishing progress, then installs it and restarts.
+fn start_install(app: &AppHandle) {
+    let Some(update) = lock(&FOUND).clone() else {
         return;
     };
     set(app, |s| {
         s.status = "downloading";
         s.percent = 0;
-        s.error = None;
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -261,69 +379,33 @@ fn start_download(app: &AppHandle) {
                     let percent = percent_of(downloaded, total);
                     if percent != last {
                         last = percent;
-                        set(&progress_app, |s| {
-                            s.status = "downloading";
-                            s.percent = percent;
-                        });
+                        set(&progress_app, |s| s.percent = percent);
                     }
                 },
                 || {},
             )
             .await;
-        match result {
-            Ok(bytes) => {
-                if let Some(found) = lock(&FOUND).as_mut() {
-                    found.bytes = Some(bytes);
-                }
-                let version = update.version.clone();
-                set(&app, |s| {
-                    s.status = "ready";
-                    s.version = Some(version);
-                    s.percent = 100;
-                });
-            }
+        let bytes = match result {
+            Ok(bytes) => bytes,
             Err(error) => {
-                let text = error.to_string();
-                warn(&app, "update download failed", Some(text.clone()));
-                let message = non_empty(&text).unwrap_or(CHECK_FAILED).to_owned();
-                set(&app, |s| {
-                    s.status = "error";
-                    s.error = Some(message);
-                });
+                warn(&app, "update download failed", Some(error.to_string()));
+                return fail(&app, "download", reason_of(&error));
             }
-        }
-    });
-}
-
-/// Installs a downloaded update silently and relaunches. Returns the state with status "installing".
-fn begin_install(app: &AppHandle) -> State {
-    let taken = lock(&FOUND).as_mut().and_then(|found| {
-        found
-            .bytes
-            .take()
-            .map(|bytes| (Arc::clone(&found.update), bytes))
-    });
-    let Some((update, bytes)) = taken else {
-        return snapshot();
-    };
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+        };
+        set(&app, |s| s.status = "installing");
         let outcome = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await;
         match outcome {
             Ok(Ok(())) => app.restart(),
-            _ => {
-                warn(&app, "update install failed", None);
-                set(&app, |s| {
-                    s.status = "error";
-                    s.error = Some(INSTALL_FAILED.to_owned());
-                });
+            Ok(Err(error)) => {
+                warn(&app, "update install failed", Some(error.to_string()));
+                fail(&app, "install", "other");
+            }
+            Err(error) => {
+                warn(&app, "update install failed", Some(error.to_string()));
+                fail(&app, "install", "other");
             }
         }
     });
-    State {
-        status: "installing",
-        ..snapshot()
-    }
 }
 
 fn warn(app: &AppHandle, message: &str, reason: Option<String>) {
@@ -334,19 +416,39 @@ fn warn(app: &AppHandle, message: &str, reason: Option<String>) {
     }
 }
 
-/// Non-empty text, or None when the text is empty.
-fn non_empty(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then_some(trimmed)
+/// What the user can do about a failure, as a code: wait for GitHub, fix the connection, or try later.
+/// The error's own text stays in the log.
+fn reason_of(error: &Error) -> &'static str {
+    match error {
+        Error::Reqwest(error) if error.is_timeout() => "timeout",
+        Error::Reqwest(error) if error.is_connect() => "unreachable",
+        Error::Reqwest(_) | Error::Network(_) | Error::ReleaseNotFound => "server",
+        Error::Serialization(_)
+        | Error::Semver(_)
+        | Error::TargetNotFound(_)
+        | Error::TargetsNotFound(_)
+        | Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::SignedVersionMismatch { .. }
+        | Error::MissingSignedVersion => "feed",
+        _ => "other",
+    }
 }
 
-fn plan(status: &str, version: Option<&str>, current: &str) -> Plan {
-    let newer = version.is_some_and(|v| is_newer(v, current));
-    match status {
-        "available" if newer => Plan::Download,
-        "ready" if newer => Plan::Install,
-        _ => Plan::Nothing,
-    }
+/// The size the feed gives for the file this update downloads; older feeds have none.
+/// Found by URL: the updater's `target` is only the OS, not the feed's `linux-x86_64` style key.
+fn feed_size(feed: &Value, url: &str) -> Option<u64> {
+    feed.get("platforms")?
+        .as_object()?
+        .values()
+        .find(|entry| entry.get("url").and_then(Value::as_str) == Some(url))?
+        .get("size")?
+        .as_u64()
+}
+
+fn may_install(status: &str, version: Option<&str>, current: &str) -> bool {
+    status == "available" && version.is_some_and(|v| is_newer(v, current))
 }
 
 /// Numeric MAJOR.MINOR.PATCH comparison. Pre-release tags are ignored; unparseable versions are never newer.
@@ -370,7 +472,9 @@ fn core_version(version: &str) -> Option<[u64; 3]> {
 
 /// Release notes with surrounding whitespace removed; blank notes are no notes.
 fn notes_text(raw: Option<&str>) -> Option<String> {
-    raw.and_then(non_empty).map(str::to_owned)
+    raw.map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 /// Whole-number percent, rounded, capped at 100. Unknown total reads as 0.
@@ -392,8 +496,21 @@ mod tests {
         for status in ["idle", "current", "available", "error"] {
             assert!(checkable(status), "{status}");
         }
-        for status in ["disabled", "checking", "downloading", "ready"] {
+        for status in ["disabled", "checking", "downloading", "installing"] {
             assert!(!checkable(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_check_answering_during_a_download_leaves_it_alone() {
+        let mut state = offered();
+        state.begin_check(false);
+        state.status = "downloading";
+        assert!(!answer_lands(state.status));
+        state.status = "installing";
+        assert!(!answer_lands(state.status));
+        for status in ["checking", "available"] {
+            assert!(answer_lands(status), "{status}");
         }
     }
 
@@ -433,21 +550,148 @@ mod tests {
     }
 
     #[test]
-    fn install_channel_downloads_only_when_available_and_newer() {
-        assert_eq!(plan("available", Some("3.0.6"), "3.0.5"), Plan::Download);
-        assert_eq!(plan("available", Some("3.0.5"), "3.0.5"), Plan::Nothing);
-        assert_eq!(plan("idle", Some("3.0.6"), "3.0.5"), Plan::Nothing);
-        assert_eq!(plan("ready", Some("3.0.6"), "3.0.5"), Plan::Install);
-        assert_eq!(plan("ready", None, "3.0.5"), Plan::Nothing);
+    fn install_runs_only_for_a_found_newer_update() {
+        assert!(may_install("available", Some("3.0.6"), "3.0.5"));
+        assert!(!may_install("available", Some("3.0.5"), "3.0.5"));
+        assert!(!may_install("idle", Some("3.0.6"), "3.0.5"));
+        assert!(!may_install("downloading", Some("3.0.6"), "3.0.5"));
+        assert!(!may_install("available", None, "3.0.5"));
     }
 
     #[test]
-    fn idle_state_has_electron_shape() {
+    fn the_size_comes_from_the_feed_entry_the_update_downloads() {
+        let feed = json!({ "platforms": {
+            "linux-x86_64": { "url": "https://x/a.AppImage", "size": 190_000_000 },
+            "linux-x86_64-deb": { "url": "https://x/a.deb", "size": 90_000_000 },
+            "windows-x86_64": { "url": "https://x/a.exe" }
+        }});
+        assert_eq!(feed_size(&feed, "https://x/a.AppImage"), Some(190_000_000));
+        assert_eq!(feed_size(&feed, "https://x/a.deb"), Some(90_000_000));
+        assert_eq!(feed_size(&feed, "https://x/a.exe"), None);
+        assert_eq!(feed_size(&feed, "https://x/other"), None);
+    }
+
+    #[test]
+    fn the_last_check_time_survives_a_restart() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join(CHECKED_FILE);
+        assert_eq!(read_checked(&file), None);
+        write_checked(&file, 1_764_678_720_000).expect("write");
+        assert_eq!(read_checked(&file), Some(1_764_678_720_000));
+        std::fs::write(&file, "garbage").expect("write");
+        assert_eq!(read_checked(&file), None);
+    }
+
+    #[test]
+    fn failures_become_reasons_without_their_text() {
+        assert_eq!(reason_of(&Error::ReleaseNotFound), "server");
+        assert_eq!(reason_of(&Error::Network("403 Forbidden".into())), "server");
+        assert_eq!(
+            reason_of(&Error::TargetNotFound("linux-x86_64".into())),
+            "feed"
+        );
+        assert_eq!(reason_of(&Error::EmptyEndpoints), "other");
+    }
+
+    #[test]
+    fn auto_update_is_on_unless_turned_off() {
+        assert!(auto_update_in(None));
+        assert!(auto_update_in(Some("not json")));
+        assert!(auto_update_in(Some(r#"{"theme":"dark"}"#)));
+        assert!(auto_update_in(Some(r#"{"autoUpdate":true}"#)));
+        assert!(!auto_update_in(Some(r#"{"autoUpdate":false}"#)));
+    }
+
+    #[test]
+    fn the_setting_is_read_from_the_database_the_window_saves_to() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = crate::storage::Db::open(dir.path(), &crate::storage::test_diag(dir.path()));
+        assert!(auto_update(&db));
+        db.handle()
+            .expect("open")
+            .set_value(crate::theme::SETTINGS_KEY, r#"{"autoUpdate":false}"#)
+            .expect("save");
+        assert!(!auto_update(&db));
+    }
+
+    fn offered() -> State {
+        let mut state = State::idle();
+        state.settle(
+            true,
+            Answer::Offer {
+                version: "3.0.19".into(),
+                notes: Some("Build 19".into()),
+                released_at: Some(1),
+                size: Some(2),
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn a_failed_background_check_keeps_a_standing_offer_on_screen() {
+        let mut state = offered();
+        state.begin_check(false);
+        assert_eq!(state.status, "available");
+        state.settle(false, Answer::Failed("unreachable"));
+        assert_eq!(state.status, "available");
+        assert_eq!(state.version.as_deref(), Some("3.0.19"));
+        assert_eq!(state.failed, None);
+    }
+
+    #[test]
+    fn a_failed_check_the_user_asked_for_says_so() {
+        let mut state = offered();
+        state.begin_check(true);
+        assert_eq!(state.status, "checking");
+        state.settle(true, Answer::Failed("timeout"));
+        assert_eq!(
+            (state.status, state.failed, state.reason),
+            ("error", Some("check"), Some("timeout"))
+        );
+
+        let mut state = State::idle();
+        state.begin_check(false);
+        state.settle(false, Answer::Failed("server"));
+        assert_eq!(state.status, "error");
+    }
+
+    #[test]
+    fn up_to_date_after_an_offer_drops_the_offered_version_and_notes() {
+        let mut state = offered();
+        state.settle(false, Answer::Current);
+        let value = json!(state);
+        assert_eq!(value["status"], "current");
+        for key in ["version", "notes", "releasedAt", "size"] {
+            assert!(value[key].is_null(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_first_check_after_the_splash_runs_at_once_unless_the_splash_got_an_answer() {
+        // The splash timed out, was skipped, showed the "updated" notice or did not check.
+        assert_eq!(first_check_after_splash(&State::idle()), Duration::ZERO);
+        assert_eq!(first_check_after_splash(&offered()), CHECK_INTERVAL);
+        let mut current = State::idle();
+        current.settle(true, Answer::Current);
+        assert_eq!(first_check_after_splash(&current), CHECK_INTERVAL);
+    }
+
+    #[test]
+    fn idle_state_has_the_windows_shape() {
         let value = json!(State::idle());
         assert_eq!(value["status"], "idle");
         assert_eq!(value["percent"], 0);
-        assert!(value["version"].is_null());
-        assert!(value["notes"].is_null());
-        assert!(value["error"].is_null());
+        for key in [
+            "version",
+            "notes",
+            "releasedAt",
+            "size",
+            "failed",
+            "reason",
+            "checkedAt",
+        ] {
+            assert!(value[key].is_null(), "{key}");
+        }
     }
 }

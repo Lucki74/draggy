@@ -142,7 +142,6 @@ function states(now: number): Record<string, State> {
     empty: { label: "No data", load: () => ({ summary: { unit: "day", firstAt: null, recordedSince: null, chats: 0, groups: [] }, recordedSince: null }) },
     near: { label: "Near limit", load: month(7), claude: near, chatgpt },
     unread: { label: "Can't read plan", load: month(7), claude: { signedIn: true, plan: "max", limitsFailed: true }, chatgpt },
-    offline: { label: "Offline", load: month(7), claude, chatgpt },
   };
 }
 

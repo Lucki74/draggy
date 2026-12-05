@@ -17,6 +17,8 @@ export interface UserTurnProps {
   /** Opens the rewind preview for this message. */
   onRewind?: (index: number) => void;
   forkDisabled?: boolean;
+  copiedIndex: number | null;
+  copyToClipboard: (text: string, idx: number) => void;
   totalVersions: number;
   currentVersionIndex: number;
   t: (key: string) => string;
@@ -32,17 +34,22 @@ export function UserTurn({
   onFork,
   onRewind,
   forkDisabled,
+  copiedIndex,
+  copyToClipboard,
   totalVersions,
   currentVersionIndex,
   t,
 }: UserTurnProps) {
-  const [isEditing, setIsEditing] = useState(false);
+  // Open until the edit lands as a new version, so cancelling the rewind it asks for keeps the typed text.
+  const [editingAt, setEditingAt] = useState<number | null>(null);
+  const isEditing = editingAt === totalVersions;
   const [editContent, setEditContent] = useState("");
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
   const [editWidth, setEditWidth] = useState(0);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const attachments = msg.attachments ?? [];
+  const typed = msg.typedText ?? msg.content;
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
@@ -53,7 +60,8 @@ export function UserTurn({
   }, [isEditing, editContent, editWidth]);
 
   return (
-    <div className="group/turn flex flex-col items-end gap-1.5 max-w-full">
+    // Full width only while editing, so the edit box's min width resolves but hover still reveals the actions only over the turn.
+    <div className={`group/turn flex flex-col items-end gap-1.5 max-w-full ${isEditing ? "w-full" : ""}`}>
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 justify-end">
           {attachments.map((file, fIdx) => {
@@ -100,16 +108,13 @@ export function UserTurn({
             style={{ fontSize: "var(--chat-font-size)" }}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="dense" onClick={() => setIsEditing(false)}>
+            <Button variant="ghost" size="dense" onClick={() => setEditingAt(null)}>
               {t("cancel")}
             </Button>
             <Button
               variant="primary"
               size="dense"
-              onClick={() => {
-                onEditMessage(idx, editContent);
-                setIsEditing(false);
-              }}
+              onClick={() => onEditMessage(idx, editContent)}
             >
               {t("save")}
             </Button>
@@ -124,8 +129,8 @@ export function UserTurn({
         >
           {/* Typed text is shown as written, so markdown characters and line breaks survive. */}
           <div className="whitespace-pre-wrap">
-            {(msg.typedText ?? msg.content).trim()
-              ? sanitizeContent(msg.typedText ?? msg.content)
+            {typed.trim()
+              ? sanitizeContent(typed)
               : attachments.length > 0
                 ? `[${t("attachedFiles")}]`
                 : ""}
@@ -136,13 +141,22 @@ export function UserTurn({
       {!isEditing && (
         <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
           <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
+          {typed.trim() !== "" && (
+            <IconButton
+              name={copiedIndex === idx ? "check" : "copy"}
+              size="sm"
+              label={t("copy")}
+              onClick={() => copyToClipboard(typed, idx)}
+            />
+          )}
           <IconButton
             name="pencil-simple"
-            label={t("edit")}
+            label={forkDisabled ? t("editBusy") : t("edit")}
             size="sm"
+            disabled={forkDisabled}
             onClick={() => {
               setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-              setIsEditing(true);
+              setEditingAt(totalVersions);
               setEditContent(text);
             }}
           />

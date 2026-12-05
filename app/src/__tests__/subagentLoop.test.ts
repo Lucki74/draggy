@@ -447,7 +447,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const ran: string[] = [];
     registerShellAndExternalProbes(ran);
     const requests = scriptModel([SHELL_CHILD, { content: "Cannot build." }]);
-    const { steps } = await runTurn(SETTINGS, { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, allowedGroups: ["agent", "files"] }, ASK);
+    const { steps } = await runTurn(SETTINGS, { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm", allowedGroups: ["agent", "files"] }, ASK);
     expect(steps.some((step) => step.type === "subagent")).toBe(false);
     expect(JSON.stringify(requests[1].messages)).toContain("no shell tools enabled right now");
     expect(ran).toEqual([]);
@@ -459,7 +459,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const { requests, steps } = await runAsked(
       [SHELL_CHILD, { content: "Built." }, { content: "Done." }],
       "no",
-      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true },
+      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm" },
     );
     expect(steps.some((step) => step.type === "subagent")).toBe(true);
     expect(JSON.stringify(requests[1].messages)).toContain("Build it");
@@ -471,7 +471,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const { approvals } = await runAsked(
       [SHELL_CHILD, { toolCall: { name: "run_command", arguments: { command: "make build" } } }, { content: "Stopped." }, { content: "Done." }],
       "no",
-      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true },
+      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm" },
     );
     expect(approvals).toEqual(["run_command"]);
     expect(ran).toEqual([]);
@@ -483,7 +483,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const { approvals } = await runAsked(
       [EXTERNAL_CHILD, { toolCall: { name: "mcp_probe", arguments: {} } }, { content: "Stopped." }, { content: "Done." }],
       "no",
-      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true },
+      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm" },
     );
     expect(approvals).toEqual(["mcp_probe"]);
     expect(ran).toEqual([]);
@@ -495,7 +495,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const { approvals } = await runAsked(
       [EXTERNAL_CHILD, { toolCall: { name: "mcp_probe", arguments: {} } }, { content: "Ran." }, { content: "Done." }],
       "once",
-      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true },
+      { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm" },
     );
     expect(approvals).toEqual(["mcp_probe"]);
     expect(ran).toEqual(["mcp_probe"]);
@@ -574,7 +574,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
       return new Promise<never>(() => undefined);
     };
     const result = await runAgentTurn(
-      { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true }, messages: [PARENT_QUESTION], compaction: null, permission: ASK, signal: new AbortController().signal },
+      { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, commandSandbox: "vm" }, messages: [PARENT_QUESTION], compaction: null, permission: ASK, signal: new AbortController().signal },
       host.host,
     );
     const [child, next] = host.steps.filter((step) => step.type === "subagent");

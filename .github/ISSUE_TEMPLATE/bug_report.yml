@@ -1,18 +1,13 @@
 name: Bug report
-description: Something in draggy isn't working as expected.
+description: Something in Draggy isn't working as expected.
 title: "[Bug]: "
 labels: ["bug"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Thanks for taking the time to report a bug.
-
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: A clear description of the bug.
+      description: A clear description of the bug. Drag screenshots in here.
     validations:
       required: true
 
@@ -37,22 +32,31 @@ body:
     id: version
     attributes:
       label: Draggy build
-      description: The build number shown in the app.
-      placeholder: "build 16"
+      description: Shown in Settings → About.
+      placeholder: "build 19"
     validations:
       required: true
+
+  - type: input
+    id: earlier-build
+    attributes:
+      label: Did this work in an earlier build?
+      description: The last build where it worked, if you know it.
+      placeholder: "build 18, or no"
 
   - type: dropdown
     id: platform
     attributes:
       label: Platform
+      description: Pick every one where you saw it. On a Mac, Draggy needs Apple silicon.
+      multiple: true
       options:
-        - Windows
-        - macOS on Apple silicon
-        - macOS on Intel
-        - Linux (.deb)
-        - Linux (.rpm)
-        - Linux (AppImage)
+        - Windows 11
+        - Windows 10
+        - macOS (Apple silicon)
+        - Linux .deb
+        - Linux .rpm
+        - Linux AppImage
     validations:
       required: true
 
@@ -60,35 +64,47 @@ body:
     id: os-version
     attributes:
       label: OS version
-      placeholder: e.g. Windows 11 25H2, macOS 15.4 or Ubuntu 24.04
+      placeholder: e.g. Windows 11 25H2, macOS 26.4 or Ubuntu 26.04
 
   - type: dropdown
-    id: feature-area
+    id: area
     attributes:
-      label: Feature area
+      label: Area
       options:
         - Chat
         - Code projects
-        - Plans and background tasks
-        - Browser pane
-        - Web search and research
+        - Plans
+        - Browser
+        - Research
         - Document search
         - Image generation
-        - Voice and talk
-        - Extensions (MCP and skills)
-        - Commands and permissions
-        - Cloud providers and sign-in
-        - Local models and engines
-        - Settings and appearance
-        - Installation and updates
+        - Voice
+        - Extensions
+        - Sandbox
+        - Providers
+        - Engines
+        - Settings
+        - Install and updates
+        - CLI
         - Other
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Chat
+        - Code, Turbo
+        - Code, Accept edits
+        - Code, YOLO
+        - Not sure
 
   - type: input
     id: model
     attributes:
-      label: Model used
-      description: A local GGUF file or a cloud provider's model.
-      placeholder: e.g. Qwen3.6-35B-A3B Q4_K_M
+      label: Provider and model
+      description: A cloud provider and its model, or a local GGUF file.
+      placeholder: e.g. Local, Qwen3.6-35B-A3B Q4_K_M
 
   - type: input
     id: hardware
@@ -100,9 +116,8 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs or screenshots
-      description: Paste the relevant lines from app.log, or attach the file from Settings → Diagnostics → Export diagnostics, which hides your home folder and user name. To attach screenshots, drag them into the "What happened?" field above.
-      render: shell
+      label: Diagnostics
+      description: In Settings → Diagnostics, press Export diagnostics and drag the file in here. It hides your home folder and user name. You can also paste the lines from app.log.
 
   - type: checkboxes
     id: checklist

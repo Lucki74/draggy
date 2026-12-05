@@ -1,8 +1,6 @@
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildLabel } from "./buildLabel";
-import { ReleaseNotes } from "../updates/ReleaseNotes";
 import { Icon } from "../ui/icons/Icon";
 import { Toast } from "../ui/Toast";
 import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
@@ -34,6 +32,7 @@ import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
+import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
@@ -45,7 +44,7 @@ import type { Utterance } from "../voice/conversation";
 import { listInstalledModels, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
-import { isCloudModel, startCompare } from "../compare/startCompare";
+import { startCompare } from "../compare/startCompare";
 import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
@@ -55,7 +54,7 @@ import { useSessions } from "./useSessions";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { rulesFor } from "../agent/permissionRules";
-import { useUpdateDialog } from "./useUpdateDialog";
+import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
 import { useProjectChecks } from "./useProjectChecks";
@@ -63,6 +62,7 @@ import { readLintConfig } from "../agent/lintLoop";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
+import { useUpdateOffer } from "../updates/offer";
 import { MainColumn } from "./MainColumn";
 import { Dock } from "./Dock";
 import {
@@ -119,6 +119,8 @@ interface AppShellProps {
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
+  /** An engine install a local model's start began, shown in the same bar without blocking the composer. */
+  engineInstall?: FirstDownload;
   seedPrompt?: string;
   onSeedUsed?: () => void;
   openSettingsOn?: SettingsTab;
@@ -132,6 +134,7 @@ export default function AppShell({
   onSelectModel,
   startDownloads,
   arrivingModel,
+  engineInstall,
   seedPrompt,
   onSeedUsed,
   openSettingsOn,
@@ -191,7 +194,7 @@ export default function AppShell({
   }, []);
 
   const store = useSessions();
-  const update = useUpdateDialog();
+  useRecheckOnline();
   const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
@@ -250,6 +253,8 @@ export default function AppShell({
     [settings, mode, active],
   );
   const turnModel = mode === "code" ? effectiveSettings.modelName || model : model;
+
+  const updateOffer = useUpdateOffer();
 
   const openSettings = useCallback((tab: SettingsTab) => {
     setSettingsRequest((current) => ({ tab, id: current.id + 1 }));
@@ -562,6 +567,16 @@ export default function AppShell({
     [store, t],
   );
 
+  // The backend finds the project from the workspace; a refusal shows in the same notice as a failed undo.
+  const openOutside = useCallback(
+    async (path: string, workspaceId?: string) => {
+      const answer = await window.draggy?.openFile?.(path, workspaceId ?? active.id);
+      const problem = openFileProblem(t, path, answer);
+      if (problem) store.setStorageWarning(problem);
+    },
+    [active.id, store, t],
+  );
+
   const handleNewChat = useCallback(() => {
     setSelectedChatId(generateId());
     setViewMode("chat");
@@ -760,7 +775,7 @@ export default function AppShell({
     watchingRef.current = viewMode === "chat" ? currentChatId : null;
   });
 
-  const { regenerate, switchVersion, editMessage } = runs;
+  const { regenerate, switchVersion } = runs;
   const chatId = currentChatId ?? "";
 
   useVmBoot({
@@ -811,14 +826,12 @@ export default function AppShell({
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
-    const instances = (await window.draggy?.providers?.list().catch(swallowed("app", "unknown providers count as local, so they wait their turn"))) ?? [];
     const entries = startCompare({
       from: chatId ? store.getSession(chatId) : undefined,
       workspaceId: active.id,
       environment,
       models,
       prompt,
-      isCloud: (model) => isCloudModel(model, instances),
       rules: rulesFor(settings.permissionRules, active),
       label: modelLabel,
       newId: generateId,
@@ -842,11 +855,12 @@ export default function AppShell({
     },
     [chatId, store],
   );
+  // Saving an edit is a rewind to that message that sends the new wording once the files are back.
   const onEditMessageChat = useCallback(
     (mIdx: number, content: string) => {
-      if (chatId) editMessage(chatId, mIdx, content);
+      if (chatId) setRewind({ chatId, messages: () => store.getSession(chatId)?.messages ?? [], index: mIdx, edit: content });
     },
-    [chatId, editMessage],
+    [chatId, store],
   );
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
@@ -1347,7 +1361,7 @@ export default function AppShell({
         id: `model-${m.name}`,
         label: m.name,
         category: t("paletteSectionModels"),
-        icon: "cpu",
+        icon: "logo",
         onSelect: () => {
           setPaletteOpen(false);
           selectModelHere(m.name);
@@ -1383,11 +1397,12 @@ export default function AppShell({
 
   return (
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
+    <OpenOutsideContext.Provider value={openOutside}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
         t={t}
-        projectName={isProject(active) ? workspaceLabel(active, t) : undefined}
+        onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
         diffStats={
@@ -1414,52 +1429,6 @@ export default function AppShell({
       />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
-        {update.ready !== null && !update.dismissed && (
-          <div
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="update-ready-title"
-          >
-            <div className="mx-4 w-full max-w-sm rounded-2xl border border-rule bg-surface-raised p-6 shadow-xl">
-              <h2
-                id="update-ready-title"
-                className="text-base font-semibold"
-              >
-                {t("updateReadyTitle")}
-              </h2>
-
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-                {update.ready
-                  ? `${t("updateReadyBody")} (${buildLabel(update.ready, t)})`
-                  : t("updateReadyBody")}
-              </p>
-
-              {update.notes && (
-                <div className="mt-3">
-                  <ReleaseNotes notes={update.notes} t={t} />
-                </div>
-              )}
-
-              <div className="mt-5 flex gap-2">
-                <button
-                  onClick={() => window.draggy?.updater.install()}
-                  className="flex-1 rounded-xl bg-[var(--bg-inverted)] px-4 py-2.5 text-xs font-medium text-action-fg transition-opacity hover:opacity-90"
-                >
-                  {t("updateInstallNow")}
-                </button>
-
-                <button
-                  onClick={update.dismiss}
-                  className="flex-1 rounded-xl border border-rule px-4 py-2.5 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
-                >
-                  {t("updateLater")}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {compare !== undefined && (
           <CompareView
             entries={compare}
@@ -1481,7 +1450,7 @@ export default function AppShell({
             busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
             onRewound={(cutAt) => {
-              const cut = runs.rewindTo(rewind.chatId, cutAt);
+              const cut = rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit);
               if (cut) setRewind(null);
               return cut;
             }}
@@ -1607,6 +1576,7 @@ export default function AppShell({
 
         <MainColumn
           arrivingModel={arrivingModel}
+          engineInstall={engineInstall}
           settings={settings}
           t={t}
           viewMode={viewMode}
@@ -1765,6 +1735,7 @@ export default function AppShell({
         t={t}
       />
     </div>
+    </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
   );
 }

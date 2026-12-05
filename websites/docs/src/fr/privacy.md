@@ -16,7 +16,7 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | Icônes des résultats | Le site de chaque résultat, pas un service de favicons |
 | Listes du bloqueur de publicités | GitHub (listes uBlock Origin, EasyList et AdGuard) et oisd.nl (OISD), en arrière-plan lorsque le blocage est activé |
 | Prix affichés pour les coûts et taux de change | GitHub (liste de prix LiteLLM), OpenRouter (liste des modèles) et api.frankfurter.dev. Requêtes GET uniquement, sans données de chat |
-| Modèles vocaux | Hugging Face, au premier usage seulement |
+| Modèles vocaux | Hugging Face, au premier usage, ou pendant la configuration si Voix est cochée |
 | Vérification et téléchargement des mises à jour | Les versions sur GitHub |
 | Vérification de connexion à la première configuration | Hugging Face, une requête, quand aucun modèle n'est installé |
 | Extensions activées | npm, puis le service concerné |

@@ -72,7 +72,7 @@ A Mac has no separate video memory, so Draggy uses 75% of its unified memory and
 | From 128 GB | Qwen 3.8 Flash-Next, Q3 | Qwen 3.8 Flash-Next |
 | From 192 GB | DeepSeek V4 Flash, Q3 | DeepSeek V4 Flash |
 
-A Mac with an Intel processor is not Apple silicon. Draggy sizes its models with the rules in the Windows and Linux section above.
+On macOS, Draggy supports Apple silicon only. Macs with an Intel processor are not supported.
 
 ## Reading the GPU figure
 
@@ -84,4 +84,4 @@ The trash button deletes a model, even one a role is using. That role then falls
 
 ## The [talk](doc:glossary#talk) model
 
-[Voice mode](doc:voice) uses its own model, set in `Settings → Chat → Talk`.
+[Voice mode](doc:voice) answers with the chat model. To give it another one, pick it in `Settings → Chat → Talk`.

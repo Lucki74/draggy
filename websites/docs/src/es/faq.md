@@ -38,7 +38,7 @@ Las versiones de Draggy todavía no están firmadas con un certificado de desarr
 
 ## ¿Se actualiza solo?
 
-Sí. Draggy se actualiza solo en Windows, macOS y Linux, desde un feed firmado. Comprueba al iniciar y cada seis horas. Una actualización encontrada al iniciar se instala en la ventana de arranque, salvo que elijas **Iniciar sin actualizar**. Una encontrada más tarde se descarga en segundo plano, y un aviso **Actualización lista** ofrece **Instalar ahora** o **Más tarde**. Instalar ahora la instala en silencio y reinicia Draggy.
+Sí. Draggy se actualiza solo en Windows, macOS y Linux, desde un feed firmado. Comprueba al iniciar y cada seis horas. Una actualización encontrada al iniciar se instala en la ventana de arranque, salvo que elijas **Iniciar sin actualizar**. Una encontrada más tarde espera en Ajustes, Actualizaciones, y en la barra de título aparece **Actualizar a la última versión**. No se descarga nada hasta que eliges **Instalar y reiniciar**. Desactiva **Actualizar automáticamente al iniciar** en esa página si quieres que Draggy no instale nada al iniciar.
 
 ## ¿Qué idiomas habla?
 

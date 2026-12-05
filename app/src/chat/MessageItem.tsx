@@ -79,7 +79,7 @@ const MessageItem = memo(
           msg.role === "user" && !msg.notice ? "justify-end" : "justify-start"
         }`}
       >
-        <div className={`flex flex-col min-w-0 ${msg.role === "user" && !msg.notice ? "items-end max-w-[85%]" : "items-stretch w-full"}`}>
+        <div className={`flex flex-col min-w-0 ${msg.role === "user" && !msg.notice ? "items-end w-full max-w-[85%]" : "items-stretch w-full"}`}>
           {msg.notice === "hook_note" ? (
             <p data-testid="hook-notice" role="status" className="w-full text-[0.8125rem] leading-5 text-warning">
               {msg.content}
@@ -98,6 +98,8 @@ const MessageItem = memo(
               onFork={onFork}
               onRewind={onRewind}
               forkDisabled={forkDisabled}
+              copiedIndex={copiedIndex}
+              copyToClipboard={copyToClipboard}
               totalVersions={totalVersions}
               currentVersionIndex={currentVersionIndex}
               t={t}
