@@ -1221,7 +1221,8 @@ async fn repair_reason(
     let llama_dir = platform.engine_dir(user_data);
     let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
-    if variant == "cpu" {
+    // Setup decides from the files: a GPU build under a "cpu" record would be kept, so it is no repair.
+    if variant == "cpu" && !engine_state(platform, &llama_dir, vram_gb, nvidia).complete {
         return Some("replacing the CPU engine with a build for the graphics card");
     }
     if !(variant.starts_with("rocm") || variant.starts_with("hip")) {

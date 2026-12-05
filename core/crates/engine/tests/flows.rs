@@ -1472,7 +1472,7 @@ async fn a_release_without_the_installed_kind_of_build_is_skipped() {
 }
 
 #[tokio::test]
-async fn a_file_replaced_on_a_settled_release_waits_three_days_too() {
+async fn a_file_replaced_on_a_settled_release_waits_a_day_too() {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let llama = installed_engine(
@@ -1480,7 +1480,7 @@ async fn a_file_replaced_on_a_settled_release_waits_three_days_too() {
         user_data.path(),
         r#"{"tag":"b100","variant":"vulkan"}"#,
     );
-    let yesterday = chrono_like(now() - 24 * 3600 * 1000);
+    let replaced_at = chrono_like(now() - 23 * HOUR_MS);
     let entry = release(
         "b200",
         9,
@@ -1489,7 +1489,7 @@ async fn a_file_replaced_on_a_settled_release_waits_three_days_too() {
     );
     let replaced = entry.replace(
         r#""updated_at":"#,
-        &format!(r#""updated_at":"{yesterday}","old_updated_at":"#),
+        &format!(r#""updated_at":"{replaced_at}","old_updated_at":"#),
     );
     let runner = ScriptedRunner::new(STARTS.to_vec());
     let net = FakeNet::new(&releases(&[replaced]), b"abc");
@@ -2420,6 +2420,38 @@ async fn a_repair_is_tried_once_per_app_run() {
             assert_eq!(counts, vec![first, first, first, 2 * first], "{old}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_cpu_record_over_a_gpu_build_starts_without_a_repair() {
+    // Setup decides from the files, so a repair announced from the record alone would install nothing.
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server.exe", "ggml-cuda.dll", "cpu");
+    let runner = ScriptedRunner::new(vec![]);
+    let tried = AtomicBool::new(false);
+    let asked = std::cell::Cell::new(None);
+
+    let started = server_for_start(
+        &runner,
+        &platform,
+        user_data.path(),
+        20.0,
+        true,
+        false,
+        &tried,
+        |reason| {
+            asked.set(Some(reason));
+            async { SetupOutcome::NotReady(SetupFailure::from(&BinaryError::Incomplete)) }
+        },
+    )
+    .await;
+
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(asked.get(), None);
+    assert!(!tried.load(Ordering::Relaxed));
 }
 
 #[tokio::test]
