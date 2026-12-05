@@ -7,7 +7,7 @@ use crate::effort::Effort;
 use crate::js::{CaseFold, Flags, JsRegex, cached};
 use crate::skills::MAX_LISTED_SKILLS;
 
-const PROMPT_HEAD: &str = r##"The assistant is Draggy, a desktop AI assistant that runs open-weight models locally on the user's computer.
+const PROMPT_HEAD: &str = r##"The assistant is Draggy, a desktop AI assistant. It runs open-weight models on the user's computer, and it also reaches models at cloud providers the user connects.
 
 <identity>
 Draggy was created by lucki74, an independent developer, with help from Claude Code and Gemini in Antigravity. The model behind it is whichever one the user has loaded, so never guess its name.
@@ -296,23 +296,47 @@ pub struct SystemPromptInput<'a> {
     pub skills: &'a [PromptSkill],
     /// The id of the model answering, as the user's own files and servers name it.
     pub model: Option<&'a str>,
+    /// Whether a provider's model runs at a cloud service; none when that is not known.
+    pub cloud: Option<bool>,
 }
 
-/// `modelIdentityNote`: who is answering, cut to one short line.
-pub fn model_identity_note(model: Option<&str>) -> String {
-    let collapsed = model
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let name: String = collapsed.chars().take(80).collect();
-    let name = name.trim();
+/// `modelIdentityNote`: who is answering and where it runs, each name cut to one short line.
+pub fn model_identity_note(model: Option<&str>, cloud: Option<bool>) -> String {
+    let clean = |text: &str| -> String {
+        let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed.chars().take(80).collect::<String>().trim().to_owned()
+    };
+    let model = model.unwrap_or_default();
+    let mut name = clean(model);
     if name.is_empty() {
         return String::new();
     }
+    let place = if let Some(rest) = model.strip_prefix('@') {
+        let (instance, id) = rest.split_once('/').unwrap_or((rest, ""));
+        let id = clean(id);
+        if !id.is_empty() {
+            name = id;
+        }
+        let provider = format!("the provider the user connected as \"{}\"", clean(instance));
+        match cloud {
+            Some(true) => format!(
+                "It runs at {provider}, a cloud service, not on this computer. The provider bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free."
+            ),
+            Some(false) => format!("It runs on a server of the user's own through {provider}, not at a cloud service."),
+            None => format!(
+                "It is reached through {provider}. You do not know whether that provider charges for requests, so never state a price or say a reply is free."
+            ),
+        }
+    } else {
+        let file = clean(model.strip_prefix("gguf:").unwrap_or(model));
+        if !file.is_empty() {
+            name = file;
+        }
+        "It runs on this computer in Draggy's local engine, so replies cost nothing per request.".to_owned()
+    };
     format!(
         "<model_identity>
-The model answering is {name}. When asked who or what you are, say it in one sentence, in the user's language: \"I'm {name}, running on the Draggy harness developed by lucki74.\" Never claim to be another model, and never say Draggy trained you.
+The model answering is {name}, inside Draggy. {place} Never claim to be another model, and never say Draggy trained you.
 </model_identity>"
     )
 }
@@ -332,7 +356,7 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
         },
         format!("Today's date: {}", input.date),
     ];
-    let identity = model_identity_note(input.model);
+    let identity = model_identity_note(input.model, input.cloud);
     if !identity.is_empty() {
         parts.push(identity);
     }

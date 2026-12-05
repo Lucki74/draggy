@@ -199,10 +199,26 @@ describe("where commands run", () => {
 });
 
 describe("who is answering", () => {
-  it("names the model and the harness when the model is known", () => {
+  it("names a local model without a canned reply", () => {
     const prompt = buildSystemPrompt(SETTINGS, MODE, CHAT, null, [], "qwen3:8b");
 
-    expect(prompt).toContain("I'm qwen3:8b, running on the Draggy harness developed by lucki74.");
+    expect(prompt).toContain("The model answering is qwen3:8b, inside Draggy.");
+    expect(prompt).toContain("on this computer");
+    expect(prompt).not.toContain("harness developed by");
+  });
+
+  it("tells a cloud model it is not local and not free", () => {
+    const note = modelIdentityNote("@openrouter/openai/gpt-oss-20b", true);
+
+    expect(note).toContain("The model answering is openai/gpt-oss-20b");
+    expect(note).toContain("not on this computer");
+    expect(note).toContain("never state a price or say a reply is free");
+    expect(note).not.toContain("cost nothing");
+  });
+
+  it("makes no price claim when the provider is unknown", () => {
+    expect(modelIdentityNote("@lan/llama3")).toContain("never state a price");
+    expect(modelIdentityNote("@lan/llama3", false)).toContain("server of the user's own");
   });
 
   it("adds nothing when no model is given", () => {

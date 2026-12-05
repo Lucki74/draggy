@@ -1101,6 +1101,7 @@ pub fn prepare_turn(
         memory: request.memory.as_ref(),
         skills: &offered,
         model: Some(request.profile.model.as_str()),
+        cloud: None,
     });
     if !loaded_section.is_empty() {
         system.push_str("\n\n");
