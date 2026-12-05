@@ -124,6 +124,17 @@ describe("where a command runs", () => {
   });
 });
 
+describe("a sandbox that did not answer", () => {
+  it("tells the user it did not answer, in their language, not that it is not set up", async () => {
+    const error = "The sandbox did not answer, so the command was not run.";
+    stubCommands(async () => ({ success: false, error, sandbox: { state: "failed", error: "wslc.exe did not answer in 90 s" } }));
+    const { context, steps } = harness();
+    const result = await runTool("run_command", { command: "ls" }, { ...context, permissionMode: "turbo" }, CODE);
+    expect(steps.at(-1)?.content).toBe("commandFailed `ls`: sandboxNoAnswerRefused");
+    expect(JSON.stringify(result)).toContain(error);
+  });
+});
+
 describe("the sandbox VM's network on Linux", () => {
   it("stays off unless the setting turns it on", async () => {
     const { calls } = stubCommands(async () => ({ success: true, exitCode: 0, output: "" }));

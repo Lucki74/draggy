@@ -734,6 +734,7 @@ name = "draggy-tools"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "draggy-diagnostics",
  "draggy-testkit",
  "hex",
  "icu_collator",
