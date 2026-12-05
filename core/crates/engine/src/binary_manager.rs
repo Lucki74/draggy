@@ -562,7 +562,13 @@ pub fn engine_environment(
     }
     let delimiter = platform.delimiter().to_string();
     let mut path_parts = dirs.clone();
-    path_parts.push(platform.env.get("PATH").to_owned());
+    // Windows names it `Path`, and `Env` matches names exactly.
+    let inherited = platform
+        .env
+        .entries()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map_or("", |(_, value)| value);
+    path_parts.push(inherited.to_owned());
     let mut env = vec![("PATH".to_owned(), path_parts.join(&delimiter))];
     if platform.os != Os::Windows {
         let mut library_parts = dirs.clone();
@@ -1397,6 +1403,19 @@ mod tests {
             name: name.to_owned(),
             ..Asset::default()
         }
+    }
+
+    #[test]
+    fn the_engine_keeps_the_windows_path_after_its_own_folders() {
+        use crate::platform::Env;
+        let platform = Platform::new(
+            Os::Windows,
+            Arch::X64,
+            Env::new([("Path", r"C:\AMD\ROCm\bin")]),
+        );
+        let engine = engine_environment(&platform, Path::new(r"C:\data"), 0.0, None, false);
+        let path = engine.env.iter().find(|(key, _)| key == "PATH").unwrap();
+        assert!(path.1.ends_with(r";C:\AMD\ROCm\bin"), "{}", path.1);
     }
 
     #[test]

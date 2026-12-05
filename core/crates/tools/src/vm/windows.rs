@@ -49,6 +49,8 @@ pub struct Setup {
     /// The pinned tarball, or for tests another file.
     pin: Option<Download>,
     status: Mutex<Option<Status>>,
+    /// Held by an install: a second one, as after a page reload, waits and then finds the image imported.
+    installing: tokio::sync::Mutex<()>,
 }
 
 impl Setup {
@@ -64,6 +66,7 @@ impl Setup {
             system,
             pin: pinned(ImageKind::Tarball),
             status: Mutex::new(None),
+            installing: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -282,6 +285,7 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        let _one_at_a_time = self.installing.lock().await;
         self.forget();
         match self.status().await {
             Status::Ready => return self.done(),
@@ -841,6 +845,36 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         assert!(!tarball.exists(), "the tarball is deleted after the import");
         assert!(!setup.resume_pending());
+    }
+
+    /// Two requests at once, as after a page reload during the import: one download and one import serve both.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_install_asked_for_twice_at_once_imports_once() {
+        let machine = fake::Machine::new();
+        let imported = machine.path("imported");
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(
+                r#"case "$1 $2" in "image inspect") [ -f '{0}' ] && exit 0; echo "not found"; exit 1;; "image list") exit 0;; import*) sleep 1; [ -f "$2" ] || {{ echo "Access is denied."; exit 1; }}; : > '{0}';; esac"#,
+                imported.display()
+            ),
+        );
+        let fetches = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |_: Download, dest: PathBuf| {
+            fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { std::fs::write(dest, "image").map_err(|error| error.to_string()) }
+        };
+        let setup = machine.setup().with_download(download_of("image"));
+        let (first, second) = tokio::join!(setup.install(fetch), setup.install(fetch));
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert_eq!(fetches.into_inner(), 1);
+        let imports = machine
+            .calls()
+            .lines()
+            .filter(|line| line.contains(" import "))
+            .count();
+        assert_eq!(imports, 1, "{}", machine.calls());
     }
 
     #[cfg(unix)]
