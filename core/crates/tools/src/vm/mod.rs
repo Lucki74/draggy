@@ -133,6 +133,9 @@ pub enum SandboxError {
     Agent(#[source] io::Error),
     #[error("the guest agent broke the protocol: {0}")]
     Protocol(String),
+    /// The VM no longer exists, so the run never started there.
+    #[error("the VM is gone: {0}")]
+    Gone(String),
 }
 
 /// A running VM. Runs may overlap; cancelling one leaves the VM and the other runs alone.

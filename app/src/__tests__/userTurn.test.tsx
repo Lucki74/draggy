@@ -17,7 +17,7 @@ describe("UserTurn", () => {
         idx={0}
         text={content}
         onEditMessage={vi.fn()}
-        onSwitchVersion={vi.fn()}
+        onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()}
         totalVersions={1}
         currentVersionIndex={0}
         t={(key) => key}
@@ -57,7 +57,7 @@ describe("UserTurn", () => {
   });
   it("sends nothing when the edit is cancelled", () => {
     const onEditMessage = vi.fn();
-    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={onEditMessage} onSwitchVersion={vi.fn()} totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={onEditMessage} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()} totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
     fireEvent.click(screen.getByRole("button", { name: "edit" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "changed" } });
     fireEvent.click(screen.getByRole("button", { name: "cancel" }));
@@ -65,9 +65,18 @@ describe("UserTurn", () => {
     expect(screen.getByText("hi")).toBeTruthy();
   });
 
+  it("copies the text as typed and offers no copy for attachments alone", () => {
+    const copyToClipboard = vi.fn();
+    const { rerender } = render(<UserTurn msg={{ id: "u1", role: "user", content: "expanded prompt", typedText: "/fix it" }} idx={2} text="expanded prompt" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={copyToClipboard} totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    fireEvent.click(screen.getByRole("button", { name: "copy" }));
+    expect(copyToClipboard).toHaveBeenCalledWith("/fix it", 2);
+    rerender(<UserTurn msg={{ id: "u1", role: "user", content: "", attachments: [{ name: "a.png", type: "image/png", content: "data:image/png;base64," }] }} idx={2} text="" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={copyToClipboard} totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    expect(screen.queryByRole("button", { name: "copy" })).toBeNull();
+  });
+
   // Saving an edit rewinds, and a rewind waits for the running reply, so editing does too.
   it("turns editing off while a reply is being written, like rewind", () => {
-    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} onRewind={vi.fn()} forkDisabled totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
+    render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()} onRewind={vi.fn()} forkDisabled totalVersions={1} currentVersionIndex={0} t={(key) => key} />);
     expect((screen.getByRole("button", { name: "editBusy" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "rewindBusy" }) as HTMLButtonElement).disabled).toBe(true);
   });

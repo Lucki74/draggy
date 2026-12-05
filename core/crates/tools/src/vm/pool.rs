@@ -131,10 +131,31 @@ where
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
+        // A VM that is gone ran nothing, so the run goes once to a new one.
+        match self
+            .exec_once(project, network, request, cancel, limits)
+            .await
+        {
+            Err(SandboxError::Gone(_)) => {
+                self.exec_once(project, network, request, cancel, limits)
+                    .await
+            }
+            result => result,
+        }
+    }
+
+    async fn exec_once(
+        &self,
+        project: &Path,
+        network: bool,
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
         let vm = self.vm(&busy, project).await?;
         let result = vm.exec(request, cancel, limits).await;
-        if let Err(SandboxError::Agent(_)) = &result {
+        if let Err(SandboxError::Agent(_) | SandboxError::Gone(_)) = &result {
             self.retire(project, &busy.slot);
         }
         result
@@ -272,6 +293,10 @@ mod tests {
             cancel: &CancelToken,
             _: CaptureLimits,
         ) -> Result<ExecOutput, SandboxError> {
+            // Gone on the first VM only, as after WSL forgot it.
+            if request.command == "gone" && self.log.starts.load(Ordering::SeqCst) == 1 {
+                return Err(SandboxError::Gone("not found".into()));
+            }
             if request.command == "unreachable" {
                 return Err(SandboxError::Agent(
                     std::io::ErrorKind::ConnectionRefused.into(),
@@ -450,6 +475,30 @@ mod tests {
             log.stops.load(Ordering::SeqCst),
             1,
             "the dead one is stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_in_a_vm_that_is_gone_goes_once_to_a_new_one() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        let output = pool
+            .exec(
+                project,
+                false,
+                &run("gone"),
+                &CancelToken::new(),
+                CaptureLimits::unbounded(),
+            )
+            .await
+            .expect("runs in the new VM");
+        assert_eq!(output.exit.and_then(|exit| exit.code), Some(0));
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2, "a new VM booted");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.stops.load(Ordering::SeqCst),
+            1,
+            "the gone one is stopped"
         );
     }
 }
