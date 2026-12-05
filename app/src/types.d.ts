@@ -1456,11 +1456,17 @@ export interface DiscoveredServer {
   guessed: boolean;
 }
 
-/** A plan's usage window as the vendor reports it; `window` in minutes, `resetsAt` in epoch seconds. */
+/** One limit window of a subscription plan, as Claude Code or Codex reports it; `resetsAt` in epoch seconds. */
 export interface AccountLimit {
-  window: number | null;
+  id: string;
+  kind: "session" | "weekly" | "monthly";
+  /** The model a weekly limit applies to, such as "Fable"; null for the plan-wide windows. */
+  model: string | null;
   usedPercent: number;
   resetsAt: number | null;
+  windowMins: number | null;
+  /** Extra usage only: money spent and the cap, in minor units. */
+  spend: { usedMinor: number; limitMinor: number; currency: string; exponent: number } | null;
 }
 
 export interface AccountStatus {
@@ -1468,6 +1474,8 @@ export interface AccountStatus {
   email?: string;
   plan?: string;
   limits?: AccountLimit[];
+  /** The plan's limits could not be read this time. */
+  limitsFailed?: boolean;
   cancelled?: boolean;
   error?: string | null;
   /** Signed in before through a route that no longer exists, so the account needs the new sign-in. */
@@ -2482,6 +2490,8 @@ declare global {
         accountSignOut: (id: string) => Promise<ProviderResult<object>>;
         /** Never downloads the runtime: one not installed yet answers signed out. */
         accountStatus: (id: string) => Promise<ProviderResult<{ status: AccountStatus }>>;
+        /** A signed-in plan's limit windows; slower than the status, so read after it. */
+        accountLimits: (id: string) => Promise<ProviderResult<Pick<AccountStatus, "limits" | "limitsFailed">>>;
         onAccountProgress: (callback: (progress: AccountProgress) => void) => Unsubscribe;
         onModelsChanged: (callback: (change: { id: string; added: string[] }) => void) => Unsubscribe;
       };
