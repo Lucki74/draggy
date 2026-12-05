@@ -11,7 +11,7 @@ const BY_TEXT: ReadonlyArray<{ pattern: RegExp; slug: string; key: string }> = [
   // The whole message: "error loading model" in a failed load must not match.
   { pattern: /^\s*loading model\.?\s*$/i, slug: "model-still-loading", key: "engineModelStillLoading" },
   { pattern: /out of memory|failed to allocate|cudaMalloc|OutOfDeviceMemory|OutOfHostMemory/i, slug: "out-of-memory", key: "engineOutOfMemory" },
-  { pattern: /unknown model architecture/i, slug: "unsupported-architecture", key: "engineUnsupportedArchitecture" },
+  { pattern: /unknown model architecture|unknown pre-tokenizer type/i, slug: "unsupported-architecture", key: "engineUnsupportedArchitecture" },
   { pattern: /invalid magic characters|not within the file bounds|model is corrupted or incomplete/i, slug: "damaged-model-file", key: "engineDamagedModelFile" },
   { pattern: /failed to load GGUF split|failed to open GGUF file/i, slug: "missing-model-file", key: "engineMissingModelFile" },
   { pattern: /couldn't bind HTTP server socket|address already in use/i, slug: "port-in-use", key: "enginePortInUse" },
