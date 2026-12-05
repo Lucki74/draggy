@@ -29,6 +29,7 @@ import BrowserPane from "../../browser/BrowserPane";
 import ExtensionsPanel from "../../extensions/ExtensionsPanel";
 import { StatisticsPage } from "./StatisticsPreview";
 import { translations } from "../../translations";
+import { keyLabel } from "../shortcuts";
 
 
 type GalleryLanguage = "en" | "fr" | "ru";
@@ -168,7 +169,7 @@ function Gallery() {
             <Button variant="primary" size="dense">
               Dense Pill
             </Button>
-            <IconButton name="copy" label="Copy text" shortcut="Ctrl+C" />
+            <IconButton name="copy" label="Copy text" shortcut={keyLabel("Mod+C")} />
             <IconButton name="arrow-clockwise" label="Refresh" variant="secondary" />
             <IconButton name="trash" label="Delete" variant="danger" />
           </div>

@@ -22,6 +22,7 @@ import type {
   InstalledSkill,
   PermissionMode,
 } from "./types";
+import { modHeld } from "./ui/shortcuts";
 
 const NO_SKILLS: InstalledSkill[] = [];
 
@@ -212,7 +213,7 @@ export default function ChatScreen({
         if (chat.isGenerating && escapeIsFree(event)) onStopGeneration();
         return;
       }
-      if (!event.ctrlKey && !event.metaKey) return;
+      if (!modHeld(event)) return;
       const key = event.key.toLowerCase();
       if (key === "n") {
         event.preventDefault();

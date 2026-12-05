@@ -12,7 +12,7 @@ El modelo puede elegir `pwsh`, `powershell`, `cmd`, `bash` o `sh`. Si no elige n
 
 ## Comandos de herramientas en segundo plano
 
-Cuando el modelo ejecuta un comando como herramienta, se ejecuta en segundo plano sin indicador interactivo. Las peticiones y los paginadores están desactivados (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). Un comando que siga en marcha después de dos minutos pasa a una tarea en segundo plano; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> lo envía allí cuando quieras.
+Cuando el modelo ejecuta un comando como herramienta, se ejecuta en segundo plano sin indicador interactivo. Las peticiones y los paginadores están desactivados (`GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`). Un comando que siga en marcha después de dos minutos pasa a una tarea en segundo plano; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd><kbd>Alt</kbd><kbd>B</kbd> en macOS) lo envía allí cuando quieras.
 
 ## El panel de terminal
 

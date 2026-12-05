@@ -32,6 +32,7 @@ import {
   REHYPE_PLUGINS,
 } from "../chat/markdown";
 import { OpenOutsideContext } from "../chat/openFileContext";
+import { modHeld } from "../ui/shortcuts";
 
 const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
@@ -177,7 +178,7 @@ export default function Canvas({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    if (modHeld(event) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       void save();
       return;
