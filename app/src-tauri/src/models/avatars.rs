@@ -13,8 +13,8 @@ const NONE: &str = "none";
 /// An organization may add a picture later, so "none" is asked again after this.
 const NONE_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// The cached avatar as a data URL; with `fetch`, a miss asks the hub once. None when there is no picture to show.
-pub async fn avatar(data_dir: &Path, org: &str, fetch: bool) -> Option<String> {
+/// The cached avatar as a data URL; a miss asks the hub once. None when there is no picture to show.
+pub async fn avatar(data_dir: &Path, org: &str) -> Option<String> {
     if !is_org_name(org) {
         return None;
     }
@@ -22,9 +22,6 @@ pub async fn avatar(data_dir: &Path, org: &str, fetch: bool) -> Option<String> {
     let key = org.to_ascii_lowercase();
     if let Some(cached) = cached(&folder, &key) {
         return cached;
-    }
-    if !fetch {
-        return None;
     }
     let hub = super::hub::hub().ok()?;
     let (bytes, kind) = match hub.org_avatar(org).await {
@@ -73,10 +70,10 @@ mod tests {
         fs::create_dir_all(&folder).expect("folder");
         fs::write(file(&folder, "qwen"), b"\x89PNG\r\n\x1a\nrest").expect("picture");
         fs::write(marker(&folder, "google"), []).expect("marker");
-        let run = |org: &str| tauri::async_runtime::block_on(avatar(dir.path(), org, false));
+        let run = |org: &str| tauri::async_runtime::block_on(avatar(dir.path(), org));
         assert!(run("Qwen").is_some_and(|url| url.starts_with("data:image/png;base64,")));
         assert_eq!(run("google"), None);
-        assert_eq!(run("unsloth"), None, "not cached and not allowed to ask");
+        assert_eq!(cached(&folder, "unsloth"), None, "not cached");
         assert_eq!(run("../secrets"), None);
 
         let old = std::time::SystemTime::now() - NONE_KEPT - Duration::from_secs(60);

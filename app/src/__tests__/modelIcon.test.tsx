@@ -96,17 +96,17 @@ describe("a model's icon", () => {
     expect(container.querySelector("[data-icon]")?.getAttribute("data-icon")).toBe("openrouter");
   });
 
-  it("shows a local model's Hugging Face organization avatar, asking the hub only when online", async () => {
+  it("shows a local model's Hugging Face organization avatar, even when navigator.onLine is false", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     const orgAvatar = bridge("data:image/png;base64,AA==");
     const { container } = render(<ModelMark line={line({ name: "custom-merge-q4", org: "SomeLab" })} />);
     await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA=="));
-    expect(orgAvatar).toHaveBeenCalledWith("SomeLab", true);
+    expect(orgAvatar).toHaveBeenCalledWith("SomeLab");
     cleanup();
 
-    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
-    const offline = bridge(null);
+    const missing = bridge(null);
     const view = render(<ModelMark line={line({ name: "other-merge", org: "OtherLab" })} />);
-    await waitFor(() => expect(offline).toHaveBeenCalledWith("OtherLab", false));
+    await waitFor(() => expect(missing).toHaveBeenCalledWith("OtherLab"));
     expect(view.container.textContent).toBe("O");
   });
 

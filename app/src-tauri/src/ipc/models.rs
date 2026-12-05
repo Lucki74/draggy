@@ -164,14 +164,13 @@ async fn search_models(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     Ok(json!({ "success": true, "models": models }))
 }
 
-/// A Hugging Face organization's avatar from the disk cache; the second argument allows asking the hub on a miss.
+/// A Hugging Face organization's avatar from the disk cache, or from the hub on a miss.
 async fn org_avatar(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let org = text(args.first());
-    let fetch = args.get(1).and_then(Value::as_bool).unwrap_or(false);
     let Ok(data_dir) = crate::paths::data_dir(std::env::var_os("APPDATA")) else {
         return Ok(json!({ "success": false }));
     };
-    let url = crate::models::avatars::avatar(&data_dir, &org, fetch).await;
+    let url = crate::models::avatars::avatar(&data_dir, &org).await;
     Ok(json!({ "success": true, "url": url }))
 }
 
