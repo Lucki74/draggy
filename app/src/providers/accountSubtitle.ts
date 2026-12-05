@@ -13,9 +13,9 @@ function windowLabel(minutes: number | null, t: Translate): string | null {
 
 export function accountSubtitle(status: AccountStatus | null, t: Translate): string {
   if (!status?.signedIn) return t("notSignedIn");
-  const limits = (status.limits ?? []).map((limit: AccountLimit) =>
-    [windowLabel(limit.window, t), `${Math.round(limit.usedPercent)}%`].filter(Boolean).join(" "),
-  );
+  const limits = (status.limits ?? [])
+    .filter((limit: AccountLimit) => limit.windowMins && !limit.model)
+    .map((limit: AccountLimit) => `${windowLabel(limit.windowMins, t)} ${Math.round(limit.usedPercent)}%`);
   const plan = status.plan ? status.plan[0].toUpperCase() + status.plan.slice(1) : null;
   const parts = [plan, ...limits].filter(Boolean);
   return parts.length ? parts.join(" · ") : t("signedIn");

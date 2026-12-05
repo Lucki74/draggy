@@ -25,6 +25,8 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | A cloud voice you agree to | That provider, the assistant's reply text only |
 | Signing in with ChatGPT or Claude | OpenAI or Anthropic, through that provider's tool or protocol |
 | Claude Code, when a Claude sign-in starts | Anthropic's API, one start-up request |
+| Usage of a signed-in Claude or ChatGPT plan | Anthropic or OpenAI, through that provider's tool, when the plan is shown |
+| Model icons in Statistics | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
 | The list of providers | draggy.org, at most once a day, once a cloud provider is turned on |
 
 The table lists the requests Draggy makes. Ad-block lists stay on until you switch ad blocking off in the browser pane. Draggy also makes one connection check at first setup, when no model is installed. To send fewer requests, set web search to **Off**, leave extensions off, add no cloud provider, cloud voice or cloud image model. Update checks have no switch. Model downloads and first-use speech models still need the network.

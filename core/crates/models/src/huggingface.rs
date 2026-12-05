@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::{debug, error, info, warn};
 
-use crate::download::{HttpClient, Reply, TransportError, read_all};
+use crate::download::{Body, HttpClient, Reply, TransportError, read_all};
 use crate::draft_model::draft_companion_name;
 use crate::js::{locale_cmp, round, string_to_number, to_fixed};
 use crate::mmproj::companion_name;
@@ -751,6 +751,43 @@ pub struct Download {
     pub parts: Option<Vec<Companion>>,
 }
 
+const HUB_API: &str = "https://huggingface.co/api";
+const AVATAR_TIMEOUT: Duration = Duration::from_secs(15);
+/// Hub avatars are small pictures; anything larger is not one.
+const MAX_AVATAR_BYTES: usize = 512 * 1024;
+
+/// What the hub knows about an organization's avatar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Avatar {
+    Image { bytes: Vec<u8>, kind: &'static str },
+    Missing,
+    Unknown,
+}
+
+/// An organization or user name as the hub allows it, so it cannot reach another path.
+pub fn is_org_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && name.len() <= 96
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.contains("..")
+}
+
+/// The picture type from the first bytes, or None for anything that is not a picture the page can show.
+pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpeg")
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("gif")
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum HubError {
     #[error(transparent)]
@@ -1304,6 +1341,62 @@ impl<C: HttpClient> HuggingFace<C> {
             .map(|items| items.iter().filter_map(to_library_model).collect()))
     }
 
+    /// The avatar of a Hugging Face organization or user, for the model icon of a local model built on its repo.
+    /// `Missing` is the hub saying there is none; `Unknown` is a failed read, to be asked again later.
+    pub async fn org_avatar(&self, org: &str) -> Avatar {
+        if !is_org_name(org) {
+            return Avatar::Missing;
+        }
+        let mut missing = true;
+        for kind in ["organizations", "users"] {
+            let url = format!("{HUB_API}/{kind}/{org}/avatar");
+            match self.avatar_url(&url).await {
+                Ok(Some(image)) => return self.avatar_image(&image).await,
+                Ok(None) => {}
+                Err(HubError::Status(404)) => {}
+                Err(_) => missing = false,
+            }
+        }
+        if missing {
+            Avatar::Missing
+        } else {
+            Avatar::Unknown
+        }
+    }
+
+    async fn avatar_url(&self, url: &str) -> Result<Option<String>, HubError> {
+        if !self.allowed(url) {
+            return Ok(None);
+        }
+        let mut reply = self.get_ok(url, AVATAR_TIMEOUT).await?;
+        let data: Value = serde_json::from_slice(&read_all(&mut reply.body).await?)?;
+        Ok(data["avatarUrl"].as_str().map(str::to_owned))
+    }
+
+    async fn avatar_image(&self, url: &str) -> Avatar {
+        if !url.starts_with("https://") || !self.allowed(url) {
+            return Avatar::Missing;
+        }
+        let Ok(mut reply) = self.get_ok(url, AVATAR_TIMEOUT).await else {
+            return Avatar::Unknown;
+        };
+        let mut bytes = Vec::new();
+        loop {
+            match reply.body.next_chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= MAX_AVATAR_BYTES => {
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(Some(_)) => return Avatar::Missing,
+                Ok(None) => break,
+                Err(_) => return Avatar::Unknown,
+            }
+        }
+        match image_kind(&bytes) {
+            Some(kind) => Avatar::Image { bytes, kind },
+            None => Avatar::Missing,
+        }
+    }
+
     async fn get_ok(&self, url: &str, timeout: Duration) -> Result<Reply<C::Body>, HubError> {
         let reply = self.client.get(url, &[], Some(timeout)).await?;
         if (200..300).contains(&reply.status) {
@@ -1554,6 +1647,159 @@ pub(crate) fn hub_url(repo: &str, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    struct Avatars(Vec<(&'static str, u16, Vec<u8>)>, Mutex<Vec<String>>);
+
+    struct Bytes(Vec<u8>);
+
+    thread_local! {
+        /// Chunks the bodies on this test's thread handed out.
+        static CHUNKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    impl crate::download::Body for Bytes {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+            if self.0.is_empty() {
+                return Ok(None);
+            }
+            CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
+            let rest = self.0.split_off(self.0.len().min(64 * 1024));
+            Ok(Some(std::mem::replace(&mut self.0, rest)))
+        }
+    }
+
+    impl HttpClient for Avatars {
+        type Body = Bytes;
+
+        async fn get(
+            &self,
+            url: &str,
+            _headers: &[(String, String)],
+            _stall: Option<Duration>,
+        ) -> Result<Reply<Bytes>, TransportError> {
+            locked(&self.1).push(url.to_owned());
+            let (status, body) = self
+                .0
+                .iter()
+                .find(|(prefix, _, _)| url == *prefix)
+                .map(|(_, status, body)| (*status, body.clone()))
+                .unwrap_or((404, b"{}".to_vec()));
+            Ok(Reply {
+                status,
+                headers: BTreeMap::new(),
+                body: Bytes(body),
+            })
+        }
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let mut future = pin!(future);
+        let mut context = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return value;
+            }
+        }
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    #[test]
+    fn an_organization_avatar_is_read_through_the_hub_and_then_its_picture() {
+        let json =
+            br#"{"avatarUrl":"https://cdn-avatars.huggingface.co/v1/production/uploads/q.png"}"#
+                .to_vec();
+        let hub = HuggingFace::new(Avatars(
+            vec![
+                (
+                    "https://huggingface.co/api/organizations/Qwen/avatar",
+                    200,
+                    json,
+                ),
+                (
+                    "https://cdn-avatars.huggingface.co/v1/production/uploads/q.png",
+                    200,
+                    PNG.to_vec(),
+                ),
+            ],
+            Mutex::new(Vec::new()),
+        ));
+        assert_eq!(
+            block_on(hub.org_avatar("Qwen")),
+            Avatar::Image {
+                bytes: PNG.to_vec(),
+                kind: "png"
+            }
+        );
+        assert_eq!(locked(&hub.client.1).len(), 2);
+    }
+
+    #[test]
+    fn a_user_is_tried_after_an_organization_and_a_name_that_is_not_one_is_never_asked() {
+        let json = br#"{"avatarUrl":"https://cdn-avatars.huggingface.co/u.png"}"#.to_vec();
+        let hub = HuggingFace::new(Avatars(
+            vec![
+                (
+                    "https://huggingface.co/api/users/bartowski/avatar",
+                    200,
+                    json,
+                ),
+                (
+                    "https://cdn-avatars.huggingface.co/u.png",
+                    200,
+                    b"<html>".to_vec(),
+                ),
+            ],
+            Mutex::new(Vec::new()),
+        ));
+        assert_eq!(
+            block_on(hub.org_avatar("bartowski")),
+            Avatar::Missing,
+            "a page is not a picture"
+        );
+        assert_eq!(block_on(hub.org_avatar("nobody")), Avatar::Missing);
+        let asked = locked(&hub.client.1).len();
+        for name in ["../api", "a/b", "", "my model"] {
+            assert_eq!(block_on(hub.org_avatar(name)), Avatar::Missing);
+        }
+        assert_eq!(locked(&hub.client.1).len(), asked);
+    }
+
+    #[test]
+    fn a_picture_past_the_size_cap_is_not_read_to_its_end() {
+        let json = br#"{"avatarUrl":"https://cdn-avatars.huggingface.co/big.png"}"#.to_vec();
+        let mut big = PNG.to_vec();
+        big.resize(4 * 1024 * 1024, 0);
+        let hub = HuggingFace::new(Avatars(
+            vec![
+                (
+                    "https://huggingface.co/api/organizations/Big/avatar",
+                    200,
+                    json,
+                ),
+                ("https://cdn-avatars.huggingface.co/big.png", 200, big),
+            ],
+            Mutex::new(Vec::new()),
+        ));
+        assert_eq!(block_on(hub.org_avatar("Big")), Avatar::Missing);
+        assert!(CHUNKS.with(std::cell::Cell::get) <= 1 + MAX_AVATAR_BYTES / (64 * 1024) + 1);
+    }
+
+    #[test]
+    fn a_failed_read_is_unknown_so_it_is_asked_again() {
+        let hub = HuggingFace::new(Avatars(
+            vec![(
+                "https://huggingface.co/api/organizations/Qwen/avatar",
+                503,
+                Vec::new(),
+            )],
+            Mutex::new(Vec::new()),
+        ));
+        assert_eq!(block_on(hub.org_avatar("Qwen")), Avatar::Unknown);
+    }
 
     fn file(path: &str, size: u64) -> RepoFile {
         RepoFile {

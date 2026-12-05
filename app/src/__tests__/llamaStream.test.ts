@@ -275,6 +275,16 @@ describe("tool calls are delivered once", () => {
     expect(delivered).toEqual(["read_file"]);
   });
 
+  it("fails a stream that closes before the reply finished, as an engine that died mid-answer leaves it", async () => {
+    const read = async (chunks: string[]) => {
+      for await (const _ of sseToLlamaChunks(readerOf(chunks)));
+    };
+    const text = 'data: {"choices":[{"index":0,"delta":{"content":"Hel"}}]}\n\n';
+
+    await expect(read([])).rejects.toThrow(/could not reach its model engine/);
+    await expect(read([text])).rejects.toThrow(/could not reach its model engine/);
+  });
+
   it("drainToolCalls empties the map it reads", () => {
     const pending = new Map([[0, { id: "", name: "read_file", argsString: "{}" }]]);
 

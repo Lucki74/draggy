@@ -238,12 +238,10 @@ where
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
             && settled(entry.published_at.as_deref(), now)
-            && verifiable(&pick_release_assets(
-                platform.os,
-                platform.arch,
-                &entry.assets,
-                &gpu,
-            ))
+            && verifiable(
+                &pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu),
+                now,
+            )
     })
     .await?;
     meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));

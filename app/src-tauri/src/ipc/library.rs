@@ -65,7 +65,7 @@ static INDEXING: AtomicBool = AtomicBool::new(false);
 impl Embedder for EngineEmbedder {
     fn available<'a>(&'a self, model: &'a str) -> Pending<'a, bool> {
         Box::pin(async move {
-            find_llama_binary(&host_platform(), Some(&self.engines.user_data)).is_some()
+            find_llama_binary(&host_platform(), &self.engines.user_data).is_some()
                 && embed_server::model_present(&self.engines.models_dir, model)
         })
     }
@@ -76,7 +76,7 @@ impl Embedder for EngineEmbedder {
         inputs: Vec<String>,
     ) -> Pending<'a, Result<Vec<Vec<f32>>, String>> {
         Box::pin(async move {
-            let binary = find_llama_binary(&host_platform(), Some(&self.engines.user_data));
+            let binary = find_llama_binary(&host_platform(), &self.engines.user_data);
             let cores = self.engines.topology().await;
             let setup = crate::engines::EngineSetup::new(&self.engines).await;
             let result = self

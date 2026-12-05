@@ -1,4 +1,4 @@
-//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download, adoption and the folder swap.
+//! Installs and locates the llama.cpp engine: release asset choice, GPU runner, download and the folder swap.
 //! Network, unpacking and process calls go through traits.
 
 use std::fs;
@@ -27,6 +27,7 @@ pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
 /// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
 const RELEASE_PAGES: usize = 3;
+const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
@@ -39,13 +40,6 @@ const NVIDIA_LINUX_DRIVER: [&str; 5] = [
     "/usr/lib/wsl/lib/libcuda.so.1",
 ];
 
-static BASE_LIBRARY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok());
-static ENGINE_LIBRARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(lib)?(ggml|llama|mtmd)[^\\/]*\.(dll|so(\.[0-9]+)*|dylib|metallib)$").ok()
-});
-static RUNNER_FOLDER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^(cuda_v[0-9]+|vulkan|rocm|hip|metal)$").ok());
 static MACOS_ARCHIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"-bin-macos-").ok());
 static VARIANT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-bin-(?:win|ubuntu)-(.+?)-(?:x64|arm64)\.").ok());
@@ -67,6 +61,8 @@ pub struct Asset {
     pub browser_download_url: String,
     /// GitHub's published digest, "sha256:<hex>".
     pub digest: Option<String>,
+    /// When the file was last uploaded or replaced, which can be after the release was published.
+    pub updated_at: Option<String>,
     pub size: u64,
 }
 
@@ -272,75 +268,10 @@ pub struct Toolkit<'a, R: CommandRunner, D: Downloader, X: Extractor> {
     pub clock: &'a (dyn Fn() -> i64 + Sync),
 }
 
-/// The folders where the engine might already be, most specific first.
-fn join_all(base: &str, parts: &[&str]) -> PathBuf {
-    parts
-        .iter()
-        .fold(PathBuf::from(base), |path, part| path.join(part))
-}
-
-/// Folders that may already hold a llama-server, most specific first.
-pub fn candidate_dirs(platform: &Platform) -> Vec<PathBuf> {
-    let env = &platform.env;
-    let mut dirs = if platform.os == Os::Windows {
-        vec![
-            join_all(
-                env.get("LOCALAPPDATA"),
-                &["Programs", "Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles", r"C:\Program Files"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(
-                env.or("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                &["Ollama", "lib", "ollama"],
-            ),
-            join_all(env.get("LOCALAPPDATA"), &["Programs", "llama.cpp"]),
-        ]
-    } else {
-        // DRAGGY_FS_ROOT re-roots the system folders so a test does not pick up an engine installed on its host.
-        let root = env.or("DRAGGY_FS_ROOT", "/");
-        vec![
-            join_all(root, &["usr", "local", "bin"]),
-            join_all(root, &["usr", "bin"]),
-            join_all(env.get("HOME"), &[".local", "bin"]),
-            join_all(root, &["usr", "local", "lib", "ollama"]),
-            join_all(root, &["usr", "lib", "ollama"]),
-            join_all(
-                root,
-                &["Applications", "Ollama.app", "Contents", "Resources"],
-            ),
-        ]
-    };
-    dirs.extend(
-        env.get("PATH")
-            .split(platform.delimiter())
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-    );
-    dirs
-}
-
-/// Looks for llama-server in the app's own engine folder, then in the folders in [`candidate_dirs`].
-pub fn find_llama_binary(platform: &Platform, user_data: Option<&Path>) -> Option<PathBuf> {
-    let name = platform.server_name();
-    if let Some(dir) = user_data {
-        let custom = platform.engine_dir(dir).join(name);
-        if custom.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server in user data");
-            return Some(custom);
-        }
-    }
-    for dir in candidate_dirs(platform) {
-        let file = dir.join(name);
-        if file.exists() {
-            tracing::info!(target: "engine.binary", "found llama-server on PATH");
-            return Some(file);
-        }
-    }
-    tracing::debug!(target: "engine.binary", "no llama-server binary discovered");
-    None
+/// Draggy's own llama-server, the only one it runs: one found on PATH or in Homebrew is never used.
+pub fn find_llama_binary(platform: &Platform, user_data: &Path) -> Option<PathBuf> {
+    let binary = platform.engine_dir(user_data).join(platform.server_name());
+    binary.exists().then_some(binary)
 }
 
 /// The release asset a machine is steered to at first, before the release list is read.
@@ -505,8 +436,8 @@ pub fn detect_gpu_runner_with(
         if row.needs_nvidia && !cuda_usable {
             continue;
         }
-        // Windows HIP exists only for users who asked for it; an Ollama `rocm` folder must not change their runner.
-        if row.rocm && windows && !options.rocm {
+        // A ROCm build counts once its probe saw it compute on the card; without AMD's runtime it runs on the CPU.
+        if row.rocm && !options.rocm {
             continue;
         }
         if windows {
@@ -545,8 +476,8 @@ pub fn engine_environment(
 ) -> EngineEnvironment {
     let binary_path = explicit
         .map(Path::to_path_buf)
-        .or_else(|| find_llama_binary(platform, Some(user_data)));
-    // Runners sit beside the binary that runs, which may be an Ollama install rather than the app folder.
+        .or_else(|| find_llama_binary(platform, user_data));
+    // Runners sit beside the binary that runs.
     let llama_dir = binary_path
         .as_ref()
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -656,18 +587,6 @@ pub fn build_number(tag: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// A folder is worth copying only if the server sits beside its own libraries.
-fn is_self_contained(platform: &Platform, dir: &Path) -> bool {
-    if !dir.join(platform.server_name()).exists() {
-        return false;
-    }
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| is_match(&ENGINE_LIBRARY, &entry.file_name().to_string_lossy()))
-    })
-}
-
 /// Copies a folder tree, overwriting files that are already there.
 pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
@@ -692,41 +611,6 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies a local install's server, libraries and GPU runners into `stage_dir`. Returns the folder used, or None.
-pub fn adopt_local_engine(
-    platform: &Platform,
-    llama_dir: &Path,
-    stage_dir: &Path,
-) -> io::Result<Option<PathBuf>> {
-    // A repair downloads: only a first install may take a server found elsewhere.
-    if llama_dir.join(platform.server_name()).exists() {
-        return Ok(None);
-    }
-    for source in candidate_dirs(platform) {
-        if source == llama_dir || !is_self_contained(platform, &source) {
-            continue;
-        }
-        tracing::info!(target: "engine.binary", "adopting local engine");
-        fs::create_dir_all(stage_dir)?;
-        for entry in fs::read_dir(&source)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let from = entry.path();
-            let to = stage_dir.join(&name);
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() && is_match(&RUNNER_FOLDER, &name) {
-                copy_tree(&from, &to)?;
-            } else if file_type.is_file()
-                && (name == platform.server_name() || is_match(&BASE_LIBRARY, &name))
-            {
-                fs::copy(&from, &to)?;
-            }
-        }
-        return Ok(Some(source));
-    }
-    Ok(None)
-}
-
 /// Moves a finished staging folder into place, keeping anything already there. A replacement swaps whole folders, so a
 /// locked file leaves the old engine untouched rather than half-overwritten.
 pub fn install_staged(
@@ -739,21 +623,65 @@ pub fn install_staged(
         fs::create_dir_all(parent)?;
     }
     if replace && llama_dir.exists() {
-        let old = PathBuf::from(format!("{}.old", llama_dir.display()));
+        let old = old_dir(llama_dir);
         remove_tree(&old)?;
-        fs::rename(llama_dir, &old)?;
-        if let Err(error) = fs::rename(stage_dir, llama_dir) {
-            fs::rename(&old, llama_dir)?;
+        safe_rename(llama_dir, &old)?;
+        if let Err(error) = safe_rename(stage_dir, llama_dir) {
+            safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        remove_tree(&old)?;
+        // The new engine is in place; a held file only delays this, and the next setup tries again.
+        if let Err(error) = remove_tree(&old) {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
     } else if !llama_dir.exists() {
-        fs::rename(stage_dir, llama_dir)?;
+        safe_rename(stage_dir, llama_dir)?;
     } else {
         copy_tree(stage_dir, llama_dir)?;
         remove_tree(stage_dir)?;
     }
     make_executable(&llama_dir.join(platform.server_name()), platform.os)
+}
+
+/// Where a replacement puts the old engine until the new one is in place.
+fn old_dir(llama_dir: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.old", llama_dir.display()))
+}
+
+/// Puts back an engine that a replacement stopped between its two renames left only in `.old`, and removes an old
+/// engine a finished replacement could not delete.
+fn recover_replaced(platform: &Platform, llama_dir: &Path) {
+    let old = old_dir(llama_dir);
+    if llama_dir.join(platform.server_name()).exists() {
+        if old.exists()
+            && let Err(error) = remove_tree(&old)
+        {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
+    } else if !llama_dir.exists()
+        && old.join(platform.server_name()).exists()
+        && let Err(error) = safe_rename(&old, llama_dir)
+    {
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
+    }
+}
+
+/// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
+pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
+    for attempt in 0..10 {
+        match fs::rename(source, target) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let busy = error.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(error.raw_os_error(), Some(16 | 32));
+                if attempt == 9 || !busy {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+    Err(io::Error::other("rename retries exhausted"))
 }
 
 #[cfg(unix)]
@@ -962,9 +890,11 @@ where
     serde_json::from_str(&text).map_err(|error| BinaryError::Parse(error.to_string()))
 }
 
+/// Hashes in chunks: a CUDA runtime archive is hundreds of MB.
 fn sha256_hex(path: &Path) -> io::Result<String> {
-    let bytes = fs::read(path)?;
-    Ok(hex::encode(Sha256::digest(&bytes)))
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// The folder an archive unpacked into, stepping into a single wrapper folder when there is one.
@@ -1002,12 +932,10 @@ where
             newest_release(kit.downloader, kit.policy, |entry| {
                 !entry.draft
                     && settled(entry.published_at.as_deref(), now)
-                    && verifiable(&pick_release_assets(
-                        platform.os,
-                        platform.arch,
-                        &entry.assets,
-                        &profile,
-                    ))
+                    && verifiable(
+                        &pick_release_assets(platform.os, platform.arch, &entry.assets, &profile),
+                        now,
+                    )
             })
             .await?
             .ok_or(BinaryError::NoRelease)?
@@ -1108,9 +1036,9 @@ pub async fn newest_release<D: Downloader>(
     Ok(None)
 }
 
-/// Whether a release was published at least three days ago. A missing time counts as now.
-pub fn settled(published_at: Option<&str>, now: i64) -> bool {
-    now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+/// Whether a release or file time is at least three days old. A missing time counts as now.
+pub fn settled(time: Option<&str>, now: i64) -> bool {
+    now - time.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
 }
 
 /// GitHub's published sha256 of a file, without its prefix.
@@ -1122,13 +1050,15 @@ fn published_sha256(asset: &Asset) -> Option<&str> {
         .filter(|hex| !hex.is_empty())
 }
 
-/// Whether the build has a main file and every file it needs has a published sha256.
-pub fn verifiable(picked: &Picked<'_>) -> bool {
+/// Whether the build has a main file and every file it needs has a published sha256, comes from llama.cpp's own
+/// release downloads and was not replaced in the last three days.
+pub fn verifiable(picked: &Picked<'_>, now: i64) -> bool {
     picked.main.is_some()
-        && [picked.main, picked.extra]
-            .iter()
-            .flatten()
-            .all(|asset| published_sha256(asset).is_some())
+        && [picked.main, picked.extra].iter().flatten().all(|asset| {
+            published_sha256(asset).is_some()
+                && asset.browser_download_url.starts_with(DOWNLOAD_PREFIX)
+                && settled(asset.updated_at.as_deref(), now)
+        })
 }
 
 /// Checks the archive against GitHub's published digest and refuses a file without one.
@@ -1145,7 +1075,7 @@ fn verify_digest(asset: &Asset, archive: &Path) -> Result<(), BinaryError> {
     Ok(())
 }
 
-/// Makes sure the engine and its GPU runner sit inside the user data folder: adopts a local install or downloads one.
+/// Makes sure the engine and its GPU runner sit inside the user data folder, downloading them when missing.
 /// A bare server without a GPU runner still runs, so it stays usable when a later step fails.
 pub async fn ensure_engine_ready<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
@@ -1163,14 +1093,7 @@ where
     // One install at a time: a second caller waits, then finds the first one's engine in place.
     let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
-    // A kill between the two renames of a replacement leaves the engine only in `.old`.
-    let old = PathBuf::from(format!("{}.old", llama_dir.display()));
-    if !llama_dir.exists()
-        && old.join(platform.server_name()).exists()
-        && let Err(error) = fs::rename(&old, &llama_dir)
-    {
-        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
-    }
+    recover_replaced(platform, &llama_dir);
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
         runner_type: state.runner_type,
@@ -1211,8 +1134,8 @@ where
     outcome
 }
 
-/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a Windows
-/// ROCm build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
+/// The server a model start runs. A missing engine is installed; so is a CPU build on a PC with a card, or a ROCm
+/// build that does not compute on the card, while no server is `serving`, once per app run (`tried`). When the
 /// install fails the engine found is kept; `install` gets a line saying why it runs.
 #[allow(clippy::too_many_arguments)]
 pub async fn server_for_start<R, F>(
@@ -1229,11 +1152,16 @@ where
     R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
-    let found = find_llama_binary(platform, Some(user_data));
+    let found = find_llama_binary(platform, user_data);
+    let own = platform.engine_dir(user_data);
     let reason = match &found {
+        // Setup puts it back from `.old` without a request.
+        None if old_dir(&own).join(platform.server_name()).exists() => {
+            "found the engine an interrupted update left aside; putting it back"
+        }
         None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
-        Some(binary) if serving || !binary.starts_with(platform.engine_dir(user_data)) => {
+        Some(binary) if serving => {
             return Ok(binary.clone());
         }
         // A repair whose download failed would otherwise wait on the network at every start.
@@ -1266,7 +1194,7 @@ async fn repair_reason(
     if variant == "cpu" {
         return Some("replacing the CPU engine with a build for the graphics card");
     }
-    if platform.os != Os::Windows || !(variant.starts_with("rocm") || variant.starts_with("hip")) {
+    if !(variant.starts_with("rocm") || variant.starts_with("hip")) {
         return None;
     }
     // Two starts at once would both run the probe.
@@ -1278,9 +1206,7 @@ async fn repair_reason(
         tracing::info!(target: "engine.binary", variant, "the ROCm engine computes on the card; keeping it");
         return None;
     }
-    Some(
-        "replacing the Windows ROCm engine, which does not use the card, with a build that uses the card",
-    )
+    Some("replacing the ROCm engine, which does not use the card, with a build that uses the card")
 }
 
 async fn run_setup<R, D, X>(
@@ -1300,35 +1226,21 @@ where
     let now = (kit.clock)();
     let installed_at = iso_from_ms(now);
     let mut meta = Map::new();
-    let staged_root = match adopt_local_engine(platform, llama_dir, stage_dir)? {
-        Some(source) => {
-            meta.insert("variant".to_owned(), Value::from("adopted"));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            meta.insert(
-                "source".to_owned(),
-                Value::from(source.to_string_lossy().into_owned()),
-            );
-            stage_dir.to_path_buf()
-        }
-        None => {
-            tracing::info!(target: "engine.binary", "no local engine to adopt, downloading a prebuilt release");
-            let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
-            let downloaded = download_engine(
-                kit,
-                platform,
-                stage_dir,
-                profile,
-                None,
-                llama_dir.join(platform.server_name()).exists(),
-                progress,
-            )
-            .await?;
-            meta.insert("tag".to_owned(), Value::from(downloaded.tag));
-            meta.insert("variant".to_owned(), Value::from(downloaded.variant));
-            meta.insert("installedAt".to_owned(), Value::from(installed_at));
-            downloaded.out_dir
-        }
-    };
+    let profile = gpu_profile(kit.runner, vram_gb, nvidia).await;
+    let downloaded = download_engine(
+        kit,
+        platform,
+        stage_dir,
+        profile,
+        None,
+        llama_dir.join(platform.server_name()).exists(),
+        progress,
+    )
+    .await?;
+    meta.insert("tag".to_owned(), Value::from(downloaded.tag));
+    meta.insert("variant".to_owned(), Value::from(downloaded.variant));
+    meta.insert("installedAt".to_owned(), Value::from(installed_at));
+    let staged_root = downloaded.out_dir;
     if !staged_root.join(platform.server_name()).exists() {
         return Err(BinaryError::Incomplete);
     }
