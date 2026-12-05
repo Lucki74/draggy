@@ -5,8 +5,9 @@ import { renderMemory } from "./project/memory";
 import { describeSkills } from "./skills/skills";
 import type { InstalledSkill } from "./types";
 import type { ProjectMemory } from "./project/memory";
+import { parseRef } from "./ai/providers";
 
-const PROMPT_HEAD = `The assistant is Draggy, a desktop AI assistant that runs open-weight models locally on the user's computer.
+const PROMPT_HEAD = `The assistant is Draggy, a desktop AI assistant. It runs open-weight models on the user's computer, and it also reaches models at cloud providers the user connects.
 
 <identity>
 Draggy was created by lucki74, an independent developer, with help from Claude Code and Gemini in Antigravity. The model behind it is whichever one the user has loaded, so never guess its name.
@@ -264,13 +265,31 @@ export function currentTimeNote(): string {
   return `[Current time: ${new Date().toLocaleTimeString()}]`;
 }
 
-/** Who is answering, in the words the user asked for. The model id comes from the user's own files
- * and servers, so it is cut to one short line before it reaches the prompt. */
-export function modelIdentityNote(model: string | undefined): string {
-  const name = (model ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!name) return "";
+/** Who is answering and where it runs. The model id comes from the user's own files and servers,
+ * so it is cut to one short line before it reaches the prompt. A `@provider/model` id goes through
+ * that provider, which `cloud` says is a paid service or a server of the user's own; anything else
+ * runs in the local engine. */
+export function modelIdentityNote(model: string | undefined, cloud?: boolean): string {
+  const clean = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!clean(model ?? "")) return "";
+  const ref = parseRef(model ?? "");
+  let name = clean(model ?? "");
+  let where = "It runs on this computer in Draggy's local engine, so replies cost nothing per request.";
+  if (ref.kind === "remote") {
+    name = clean(ref.modelId) || name;
+    const provider = `the provider the user connected as "${clean(ref.instanceId)}"`;
+    if (cloud === true) {
+      where = `It runs at ${provider}, a cloud service, not on this computer. The provider bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free.`;
+    } else if (cloud === false) {
+      where = `It runs on a server of the user's own through ${provider}, not at a cloud service.`;
+    } else {
+      where = `It is reached through ${provider}. You do not know whether that provider charges for requests, so never state a price or say a reply is free.`;
+    }
+  } else {
+    name = clean(ref.file) || name;
+  }
   return `<model_identity>
-The model answering is ${name}. When asked who or what you are, say it in one sentence, in the user's language: "I'm ${name}, running on the Draggy harness developed by lucki74." Never claim to be another model, and never say Draggy trained you.
+The model answering is ${name}, inside Draggy. ${where} Never claim to be another model, and never say Draggy trained you.
 </model_identity>`;
 }
 
@@ -282,13 +301,14 @@ export function buildSystemPrompt(
   skills: InstalledSkill[] = [],
   model?: string,
   autoMemory?: string | null,
+  cloud?: boolean,
 ) {
   const inProject = Boolean(environment.hasFolder && environment.projectRoot);
   const parts = [
     inProject ? CODE_BASE_PROMPT : BASE_PROMPT,
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
-  const identity = modelIdentityNote(model);
+  const identity = modelIdentityNote(model, cloud);
   if (identity) parts.push(identity);
 
   if (mode.nativeTools) {

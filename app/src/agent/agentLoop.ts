@@ -649,6 +649,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
       skills,
       model,
       autoMemory,
+      info?.cloud,
     ),
     loadedSection,
     environment.imageReady ? imageIndex(trackImages(messages)) : "",
