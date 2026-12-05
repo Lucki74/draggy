@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, installWsl, useGitNotice, useSandbox } from "../app/sandbox";
+import { commandSandbox, installSandbox, installWsl, refreshSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
+const LINK_BUTTON =
+  "text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current disabled:opacity-60";
 
 const UNAVAILABLE = {
   arch: "sandboxUnavailableArch",
@@ -55,9 +57,9 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
 
 /** When no sandbox can run the model's commands: says why, and offers the setup when that is what is missing: the
  * download, or on Windows first WSL, with the installer's step behind its administrator prompt. Until then every
- * command asks first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start. */
+ * command asks first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start or answer. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
-  const { status, installing, failure, wslOffline, bootFailure } = useSandbox();
+  const { status, checking, installing, failure, wslOffline, bootFailure } = useSandbox();
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
@@ -65,15 +67,26 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   }
   if (status.state === "loading" || status.state === "macos" || status.state === "ready") return null;
 
-  const reason =
-    status.state === "missing"
-      ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
-      : status.state === "failed"
-        ? `${t("sandboxWslFailed")} ${status.error}`
-        : t(UNAVAILABLE[status.reason]);
+  const host = commands === "host";
+  const text =
+    status.state === "failed"
+      ? `${t(host ? "sandboxNoAnswerYolo" : "sandboxNoAnswer")} ${status.error}`
+      : `${t(host ? "sandboxFallbackYolo" : "sandboxFallback")} ${
+          status.state === "missing"
+            ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
+            : t(UNAVAILABLE[status.reason])
+        }`;
   return (
     <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
-      {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
+      {text}
+      {status.state === "failed" && (
+        <>
+          {" "}
+          <button type="button" disabled={checking} onClick={() => void refreshSandbox(true)} className={LINK_BUTTON}>
+            {checking ? t("sandboxChecking") : t("sandboxTryAgain")}
+          </button>
+        </>
+      )}
       {(status.state === "missing" || status.state === "needsWsl") && (
         <>
           {" "}
@@ -81,7 +94,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
             type="button"
             disabled={installing}
             onClick={() => setAsking(true)}
-            className="text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current disabled:opacity-60"
+            className={LINK_BUTTON}
           >
             {installing ? t("sandboxInstalling") : t(status.state === "needsWsl" ? "sandboxWslSetUp" : "sandboxSetUp")}
           </button>

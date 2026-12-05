@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
-import { commandSandbox, publishGitNotice, refreshSandbox, useVmBoot } from "../app/sandbox";
+import { commandSandbox, publishGitNotice, recheckSandbox, refreshSandbox, useSandbox, useVmBoot } from "../app/sandbox";
+import { translations } from "../translations";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
 
 /** The Linux sandbox VM in the renderer: the notice that names why commands ask first, the download that waits for a
@@ -13,7 +14,7 @@ const t = (key: string) => key;
 
 async function withStatus(status: SandboxStatus) {
   const api = {
-    status: vi.fn(async () => status),
+    status: vi.fn(async (_options?: { fresh?: boolean }): Promise<SandboxStatus> => status),
     install: vi.fn(async () => ({ success: true })),
     installWsl: vi.fn(
       async (): Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }> => ({ success: true }),
@@ -67,6 +68,61 @@ describe("the notice when no VM can run commands", () => {
     unmount();
     await withStatus({ state: "macos" });
     expect(render(<SandboxNotice t={t} />).container.textContent).toBe("");
+  });
+});
+
+describe("a sandbox that did not answer", () => {
+  const noAnswer = { state: "failed", error: "wslc.exe did not answer in 90 s" } as const;
+
+  it("says it did not answer rather than that it is missing, and asks again at once on the button", async () => {
+    const api = await withStatus(noAnswer);
+    render(<SandboxNotice t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("sandboxNoAnswer wslc.exe did not answer in 90 s");
+    api.status.mockResolvedValue({ state: "ready" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(api.status).toHaveBeenLastCalledWith({ fresh: true });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does not say it did not answer when WSL answered with an error", async () => {
+    await withStatus({ state: "failed", error: "Catastrophic failure. Error code: Wsl/Service/E_UNEXPECTED" });
+    const en = (key: string) => (translations.en as Record<string, string>)[key] ?? key;
+    for (const yolo of [false, true]) {
+      const { unmount } = render(<SandboxNotice t={en} yolo={yolo} />);
+      const text = screen.getByRole("status").textContent ?? "";
+      expect(text).not.toMatch(/did not answer|WSL said/);
+      expect(text).toContain("Wsl/Service/E_UNEXPECTED");
+      unmount();
+    }
+    expect(en("sandboxNoAnswerRefused")).not.toMatch(/did not answer/);
+  });
+
+  it("is looked at again in the background, and the turn after it answers runs commands in it", async () => {
+    const api = await withStatus(noAnswer);
+    const { result } = renderHook(() => useSandbox());
+    let answer: (status: SandboxStatus) => void = () => {};
+    api.status.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    recheckSandbox();
+    recheckSandbox();
+    expect(api.status).toHaveBeenCalledTimes(2);
+    expect(api.status).toHaveBeenLastCalledWith(undefined);
+    expect(commandSandbox(result.current.status, false)).toBe("none");
+    await act(async () => answer({ state: "ready" }));
+    expect(commandSandbox(result.current.status, false)).toBe("vm");
+  });
+
+  it("is not looked at again when it cannot fix itself", async () => {
+    for (const status of [
+      { state: "unavailable", reason: "noVirtualization" },
+      { state: "needsWsl", reason: "noWsl", bytes: 1 },
+      { state: "ready" },
+    ] as const) {
+      const api = await withStatus(status);
+      recheckSandbox();
+      expect(api.status).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
@@ -201,11 +257,10 @@ describe("setting up the sandbox on Windows", () => {
     expect(notAsked.install).not.toHaveBeenCalled();
   });
 
-  it("names the restart, missing virtualization and WSL's own error, and offers nothing for them", async () => {
+  it("names the restart and missing virtualization, and offers nothing for them", async () => {
     for (const [status, text] of [
       [{ state: "unavailable", reason: "restartPending" }, "sandboxUnavailableRestartPending"],
       [{ state: "unavailable", reason: "noVirtualization" }, "sandboxUnavailableNoVirtualization"],
-      [{ state: "failed", error: "E_UNEXPECTED" }, "sandboxWslFailed E_UNEXPECTED"],
     ] as const) {
       await withStatus(status);
       const { unmount } = render(<SandboxNotice t={t} />);
@@ -225,7 +280,8 @@ describe("setting up the sandbox on Windows", () => {
       expect(commandSandbox(status, false)).toBe("none");
       expect(commandSandbox(status, true)).toBe("host");
       await withStatus(status);
-      for (const [yolo, text] of [[false, "sandboxFallback "], [true, "sandboxFallbackYolo "]] as const) {
+      const lead = status.state === "failed" ? "sandboxNoAnswer" : "sandboxFallback";
+      for (const [yolo, text] of [[false, `${lead} `], [true, `${lead}Yolo `]] as const) {
         const { unmount } = render(<SandboxNotice t={t} yolo={yolo} />);
         expect(screen.getByRole("status").textContent).toContain(text);
         unmount();

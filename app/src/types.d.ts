@@ -293,6 +293,8 @@ export interface CommandResult {
   notice?: string;
   /** Linux sandbox VM: what the guest did to git in the project so far. */
   gitNotice?: SandboxGitNotice;
+  /** Why the sandbox did not run the command, so the step says it in the user's language. */
+  sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
   background?: boolean;
@@ -2223,7 +2225,7 @@ declare global {
 
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
-        status: () => Promise<SandboxStatus>;
+        status: (options?: { fresh?: boolean }) => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */

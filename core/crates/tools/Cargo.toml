@@ -30,5 +30,6 @@ known-folders = "1"
 nix = { version = "0.30", features = ["signal", "process"] }
 
 [dev-dependencies]
+draggy-diagnostics = { path = "../diagnostics" }
 draggy-testkit = { path = "../testkit" }
 tempfile = "3"
