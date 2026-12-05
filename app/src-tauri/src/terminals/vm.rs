@@ -98,7 +98,7 @@ mod host {
 
     /// For a command: on Windows the last answer, so WSL that hangs refuses at once; the renderer and the button check again.
     async fn last(setup: &Setup) -> Status {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         return setup.status();
         #[cfg(windows)]
         return setup.last().await;
