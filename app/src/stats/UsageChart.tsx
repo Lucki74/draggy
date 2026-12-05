@@ -212,31 +212,34 @@ export default function UsageChart({
           </text>
         ))}
       </svg>
-      <table className="sr-only" aria-label={chartTitle(metric, stats.unit, look.t)}>
-        <thead>
-          <tr>
-            <td />
-            {shown.map((line) => (
-              <th key={line.key} scope="col">
-                {line.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {stats.buckets
-            .filter((bucket) => shown.some((line) => value(bucket.byModel.get(line.key)) > 0))
-            .map((bucket) => (
-              <tr key={bucket.key}>
-                <th scope="row">{bucketLabel(bucket.start, bucket.end, stats.unit, look.locale)}</th>
-                {shown.map((line) => {
-                  const figures = bucket.byModel.get(line.key);
-                  return <td key={line.key}>{!figures ? "–" : metric === "cost" ? costText(line, figures, look, "free") : tokens(value(figures))}</td>;
-                })}
-              </tr>
-            ))}
-        </tbody>
-      </table>
+      {/* A table box ignores sr-only's 1px width, so a block holds it; otherwise it widens the page. */}
+      <div className="sr-only">
+        <table aria-label={chartTitle(metric, stats.unit, look.t)}>
+          <thead>
+            <tr>
+              <td />
+              {shown.map((line) => (
+                <th key={line.key} scope="col">
+                  {line.name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {stats.buckets
+              .filter((bucket) => shown.some((line) => value(bucket.byModel.get(line.key)) > 0))
+              .map((bucket) => (
+                <tr key={bucket.key}>
+                  <th scope="row">{bucketLabel(bucket.start, bucket.end, stats.unit, look.locale)}</th>
+                  {shown.map((line) => {
+                    const figures = bucket.byModel.get(line.key);
+                    return <td key={line.key}>{!figures ? "–" : metric === "cost" ? costText(line, figures, look, "free") : tokens(value(figures))}</td>;
+                  })}
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
