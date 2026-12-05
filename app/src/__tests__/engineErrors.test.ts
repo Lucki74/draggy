@@ -240,7 +240,7 @@ describe("the messages in every language", () => {
 });
 
 describe("a model start that could not install the missing engine", () => {
-  const causes = { unreachable: /GitHub/, checksum: /checksum/, "no-release": /three days old/, other: /could not install/ };
+  const causes = { unreachable: /GitHub/, checksum: /checksum/, "no-release": /a day old/, other: /could not install/ };
 
   it("says what happened and that Draggy tries again at the next start", () => {
     for (const [cause, says] of Object.entries(causes)) {
