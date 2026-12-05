@@ -241,6 +241,7 @@ where
     Fut: Future<Output = Result<(), String>>,
 {
     let mut first_error = None;
+    let mut mismatched = false;
     for url in std::iter::once(&download.url).chain(&download.fallbacks) {
         let source = Download {
             url: url.clone(),
@@ -248,17 +249,33 @@ where
             ..download.clone()
         };
         match fetch_one(dir, fetch, &source).await {
-            Ok(part) => return Ok(part),
+            Ok(Some(part)) => return Ok(part),
+            Ok(None) => {
+                tracing::warn!(target: "tools.vm", %url, "sandbox download does not match its pin");
+                mismatched = true;
+            }
             Err(error) => {
                 tracing::warn!(target: "tools.vm", %url, %error, "sandbox download failed");
                 first_error.get_or_insert(error);
             }
         }
     }
+    // A file that came but was wrong says more than another source's 404.
+    if mismatched {
+        return Err(format!(
+            "{} does not match its pinned SHA-256, so it was deleted.",
+            download.file
+        ));
+    }
     Err(first_error.unwrap_or_default())
 }
 
-async fn fetch_one<F, Fut>(dir: &Path, fetch: &F, download: &Download) -> Result<PathBuf, String>
+/// `None` when the file came but did not match its pin, and was deleted.
+async fn fetch_one<F, Fut>(
+    dir: &Path,
+    fetch: &F,
+    download: &Download,
+) -> Result<Option<PathBuf>, String>
 where
     F: Fn(Download, PathBuf) -> Fut,
     Fut: Future<Output = Result<(), String>>,
@@ -273,12 +290,9 @@ where
         .map_err(|error| error.to_string())?;
     if hash != download.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err(format!(
-            "{} does not match its pinned SHA-256, so it was deleted.",
-            download.file
-        ));
+        return Ok(None);
     }
-    Ok(part)
+    Ok(Some(part))
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
@@ -389,12 +403,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn when_every_source_fails_the_first_error_is_reported_and_nothing_is_kept() {
-        let download = sourced(&["own", "wrong"], b"disk");
+    async fn when_every_source_fails_a_mismatch_is_reported_over_a_404_and_nothing_is_kept() {
+        let download = sourced(&["own", "wrong", "gone"], b"disk");
         let (result, asked, dir) = fetch_from(&download, b"disk").await;
-        assert_eq!(result.expect_err("fails"), "own: 404 Not Found");
-        assert_eq!(asked, ["own", "wrong"]);
+        assert_eq!(
+            result.expect_err("fails"),
+            "disk does not match its pinned SHA-256, so it was deleted."
+        );
+        assert_eq!(asked, ["own", "wrong", "gone"]);
         assert!(!dir.path().join("disk.part").exists());
+    }
+
+    #[tokio::test]
+    async fn when_no_source_has_the_file_the_first_error_is_reported() {
+        let download = sourced(&["own", "gone"], b"disk");
+        let (result, _, _dir) = fetch_from(&download, b"disk").await;
+        assert_eq!(result.expect_err("fails"), "own: 404 Not Found");
     }
 
     #[test]
