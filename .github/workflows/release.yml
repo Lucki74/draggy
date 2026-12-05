@@ -43,19 +43,19 @@ jobs:
     needs: prepare
     permissions:
       contents: read
-    uses: ./.github/workflows/sandbox-image.yml
+    uses: $/.github/workflows/sandbox-image.yml
 
   sandbox-krun:
     needs: prepare
     permissions:
       contents: read
-    uses: ./.github/workflows/sandbox-krun.yml
+    uses: $/.github/workflows/sandbox-krun.yml
 
   sandbox-vz:
     needs: prepare
     permissions:
       contents: read
-    uses: ./.github/workflows/sandbox-vz.yml
+    uses: $/.github/workflows/sandbox-vz.yml
 
   # The builds let an empty pin hash through for bumps, so this refuses one and anything that differs from its pin.
   sandbox:
