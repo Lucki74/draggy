@@ -10,6 +10,7 @@ use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
 
 use draggy_providers::account::env::account_env;
+use draggy_providers::account::limits::codex_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
 use draggy_providers::codex::binary::{Unpack, VERSION, asset_for, ensure, installed_binary};
@@ -258,7 +259,7 @@ async fn cancel_remote(client: &mut Client, login_id: &str) {
     let _ = tokio::time::timeout(Duration::from_millis(UTILITY_MS), answer).await;
 }
 
-/// The status Codex reports: signed out with nothing else, or signed in with the email, plan and rate windows.
+/// The status Codex reports: signed out with nothing else, or signed in with the email, plan and limit windows.
 async fn read_status(client: &mut Client) -> Result<Value, String> {
     let read = client.request("account/read", json!({})).await?;
     let Some(account) = account_of_read(&read) else {
@@ -283,29 +284,11 @@ fn status_of(account: &Value, limits: Option<&Value>) -> Value {
     if let Some(plan) = text_field(account, "planType") {
         status["plan"] = json!(plan);
     }
-    let windows = limits_of(limits);
-    if !windows.is_empty() {
-        status["limits"] = json!(windows);
+    match limits {
+        Some(read) => status["limits"] = json!(codex_limits(read)),
+        None => status["limitsFailed"] = json!(true),
     }
     status
-}
-
-/// The primary and secondary rate windows, in the shape the page reads; a read that failed has none.
-fn limits_of(limits: Option<&Value>) -> Vec<Value> {
-    let Some(rate) = limits.and_then(|read| read.get("rateLimits")) else {
-        return Vec::new();
-    };
-    ["primary", "secondary"]
-        .iter()
-        .filter_map(|key| rate.get(*key).filter(|window| window.is_object()))
-        .map(|window| {
-            json!({
-                "window": window.get("windowDurationMins").cloned().unwrap_or(Value::Null),
-                "usedPercent": window.get("usedPercent").cloned().unwrap_or(Value::Null),
-                "resetsAt": window.get("resetsAt").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect()
 }
 
 /// The listed models in the lister's shape: hidden ones dropped, context taken from the catalog by model id.
@@ -530,7 +513,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_shows_the_email_plan_and_rate_windows_only() {
+    fn status_shows_the_email_plan_and_limit_windows_only() {
         let limits = json!({
             "rateLimits": {
                 "primary": { "windowDurationMins": 300, "usedPercent": 12, "resetsAt": 1000 },
@@ -547,15 +530,18 @@ mod tests {
                 "signedIn": true,
                 "email": "a@b.c",
                 "plan": "plus",
-                "limits": [{ "window": 300, "usedPercent": 12, "resetsAt": 1000 }],
+                "limits": [{
+                    "id": "primary", "kind": "session", "model": null, "usedPercent": 12.0,
+                    "resetsAt": 1000, "windowMins": 300, "spend": null,
+                }],
             })
         );
     }
 
     #[test]
-    fn a_failed_rate_read_leaves_no_limits() {
+    fn a_failed_rate_read_is_marked_failed() {
         let status = status_of(&json!({}), None);
-        assert_eq!(status, json!({ "signedIn": true }));
+        assert_eq!(status, json!({ "signedIn": true, "limitsFailed": true }));
         assert!(account_of_read(&json!({ "account": null })).is_none());
         assert!(account_of_read(&json!({})).is_none());
     }

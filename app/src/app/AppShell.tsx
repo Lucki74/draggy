@@ -1700,6 +1700,10 @@ export default function AppShell({
             runWorkspaces={runWorkspaces}
             onRunRoutine={background.startRoutine}
             onOpenChat={openChat}
+            onNewChat={() => {
+              closeSettings();
+              handleNewChat();
+            }}
             onEditProjectMemory={(id) =>
               void openMemoryOf(
                 workspaces.workspaces.find((one) => one.id === id),

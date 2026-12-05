@@ -281,6 +281,7 @@ describe("a turn as it runs", () => {
           return sseStream([
             { choices: [{ delta: { content: "Calling tool: " } }] },
             { choices: [{ delta: { content: '{"name": "test_lookup", "args": {"q": "1"}}' } }] },
+            "[DONE]",
           ]);
         }
         return sseStream([
@@ -309,6 +310,20 @@ describe("a turn as it runs", () => {
 
     const last = seen.at(-1);
     expect(last?.responseTokens).toBeGreaterThan(20);
+  });
+
+  it("fails a turn whose engine stops mid-answer instead of ending it with an empty reply", async () => {
+    installGguf({
+      loadedAt: () => null,
+      chat: () => sseStream([{ choices: [{ delta: { content: "Hel" } }] }]),
+    });
+
+    const turn = runAgentTurn(
+      { ...input(), signal: new AbortController().signal },
+      { t: (key) => key, onPatch: () => {}, onSteps: () => {}, onOutOfContext: () => {}, onLive: () => {} },
+    );
+
+    await expect(turn).rejects.toThrow(/could not reach its model engine/);
   });
 
   it("includes tool definitions in character estimation so context does not start too low", async () => {

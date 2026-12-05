@@ -216,6 +216,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     metrics: {
       record: (row) => ipc.invoke("metrics:record", row),
       list: (since) => ipc.invoke("metrics:list", since),
+      summary: (since, until) => ipc.invoke("metrics:summary", since, until),
       clear: () => ipc.invoke("metrics:clear"),
     },
 
@@ -289,7 +290,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: (runId) => ipc.invoke("hooks:cancel", runId),
     },
     sandbox: {
-      status: () => ipc.invoke("sandbox:status"),
+      status: (options) => ipc.invoke("sandbox:status", options),
       image: () => ipc.invoke("sandbox:image"),
       install: () => ipc.invoke("sandbox:install"),
       installWsl: () => ipc.invoke("sandbox:installWsl"),
@@ -468,6 +469,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       accountSubmitCode: (id, code) => ipc.invoke("providers:account-submit-code", id, code),
       accountSignOut: (id) => ipc.invoke("providers:account-sign-out", id),
       accountStatus: (id) => ipc.invoke("providers:account-status", id),
+      accountLimits: (id) => ipc.invoke("providers:account-limits", id),
       onAccountProgress: (callback) => subscribe("providers:account-progress", callback),
       onModelsChanged: (callback) => subscribe("providers:models-changed", callback),
     },

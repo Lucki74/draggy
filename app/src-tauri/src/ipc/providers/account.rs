@@ -18,6 +18,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use draggy_providers::account::env::{account_env, private_home};
+use draggy_providers::account::limits::claude_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
 use draggy_providers::catalog::CatalogEntry;
@@ -56,6 +57,8 @@ fn bump_stop_epoch() {
 }
 /// How long a status read or a listing may take before it is given up on.
 const UTILITY_MS: u64 = 60_000;
+/// How long the plan usage read may take.
+const USAGE_MS: u64 = 20_000;
 
 /// Logins in progress, by instance. A cancel fires the sender, which ends the login and kills its process.
 static LOGINS: OnceLock<Mutex<HashMap<String, oneshot::Sender<()>>>> = OnceLock::new();
@@ -201,6 +204,81 @@ pub(super) async fn status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         None => json!({ "loggedIn": false }),
     };
     Ok(json!({ "success": true, "status": status_of(&auth) }))
+}
+
+/// A signed-in plan's limit windows, read apart from the status so a slow usage endpoint never delays it.
+pub(super) async fn limits(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = text(&args, 0);
+    let entry = match account_of(&app, &id) {
+        Ok(entry) => entry,
+        Err(refusal) => return Ok(refusal),
+    };
+    let root = match app_data_root() {
+        Ok(root) => root,
+        Err(message) => return Ok(refused(&app, &message)),
+    };
+    if entry.protocol == CODEX {
+        let run = codex::status(&root, &id);
+        let status = match tokio::time::timeout(Duration::from_millis(UTILITY_MS), run).await {
+            Ok(Ok(status)) => status,
+            _ => json!({ "limitsFailed": true }),
+        };
+        return Ok(limits_answer(status));
+    }
+    let Some(binary) = installed_or_previous(&root) else {
+        return Ok(limits_answer(json!({ "limitsFailed": true })));
+    };
+    let setup = match Setup::new(&root, &id) {
+        Ok(setup) => setup,
+        Err(message) => return Ok(refused(&app, &message)),
+    };
+    Ok(limits_answer(limits_of(plan_usage(&binary, &setup).await)))
+}
+
+fn limits_answer(status: Value) -> Value {
+    let mut answer = json!({ "success": true });
+    for key in ["limits", "limitsFailed"] {
+        if let Some(value) = status.get(key) {
+            answer[key] = value.clone();
+        }
+    }
+    answer
+}
+
+/// Claude Code's own answer to its usage request, so Draggy never reads the sign-in.
+async fn plan_usage(binary: &str, setup: &Setup) -> Result<Value, String> {
+    let mut session = Session::start(
+        binary,
+        &setup.cwd,
+        &setup.env,
+        &process_args(&["--no-session-persistence"]),
+    )?;
+    let ask = async {
+        session.request("initialize", initialize_params()).await?;
+        session
+            .request("get_usage", json!({ "skip_behaviors": true }))
+            .await
+    };
+    let answer = tokio::time::timeout(Duration::from_millis(USAGE_MS), ask).await;
+    session.stop().await;
+    answer.unwrap_or_else(|_| Err("Claude Code did not answer in time.".to_owned()))
+}
+
+/// The limit windows, none for an account or a Claude Code without plan limits, or `limitsFailed`.
+fn limits_of(usage: Result<Value, String>) -> Value {
+    let unsupported = match &usage {
+        Ok(usage) => usage["rate_limits_available"] == json!(false),
+        // An older Claude Code that has no usage request answers this way.
+        Err(message) => {
+            message.contains("Unsupported control request subtype")
+                || message.contains("is not supported in this context")
+        }
+    };
+    match usage.as_ref().ok().and_then(claude_limits) {
+        Some(limits) => json!({ "limits": limits }),
+        None if unsupported => json!({ "limits": [] }),
+        None => json!({ "limitsFailed": true }),
+    }
 }
 
 /// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk.
@@ -623,6 +701,27 @@ fn refused_as(kind: &str, message: &str, app: &AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_limits_answer_carries_the_windows_none_or_a_failure() {
+        let usage = json!({
+            "rate_limits_available": true,
+            "rate_limits": { "five_hour": null, "seven_day": { "utilization": 66, "resets_at": null } },
+        });
+        let read = limits_of(Ok(usage));
+        assert_eq!(read["limits"][0]["id"], "seven_day");
+        assert_eq!(read["limits"][0]["usedPercent"], 66.0);
+        assert_eq!(read.get("limitsFailed"), None);
+        let failed = limits_of(Err("Claude Code did not answer in time.".into()));
+        assert_eq!(failed, json!({ "limitsFailed": true }));
+        let api_account = limits_of(Ok(json!({ "rate_limits_available": false })));
+        assert_eq!(api_account, json!({ "limits": [] }));
+        let old_cli = limits_of(Err("Unsupported control request subtype: get_usage".into()));
+        assert_eq!(old_cli, json!({ "limits": [] }));
+        let codex =
+            limits_answer(json!({ "signedIn": true, "email": "a@b.c", "limitsFailed": true }));
+        assert_eq!(codex, json!({ "success": true, "limitsFailed": true }));
+    }
 
     #[test]
     fn status_hides_everything_but_the_email_and_plan() {

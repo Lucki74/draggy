@@ -532,7 +532,7 @@ impl Backend for Bridge {
         } else {
             DEFAULT_EMBED_MODEL.to_owned()
         };
-        let binary = find_llama_binary(&host_platform(), Some(&engines.user_data));
+        let binary = find_llama_binary(&host_platform(), &engines.user_data);
         let work = async {
             let cores = engines.topology().await;
             let setup = EngineSetup::new(&engines).await;

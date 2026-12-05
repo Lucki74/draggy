@@ -27,7 +27,7 @@ import { TitleBarPreview } from "./TitleBarPreview";
 import { ImagePreview } from "./ImagePreview";
 import BrowserPane from "../../browser/BrowserPane";
 import ExtensionsPanel from "../../extensions/ExtensionsPanel";
-import StatsPanel from "../../stats/StatsPanel";
+import { StatisticsPage } from "./StatisticsPreview";
 import { translations } from "../../translations";
 
 
@@ -106,7 +106,7 @@ const STRINGS = {
 };
 
 // Dev-only gallery for verifying design tokens, typography, and primitives across locales.
-export default function ComponentGallery() {
+function Gallery() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [lang, setLang] = useState<GalleryLanguage>("en");
   const [segmentedVal, setSegmentedVal] = useState("chat");
@@ -438,11 +438,16 @@ export default function ComponentGallery() {
           <ExtensionsPanel t={(key) => translations.en[key] || key} />
         </section>
 
-        <section className="max-w-[720px] space-y-3" data-gallery="stats">
+        <section className="space-y-3" data-gallery="stats">
           <h2 className="text-sm font-semibold text-text-secondary">Statistics</h2>
-          <StatsPanel t={(key) => translations.en[key] || key} />
+          <a className="text-sm text-accent-ink underline" href="?gallery=true&stats=month">Statistics states</a>
         </section>
       </div>
     </div>
   );
+}
+
+/** `&stats=<state>` shows the Statistics preview alone, since it puts a fake bridge on the window. */
+export default function ComponentGallery() {
+  return new URLSearchParams(window.location.search).has("stats") ? <StatisticsPage /> : <Gallery />;
 }
