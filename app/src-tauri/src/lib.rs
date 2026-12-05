@@ -277,11 +277,8 @@ fn adopt_login_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let out = std::process::Command::new(shell)
-            .args(["-l", "-c", "printf %s \"$PATH\""])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output();
+        let out =
+            draggy_tools::spawn::output_blocking(&shell, &["-l", "-c", "printf %s \"$PATH\""]);
         let _ = tx.send(out);
     });
     if let Ok(Ok(out)) = rx.recv_timeout(std::time::Duration::from_secs(3))
@@ -307,6 +304,7 @@ pub fn run() {
     if needs_system_heap(std::env::var_os("Malloc")) {
         // SAFETY: runs first in run(), before any thread starts or WebKit reads the environment.
         unsafe { std::env::set_var("Malloc", "1") };
+        draggy_tools::spawn::withhold_from_children("Malloc");
     }
     #[cfg(unix)]
     adopt_login_path();

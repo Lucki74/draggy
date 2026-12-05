@@ -237,6 +237,7 @@ pub fn command_env(
         env.insert(OsString::from(key), OsString::from(value));
     }
     env.remove(OsStr::new("ELECTRON_RUN_AS_NODE"));
+    env.retain(|name, _| !name.to_str().is_some_and(spawn::withheld_from_children));
     env.into_iter().collect()
 }
 

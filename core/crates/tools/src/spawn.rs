@@ -25,6 +25,8 @@ const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 static ADOPTER: std::sync::OnceLock<Adopter> = std::sync::OnceLock::new();
 
+static WITHHELD_VAR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
 /// What the app does with every child this module starts. Core cannot hold unsafe code, so the app brings the
 /// platform part, for example a Windows job per child inside one that ends when the app process ends.
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +40,22 @@ pub struct Adopter {
 /// Set once, by the app.
 pub fn set_adopter(adopter: Adopter) {
     let _ = ADOPTER.set(adopter);
+}
+
+/// Names a variable the app set on itself for its own libraries, so no child it starts inherits it. Set once.
+pub fn withhold_from_children(name: &'static str) {
+    let _ = WITHHELD_VAR.set(name);
+}
+
+/// True for the variable `withhold_from_children` named, for spawners outside this module such as the terminal's PTY.
+pub fn withheld_from_children(name: &str) -> bool {
+    WITHHELD_VAR.get() == Some(&name)
+}
+
+fn remove_withheld_var(command: &mut std::process::Command) {
+    if let Some(name) = WITHHELD_VAR.get() {
+        command.env_remove(name);
+    }
 }
 
 /// Hands a child that is already running to the adopter, when the app set one.
@@ -55,6 +73,7 @@ pub fn end_job(pid: u32) -> bool {
 /// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended
 /// and runs only once it is in its job, so nothing it starts can escape the job.
 pub fn spawn_command(mut command: Command) -> io::Result<Child> {
+    remove_withheld_var(command.as_std_mut());
     let suspended = cfg!(windows) && ADOPTER.get().is_some();
     #[cfg(windows)]
     if suspended {
@@ -67,6 +86,7 @@ pub fn spawn_command(mut command: Command) -> io::Result<Child> {
 
 /// `spawn_command` for the blocking callers.
 fn spawn_std(mut command: std::process::Command) -> io::Result<StdChild> {
+    remove_withheld_var(&mut command);
     let suspended = cfg!(windows) && ADOPTER.get().is_some();
     #[cfg(windows)]
     {
@@ -147,7 +167,7 @@ pub(crate) fn write_program(path: &Path, text: &str) {
 }
 
 /// Builds a command that starts hidden. `setup` sets the caller's options first, then the helper pins stdio, kill on
-/// drop, the process group and the console flag, so `setup` cannot switch them off.
+/// drop, the process group, the console flag and the withheld variable, so `setup` cannot switch them off.
 pub fn hidden_command<S: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     args: &[S],
@@ -156,6 +176,7 @@ pub fn hidden_command<S: AsRef<OsStr>>(
     let mut command = Command::new(program);
     command.args(args);
     setup(&mut command);
+    remove_withheld_var(command.as_std_mut());
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -666,10 +687,15 @@ pub fn spawn_task_blocking(
     spawn_std(command)
 }
 
-/// Runs a short command to the end on the calling thread and returns its output.
-pub fn output_blocking(program: &str, args: &[String]) -> io::Result<std::process::Output> {
+/// Runs a short command to the end on the calling thread and returns its output. Stderr is discarded, so a
+/// background process the command leaves holding it cannot keep the call waiting.
+pub fn output_blocking<S: AsRef<OsStr>>(
+    program: &str,
+    args: &[S],
+) -> io::Result<std::process::Output> {
     let mut command = std::process::Command::new(program);
-    command.args(args);
+    command.args(args).stderr(Stdio::null());
+    remove_withheld_var(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -743,6 +769,42 @@ mod tests {
     #[test]
     fn an_invalid_byte_becomes_a_replacement_character() {
         assert_eq!(decode_read(&[b'a', 0xff, b'b']), "a\u{FFFD}b");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn children_do_not_inherit_the_variable_the_app_set_for_itself() {
+        withhold_from_children("DRAGGY_TEST_APP_ONLY");
+        let script = r#"printf '%s|%s' "$DRAGGY_TEST_APP_ONLY" "$DRAGGY_TEST_USER""#;
+        let env = [("DRAGGY_TEST_APP_ONLY", "1"), ("DRAGGY_TEST_USER", "1")];
+        let hidden = hidden_command("/bin/sh", &["-c", script], |command| {
+            command.envs(env);
+        })
+        .output()
+        .await
+        .expect("sh runs");
+        assert_eq!(String::from_utf8_lossy(&hidden.stdout), "|1");
+        let mut replaced = hidden_command("/bin/sh", &["-c", script], |_| {});
+        replaced.env_clear().envs(env);
+        let replaced = spawn_command(replaced)
+            .expect("sh runs")
+            .wait_with_output()
+            .await
+            .expect("sh ends");
+        assert_eq!(String::from_utf8_lossy(&replaced.stdout), "|1");
+        let task = spawn_task_blocking(
+            Path::new("/bin/sh"),
+            &["-c".into(), script.into()],
+            Path::new("/"),
+            env.map(|(name, value)| (name.into(), value.into())),
+        )
+        .expect("sh runs")
+        .wait_with_output()
+        .expect("sh ends");
+        assert_eq!(String::from_utf8_lossy(&task.stdout), "|1");
+        let shell = crate::shell::command_env(env.map(|(name, value)| (name.into(), value.into())));
+        assert!(shell.iter().all(|(name, _)| name != "DRAGGY_TEST_APP_ONLY"));
+        assert!(shell.iter().any(|(name, _)| name == "DRAGGY_TEST_USER"));
     }
 
     #[tokio::test]
