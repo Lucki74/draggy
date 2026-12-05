@@ -5,7 +5,7 @@ use std::future::Future;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
@@ -19,14 +19,15 @@ static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
 
 /// The sandbox's folder under the app data: the root disk, the kernel and initramfs in a folder named after their
 /// release, and each running VM's copy of the disk.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Setup {
     dir: PathBuf,
     launcher: Option<PathBuf>,
     /// What answers whether the hypervisor is available, sysctl unless a test sets it.
     sysctl: PathBuf,
     hypervisor: OnceLock<bool>,
-    launches: OnceLock<bool>,
+    /// Whether the launcher ran, once known; `forget` clears it.
+    launches: Mutex<Option<bool>>,
 }
 
 /// One pinned file and where it lives once installed.
@@ -43,7 +44,7 @@ impl Setup {
             launcher,
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
             hypervisor: OnceLock::new(),
-            launches: OnceLock::new(),
+            launches: Mutex::new(None),
         }
     }
 
@@ -66,11 +67,17 @@ impl Setup {
     /// Whether macOS lets the launcher run, as it does not when Gatekeeper blocks it: without arguments it only prints
     /// its usage and exits 64. Asked once per run of the program, so a blocked launcher is not started per command.
     fn launches(&self, launcher: &Path) -> bool {
-        *self.launches.get_or_init(|| {
+        let mut known = self.launches.lock().unwrap_or_else(PoisonError::into_inner);
+        *known.get_or_insert_with(|| {
             let ran = spawn::output_blocking(&launcher.to_string_lossy(), &[]);
             tracing::info!(target: "tools.vm", ?ran, "sandbox launcher checked");
             ran.is_ok_and(|output| output.status.code() == Some(64))
         })
+    }
+
+    /// Asks again at the next status whether the launcher runs, as after the user allowed it in System Settings.
+    pub fn forget(&self) {
+        *self.launches.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
@@ -526,6 +533,39 @@ mod tests {
         assert_eq!(times, 1, "started once, not per status read");
     }
 
+    /// After the user allows the launcher, the notice's Try again asks once more instead of waiting for a restart.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn a_forgotten_launcher_check_is_asked_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let started = dir.path().join("started");
+        let launcher = dir.path().join("allowed-later");
+        let script = format!(
+            "#!/bin/sh\necho >> '{0}'\n[ \"$(wc -l < '{0}')\" -gt 1 ] && exit 64\nkill -9 $$\n",
+            started.display()
+        );
+        spawn::write_program(&launcher, &script);
+        let setup =
+            Setup::new(dir.path().join("vm"), Some(launcher)).with_sysctl(sysctl(dir.path(), "1"));
+        for file in setup.wanted().expect("pinned") {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        let blocked = Status::Unavailable {
+            reason: Unavailable::LauncherBlocked,
+        };
+        assert_eq!(setup.status(), blocked);
+        assert_eq!(setup.status(), blocked, "the first answer is kept");
+        setup.forget();
+        assert_eq!(setup.status(), Status::Ready);
+        assert_eq!(setup.status(), Status::Ready);
+        let times = std::fs::read_to_string(&started)
+            .expect("started")
+            .lines()
+            .count();
+        assert_eq!(times, 2, "started again only after forget");
+    }
+
     #[cfg(target_arch = "aarch64")]
     #[test]
     fn a_new_kernel_release_is_a_new_download() {
@@ -583,7 +623,7 @@ mod tests {
                     .map_err(|error| error.to_string())
             }
         };
-        let other = setup.clone();
+        let other = self::setup(dir.path(), true);
         let (first, second) = tokio::join!(setup.install(&fetch), other.install(&fetch));
         assert!(
             first.is_err() && second.is_err(),

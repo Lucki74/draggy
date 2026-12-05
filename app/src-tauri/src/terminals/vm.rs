@@ -105,15 +105,15 @@ mod host {
     }
 
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`. `fresh` asks WSL again at
-    /// once, for the notice's button.
+    /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`. `fresh` asks WSL, or on a
+    /// Mac the launcher, again at once, for the notice's button.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         if fresh {
             setup.forget();
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         let _ = fresh;
         let status = current(setup).await;
         // No guest kernel is pinned for Intel Macs, so their commands keep asking first and running on the Mac.
