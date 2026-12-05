@@ -186,10 +186,7 @@ mod unix {
     use super::{Memory, ProcessRunner, Space, pick_gpu_name, run_text, tidy_name};
 
     fn command_text(program: &str, args: &[&str]) -> Option<String> {
-        let out = std::process::Command::new(program)
-            .args(args)
-            .output()
-            .ok()?;
+        let out = draggy_tools::spawn::output_blocking(program, args).ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
