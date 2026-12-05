@@ -1,7 +1,7 @@
 name: Website
 description: Something on draggy.org is wrong, missing or out of date.
 title: "[Website]: "
-labels: ["content"]
+labels: ["website"]
 body:
   - type: input
     id: location
