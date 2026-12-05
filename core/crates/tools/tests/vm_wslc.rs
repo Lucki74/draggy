@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use draggy_tools::spawn::{self, CancelToken, CaptureLimits, Stream};
 use draggy_tools::vm::wslc::{PROXY_PORT, WslcConfig, WslcSandbox};
-use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, VmConfig};
+use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, SandboxError, VmConfig};
 
 async fn boot(project: &Path, network: bool) -> Option<WslcSandbox> {
     let Some(image) = std::env::var_os("DRAGGY_WSLC_IMAGE") else {
@@ -798,4 +798,34 @@ async fn dropping_a_sandbox_removes_its_container() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(!exists(&name).await, "the container outlived the drop");
+}
+
+/// WSL forgets its containers when its service restarts: a run then reports the container gone, which the pool answers
+/// with a new one. A run that only prints WSL's words is an ordinary failed run.
+#[tokio::test]
+async fn a_container_wsl_forgot_is_gone_and_a_run_that_says_so_is_not() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(vm) = boot(project.path(), false).await else {
+        return;
+    };
+    let lying = run(
+        &vm,
+        "echo 'Error code: WSLC_E_CONTAINER_NOT_FOUND' >&2; exit 1",
+        "",
+    )
+    .await;
+    assert_eq!(code(&lying), Some(1), "{lying:?}");
+    let removed = spawn::exec_hidden("wslc", &["remove", "--force", vm.name()], |_| {})
+        .await
+        .expect("wslc runs");
+    assert!(removed.status.success(), "{removed:?}");
+    let request = ExecRequest {
+        command: "echo hi".into(),
+        ..ExecRequest::default()
+    };
+    let result = vm
+        .exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+        .await;
+    assert!(matches!(result, Err(SandboxError::Gone(_))), "{result:?}");
+    vm.stop().await;
 }
