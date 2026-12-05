@@ -311,24 +311,25 @@ pub fn model_identity_note(model: Option<&str>, cloud: Option<bool>) -> String {
     if name.is_empty() {
         return String::new();
     }
+    let mut engine = "llama.cpp".to_owned();
     let place = if let Some(rest) = model.strip_prefix('@') {
         let (instance, id) = rest.split_once('/').unwrap_or((rest, ""));
-        let id = clean(id);
+        let id = clean(remote_model_name(id));
         if !id.is_empty() {
             name = id;
         }
-        let provider = format!("the provider the user connected as \"{}\"", clean(instance));
+        engine = clean(instance);
         match cloud {
             Some(true) => format!(
-                "It runs at {provider}, a cloud service, not on this computer. The provider bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free."
+                "{engine} is a cloud provider the user connected, not this computer. It bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free."
             ),
-            Some(false) => format!("It runs on a server of the user's own through {provider}, not at a cloud service."),
+            Some(false) => format!("{engine} is a server of the user's own, not a cloud service."),
             None => format!(
-                "It is reached through {provider}. You do not know whether that provider charges for requests, so never state a price or say a reply is free."
+                "{engine} is a provider the user connected. You do not know whether it charges for requests, so never state a price or say a reply is free."
             ),
         }
     } else {
-        let file = clean(model.strip_prefix("gguf:").unwrap_or(model));
+        let file = clean(&local_model_name(model.strip_prefix("gguf:").unwrap_or(model)));
         if !file.is_empty() {
             name = file;
         }
@@ -336,9 +337,55 @@ pub fn model_identity_note(model: Option<&str>, cloud: Option<bool>) -> String {
     };
     format!(
         "<model_identity>
-The model answering is {name}, inside Draggy. When asked which model you are, answer {name}. {place} Never claim to be another model, and never say Draggy trained you.
+You are {name}, running on {engine} inside Draggy. When asked which model you are, say so plainly: {name}, running on {engine}. {place} Never claim to be another model, and never say Draggy trained you.
 </model_identity>"
     )
+}
+
+/// `QUANT_TAG`: a quantization tag such as Q4_K_M, IQ3_XS or BF16.
+fn is_quant_tag(tag: &str) -> bool {
+    let lower = tag.to_ascii_lowercase();
+    if ["bf16", "f16", "fp16", "f32", "mxfp4"].contains(&lower.as_str()) {
+        return true;
+    }
+    let rest = lower.strip_prefix('i').unwrap_or(&lower);
+    let mut chars = rest.chars();
+    chars.next() == Some('q')
+        && chars.next().is_some_and(|c| c.is_ascii_digit())
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `localModelName`: a GGUF file's model name without folder, `.gguf`, split counter or quantization tags.
+pub fn local_model_name(file: &str) -> String {
+    let start = file.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let mut name = &file[start..];
+    if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".gguf") {
+        name = &name[..name.len() - 5];
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 15 {
+        let tail = &bytes[bytes.len() - 15..];
+        let digits = |range: std::ops::Range<usize>| tail[range].iter().all(u8::is_ascii_digit);
+        if tail[0] == b'-' && digits(1..6) && tail[6..10].eq_ignore_ascii_case(b"-of-") && digits(10..15) {
+            name = &name[..name.len() - 15];
+        }
+    }
+    while let Some(cut) = name.rfind(['-', '.']) {
+        if cut == 0 {
+            break;
+        }
+        let tail = &name[cut + 1..];
+        if !is_quant_tag(tail) && !tail.eq_ignore_ascii_case("ud") {
+            break;
+        }
+        name = &name[..cut];
+    }
+    name.to_owned()
+}
+
+/// `remoteModelName`: a provider's model id without its publisher.
+pub fn remote_model_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id)
 }
 
 /// `buildSystemPrompt`: the full system prompt for one turn, sections joined by a blank line.

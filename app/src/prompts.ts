@@ -274,23 +274,45 @@ export function modelIdentityNote(model: string | undefined, cloud?: boolean): s
   if (!clean(model ?? "")) return "";
   const ref = parseRef(model ?? "");
   let name = clean(model ?? "");
+  let engine = "llama.cpp";
   let where = "It runs on this computer in Draggy's local engine, so replies cost nothing per request.";
   if (ref.kind === "remote") {
-    name = clean(ref.modelId) || name;
-    const provider = `the provider the user connected as "${clean(ref.instanceId)}"`;
+    name = clean(remoteModelName(ref.modelId)) || name;
+    engine = clean(ref.instanceId);
     if (cloud === true) {
-      where = `It runs at ${provider}, a cloud service, not on this computer. The provider bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free.`;
+      where = `${engine} is a cloud provider the user connected, not this computer. It bills or counts each request against the user's account by the tokens read and written. You do not know its current prices, so never state a price or say a reply is free.`;
     } else if (cloud === false) {
-      where = `It runs on a server of the user's own through ${provider}, not at a cloud service.`;
+      where = `${engine} is a server of the user's own, not a cloud service.`;
     } else {
-      where = `It is reached through ${provider}. You do not know whether that provider charges for requests, so never state a price or say a reply is free.`;
+      where = `${engine} is a provider the user connected. You do not know whether it charges for requests, so never state a price or say a reply is free.`;
     }
   } else {
-    name = clean(ref.file) || name;
+    name = clean(localModelName(ref.file)) || name;
   }
   return `<model_identity>
-The model answering is ${name}, inside Draggy. When asked which model you are, answer ${name}. ${where} Never claim to be another model, and never say Draggy trained you.
+You are ${name}, running on ${engine} inside Draggy. When asked which model you are, say so plainly: ${name}, running on ${engine}. ${where} Never claim to be another model, and never say Draggy trained you.
 </model_identity>`;
+}
+
+const QUANT_TAG = /^(i?q\d[a-z0-9_]*|bf16|f16|fp16|f32|mxfp4)$/i;
+
+/** A GGUF file's model name: no folder, `.gguf`, split counter or quantization tags. Qwen4-35B-A3B-UD-Q4_K_XL.gguf is Qwen4-35B-A3B. */
+export function localModelName(file: string): string {
+  let name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+  name = name.replace(/\.gguf$/i, "").replace(/-\d{5}-of-\d{5}$/i, "");
+  for (;;) {
+    const cut = Math.max(name.lastIndexOf("-"), name.lastIndexOf("."));
+    if (cut <= 0) break;
+    const tail = name.slice(cut + 1);
+    if (!QUANT_TAG.test(tail) && tail.toLowerCase() !== "ud") break;
+    name = name.slice(0, cut);
+  }
+  return name;
+}
+
+/** A provider's model id without its publisher: deepseek/deepseek-v4.1-flash is deepseek-v4.1-flash. */
+export function remoteModelName(id: string): string {
+  return id.slice(id.lastIndexOf("/") + 1);
 }
 
 export function buildSystemPrompt(
