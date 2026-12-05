@@ -159,6 +159,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     searchModels: (query) => ipc.invoke("search-models", query),
+    orgAvatar: (org) => ipc.invoke("models:org-avatar", org),
     modelSize: (name, tag) => ipc.invoke("model-size", name, tag),
     resolveModelUrl: (reference, options) => ipc.invoke("resolve-model-url", reference, options),
 
