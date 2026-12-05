@@ -77,16 +77,17 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
 
 1. Every `b-N` release carries every file the three pins name. The Release workflow builds them itself by calling
    `sandbox-image.yml`, `sandbox-krun.yml` and `sandbox-vz.yml`, which build each file twice and fail unless the builds
-   agree and match the pin. The `sandbox-pins` job then refuses a pin with no hash and any file that differs from its pin,
-   so nothing is copied from an earlier release. The Linux packages bundle the libkrun that run built.
+   agree and, when the pin has a hash, match it. The `sandbox-pins` job then refuses a pin with no hash and any file whose
+   size or SHA-256 differs from its pin, so nothing is copied from an earlier release. The Linux packages bundle the libkrun that run built.
 2. Apps download a sandbox file from their own release, `releases/download/b-N/<file>`, after the user agrees. A build
    whose own release does not have it (a development build, a dry run) tries the newest build release next, then the
    release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
    file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
-3. A changed pin is in no published release until the next build. Until then, set the sandbox up from the files the
-   workflow built, the pull request's artifact or a dry run's `dist-sandbox`, with `draggy sandbox install --from <folder>`.
-   It checks them against the pin too.
+3. A changed pin is in no published release until the next build. Until then, set the sandbox up on Linux or Windows
+   from the files the workflow built, the pull request's artifact or a dry run's `dist-sandbox`, with
+   `draggy sandbox install --from <folder>`. It checks them against the pin too. No package ships the `draggy` command
+   line program, so build it first with `cargo build -p draggy-cli` in `core/`.
 
 ## Signing the updater
 
