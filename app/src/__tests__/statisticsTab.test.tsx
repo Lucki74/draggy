@@ -162,6 +162,14 @@ describe("the Statistics tab", () => {
     await waitFor(() => expect(clear).toHaveBeenCalled());
   });
 
+  it("shows plan usage when no reply was recorded yet", async () => {
+    install({ summary: { unit: "day", firstAt: null, recordedSince: null, chats: 0, groups: [] }, statuses: { claude } });
+    render(<StatisticsTab t={en} />);
+    const claudePlan = await element('[data-plan="claude"]');
+    expect(await within(claudePlan).findByText("66%")).toBeTruthy();
+    expect(screen.getByText(en("statsNoRepliesYet"))).toBeTruthy();
+  });
+
   it("counts only billed money as Spent, and shows a plan-only user's replies at cloud prices, not spent", async () => {
     const plan = group("@claude/claude-fable-5", { kind: "account", costMicros: 312_000_000 });
     install({ summary: { ...today, groups: [plan] } });

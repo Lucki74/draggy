@@ -400,25 +400,27 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
 
       {!loaded ? (
         <Icon name="circle-notch" size={20} className="animate-spin text-text-secondary" />
-      ) : empty ? (
-        <div className={`${CARD} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
-          <span className="pb-1.5 text-text-tertiary">
-            <Icon name="chart-bar" size={32} />
-          </span>
-          <div className="pb-2.5 text-[0.9375rem] font-medium">{t("statsNoRepliesYet")}</div>
-          {onNewChat && (
-            <Button size="dense" icon={<Icon name="plus" size={14} />} onClick={onNewChat}>
-              {t("newDiscussion")}
-            </Button>
-          )}
-        </div>
       ) : (
         <>
-          <div className={`${CARD} grid grid-cols-3`}>
-            {tiles(loaded, line, period, look).map((tile) => (
-              <TileView key={tile.label} tile={tile} look={look} />
-            ))}
-          </div>
+          {empty ? (
+            <div className={`${CARD} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
+              <span className="pb-1.5 text-text-tertiary">
+                <Icon name="chart-bar" size={32} />
+              </span>
+              <div className="pb-2.5 text-[0.9375rem] font-medium">{t("statsNoRepliesYet")}</div>
+              {onNewChat && (
+                <Button size="dense" icon={<Icon name="plus" size={14} />} onClick={onNewChat}>
+                  {t("newDiscussion")}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className={`${CARD} grid grid-cols-3`}>
+              {tiles(loaded, line, period, look).map((tile) => (
+                <TileView key={tile.label} tile={tile} look={look} />
+              ))}
+            </div>
+          )}
 
           {shownPlans.length > 0 && (
             <Section title={t("statsPlans")}>
