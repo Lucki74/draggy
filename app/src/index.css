@@ -62,6 +62,14 @@
     --text-primary: #1a1e24;
     --text-secondary: #565b62;
     --text-tertiary: #82878c;
+    /* Chart series, the accent set without vermilion, which the app keeps for actions. */
+    --series-1: #0072b2;
+    --series-2: #e69f00;
+    --series-3: #009e73;
+    --series-4: #56b4e9;
+    --series-5: #cc79a7;
+    --series-other: #9aa0a6;
+    --series-dim: rgba(26, 30, 36, 0.14);
 
     /* Actions and focus */
     --action-bg: #d55e00;
@@ -144,6 +152,8 @@ body.dark,
     --text-primary: #e7eaed;
     --text-secondary: #a6abb2;
     --text-tertiary: #767b81;
+    --series-other: #7d838a;
+    --series-dim: rgba(231, 234, 237, 0.16);
 
     /* Actions and focus */
     --action-bg: #d55e00;

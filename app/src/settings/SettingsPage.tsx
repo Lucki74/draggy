@@ -13,7 +13,7 @@ import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages"
 import HooksPage from "./HooksPage";
 import RoutinesPage from "./RoutinesPage";
 import ApiServerField from "./ApiServerField";
-import StatsPanel from "../stats/StatsPanel";
+import StatisticsTab from "../stats/StatisticsTab";
 import BudgetsGroup from "./BudgetsGroup";
 import PricesGroup from "./PricesGroup";
 import { useTranslator } from "../i18n";
@@ -50,6 +50,8 @@ interface SettingsPageProps {
   runWorkspaces?: Workspace[];
   onRunRoutine?: (id: string) => void;
   onOpenChat?: (chatId: string) => void;
+  /** Closes settings and starts a chat, from the empty Statistics tab. */
+  onNewChat?: () => void;
   onClearChats: () => void;
   /** The chats on hand, for finding the report and the chat a research run came from. */
   sessions?: ChatSession[];
@@ -210,11 +212,11 @@ export default function SettingsPage(props: SettingsPageProps) {
 
 
             {tab === "usage" && (
-              <Page title={t("statistics")}>
-                <StatsPanel t={t} />
+              <div className="space-y-8 pb-12">
+                <StatisticsTab t={t} onNewChat={props.onNewChat} />
                 <BudgetsGroup settings={settings} onUpdate={onUpdate} t={t} />
                 <PricesGroup settings={settings} onUpdate={onUpdate} t={t} />
-              </Page>
+              </div>
             )}
 
             {tab === "data" && (
