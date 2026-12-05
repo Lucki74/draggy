@@ -1,0 +1,29 @@
+/** Shortcuts are written once as "Mod+Shift+P": Mod is Command on macOS and Ctrl elsewhere,
+ * for the handler that reads the key and for the label that shows it. */
+
+/** True on macOS, where Ctrl keeps the system's text keys (⌃A, ⌃E, ⌃K) and the app's keys take Command. */
+export function onMac(): boolean {
+  return typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+}
+
+/** Whether the app's modifier is held: Command alone on macOS, Ctrl or the Windows key elsewhere as before. */
+export function modHeld(event: Pick<KeyboardEvent, "ctrlKey" | "metaKey">, mac = onMac()): boolean {
+  return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey || event.metaKey;
+}
+
+/** The pressed key in lower case. Option on macOS types another character (⌥B is ∫), so there the key's place counts. */
+export function pressedKey(event: Pick<KeyboardEvent, "key" | "code" | "altKey">, mac = onMac()): string {
+  if (mac && event.altKey && /^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
+  return event.key.toLowerCase();
+}
+
+const MAC_SYMBOLS: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Mod: "⌘", Enter: "↩", Tab: "⇥", Del: "⌦" };
+
+/** A shortcut as this system writes it: ⇧⌘P on macOS, in Apple's modifier order, and Ctrl+Shift+P elsewhere. */
+export function keyLabel(combo: string, mac = onMac()): string {
+  const parts = combo.split("+");
+  if (!mac) return parts.map((part) => (part === "Mod" ? "Ctrl" : part)).join("+");
+  const key = parts.pop() ?? "";
+  const modifiers = ["Ctrl", "Alt", "Shift", "Mod"].filter((name) => parts.includes(name));
+  return [...modifiers, key].map((part) => MAC_SYMBOLS[part] ?? part).join("");
+}

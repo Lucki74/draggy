@@ -1,6 +1,8 @@
 /** The line greeting an empty chat, picked from the chat's id so it holds still: a greeting, a fun
  * fact or a silly splash line. Keep them short: large type, and a long sentence wraps badly. */
 
+import { keyLabel } from "./ui/shortcuts";
+
 export const GREETINGS: Record<string, string[]> = {
   en: [
     "How can I help you?",
@@ -40,7 +42,7 @@ export const GREETINGS: Record<string, string[]> = {
     "Also try touching grass!",
     "Made with love and llamas",
     "Hello, World!",
-    "Ctrl+Z is a superpower",
+    `${keyLabel("Mod+Z")} is a superpower`,
     "It's not a bug, it's a feature",
     "Have you tried turning it off?",
     "Powered by atoms!",
@@ -202,7 +204,7 @@ export const GREETINGS: Record<string, string[]> = {
     "Essayez aussi de toucher l'herbe !",
     "Fait avec amour et des lamas",
     "Bonjour, le monde !",
-    "Ctrl+Z est un super-pouvoir",
+    `${keyLabel("Mod+Z")} est un super-pouvoir`,
     "Pas un bug, une fonctionnalité",
     "Avez-vous essayé de redémarrer ?",
     "Propulsé par des électrons !",
@@ -364,7 +366,7 @@ export const GREETINGS: Record<string, string[]> = {
     "¡Prueba también a tocar césped!",
     "Hecho con amor y llamas",
     "¡Hola, mundo!",
-    "Ctrl+Z es un superpoder",
+    `${keyLabel("Mod+Z")} es un superpoder`,
     "No es un bug, es una función",
     "¿Probaste a reiniciarlo?",
     "¡Funciona con átomos!",
