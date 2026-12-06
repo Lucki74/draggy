@@ -3301,6 +3301,54 @@ async fn the_updater_leaves_a_cpu_engine_on_a_pc_with_a_card_to_the_model_start(
     assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
 }
 
+/// A "cpu" record over a Vulkan build on an AMD or Intel card: the updater skips a "cpu" folder, so a model start
+/// records the build the files are.
+#[tokio::test]
+async fn a_cpu_record_over_a_vulkan_build_updates_after_a_model_start() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"cpu"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &[
+            "llama-b200-bin-ubuntu-x64.tar.gz",
+            "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
+        ],
+    )]);
+    let net = FakeNet::new(&listing, b"abc");
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let tried = AtomicBool::new(false);
+
+    let started = server_for_start(
+        &runner,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        &tried,
+        |_| async { SetupOutcome::NotReady(SetupFailure::from(&BinaryError::Incomplete)) },
+    )
+    .await;
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+
+    assert_eq!(started, Ok(llama.join("llama-server")));
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+}
+
 /// Another install that replaced the engine during the download (a model-start repair) wins: the build downloaded for
 /// the old engine is dropped, not swapped over it.
 #[tokio::test]

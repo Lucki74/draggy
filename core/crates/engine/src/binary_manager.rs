@@ -1207,6 +1207,7 @@ where
 }
 
 /// Why the build `engine.json` records in Draggy's own folder is replaced at a model start, or None to keep it.
+/// A "cpu" record over a GPU build is corrected to name that build, so the updater keeps it current.
 async fn repair_reason(
     runner: &impl CommandRunner,
     platform: &Platform,
@@ -1221,9 +1222,21 @@ async fn repair_reason(
     let llama_dir = platform.engine_dir(user_data);
     let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
-    // Setup decides from the files: a GPU build under a "cpu" record would be kept, so it is no repair.
-    if variant == "cpu" && !engine_state(platform, &llama_dir, vram_gb, nvidia).complete {
-        return Some("replacing the CPU engine with a build for the graphics card");
+    if variant == "cpu" {
+        // An update's swap replaces the folder and its record under INSTALL, so read and write the record under it too.
+        let _one_install = INSTALL.lock().await;
+        let mut meta = read_engine_meta(&llama_dir);
+        let state = engine_state(platform, &llama_dir, vram_gb, nvidia);
+        if meta.get("variant").and_then(Value::as_str) != Some("cpu") {
+            return None;
+        }
+        if !state.complete {
+            return Some("replacing the CPU engine with a build for the graphics card");
+        }
+        // Setup decides from the files and keeps this GPU build; the updater skips a "cpu" record on a PC with a card.
+        meta.insert("variant".to_owned(), Value::from(state.runner_type));
+        write_engine_meta(&llama_dir, &meta);
+        return None;
     }
     if !(variant.starts_with("rocm") || variant.starts_with("hip")) {
         return None;
@@ -1496,5 +1509,49 @@ mod tests {
         assert_eq!(iso_from_ms(1_000), "1970-01-01T00:00:01.000Z");
         assert_eq!(ms_from_iso("1970-01-01T00:00:01.000Z"), Some(1_000));
         assert_eq!(ms_from_iso("not a date"), None);
+    }
+
+    #[tokio::test]
+    async fn a_model_start_rewrites_a_cpu_record_only_under_the_install_lock() {
+        // An update's swap replaces the folder and its record under INSTALL; a rewrite outside it could land in the new folder.
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let platform = Platform::new(
+            Os::Linux,
+            Arch::X64,
+            crate::platform::Env::new([("PATH", "")]),
+        );
+        let llama = platform.engine_dir(user_data.path());
+        fs::create_dir_all(&llama).expect("engine folder");
+        fs::write(llama.join("llama-server"), "x").expect("server");
+        fs::write(llama.join("libggml-vulkan.so"), "x").expect("backend");
+        fs::write(llama.join(META_FILE), r#"{"tag":"b100","variant":"cpu"}"#).expect("record");
+        let record = || {
+            let meta = read_engine_meta(&llama);
+            let field = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
+            (field("tag"), field("variant"))
+        };
+        let some = |text: &str| Some(text.to_owned());
+
+        let swap = INSTALL.lock().await;
+        let start = repair_reason(
+            &crate::command::ProcessRunner,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+        );
+        let mut start = std::pin::pin!(start);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(start.as_mut().poll(&mut context).is_pending());
+        assert_eq!(record(), (some("b100"), some("cpu")));
+        fs::write(
+            llama.join(META_FILE),
+            r#"{"tag":"b200","variant":"vulkan"}"#,
+        )
+        .expect("record");
+        drop(swap);
+
+        assert_eq!(start.await, None);
+        assert_eq!(record(), (some("b200"), some("vulkan")));
     }
 }
