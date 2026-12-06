@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import Onboarding, { type SetupOutcome } from "../onboarding/Onboarding";
 import { useFirstDownload } from "../onboarding/useFirstDownload";
@@ -170,6 +170,18 @@ describe("the provider step", () => {
     expect(await screen.findByText(en("noKeystoreProviders"))).toBeTruthy();
     const toggle = (await screen.findByRole("switch", { name: "OpenAI" })) as HTMLButtonElement;
     expect(toggle.disabled).toBe(true);
+  });
+
+  it("lists the keyed providers with no heading, and offers a custom provider first", async () => {
+    const custom = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: undefined, needsKey: false, editableBaseUrl: true };
+    machine({ catalog: [entry(), custom] });
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    const list = (await screen.findByRole("button", { name: "OpenAI" })).closest("ul")!;
+    expect(screen.queryByText(/api keys/i)).toBeNull();
+    expect(within(list).getAllByRole("button").map((item) => item.textContent)).toEqual(["Custom (OpenAI-compatible)", "OpenAI"]);
   });
 
   it("keeps Draggy's own model as the default on both, and leaves the record to the app", async () => {

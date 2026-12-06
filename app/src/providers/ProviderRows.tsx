@@ -767,8 +767,10 @@ export function AddProvider({
     if (refused) refusalRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [refused]);
   const needle = query.trim().toLowerCase();
-  // Accounts are signed in to from their own group, never added with a key.
-  const shown = catalog.filter((entry) => entry.kind !== "account" && (!needle || entry.name.toLowerCase().includes(needle)));
+  // Accounts are signed in to from their own group, never added with a key. Custom leads.
+  const shown = catalog
+    .filter((entry) => entry.kind !== "account" && (!needle || entry.name.toLowerCase().includes(needle)))
+    .sort((a, b) => Number(b.id === "custom") - Number(a.id === "custom"));
 
   const planOf = (entry: ProviderCatalogEntry) =>
     onPlan && entry.vendor ? catalog.find((other) => other.kind === "account" && other.vendor === entry.vendor) : undefined;
