@@ -18,7 +18,7 @@ The Tauri app for Windows, macOS and Linux lives in `app/`, so run every `npm` c
 
 ## Screenshots
 
-- Screenshots and clips follow the Documentation section in AGENTS.md. Never leave Open-Meteo style filler requests in prompts; use realistic coding or research asks.
+- Screenshots and clips follow the Documentation and website section in AGENTS.md. Never leave Open-Meteo style filler requests in prompts; use realistic coding or research asks.
 - Do not push, tag or release when asked only to update docs or the website.
 
 ## Editing
