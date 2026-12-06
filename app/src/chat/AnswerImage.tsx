@@ -36,11 +36,11 @@ export function withImageTokens(text: string, streaming = false): string {
 }
 
 const WEB = /^https?:\/\//i;
-// Public image hosts whose access logs a page author cannot read, and that pick the file names themselves.
+// Public image hosts that fetch nothing else and whose access logs a page author cannot read.
+// Not images.unsplash.com: its mark= and blend= fetch any address.
 const TRUSTED_IMAGE_HOSTS: ReadonlySet<string> = new Set([
   "upload.wikimedia.org",
   "commons.wikimedia.org",
-  "images.unsplash.com",
   "images.pexels.com",
   "cdn.pixabay.com",
   "live.staticflickr.com",
@@ -50,7 +50,7 @@ const TRUSTED_IMAGE_HOSTS: ReadonlySet<string> = new Set([
 function isTrustedImageHost(src: string): boolean {
   try {
     const url = new URL(src);
-    return url.protocol === "https:" && !url.username && !url.password && !url.port && TRUSTED_IMAGE_HOSTS.has(url.hostname.toLowerCase());
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && TRUSTED_IMAGE_HOSTS.has(url.hostname);
   } catch {
     return false;
   }

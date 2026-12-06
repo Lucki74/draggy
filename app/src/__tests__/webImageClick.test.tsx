@@ -26,7 +26,7 @@ describe("a web picture in an answer", () => {
     }
   });
 
-  it("from a lookalike host, over http or on another port still waits for a click", () => {
+  it("from a lookalike host, an image proxy, over http or on another port still waits for a click", () => {
     for (const src of [
       "https://upload.wikimedia.org.evil.com/a.png",
       "https://evil-upload.wikimedia.org/a.png",
@@ -35,6 +35,7 @@ describe("a web picture in an answer", () => {
       "https://user@upload.wikimedia.org/a.png",
       "http://upload.wikimedia.org/a.png",
       "https://upload.wikimedia.org:8443/a.png",
+      "https://images.unsplash.com/photo-123?mark=https://attacker.example/secret.png",
     ]) {
       const { container } = render(<AnswerImage src={src} />);
       expect(container.querySelector("img"), src).toBeNull();
