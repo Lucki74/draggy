@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_text, content_value, count, either,
-    function_tools, hosted, level_of, non_empty, output_limit, quirk, refusal,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_text, content_value, count, cut_off,
+    either, function_tools, hosted, level_of, non_empty, output_limit, quirk, refusal,
     response_arguments_text, text_of, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
@@ -186,6 +186,7 @@ pub fn stream() -> Stream<OpenAiDecoder> {
 #[derive(Debug, Default)]
 pub struct OpenAiDecoder {
     finish: Option<String>,
+    done: bool,
     usage: Usage,
 }
 
@@ -197,6 +198,7 @@ impl Decoder for OpenAiDecoder {
         let data = data.trim();
         // TS quirk: the reference drops only the rest of the current read at [DONE]; later reads are still read.
         if data == "[DONE]" {
+            self.done = true;
             return Ok(Flow::DropRest);
         }
         let Ok(json) = serde_json::from_str::<Value>(data) else {
@@ -269,6 +271,9 @@ impl Decoder for OpenAiDecoder {
     fn end(&mut self, _rest: &str, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
         if self.finish.as_deref() == Some("content_filter") {
             return Err(refusal("content_filter"));
+        }
+        if self.finish.is_none() && !self.done {
+            return Err(cut_off());
         }
         let reason = match self.finish.as_deref() {
             Some("length") => FinishReason::Length,
