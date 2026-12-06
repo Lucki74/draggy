@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { forgetChatTasks } from "../tasks/taskStore";
-import type { ChatSession, MessageVersion } from "../types";
+import { allSteps } from "../agent/allSteps";
+import type { ChatSession, MessageVersion, SearchStep } from "../types";
 import {
   cancelSessionSave,
   flushSessionSaves,
@@ -47,6 +48,24 @@ export interface SessionStore {
   forgetWorkspace: (workspaceId: string) => void;
 }
 
+const isOpen = (step: SearchStep) => Boolean((step.approval && !step.answer) || (step.question && !step.reply));
+
+function closePrompts(steps: SearchStep[]): SearchStep[] {
+  return steps.map((step) => {
+    if (step.subagent) step = { ...step, subagent: { ...step.subagent, steps: closePrompts(step.subagent.steps) } };
+    if (!isOpen(step)) return step;
+    return step.approval ? { ...step, answer: "no" } : { ...step, reply: "cancelled" };
+  });
+}
+
+/** The run a prompt waited on ended with the app, so nothing can take its answer. It is closed the
+ * way Stop closes it: the call refused, the question dismissed. */
+function closeOpenPrompts(session: ChatSession): ChatSession {
+  const last = session.messages.at(-1);
+  if (!last?.steps || !allSteps(last.steps).some(isOpen)) return session;
+  return { ...session, messages: [...session.messages.slice(0, -1), { ...last, steps: closePrompts(last.steps) }] };
+}
+
 export function useSessions(): SessionStore {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [hydrated, setHydrated] = useState(false);
@@ -80,7 +99,7 @@ export function useSessions(): SessionStore {
       if (notice) warnOnce(notice);
       let restored: ChatSession[] = [];
       try {
-        restored = await storageBackend().loadSessions();
+        restored = (await storageBackend().loadSessions()).map(closeOpenPrompts);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         logRendererEvent("storage", "ERROR", "chats not loaded", { reason });

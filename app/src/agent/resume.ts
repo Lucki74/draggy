@@ -142,6 +142,16 @@ function lineFor(step: SearchStep): Line | null {
       // The matching "results" line says more; this is only a fallback.
       return label ? { priority: 3, text: label } : null;
 
+    case "approval":
+      return step.approval && step.answer === "no"
+        ? { priority: 0, text: `Approval to use ${step.approval.tool}${step.approval.target ? ` (${step.approval.target})` : ""} was not given, so it did not run.` }
+        : null;
+
+    case "question":
+      return step.question && step.reply === "cancelled"
+        ? { priority: 0, text: `Asked the user: ${step.question.text} No answer came, so ask again if you still need it.` }
+        : null;
+
     case "error":
       return label ? { priority: 1, text: `Failed: ${label}` } : null;
 
