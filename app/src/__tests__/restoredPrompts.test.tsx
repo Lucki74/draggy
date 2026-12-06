@@ -6,6 +6,7 @@ import ApprovalCard from "../chat/ApprovalCard";
 import QuestionCard from "../chat/QuestionCard";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { buildResumeMessage } from "../agent/resume";
+import { switchAt } from "../agent/turnHistory";
 import { translations } from "../translations";
 import type { ChatSession, SearchStep } from "../types";
 
@@ -136,6 +137,33 @@ describe("a prompt left waiting when Draggy closed", () => {
 
     expect(step.answer).toBe("no");
     expect(step.isComplete).toBe(true);
+  });
+
+  it("closes a question in the conversation stashed behind an older wording", async () => {
+    const session = closedMidPrompt(question);
+    session.messages = [
+      { id: "u1", role: "user", content: "tidy up", versions: [{ content: "clean up", tail: [{ id: "r0", role: "assistant", content: "", steps: [question] }] }] },
+      { id: "r1", role: "assistant", content: "Done." },
+    ];
+    const loaded = await load(session);
+    const restored = switchAt(loaded.messages, 0, 0)[1].steps![0];
+
+    expect(restored.reply).toBe("cancelled");
+    expect(loaded.messages[1].interrupted).toBeUndefined();
+  });
+
+  it("closes prompts in a stashed conversation and in the ones stashed inside it", async () => {
+    const session = closedMidPrompt(approval);
+    const nested = { id: "u0", role: "user" as const, content: "older", versions: [{ content: "oldest", tail: [{ id: "r00", role: "assistant" as const, content: "", steps: [question] }] }] };
+    session.messages = [
+      { id: "u1", role: "user", content: "tidy up" },
+      { id: "r1", role: "assistant", content: "Done.", tail: [{ id: "r0", role: "assistant", content: "", steps: [approval] }, nested] },
+    ];
+    const reply = (await load(session)).messages[1];
+
+    expect(reply.tail![0].steps![0].answer).toBe("no");
+    expect(reply.tail![1].versions![0].tail![0].steps![0].reply).toBe("cancelled");
+    expect(reply.interrupted).toBeUndefined();
   });
 
   it("tells the model on Resume that the question was never answered", async () => {

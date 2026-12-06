@@ -83,21 +83,31 @@ function markInterrupted(message: Message, waiting: boolean): Message {
   };
 }
 
+/** A message, its versions, and every conversation stashed behind them, which a version switch puts back on screen. */
+function settleMessage(message: Message): Message {
+  let settled = settleTail(settleSteps(message));
+  if (settled.versions) {
+    const versions = settled.versions.map((version) => settleTail(settleSteps(version)));
+    if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
+  }
+  if (settled.fold?.status === "running") {
+    settled = { ...settled };
+    delete settled.fold;
+  }
+  return settled;
+}
+
+function settleTail<T extends { tail?: Message[] }>(holder: T): T {
+  const tail = holder.tail?.map(settleMessage);
+  return tail?.some((message, index) => message !== holder.tail?.[index]) ? { ...holder, tail } : holder;
+}
+
 /** A conversation as it should look when the app opens. Nothing can be running yet: a turn or a
  * fold cut short by quitting would otherwise spin forever. */
 export function settleSession(session: ChatSession): ChatSession {
   const messages = session.messages?.map((message, index) => {
-    let settled = settleSteps(message);
-    if (settled.versions) {
-      const versions = settled.versions.map(settleSteps);
-      if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
-    }
-    if (settled.fold?.status === "running") {
-      settled = { ...settled };
-      delete settled.fold;
-    }
-    if (index === session.messages.length - 1) settled = markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt)));
-    return settled;
+    const settled = settleMessage(message);
+    return index === session.messages.length - 1 ? markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt))) : settled;
   });
   const changed = messages?.some((message, index) => message !== session.messages[index]);
 
