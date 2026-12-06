@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Button, Icon } from "../ui";
+import { escapeIsFree } from "../ui/overlays";
 import { AnswerQuestionContext } from "./questionContext";
 import type { QuestionAnswer, QuestionItem, SearchStep } from "../types";
 
@@ -77,6 +78,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") {
+        if (!escapeIsFree(event)) return;
         event.preventDefault();
         answer?.(question.id, null);
         return;
@@ -91,8 +93,9 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
         advance(picked, text);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // The body hears keys before the chat screen's document listener, which would stop the turn on Escape.
+    document.body.addEventListener("keydown", onKey);
+    return () => document.body.removeEventListener("keydown", onKey);
     // toggle and advance close over the card's state, so they follow it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, question, item, index, picked, text, answers, answer]);
