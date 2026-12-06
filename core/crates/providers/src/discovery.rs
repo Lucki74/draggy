@@ -293,13 +293,14 @@ impl<H: HttpClient> Discovery<H> {
     }
 }
 
-/// A body as text, or None when it fails or would pass `MAX_BODY_BYTES`, where reading stops and the request is aborted.
+/// A body as text, or None when reading fails. One that would pass `MAX_BODY_BYTES` is aborted and read as empty,
+/// so the next probe on the port still runs.
 fn read_capped(body: &mut dyn ByteStream) -> Option<String> {
     let mut bytes = Vec::new();
     while let Some(chunk) = body.next_chunk().ok()? {
         if bytes.len() + chunk.len() > MAX_BODY_BYTES {
             body.cancel();
-            return None;
+            return Some(String::new());
         }
         bytes.extend_from_slice(&chunk);
     }

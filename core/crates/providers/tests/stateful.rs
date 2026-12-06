@@ -332,25 +332,35 @@ fn draggys_own_ports_are_left_out_of_the_scan() {
     assert!(scanned.contains(&11434));
 }
 
-/// A server on port 3000 that streams a model listing of about `size` bytes in 64 KiB chunks, counting what is read.
-struct BigListing {
-    body: Arc<[u8]>,
+/// Local servers that stream each body in 64 KiB chunks and count what is read. Any other URL gets a 404.
+struct StreamingNet {
+    routes: Vec<(&'static str, Arc<[u8]>)>,
     read: Arc<AtomicUsize>,
 }
 
-impl BigListing {
-    fn new(size: usize) -> Self {
-        let item = r#"{"id":"m","object":"model"},"#;
-        let items = item.repeat(size / item.len());
-        let body = format!(
-            r#"{{"object":"list","data":[{}]}}"#,
-            items.trim_end_matches(',')
-        );
+impl StreamingNet {
+    fn new(routes: Vec<(&'static str, Vec<u8>)>) -> Self {
         Self {
-            body: body.into_bytes().into(),
+            routes: routes
+                .into_iter()
+                .map(|(url, body)| (url, body.into()))
+                .collect(),
             read: Arc::default(),
         }
     }
+}
+
+/// A model listing of exactly `size` bytes, padded with spaces that JSON allows after the value.
+fn listing(size: usize) -> Vec<u8> {
+    let item = r#"{"id":"m","object":"model"},"#;
+    let items = item.repeat((size - 64) / item.len());
+    let body = format!(
+        r#"{{"object":"list","data":[{}]}}"#,
+        items.trim_end_matches(',')
+    );
+    let mut body = body.into_bytes();
+    body.resize(size, b' ');
+    body
 }
 
 struct Chunks {
@@ -373,7 +383,7 @@ impl ByteStream for Chunks {
     }
 }
 
-impl HttpClient for &BigListing {
+impl HttpClient for &StreamingNet {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         let (head, mut body) = self.open(request)?;
         Ok(HttpResponse {
@@ -387,17 +397,16 @@ impl HttpClient for &BigListing {
         &self,
         request: &HttpRequest,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
-        let status = if request.url.ends_with(":3000/v1/models") {
-            200
-        } else {
-            404
-        };
+        let route = self
+            .routes
+            .iter()
+            .find(|(url, _)| request.url.ends_with(url));
         let head = HttpHead {
-            status,
+            status: if route.is_some() { 200 } else { 404 },
             headers: BTreeMap::new(),
         };
         let body = Chunks {
-            body: self.body.clone(),
+            body: route.map_or_else(|| Arc::from([]), |(_, body)| body.clone()),
             at: 0,
             read: self.read.clone(),
         };
@@ -407,18 +416,34 @@ impl HttpClient for &BigListing {
 
 #[test]
 fn a_probe_stops_reading_a_body_past_one_mebibyte() {
-    let net = BigListing::new(4 * 1024 * 1024);
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(4 * 1024 * 1024))]);
     let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
     assert!(found.is_empty(), "a cut-off listing is not a server");
     assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024);
 }
 
 #[test]
-fn a_probe_reads_a_listing_just_under_one_mebibyte() {
-    let net = BigListing::new(1024 * 1024 - 1024);
+fn a_probe_reads_a_listing_of_one_mebibyte_but_not_one_byte_more() {
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024))]);
     let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].base_url, "http://127.0.0.1:3000/v1");
+
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024 + 1))]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert!(found.is_empty());
+}
+
+#[test]
+fn a_huge_metrics_page_does_not_hide_vllm_on_port_8000() {
+    let net = StreamingNet::new(vec![
+        (":8000/metrics", vec![b'#'; 2 * 1024 * 1024]),
+        (":8000/version", br#"{"version":"0.11.0"}"#.to_vec()),
+    ]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[8000], |_| {});
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].server_type, "vllm");
+    assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024 + 64);
 }
 
 /// The Ed25519 pair the signed-catalog cases sign with, from a fixed seed so every run is the same.
