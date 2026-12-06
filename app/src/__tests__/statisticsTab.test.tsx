@@ -7,6 +7,8 @@ import { bucketKey } from "../stats/statistics";
 import { setUiLanguage } from "../i18n";
 import type { AccountStatus, MetricGroup, MetricSummary, ProviderInstance } from "../types";
 
+vi.mock("../Logo", () => ({ default: () => <i data-testid="draggy-logo" /> }));
+
 /** Waits for the first element matching a selector. */
 const element = (selector: string) =>
   waitFor(() => {
@@ -160,6 +162,24 @@ describe("the Statistics tab", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: en("statsClear") }));
     await waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+
+  it("shows plan usage when no reply was recorded yet", async () => {
+    install({ summary: { unit: "day", firstAt: null, recordedSince: null, chats: 0, groups: [] }, statuses: { claude } });
+    render(<StatisticsTab t={en} />);
+    const claudePlan = await element('[data-plan="claude"]');
+    expect(await within(claudePlan).findByText("66%")).toBeTruthy();
+    expect(screen.getByText(en("statsNoRepliesYet"))).toBeTruthy();
+  });
+
+  it("draws the Draggy logo for a model on the Draggy engine and not for a local provider's model", async () => {
+    const ollama = group("@ollama/llama3.2", { kind: "local", costMicros: null, priced: 0 });
+    install({ summary: { ...today, groups: [group("qwen3.6-27b-q4_k_m.gguf"), ollama] } });
+    render(<StatisticsTab t={en} />);
+    const engine = await element('tr[data-model="qwen3.6-27b-q4_k_m.gguf"]');
+    expect(within(engine).queryByTestId("draggy-logo")).toBeTruthy();
+    const provider = await element('tr[data-model="@ollama/llama3.2"]');
+    expect(within(provider).queryByTestId("draggy-logo")).toBeNull();
   });
 
   it("counts only billed money as Spent, and shows a plan-only user's replies at cloud prices, not spent", async () => {
