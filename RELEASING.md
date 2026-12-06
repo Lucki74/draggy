@@ -31,8 +31,8 @@ Notes are Markdown with an `**Updates**` heading and a `**Fixes**` heading, each
 bulleted list (`* `), one short line per change. Say what changed for the user, with no dashes in
 the text. Leave out a heading with nothing under it, and refactors nobody would notice. The
 workflow appends the `**Full Changelog**` line. The notes become the release body.
-While a build is in preparation, the notes file is `RELEASE-NOTES-BUILD-X.md` at the repo root. Rename
-it to `RELEASE-NOTES-BUILD-<n>.md` once the build number is known, and keep only one such file.
+While a build is in preparation, the notes file is `.github/RELEASE-NOTES-BUILD-X.md`. Rename
+it to `.github/RELEASE-NOTES-BUILD-<n>.md` once the build number is known, and keep only one such file.
 
 ### Dry run
 
