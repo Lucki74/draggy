@@ -1105,6 +1105,8 @@ export interface MessageVersion {
   errorKind?: TurnErrorKind;
   /** The user stopped this reply; what it had written is kept. */
   stopped?: boolean;
+  /** The model's length limit ended this reply before it finished. */
+  cut?: boolean;
   /** On a user message's earlier wording. */
   attachments?: Attachment[];
   /** The conversation that followed this version, put back when it is shown again. */
@@ -1149,6 +1151,8 @@ export interface Message {
   errorKind?: TurnErrorKind;
   /** The user stopped this reply; what it had written is kept. */
   stopped?: boolean;
+  /** The model's length limit ended this reply before it finished. */
+  cut?: boolean;
   /** The app closed while this reply was being written. */
   interrupted?: boolean;
   /** A note the app sent for the user, such as background tasks ending: shown as a quiet line, not a bubble. */
