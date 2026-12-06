@@ -95,6 +95,14 @@ describe("stopped and interrupted replies", () => {
     fireEvent.click(screen.getByRole("button", { name: t("resumeReply") }));
     expect(props.onResume).toHaveBeenCalledTimes(1);
   });
+
+  it("labels a reply cut at the length limit and continues it", () => {
+    const props = renderTurn(baseMessage({ cut: true }));
+
+    expect(screen.getByText(t("replyCutOff"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("continueGenerating") }));
+    expect(props.onResume).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("steer steps", () => {

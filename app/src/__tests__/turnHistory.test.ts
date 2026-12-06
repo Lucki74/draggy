@@ -12,6 +12,7 @@ import {
   switchAt,
 } from "../agent/turnHistory";
 import { settleSession } from "../storage";
+import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 
 const user = (id: string, content: string): Message => ({ id, role: "user", content });
 const reply = (id: string, content: string, extra: Partial<Message> = {}): Message => ({
@@ -105,6 +106,13 @@ describe("turnHistory", () => {
     expect(classifyTurnError("weird")).toBe("unknown");
     expect(isTransient("network")).toBe(true);
     expect(isTransient("context")).toBe(false);
+  });
+
+  it("headlines a remote provider's dropped connection as the connection, a local one as the engine", () => {
+    const remote = engineFailure({ error: "connection reset", kind: "provider-unreachable", params: { provider: "OpenRouter" } }, { markdown: true });
+
+    expect(classifyTurnError(remote)).toBe("network");
+    expect(classifyTurnError(engineUnreachable({ markdown: true }))).toBe("engine");
   });
 
   it("marks a reply cut short by quitting as interrupted", () => {
