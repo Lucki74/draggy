@@ -29,6 +29,7 @@ function ownVersion(message: Message): MessageVersion {
   if (message.error) version.error = message.error;
   if (message.errorKind) version.errorKind = message.errorKind;
   if (message.stopped) version.stopped = true;
+  if (message.cut) version.cut = true;
   return version;
 }
 
@@ -53,7 +54,7 @@ export function shownMessage(message: Message): Message {
   const shown: Message = { ...message, ...fields };
   if (message.role === "user") shown.attachments = attachments ?? message.attachments;
   if (message.role === "assistant") {
-    for (const key of ["failed", "error", "errorKind", "stopped", "toolResults"] as const) {
+    for (const key of ["failed", "error", "errorKind", "stopped", "cut", "toolResults"] as const) {
       if (version[key] === undefined) delete shown[key];
     }
     delete shown.interrupted;
@@ -189,7 +190,7 @@ export function classifyTurnError(text: string): TurnErrorKind {
   // A shown failure is translated, but its article's slug is the same in every language.
   if (/context-too-long|context size|context length|context window|too many tokens|maximum context/i.test(text)) return "context";
   if (/\b429\b|rate.?limit|too many requests|overloaded|\b529\b/i.test(text)) return "rate-limit";
-  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|network|fetch failed|failed to fetch|socket hang up|\b50[234]\b/i.test(text)) return "network";
+  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|network|fetch failed|failed to fetch|socket hang up|\b50[234]\b|provider-unreachable/i.test(text)) return "network";
   if (/engine (stopped|crashed|exited)|server (stopped|crashed|exited)|not running|unreachable|stopped loading/i.test(text)) return "engine";
   return "unknown";
 }

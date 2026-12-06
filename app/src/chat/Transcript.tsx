@@ -57,10 +57,12 @@ export function Transcript({
 
   useEffect(() => {
     if (prevGenerating.current && !chat.isGenerating && chat.messages.length > 0) {
-      setTurnAnnouncement(t("turnComplete"));
+      // A failed or cut reply says so in its own alert or status line.
+      const last = chat.messages[chat.messages.length - 1];
+      setTurnAnnouncement(last.failed || last.cut ? "" : t("turnComplete"));
     }
     prevGenerating.current = chat.isGenerating;
-  }, [chat.isGenerating, chat.messages.length, t]);
+  }, [chat.isGenerating, chat.messages, t]);
 
   const prompts = useMemo(
     () => chat.messages.filter((msg) => msg.role === "user" && !msg.notice).map((msg) => ({ id: msg.id, text: msg.typedText ?? msg.content })),
