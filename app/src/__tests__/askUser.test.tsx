@@ -130,16 +130,16 @@ describe("the question card", () => {
 
   it("picks with the number keys", () => {
     const answer = show(step({}));
-    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "1" });
     expect(answer).toHaveBeenCalledWith("q1", { choices: ["SQLite"], text: "" });
   });
 
   it("collects several picks and sends them with Enter", () => {
     const answer = show(step({ multiple: true }));
-    fireEvent.keyDown(window, { key: "1" });
-    fireEvent.keyDown(window, { key: "2" });
+    fireEvent.keyDown(document.body, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "2" });
     expect(answer).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: "Enter" });
+    fireEvent.keyDown(document.body, { key: "Enter" });
     expect(answer).toHaveBeenCalledWith("q1", { choices: ["SQLite", "Postgres"], text: "" });
   });
 
@@ -155,7 +155,7 @@ describe("the question card", () => {
 
   it("skips with Escape or the button, sending null", () => {
     const answer = show(step({}));
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /questionSkip/ }));
     expect(answer).toHaveBeenNthCalledWith(1, "q1", null);
     expect(answer).toHaveBeenNthCalledWith(2, "q1", null);
@@ -207,7 +207,7 @@ describe("the question card", () => {
     expect(screen.getByText(/Postgres/).textContent).toContain("questionYouAnswered");
     expect(screen.queryByRole("radio")).toBeNull();
     act(() => {
-      fireEvent.keyDown(window, { key: "1" });
+      fireEvent.keyDown(document.body, { key: "1" });
     });
   });
 

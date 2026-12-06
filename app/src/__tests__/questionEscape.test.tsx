@@ -24,10 +24,10 @@ function mount(steps: SearchStep[]) {
     updatedAt: 0,
     isGenerating: true,
     messages: [
-      { role: "user", content: "Set it up" },
-      { role: "assistant", content: "", steps },
+      { id: "m1", role: "user", content: "Set it up" },
+      { id: "m2", role: "assistant", content: "", steps },
     ],
-  } as ChatSession;
+  };
   const answer = vi.fn();
   const stop = vi.fn();
   const noop = () => {};
