@@ -31,6 +31,11 @@ export interface StorageBackend {
   saveSettings(settings: AppSettings): Promise<void>;
 }
 
+const isOpenPrompt = (step: SearchStep) => Boolean((step.approval && !step.answer) || (step.question && !step.reply));
+
+/** The run a prompt waited on ended with the app, so it is closed the way Stop closes it: the call refused, the question skipped. */
+const closePrompt = (step: SearchStep): SearchStep => ({ ...step, isComplete: true, ...(step.approval ? { answer: "no" as const } : { reply: "cancelled" as const }) });
+
 const UNFINISHED_IMAGE = new Set(["loading-model", "queued", "generating"]);
 
 /** A picture whose job died with the app reads as stopped, not drawing forever with a Stop that reaches nothing. */
@@ -38,12 +43,12 @@ const UNFINISHED_IMAGE = new Set(["loading-model", "queued", "generating"]);
 const isUnfinishedSubagent = (step: SearchStep) =>
   step.type === "subagent" &&
   Boolean(step.subagent) &&
-  (step.subagent?.status === "running" || step.subagent?.status === "queued" || !step.isComplete || step.subagent?.steps.some((child) => !child.isComplete));
+  (step.subagent?.status === "running" || step.subagent?.status === "queued" || !step.isComplete || step.subagent?.steps.some((child) => !child.isComplete || isOpenPrompt(child)));
 
 /** A child run still going at quit reads as stopped, and its own unfinished steps are closed with it. */
 function settleSubagent(step: SearchStep): SearchStep {
   if (!step.subagent) return step;
-  const nested = step.subagent.steps.map((child) => (child.isComplete ? child : { ...child, isComplete: true }));
+  const nested = step.subagent.steps.map((child) => (isOpenPrompt(child) ? closePrompt(child) : child.isComplete ? child : { ...child, isComplete: true }));
   return { ...step, isComplete: true, subagent: { ...step.subagent, status: "stopped", steps: nested } };
 }
 
@@ -52,22 +57,23 @@ function settleSteps<T extends { steps?: SearchStep[] }>(holder: T): T {
   if (holder.steps?.some((step) => step.type === "tool_call" || step.liveArgs)) {
     holder = { ...holder, steps: holder.steps.filter((step) => step.type !== "tool_call") };
   }
-  if (!holder.steps?.some((step) => (step.image && UNFINISHED_IMAGE.has(step.image.status)) || isUnfinishedSubagent(step))) return holder;
+  if (!holder.steps?.some((step) => (step.image && UNFINISHED_IMAGE.has(step.image.status)) || isOpenPrompt(step) || isUnfinishedSubagent(step))) return holder;
   return {
     ...holder,
     steps: holder.steps.map((step) => {
       if (step.image && UNFINISHED_IMAGE.has(step.image.status)) {
         return { ...step, isComplete: true, image: { ...step.image, status: "cancelled" as const, queuePosition: undefined } };
       }
+      if (isOpenPrompt(step)) return closePrompt(step);
       return isUnfinishedSubagent(step) ? settleSubagent(step) : step;
     }),
   };
 }
 
-/** A reply still spinning, or still blank, when the app closed was cut short; it says so and can be resumed. */
-function markInterrupted(message: Message): Message {
+/** A reply still spinning, waiting on a prompt, or still blank when the app closed was cut short; it says so and can be resumed. */
+function markInterrupted(message: Message, waiting: boolean): Message {
   if (message.role !== "assistant" || message.failed || message.stopped || message.interrupted) return message;
-  const spinning = message.steps?.some((step) => !step.isComplete) ?? false;
+  const spinning = waiting || (message.steps?.some((step) => !step.isComplete) ?? false);
   const blank = !message.content?.trim() && !message.textContent?.trim() && !(message.steps && message.steps.length > 0);
   if (!spinning && !blank) return message;
   return {
@@ -77,21 +83,31 @@ function markInterrupted(message: Message): Message {
   };
 }
 
+/** A message, its versions, and every conversation stashed behind them, which a version switch puts back on screen. */
+function settleMessage(message: Message): Message {
+  let settled = settleTail(settleSteps(message));
+  if (settled.versions) {
+    const versions = settled.versions.map((version) => settleTail(settleSteps(version)));
+    if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
+  }
+  if (settled.fold?.status === "running") {
+    settled = { ...settled };
+    delete settled.fold;
+  }
+  return settled;
+}
+
+function settleTail<T extends { tail?: Message[] }>(holder: T): T {
+  const tail = holder.tail?.map(settleMessage);
+  return tail?.some((message, index) => message !== holder.tail?.[index]) ? { ...holder, tail } : holder;
+}
+
 /** A conversation as it should look when the app opens. Nothing can be running yet: a turn or a
  * fold cut short by quitting would otherwise spin forever. */
 export function settleSession(session: ChatSession): ChatSession {
   const messages = session.messages?.map((message, index) => {
-    let settled = settleSteps(message);
-    if (settled.versions) {
-      const versions = settled.versions.map(settleSteps);
-      if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
-    }
-    if (settled.fold?.status === "running") {
-      settled = { ...settled };
-      delete settled.fold;
-    }
-    if (index === session.messages.length - 1) settled = markInterrupted(settled);
-    return settled;
+    const settled = settleMessage(message);
+    return index === session.messages.length - 1 ? markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt))) : settled;
   });
   const changed = messages?.some((message, index) => message !== session.messages[index]);
 
