@@ -142,3 +142,21 @@ fn splash_capability_is_the_splash_webview_only() {
         );
     }
 }
+
+/// The notification plugin's init script asks `is_permission_granted` on every Linux and macOS page
+/// load. Notifications are sent from Rust, so main gets that one read and nothing else.
+#[test]
+fn main_gets_only_the_notification_permission_check() {
+    for (file, value) in capabilities() {
+        let notification: Vec<_> = strings(&value, "permissions")
+            .into_iter()
+            .filter(|p| p.starts_with("notification:"))
+            .collect();
+        let expected: &[&str] = if file == "main.json" {
+            &["notification:allow-is-permission-granted"]
+        } else {
+            &[]
+        };
+        assert_eq!(notification, expected, "{file}");
+    }
+}
