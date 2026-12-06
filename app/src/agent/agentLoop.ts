@@ -142,7 +142,7 @@ import {
   type ProjectLintConfig,
 } from "./lintLoop";
 import { toolGrammar } from "./toolGrammar";
-import { ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
+import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
 import { loopLimitFor } from "../research/run";
 import { canContinueStop, type HookDecision } from "./hooks";
@@ -323,10 +323,10 @@ ${work}`;
   };
 }
 
-/** The texts of a wire the engine's tokenizer can count: the tool definitions, then each message's words
- * and reasoning. Images are not text, so they take the ratio these give. */
+/** The texts of a wire the engine's tokenizer can count: the tool definitions, then each message's words,
+ * reasoning and tool calls. Images are not text, so they take the ratio these give. */
 export function wireTexts(messages: WireMessage[], toolsText: string): string[] {
-  return [toolsText, ...messages.flatMap((message) => [message.content, message.thinking ?? ""])];
+  return [toolsText, ...messages.flatMap((message) => [message.content, message.thinking ?? "", callsText(message)])];
 }
 
 /** `toolChars` is the tool definitions sent with every request: thousands of tokens the window needs
@@ -337,6 +337,7 @@ export function estimateChars(messages: WireMessage[], toolChars = 0): number {
       total +
       message.content.length +
       (message.thinking?.length || 0) +
+      callsText(message).length +
       (message.images?.length || 0) * 4000,
     0,
   );

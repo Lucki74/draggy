@@ -1,6 +1,6 @@
 import { isRemote } from "../ai/providers";
 import { isLoadedAt } from "../llama";
-import { loggedFetch, logSwallow } from "../logger";
+import { logSwallow } from "../logger";
 import { ratioFor } from "./contextFit";
 
 /** Token counts from the built-in engine's own tokenizer. A provider's model, or an engine not running
@@ -24,9 +24,11 @@ const MAX_TOKENIZE_CHARS = 2_000_000;
 const counted = new Map<string, number>();
 let countedChars = 0;
 
+/** Moves a count to the newest end, so the system prompt and tool definitions used each pass stay kept. */
 function remember(key: string, tokens: number): void {
-  if (!counted.has(key)) countedChars += key.length;
+  if (counted.delete(key)) countedChars -= key.length;
   counted.set(key, tokens);
+  countedChars += key.length;
   for (const oldest of counted.keys()) {
     if (counted.size <= MAX_COUNTED && countedChars <= MAX_COUNTED_CHARS) break;
     counted.delete(oldest);
@@ -34,9 +36,10 @@ function remember(key: string, tokens: number): void {
   }
 }
 
-/** The engine's count of one text; null when it refuses or answers without tokens. */
+/** The engine's count of one text; null when it refuses or answers without tokens. Not logged: a long
+ * chat counted for the first time is hundreds of requests. */
 async function tokenize(model: string, content: string, signal: AbortSignal): Promise<number | null> {
-  const response = await loggedFetch(TOKENIZE_ENDPOINT, {
+  const response = await fetch(TOKENIZE_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, content }),
@@ -56,13 +59,15 @@ export async function countTokens(model: string, texts: string[], signal?: Abort
   const missing: string[] = [];
   for (const text of new Set(texts)) {
     const known = counted.get(key(text));
-    if (known !== undefined) found.set(text, known);
-    else if (text) missing.push(text);
+    if (known !== undefined) {
+      found.set(text, known);
+      remember(key(text), known);
+    } else if (text) missing.push(text);
   }
   if (missing.reduce((sum, text) => sum + text.length, 0) > MAX_TOKENIZE_CHARS) return null;
 
   if (missing.length > 0) {
-    if ((await isLoadedAt(model, 0)) !== true) return null;
+    if ((await isLoadedAt(model, 0)) !== true || signal?.aborted) return null;
     const controller = new AbortController();
     const stop = () => controller.abort();
     const timer = setTimeout(stop, TOKENIZE_TIMEOUT_MS);

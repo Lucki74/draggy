@@ -426,11 +426,12 @@ describe("a conversation that keeps growing", () => {
 
 describe("a small window whose tokenizer runs under four characters a token", () => {
   const WINDOW = 4096;
-  const CHARS_PER_TOKEN = 2.5;
-  const realTokens = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
+  let charsPerToken = 2.5;
+  const realTokens = (chars: number) => Math.ceil(chars / charsPerToken);
 
-  /** The built-in engine running the chat model, with a tokenizer that gives 2.5 characters a token. */
-  function installEngine(counts: boolean) {
+  /** The built-in engine running the chat model, with a tokenizer that gives `ratio` characters a token. */
+  function installEngine(counts: boolean, ratio: number) {
+    charsPerToken = ratio;
     const asked: string[] = [];
     vi.stubGlobal("window", {
       addEventListener: () => {},
@@ -471,7 +472,8 @@ describe("a small window whose tokenizer runs under four characters a token", ()
   afterEach(() => vi.unstubAllGlobals());
 
   it("folds at the engine's own count, once the conversation passes the fold point", async () => {
-    const asked = installEngine(true);
+    // At two a token, folding at the fallback's three would send 4608 tokens into the 4096 window.
+    const asked = installEngine(true, 2);
     const tokens = await tokensAtFold();
 
     expect(asked.length).toBeGreaterThan(0);
@@ -481,7 +483,7 @@ describe("a small window whose tokenizer runs under four characters a token", ()
   });
 
   it("still folds before it overflows when the engine cannot count", async () => {
-    installEngine(false);
+    installEngine(false, 2.5);
     expect(await tokensAtFold()).toBeLessThan(WINDOW);
   });
 });

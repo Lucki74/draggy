@@ -761,7 +761,7 @@ fn wire_json(wire: &draggy_agent::agent_loop::WireMessage) -> Value {
 
 /// A fixture message read back into a wire message, keeping the fields the helpers look at.
 fn wire_from(entry: &Value) -> draggy_agent::agent_loop::WireMessage {
-    use draggy_agent::agent_loop::{DraggyRef, WireMessage};
+    use draggy_agent::agent_loop::{DraggyRef, ToolCall, WireMessage};
 
     let mut wire = WireMessage::text(
         entry["role"].as_str().unwrap_or("user"),
@@ -775,6 +775,22 @@ fn wire_from(entry: &Value) -> draggy_agent::agent_loop::WireMessage {
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    wire.tool_calls = entry["tool_calls"]
+        .as_array()
+        .map(|calls| {
+            calls
+                .iter()
+                .map(|call| ToolCall {
+                    id: call["id"].as_str().map(str::to_string),
+                    name: call["function"]["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    arguments: call["function"]["arguments"].clone(),
+                })
                 .collect()
         })
         .unwrap_or_default();

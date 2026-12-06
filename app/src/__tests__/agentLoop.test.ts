@@ -1213,6 +1213,26 @@ describe("keeping the model loaded", () => {
     expect((requests[0] as ChatBody).options.num_ctx).toBe(32768);
   });
 
+  it("counts a native tool call's arguments in the next pass's window", async () => {
+    const query = "q".repeat(24000);
+    const { requests } = installFetch(
+      [{ toolCalls: [{ function: { name: "search_web", arguments: { query } } }] }, { content: ["ok"] }],
+      ["tools"],
+    );
+    const chat = globalThis.fetch;
+    // At three characters a token the 24k-character call alone is 8k tokens, which a 4096 window cannot hold.
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://tokenize") return chat(url, init);
+      const { content } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ tokens: new Array(Math.ceil(content.length / 3)).fill(0) }));
+    });
+
+    await run([userMessage("look it up")]).promise;
+
+    expect(requests).toHaveLength(2);
+    expect((requests[1] as ChatBody).options.num_ctx).toBe(16384);
+  });
+
   it("locks the context size to fixedContextSize when set to a number", async () => {
     const { requests, starts } = installFetch([{ content: ["ok"] }], []);
 

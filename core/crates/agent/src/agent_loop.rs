@@ -527,6 +527,21 @@ pub fn is_binary(text: &str) -> bool {
     false
 }
 
+/// `callsText`: native tool calls as the request carries them, JSON with their arguments.
+fn calls_text(calls: &[ToolCall]) -> String {
+    if calls.is_empty() {
+        return String::new();
+    }
+    let wire = calls.iter().map(|call| {
+        let mut out = json!({"function": {"name": call.name, "arguments": call.arguments}});
+        if let Some(id) = &call.id {
+            out["id"] = json!(id);
+        }
+        out
+    });
+    Value::Array(wire.collect()).to_string()
+}
+
 /// `estimateChars`: what a request weighs on the wire, in UTF-16 units. Each image counts as a fixed allowance.
 pub fn estimate_chars(messages: &[WireMessage], tool_chars: i64) -> i64 {
     tool_chars
@@ -538,6 +553,7 @@ pub fn estimate_chars(messages: &[WireMessage], tool_chars: i64) -> i64 {
                         .thinking
                         .as_deref()
                         .map_or(0, |t| utf16_len(t) as i64)
+                    + utf16_len(&calls_text(&message.tool_calls)) as i64
                     + message.images.len() as i64 * MAX_IMAGE_CHARS
             })
             .sum::<i64>()

@@ -94,6 +94,18 @@ describe("counting with the engine's tokenizer", () => {
     await countTokens(model, ["text 2000", "text 0"]);
     expect(asked.map((one) => one.body.content)).toEqual(["text 0"]);
   });
+
+  it("keeps a count used again ahead of older ones", async () => {
+    const model = freshModel();
+    const { asked } = installEngine({ model });
+
+    await countTokens(model, Array.from({ length: 2000 }, (_, i) => `text ${i}`));
+    await countTokens(model, ["text 0"]);
+    await countTokens(model, ["one more"]);
+    asked.length = 0;
+    await countTokens(model, ["text 0", "text 1"]);
+    expect(asked.map((one) => one.body.content)).toEqual(["text 1"]);
+  });
 });
 
 describe("when the engine cannot count", () => {
@@ -112,6 +124,25 @@ describe("when the engine cannot count", () => {
     const other = installEngine({ model: "another.gguf" });
     expect(await countTokens(model, ["hello"])).toBeNull();
     expect(other.asked).toHaveLength(0);
+  });
+
+  it("sends nothing when stopped while it checks the engine", async () => {
+    const model = freshModel();
+    const { asked } = installEngine({ model });
+    const stop = new AbortController();
+    vi.stubGlobal("window", {
+      draggy: {
+        gguf: {
+          status: async () => {
+            stop.abort();
+            return { running: true, model, contextSize: 4096 };
+          },
+        },
+      },
+    });
+
+    expect(await countTokens(model, ["hello"], stop.signal)).toBeNull();
+    expect(asked).toHaveLength(0);
   });
 
   it("gives up on a refusal or an error", async () => {

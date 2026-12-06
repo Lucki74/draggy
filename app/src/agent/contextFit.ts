@@ -6,6 +6,12 @@ interface FitMessage {
   content: string;
   thinking?: string;
   images?: string[];
+  tool_calls?: unknown[];
+}
+
+/** A native tool call as the request carries it: JSON with its arguments, a whole file for `create_file`. */
+export function callsText(message: { tool_calls?: unknown[] }): string {
+  return message.tool_calls?.length ? JSON.stringify(message.tool_calls) : "";
 }
 
 /** Characters a token is worth before anything was counted. Code, JSON and non-English text run well
@@ -55,7 +61,11 @@ export function readOverflow(text: string): number | null {
 }
 
 const size = (message: FitMessage, toolChars = 0) =>
-  toolChars + message.content.length + (message.thinking?.length ?? 0) + (message.images?.length ?? 0) * 4000;
+  toolChars +
+  message.content.length +
+  (message.thinking?.length ?? 0) +
+  callsText(message).length +
+  (message.images?.length ?? 0) * 4000;
 
 const total = (wire: FitMessage[], toolChars: number) =>
   wire.reduce((sum, message) => sum + size(message), toolChars);
