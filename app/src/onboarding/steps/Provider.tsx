@@ -114,10 +114,7 @@ export default function Provider({
         </Group>
       )}
 
-      <Group
-        title={t("apiKeysGroup")}
-        description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}
-      >
+      <Group description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
         {keyed.map((instance) => (
           <InstanceRow
             key={instance.id}
