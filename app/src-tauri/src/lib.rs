@@ -277,8 +277,8 @@ fn adopt_login_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let out =
-            draggy_tools::spawn::output_blocking(&shell, &["-l", "-c", "printf %s \"$PATH\""]);
+        let args = ["-l", "-c", "printf %s \"$PATH\""].map(String::from);
+        let out = draggy_tools::spawn::output_blocking(&shell, &args);
         let _ = tx.send(out);
     });
     if let Ok(Ok(out)) = rx.recv_timeout(std::time::Duration::from_secs(3))

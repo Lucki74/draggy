@@ -689,10 +689,7 @@ pub fn spawn_task_blocking(
 
 /// Runs a short command to the end on the calling thread and returns its output. Stderr is discarded, so a
 /// background process the command leaves holding it cannot keep the call waiting.
-pub fn output_blocking<S: AsRef<OsStr>>(
-    program: &str,
-    args: &[S],
-) -> io::Result<std::process::Output> {
+pub fn output_blocking(program: &str, args: &[String]) -> io::Result<std::process::Output> {
     let mut command = std::process::Command::new(program);
     command.args(args).stderr(Stdio::null());
     remove_withheld_var(&mut command);
@@ -769,6 +766,13 @@ mod tests {
     #[test]
     fn an_invalid_byte_becomes_a_replacement_character() {
         assert_eq!(decode_read(&[b'a', 0xff, b'b']), "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn output_blocking_takes_an_empty_argument_list() {
+        // Callers pass a bare `&[]`; a generic argument type cannot infer from it (E0283).
+        let missing = output_blocking("draggy-no-such-program", &[]).expect_err("not on PATH");
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
