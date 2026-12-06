@@ -21,9 +21,10 @@ const TIMEOUT_MS: u64 = 400;
 /// The dev server's port, which is never probed while Draggy runs in development.
 const DEV_PORT: u16 = 5173;
 /// Ports where other local servers and OpenAI-compatible proxies often listen, probed after the catalog's own.
-const COMMON_PORTS: [u16; 28] = [
+/// None sits in the OS ephemeral ranges, where Draggy's own runtimes get their ports.
+const COMMON_PORTS: [u16; 26] = [
     1235, 3000, 3001, 4000, 4001, 5005, 5050, 7000, 7860, 7861, 8001, 8002, 8008, 8010, 8081, 8082,
-    8088, 8181, 8188, 8888, 9000, 9001, 9090, 11436, 12345, 30001, 40000, 50000,
+    8088, 8181, 8188, 8888, 9000, 9001, 9090, 11436, 12345, 30001,
 ];
 /// How many ports are probed at once. A port that hangs costs its timeout once per probe, so they must overlap.
 const WORKERS: usize = 16;
@@ -164,19 +165,16 @@ impl<H: HttpClient> Discovery<H> {
         Self { http }
     }
 
-    /// Every server found on the scanned ports, in the order of `ports`. Ports are probed side by side, and `progress`
-    /// hears after each one.
+    /// Every server found on `scanned`, in its order. Ports are probed side by side, and `progress` hears after each.
     pub fn scan(
         &self,
         catalog: &Catalog,
-        excluded: &[u16],
-        is_dev: bool,
+        scanned: &[u16],
         progress: impl Fn(Progress) + Sync,
     ) -> Vec<Server>
     where
         H: Sync,
     {
-        let scanned = ports(catalog, excluded, is_dev);
         let total = scanned.len();
         let next = AtomicUsize::new(0);
         let results = Mutex::new((
@@ -241,7 +239,13 @@ impl<H: HttpClient> Discovery<H> {
             .iter()
             .filter(|entry| entry.kind == "local")
             .collect();
-        for (server_type, path, check) in SIGNATURES {
+        // A port the catalog does not know gets only the listing probe: a catch-all server there passes loose
+        // signatures such as LM Studio's bare `data` array.
+        let known = entries
+            .iter()
+            .any(|entry| entry.discovery.as_ref().is_some_and(|d| d.port == port));
+        let signatures = if known { &SIGNATURES[..] } else { &[] };
+        for &(server_type, path, check) in signatures {
             let (json, text) = match self.probe(port, path) {
                 Probe::Refused => return None,
                 Probe::Answer { json, text } => (json, text),

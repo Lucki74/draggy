@@ -112,6 +112,18 @@ describe("the Providers page", () => {
     expect(screen.getByRole("switch", { name: "OpenAI-compatible server" })).toBeTruthy();
   });
 
+  it("names each found generic server after its port, so two never share a name", async () => {
+    const generic = (port: number) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true });
+    const api = stubMain({ servers: [generic(8001), generic(9000)] });
+    page();
+    for (const toggle of await screen.findAllByRole("switch", { name: "OpenAI-compatible server" })) fireEvent.click(toggle);
+    await waitFor(() => expect(api.add).toHaveBeenCalledTimes(2));
+    expect(api.add.mock.calls.map(([input]) => input)).toEqual([
+      { type: "openai-compatible", label: "OpenAI-compatible server (:8001)", baseUrl: "http://127.0.0.1:8001/v1" },
+      { type: "openai-compatible", label: "OpenAI-compatible server (:9000)", baseUrl: "http://127.0.0.1:9000/v1" },
+    ]);
+  });
+
   it("says the scan failed rather than that it found nothing", async () => {
     const api = stubMain();
     api.scan.mockRejectedValue(new Error("ipc down"));
@@ -195,6 +207,19 @@ describe("the Providers page", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", baseUrl: "http://192.168.64.1:1234/v1" }));
     expect(await screen.findByRole("switch", { name: "custom" })).toBeTruthy();
+  });
+
+  it("leaves the generic server, which only names found servers, out of the Add list", async () => {
+    stubMain({
+      catalog: [
+        entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null }),
+        entry("openai-compatible", { name: "OpenAI-compatible server", kind: "local", needsKey: false, editableBaseUrl: true, baseUrl: "http://127.0.0.1:8000/v1" }),
+      ],
+    });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    expect(await screen.findByRole("button", { name: "Custom (OpenAI-compatible)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /OpenAI-compatible server/ })).toBeNull();
   });
 
   const customEntry = () => entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null });

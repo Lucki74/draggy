@@ -263,7 +263,8 @@ impl HttpClient for &Loopback {
 #[test]
 fn a_probe_of_a_local_server_gives_up_within_its_400_millisecond_timeout() {
     let net = Loopback::default();
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |_| {});
+    let catalog = Catalog::bundled();
+    let found = Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
     assert!(found.is_empty());
     let requests = net.requests.lock().unwrap();
     assert!(!requests.is_empty());
@@ -281,9 +282,11 @@ fn a_scan_reports_each_port_as_it_is_checked_and_what_it_found() {
         listings: HashMap::from([(3000, listing), (9090, listing)]),
         ..Loopback::default()
     };
-    let total = ports(&Catalog::bundled(), &[], false).len();
+    let catalog = Catalog::bundled();
+    let scanned = ports(&catalog, &[], false);
+    let total = scanned.len();
     let seen = Mutex::new(Vec::new());
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |progress| {
+    let found = Discovery::new(&net).scan(&catalog, &scanned, |progress| {
         seen.lock().unwrap().push(progress)
     });
     let seen = seen.into_inner().unwrap();
@@ -311,7 +314,8 @@ fn a_scan_probes_ports_side_by_side() {
         delay: Duration::from_millis(20),
         ..Loopback::default()
     };
-    Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |_| {});
+    let catalog = Catalog::bundled();
+    Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
     assert!(
         net.most_open.load(Ordering::SeqCst) > 1,
         "ports are probed at the same time, not one after another"

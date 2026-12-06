@@ -569,8 +569,8 @@ fn discovery_case(input: &Value) -> Value {
         probes: probes.clone(),
     };
     let catalog = Catalog::bundled();
-    let found = Discovery::new(http).scan(&catalog, &excluded, is_dev, |_| {});
     let scanned_ports = ports(&catalog, &excluded, is_dev);
+    let found = Discovery::new(http).scan(&catalog, &scanned_ports, |_| {});
     json!({
         "ports": scanned_ports,
         "found": found.iter().map(view_json).collect::<Vec<_>>(),

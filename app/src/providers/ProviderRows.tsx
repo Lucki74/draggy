@@ -28,6 +28,8 @@ const CAPABILITIES: { flag: ProviderCapability; label: string }[] = [
   { flag: "vision", label: "capabilityVision" },
   { flag: "thinking", label: "capabilityThinking" },
 ];
+/** The catalog entry a found server with no known signature is named after. */
+const GENERIC = "openai-compatible";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const hostOf = (baseUrl: string) => {
@@ -140,7 +142,9 @@ export function DiscoveredRow({ server, providers, t }: { server: DiscoveredServ
   const [failed, setFailed] = useState(false);
   const turnOn = async () => {
     setBusy(true);
-    const added = await providers.add({ type: server.type, baseUrl: server.baseUrl });
+    // Generic servers share one name, so each is labelled with its port to tell them apart in the model picker.
+    const label = server.type === GENERIC ? `${server.name} (:${server.port})` : undefined;
+    const added = await providers.add({ type: server.type, label, baseUrl: server.baseUrl });
     setFailed(!added.ok);
     if (added.ok && added.instance) await providers.update(added.instance.id, { enabled: true });
     setBusy(false);
@@ -805,8 +809,11 @@ export function AddProvider({
     if (refused) refusalRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [refused]);
   const needle = query.trim().toLowerCase();
-  // Accounts are signed in to from their own group, never added with a key.
-  const shown = catalog.filter((entry) => entry.kind !== "account" && (!needle || entry.name.toLowerCase().includes(needle)));
+  // Accounts are signed in to from their own group, never added with a key. The generic server only names found
+  // servers, which have an address; Custom is the way to add one by hand.
+  const shown = catalog.filter(
+    (entry) => entry.kind !== "account" && entry.id !== GENERIC && (!needle || entry.name.toLowerCase().includes(needle)),
+  );
 
   const planOf = (entry: ProviderCatalogEntry) =>
     onPlan && entry.vendor ? catalog.find((other) => other.kind === "account" && other.vendor === entry.vendor) : undefined;

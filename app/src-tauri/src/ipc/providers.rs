@@ -213,8 +213,8 @@ async fn scan(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     blocking(move || {
         let own = [ENGINE_PORT, api_port(&app)];
         let catalog = active_catalog();
-        let is_dev = cfg!(debug_assertions);
-        let servers = Discovery::new(AppHttp).scan(&catalog, &own, is_dev, |progress| {
+        let scanned = scan_ports(&catalog, &own, cfg!(debug_assertions));
+        let servers = Discovery::new(AppHttp).scan(&catalog, &scanned, |progress| {
             emit(&app, SCAN_PROGRESS, json!(progress));
         });
         diag(&app).info(
@@ -222,8 +222,7 @@ async fn scan(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
             "scan done",
             Some(json!({ "servers": servers.len() })),
         );
-        let checked = scan_ports(&catalog, &own, is_dev).len();
-        json!({ "success": true, "servers": servers, "checked": checked })
+        json!({ "success": true, "servers": servers, "checked": scanned.len() })
     })
     .await
 }
