@@ -637,6 +637,19 @@ describe("the task manager", () => {
     expect(sessions.get("chat-1")?.isOutOfContext).toBe(true);
   });
 
+  it("marks a reply the length limit cut until it is continued", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+
+    manager.send("chat-1", "long question");
+    pending[0].resolve({ ...finished(), outOfContext: true });
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+    expect(sessions.get("chat-1")?.messages.at(-1)?.cut).toBe(true);
+
+    manager.continueGeneration("chat-1");
+    expect(sessions.get("chat-1")?.messages.at(-1)?.cut).toBeUndefined();
+  });
+
   it("preserves generated text, steps, and records error when turn fails mid-stream", async () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);

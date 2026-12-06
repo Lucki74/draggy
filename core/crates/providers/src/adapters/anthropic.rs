@@ -6,8 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, function_tools, hosted,
-    level_of, non_empty, output_limit, parse_data_url, refusal, text_of, text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
+    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, text_of, text_or_empty,
+    think_of,
 };
 use crate::catalog::capabilities_for;
 use crate::errors::from_response_value;
@@ -550,7 +551,11 @@ impl AnthropicDecoder {
                     }
                 }
             }
-            "message_stop" => return Ok(true),
+            "message_stop" => {
+                // A server that sends no stop reason still ended the answer here.
+                self.stop.get_or_insert_with(|| "end_turn".to_owned());
+                return Ok(true);
+            }
             _ => {}
         }
         Ok(false)
@@ -573,6 +578,9 @@ impl Decoder for AnthropicDecoder {
     }
 
     fn end(&mut self, _rest: &str, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
+        if self.stop.is_none() {
+            return Err(cut_off());
+        }
         let reason = finish_of(self.stop.as_deref())?;
         if let Some(instance_id) = self.instance_id.clone().filter(|_| !self.signed.is_empty()) {
             let state = crate::types::ProviderState {

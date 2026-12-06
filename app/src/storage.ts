@@ -31,6 +31,11 @@ export interface StorageBackend {
   saveSettings(settings: AppSettings): Promise<void>;
 }
 
+const isOpenPrompt = (step: SearchStep) => Boolean((step.approval && !step.answer) || (step.question && !step.reply));
+
+/** The run a prompt waited on ended with the app, so it is closed the way Stop closes it: the call refused, the question skipped. */
+const closePrompt = (step: SearchStep): SearchStep => ({ ...step, isComplete: true, ...(step.approval ? { answer: "no" as const } : { reply: "cancelled" as const }) });
+
 const UNFINISHED_IMAGE = new Set(["loading-model", "queued", "generating"]);
 
 /** A picture whose job died with the app reads as stopped, not drawing forever with a Stop that reaches nothing. */
@@ -38,12 +43,12 @@ const UNFINISHED_IMAGE = new Set(["loading-model", "queued", "generating"]);
 const isUnfinishedSubagent = (step: SearchStep) =>
   step.type === "subagent" &&
   Boolean(step.subagent) &&
-  (step.subagent?.status === "running" || step.subagent?.status === "queued" || !step.isComplete || step.subagent?.steps.some((child) => !child.isComplete));
+  (step.subagent?.status === "running" || step.subagent?.status === "queued" || !step.isComplete || step.subagent?.steps.some((child) => !child.isComplete || isOpenPrompt(child)));
 
 /** A child run still going at quit reads as stopped, and its own unfinished steps are closed with it. */
 function settleSubagent(step: SearchStep): SearchStep {
   if (!step.subagent) return step;
-  const nested = step.subagent.steps.map((child) => (child.isComplete ? child : { ...child, isComplete: true }));
+  const nested = step.subagent.steps.map((child) => (isOpenPrompt(child) ? closePrompt(child) : child.isComplete ? child : { ...child, isComplete: true }));
   return { ...step, isComplete: true, subagent: { ...step.subagent, status: "stopped", steps: nested } };
 }
 
@@ -52,22 +57,23 @@ function settleSteps<T extends { steps?: SearchStep[] }>(holder: T): T {
   if (holder.steps?.some((step) => step.type === "tool_call" || step.liveArgs)) {
     holder = { ...holder, steps: holder.steps.filter((step) => step.type !== "tool_call") };
   }
-  if (!holder.steps?.some((step) => (step.image && UNFINISHED_IMAGE.has(step.image.status)) || isUnfinishedSubagent(step))) return holder;
+  if (!holder.steps?.some((step) => (step.image && UNFINISHED_IMAGE.has(step.image.status)) || isOpenPrompt(step) || isUnfinishedSubagent(step))) return holder;
   return {
     ...holder,
     steps: holder.steps.map((step) => {
       if (step.image && UNFINISHED_IMAGE.has(step.image.status)) {
         return { ...step, isComplete: true, image: { ...step.image, status: "cancelled" as const, queuePosition: undefined } };
       }
+      if (isOpenPrompt(step)) return closePrompt(step);
       return isUnfinishedSubagent(step) ? settleSubagent(step) : step;
     }),
   };
 }
 
-/** A reply still spinning, or still blank, when the app closed was cut short; it says so and can be resumed. */
-function markInterrupted(message: Message): Message {
+/** A reply still spinning, waiting on a prompt, or still blank when the app closed was cut short; it says so and can be resumed. */
+function markInterrupted(message: Message, waiting: boolean): Message {
   if (message.role !== "assistant" || message.failed || message.stopped || message.interrupted) return message;
-  const spinning = message.steps?.some((step) => !step.isComplete) ?? false;
+  const spinning = waiting || (message.steps?.some((step) => !step.isComplete) ?? false);
   const blank = !message.content?.trim() && !message.textContent?.trim() && !(message.steps && message.steps.length > 0);
   if (!spinning && !blank) return message;
   return {
@@ -77,21 +83,31 @@ function markInterrupted(message: Message): Message {
   };
 }
 
+/** A message, its versions, and every conversation stashed behind them, which a version switch puts back on screen. */
+function settleMessage(message: Message): Message {
+  let settled = settleTail(settleSteps(message));
+  if (settled.versions) {
+    const versions = settled.versions.map((version) => settleTail(settleSteps(version)));
+    if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
+  }
+  if (settled.fold?.status === "running") {
+    settled = { ...settled };
+    delete settled.fold;
+  }
+  return settled;
+}
+
+function settleTail<T extends { tail?: Message[] }>(holder: T): T {
+  const tail = holder.tail?.map(settleMessage);
+  return tail?.some((message, index) => message !== holder.tail?.[index]) ? { ...holder, tail } : holder;
+}
+
 /** A conversation as it should look when the app opens. Nothing can be running yet: a turn or a
  * fold cut short by quitting would otherwise spin forever. */
 export function settleSession(session: ChatSession): ChatSession {
   const messages = session.messages?.map((message, index) => {
-    let settled = settleSteps(message);
-    if (settled.versions) {
-      const versions = settled.versions.map(settleSteps);
-      if (versions.some((version, index) => version !== settled.versions?.[index])) settled = { ...settled, versions };
-    }
-    if (settled.fold?.status === "running") {
-      settled = { ...settled };
-      delete settled.fold;
-    }
-    if (index === session.messages.length - 1) settled = markInterrupted(settled);
-    return settled;
+    const settled = settleMessage(message);
+    return index === session.messages.length - 1 ? markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt))) : settled;
   });
   const changed = messages?.some((message, index) => message !== session.messages[index]);
 
@@ -298,7 +314,7 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
   }
 }
 
-const SAVE_DEBOUNCE_MS = 700;
+const SAVE_DELAY_MS = 700;
 
 type SaveFailure = (session: ChatSession, reason: string) => void;
 
@@ -308,13 +324,25 @@ interface QueuedSave {
 }
 
 const pending = new Map<string, QueuedSave & { timer: ReturnType<typeof setTimeout> }>();
-const inFlight = new Map<string, { session: ChatSession; write: Promise<boolean> }>();
+/** The last write or delete sent for each conversation. `done` never rejects. */
+const inFlight = new Map<string, { session?: ChatSession; done: Promise<unknown> }>();
+/** The last clear of every conversation, which later writes wait for. */
+let clearing: Promise<unknown> = Promise.resolve();
 /** The version of each conversation known to be on disk, so a flush skips it. */
 const written = new Map<string, ChatSession>();
 
+/** Runs `step` after the last write or delete of conversation `id`, so the one sent last lands last. */
+function afterLast<T>(id: string, step: () => Promise<T>, session?: ChatSession): Promise<T> {
+  const run = Promise.all([inFlight.get(id)?.done, clearing]).then(step);
+  const done: Promise<unknown> = Promise.allSettled([run]).then(() => {
+    if (inFlight.get(id)?.done === done) inFlight.delete(id);
+  });
+  inFlight.set(id, { session, done });
+  return run;
+}
+
 function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
-  const write: Promise<boolean> = storageBackend()
-    .saveSession(session)
+  return afterLast(session.id, () => storageBackend().saveSession(session), session)
     .then((result) => {
       if (result.ok) {
         written.set(session.id, session);
@@ -329,23 +357,23 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
       logRendererEvent("storage", "ERROR", "save threw", { reason, sessionId: session.id });
       onFailure?.(session, reason);
       return false;
-    })
-    .finally(() => {
-      if (inFlight.get(session.id)?.write === write) inFlight.delete(session.id);
     });
-
-  inFlight.set(session.id, { session, write });
-  return write;
 }
 
+/** Writes the newest version within SAVE_DELAY_MS of the first unsaved change. Later changes
+ * never push the write back, or a streaming reply would not be saved until it ends. */
 export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure): void {
-  const existing = pending.get(session.id);
-  if (existing) clearTimeout(existing.timer);
+  const queued = pending.get(session.id);
+  if (queued) {
+    pending.set(session.id, { ...queued, session, onFailure });
+    return;
+  }
 
   const timer = setTimeout(() => {
+    const due = pending.get(session.id);
     pending.delete(session.id);
-    void writeSession({ session, onFailure });
-  }, SAVE_DEBOUNCE_MS);
+    if (due) void writeSession(due);
+  }, SAVE_DELAY_MS);
 
   pending.set(session.id, { session, onFailure, timer });
 }
@@ -374,13 +402,32 @@ export async function flushSessionSaves(sessions: ChatSession[] = []): Promise<v
     if (!known) due.set(session.id, { session });
   }
 
-  const under = [...inFlight.values()].map(({ write }) => write);
-  await Promise.all([...[...due.values()].map(writeSession), ...under]);
+  const writes = [...due.values()].map(writeSession);
+  await Promise.all([...writes, ...[...inFlight.values()].map(({ done }) => done), clearing]);
 }
 
-export function cancelSessionSave(id: string): void {
+/** Drops a queued save. Returns once the writes already sent for it have landed. */
+export function cancelSessionSave(id: string): Promise<unknown> {
   const queued = pending.get(id);
   if (queued) clearTimeout(queued.timer);
   pending.delete(id);
   written.delete(id);
+  return Promise.resolve(inFlight.get(id)?.done);
+}
+
+/** Deletes a conversation once its writes already sent have landed, so none can bring it back. */
+export function deleteStoredSession(id: string): Promise<void> {
+  void cancelSessionSave(id);
+  return afterLast(id, () => storageBackend().deleteSession(id));
+}
+
+/** Deletes every conversation once the writes already sent have landed. */
+export function clearStoredSessions(): Promise<void> {
+  for (const id of [...pending.keys()]) void cancelSessionSave(id);
+  written.clear();
+  const run = Promise.all([clearing, ...[...inFlight.values()].map(({ done }) => done)]).then(() =>
+    storageBackend().clearSessions(),
+  );
+  clearing = Promise.allSettled([run]);
+  return run;
 }

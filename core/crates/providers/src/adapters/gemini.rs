@@ -6,8 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, function_tools, hosted,
-    level_of, non_empty, output_limit, parse_data_url, refusal, text_of, text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
+    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, text_of, text_or_empty,
+    think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -580,6 +581,9 @@ impl Decoder for GeminiDecoder {
     }
 
     fn end(&mut self, _rest: &str, out: &mut Vec<StreamEvent>) -> Result<(), ProviderError> {
+        if self.turn.finish.is_none() {
+            return Err(cut_off());
+        }
         let reason = finish_of(&self.turn)?;
         if let Some(state) = state_of(&self.turn, self.instance_id.as_deref()) {
             out.push(StreamEvent::ProviderState { state });

@@ -12,6 +12,7 @@ import {
   switchAt,
 } from "../agent/turnHistory";
 import { settleSession } from "../storage";
+import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 
 const user = (id: string, content: string): Message => ({ id, role: "user", content });
 const reply = (id: string, content: string, extra: Partial<Message> = {}): Message => ({
@@ -65,6 +66,15 @@ describe("turnHistory", () => {
     expect(retryAt([user("u1", "hi"), blank, user("u2", "more")], 1)![1].versions?.[0].tail).toHaveLength(1);
   });
 
+  it("keeps a cut reply's label on its own version only", () => {
+    const retried = retryAt([user("u1", "hi"), reply("a1", "long partial", { cut: true })], 1)!;
+    expect(retried[1].cut).toBeUndefined();
+    expect(shownMessage(switchAt(retried, 1, 0)[1]).cut).toBe(true);
+
+    const cutNewest = [user("u1", "hi"), { ...retryAt([user("u1", "hi"), reply("a1", "whole")], 1)![1], content: "half", cut: true }];
+    expect(shownMessage(switchAt(cutNewest, 1, 0)[1]).cut).toBeUndefined();
+  });
+
   it("branches an edited user message", () => {
     const edited = editAt(chat(), 0, "hello there")!;
     expect(edited).toHaveLength(1);
@@ -105,6 +115,13 @@ describe("turnHistory", () => {
     expect(classifyTurnError("weird")).toBe("unknown");
     expect(isTransient("network")).toBe(true);
     expect(isTransient("context")).toBe(false);
+  });
+
+  it("headlines a remote provider's dropped connection as the connection, a local one as the engine", () => {
+    const remote = engineFailure({ error: "connection reset", kind: "provider-unreachable", params: { provider: "OpenRouter" } }, { markdown: true });
+
+    expect(classifyTurnError(remote)).toBe("network");
+    expect(classifyTurnError(engineUnreachable({ markdown: true }))).toBe("engine");
   });
 
   it("marks a reply cut short by quitting as interrupted", () => {

@@ -3,6 +3,8 @@ import { forgetChatTasks } from "../tasks/taskStore";
 import type { ChatSession, MessageVersion } from "../types";
 import {
   cancelSessionSave,
+  clearStoredSessions,
+  deleteStoredSession,
   flushSessionSaves,
   markSessionsSaved,
   migrateFromLocalStorage,
@@ -43,8 +45,8 @@ export interface SessionStore {
   clearSessions: () => void;
   /** Deletes the conversations that match, and keeps the rest. */
   deleteSessionsWhere: (matches: (session: ChatSession) => boolean) => void;
-  /** After a project is removed: the database has already deleted its sessions. */
-  forgetWorkspace: (workspaceId: string) => void;
+  /** Before a project is removed: hides its sessions and waits for their saves under way. Returns them. */
+  forgetWorkspace: (workspaceId: string) => Promise<ChatSession[]>;
 }
 
 export function useSessions(): SessionStore {
@@ -62,10 +64,6 @@ export function useSessions(): SessionStore {
   const dismissChatStorageProblem = useCallback(() => setChatStorageProblem(null), []);
 
   const sessionsRef = useRef(sessions);
-
-  useEffect(() => {
-    sessionsRef.current = sessions;
-  }, [sessions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,7 +87,8 @@ export function useSessions(): SessionStore {
       if (cancelled) return;
 
       markSessionsSaved(restored);
-      setSessions(restored);
+      sessionsRef.current = restored;
+      setSessions(sessionsRef.current);
       setHydrated(true);
     })();
 
@@ -122,29 +121,24 @@ export function useSessions(): SessionStore {
 
   const addSession = useCallback((session: ChatSession) => {
     // Visible to getSession at once: a run started in the same tick must find the chat.
-    if (!sessionsRef.current.some((s) => s.id === session.id)) sessionsRef.current = [session, ...sessionsRef.current];
-    setSessions((prev) =>
-      prev.some((s) => s.id === session.id) ? prev : [session, ...prev],
-    );
-  }, []);
+    if (!sessionsRef.current.some((s) => s.id === session.id)) {
+      sessionsRef.current = [session, ...sessionsRef.current];
+      persistSession(session);
+      setSessions(sessionsRef.current);
+    }
+  }, [persistSession]);
 
   const updateSession = useCallback(
     (chatId: string, updater: (session: ChatSession) => ChatSession) => {
       // Visible to getSession at once: a queued turn starts in the tick the reply lands, before any render.
-      sessionsRef.current = sessionsRef.current.map((s) => (s.id === chatId ? updater(s) : s));
-      setSessions((prev) => {
-        const idx = prev.findIndex((s) => s.id === chatId);
-        if (idx === -1) return prev;
-
-        const updated = updater(prev[idx]);
-        if (updated === prev[idx]) return prev;
-
-        const next = prev.slice();
-        next[idx] = updated;
-        // Queued here: React runs a batched updater only at render, after this call has returned.
-        persistSession(updated);
-        return next;
-      });
+      // Saved now, not at render, so a chat removed later in the same click is never saved again.
+      const before = sessionsRef.current.find((s) => s.id === chatId);
+      if (!before) return;
+      const after = updater(before);
+      if (after === before) return;
+      sessionsRef.current = sessionsRef.current.map((s) => (s.id === chatId ? after : s));
+      persistSession(after);
+      setSessions(sessionsRef.current);
     },
     [persistSession],
   );
@@ -190,28 +184,25 @@ export function useSessions(): SessionStore {
   );
 
   const deleteSession = useCallback((chatId: string) => {
-    cancelSessionSave(chatId);
     forgetChatTasks(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
-    setSessions((prev) => prev.filter((s) => s.id !== chatId));
-    storageBackend()
-      .deleteSession(chatId)
+    sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
+    setSessions(sessionsRef.current);
+    deleteStoredSession(chatId)
       .catch((error: unknown) => {
         // The chat is still on disk and would come back on the next launch, so it comes back now instead.
         swallowed("app", "the chat stays listed when its file could not be removed")(error);
-        if (removed) setSessions((prev) => (prev.some((s) => s.id === chatId) ? prev : [removed, ...prev]));
+        if (!removed || sessionsRef.current.some((s) => s.id === chatId)) return;
+        sessionsRef.current = [removed, ...sessionsRef.current];
+        setSessions(sessionsRef.current);
       });
   }, []);
 
   const clearSessions = useCallback(() => {
-    for (const session of sessionsRef.current) {
-      cancelSessionSave(session.id);
-      forgetChatTasks(session.id);
-    }
-    setSessions([]);
-    storageBackend()
-      .clearSessions()
-      .catch(swallowed("app", "best effort, the screen works without it"));
+    for (const session of sessionsRef.current) forgetChatTasks(session.id);
+    sessionsRef.current = [];
+    setSessions(sessionsRef.current);
+    clearStoredSessions().catch(swallowed("app", "best effort, the screen works without it"));
   }, []);
 
   const deleteSessionsWhere = useCallback(
@@ -229,12 +220,13 @@ export function useSessions(): SessionStore {
     [clearSessions, deleteSession],
   );
 
-  const forgetWorkspace = useCallback((workspaceId: string) => {
-    // A save still queued would write a removed session back.
-    for (const session of sessionsRef.current) {
-      if (workspaceIdOf(session) === workspaceId) cancelSessionSave(session.id);
-    }
-    setSessions((prev) => prev.filter((session) => workspaceIdOf(session) !== workspaceId));
+  const forgetWorkspace = useCallback(async (workspaceId: string) => {
+    const doomed = sessionsRef.current.filter((session) => workspaceIdOf(session) === workspaceId);
+    sessionsRef.current = sessionsRef.current.filter((session) => workspaceIdOf(session) !== workspaceId);
+    setSessions(sessionsRef.current);
+    // A save still queued or under way would write a removed session back.
+    await Promise.all(doomed.map((session) => cancelSessionSave(session.id)));
+    return doomed;
   }, []);
 
   return {

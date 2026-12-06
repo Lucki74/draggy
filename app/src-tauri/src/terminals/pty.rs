@@ -193,6 +193,7 @@ impl Host {
             .env
             .iter()
             .filter(|(name, _)| !(launch.scrub_secrets && is_secret(name)))
+            .filter(|(name, _)| !draggy_tools::spawn::withheld_from_children(name))
         {
             command.env(name, value);
         }
@@ -340,9 +341,7 @@ mod tests {
     }
 
     use super::*;
-    #[cfg(windows)]
     use std::sync::mpsc;
-    #[cfg(windows)]
     use std::time::Duration;
 
     #[test]
@@ -422,6 +421,46 @@ mod tests {
         assert!(exit_rx.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(!host.write(&opened.id, "x"));
         assert_eq!(host.count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_does_not_inherit_the_variable_the_app_set_for_itself() {
+        draggy_tools::spawn::withhold_from_children("DRAGGY_TEST_APP_ONLY");
+        let host = Host::default();
+        let args = vec![
+            "-c".to_string(),
+            r#"printf '[%s|%s]' "$DRAGGY_TEST_APP_ONLY" "$DRAGGY_TEST_USER""#.to_string(),
+        ];
+        let env = BTreeMap::from([
+            ("DRAGGY_TEST_APP_ONLY".to_string(), "1".to_string()),
+            ("DRAGGY_TEST_USER".to_string(), "1".to_string()),
+        ]);
+        let cwd = std::env::temp_dir();
+        let launch = Launch {
+            file: Path::new("/bin/sh"),
+            args: &args,
+            cwd: &cwd,
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: false,
+        };
+        let (data_tx, data_rx) = mpsc::channel();
+        let (exit_tx, exit_rx) = mpsc::channel();
+        host.open(
+            &launch,
+            move |_, data| {
+                let _ = data_tx.send(data.to_owned());
+            },
+            move |_, code| {
+                let _ = exit_tx.send(code);
+            },
+        )
+        .expect("open");
+        assert_eq!(exit_rx.recv_timeout(Duration::from_secs(20)), Ok(0));
+        let output: String = data_rx.try_iter().collect();
+        assert!(output.contains("[|1]"), "{output:?}");
     }
 
     #[test]

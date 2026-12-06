@@ -715,8 +715,12 @@ export default function AppShell({
     async (id: string) => {
       for (const session of sessionsIn(store.sessions, id)) runs.stop(session.id);
 
-      const { removed } = await workspaces.remove(id);
-      if (removed) store.forgetWorkspace(id);
+      // Its chats go first, so no save of theirs can land after the database drops them.
+      const forgotten = await store.forgetWorkspace(id);
+      const { removed } = await workspaces
+        .remove(id)
+        .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
+      if (!removed) for (const session of forgotten) store.addSession(session);
       setSelectedChatId(null);
     },
     [workspaces, store, runs],

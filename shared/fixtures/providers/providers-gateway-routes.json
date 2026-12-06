@@ -293,6 +293,81 @@
       }
     },
     {
+      "name": "an OpenAI-compatible stream that closes mid-sentence ends with an unreachable error, not a finish",
+      "input": {
+        "fn": "gatewayRoutes",
+        "allowedOrigin": "app://draggy",
+        "instances": [
+          {
+            "type": "custom",
+            "baseUrl": "http://up.test/v1",
+            "key": "sk-test"
+          }
+        ],
+        "upstream": [
+          {
+            "contentType": "text/event-stream",
+            "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The answer is\"},\"finish_reason\":null}]}\n\n"
+          }
+        ],
+        "request": {
+          "origin": "app://draggy",
+          "body": "{\"model\":\"@custom/some/model\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "allowOrigin": "app://draggy",
+        "frames": [
+          {
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "The answer is"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "status": 0,
+              "message": "The stream closed before the reply finished.",
+              "providerMessage": "The stream closed before the reply finished.",
+              "provider": "Custom (OpenAI-compatible)"
+            }
+          },
+          "[DONE]"
+        ],
+        "upstream": [
+          {
+            "url": "http://up.test/v1/chat/completions",
+            "headers": {
+              "content-type": "application/json",
+              "authorization": "Bearer sk-test"
+            },
+            "body": {
+              "model": "some/model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "accountCalls": []
+      }
+    },
+    {
       "name": "a request id travels upstream",
       "input": {
         "fn": "gatewayRoutes",

@@ -1170,5 +1170,23 @@
       "templateKwargs": true,
       "reasoningContent": true
     }
+  },
+  {
+    "id": "openai-compatible",
+    "name": "OpenAI-compatible server",
+    "kind": "local",
+    "protocol": "openai",
+    "baseUrl": "http://127.0.0.1:8000/v1",
+    "auth": "none",
+    "capabilityPatterns": [
+      {
+        "match": "",
+        "capabilities": [
+          "tools"
+        ]
+      }
+    ],
+    "defaultModels": [],
+    "quirks": {}
   }
 ]

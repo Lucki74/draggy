@@ -31,6 +31,7 @@ let api: {
   state: UpdaterState;
   check: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
+  installEngine: ReturnType<typeof vi.fn>;
   engineBuild: string | null;
   image: { name: string; suite: string } | null;
 };
@@ -52,6 +53,7 @@ beforeEach(() => {
     state: base({}),
     check: vi.fn(async () => api.state),
     install: vi.fn(async () => api.state),
+    installEngine: vi.fn(async () => api.state),
     engineBuild: "b11146",
     image: { name: "trixie-20261130", suite: "trixie" },
   };
@@ -64,6 +66,7 @@ beforeEach(() => {
         state: async () => api.state,
         check: api.check,
         install: api.install,
+        installEngine: api.installEngine,
         onState: (callback: (state: UpdaterState) => void) => {
           listeners.push(callback);
           return () => {};
@@ -126,9 +129,9 @@ describe("the Updates tab", () => {
     expect(screen.getByRole("button", { name: "Check for updates" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("asks once on opening when nothing was asked since launch", async () => {
+  it("asks once on opening when nothing was asked since launch, leaving the engine to its pace", async () => {
     await show({ status: "idle" });
-    expect(api.check).toHaveBeenCalledOnce();
+    expect(api.check).toHaveBeenCalledExactlyOnceWith({ auto: true });
     expect(screen.getByText("Checking for updates…")).toBeTruthy();
   });
 
@@ -172,6 +175,31 @@ describe("the Updates tab", () => {
     await show({ status: "downloading", version: "3.0.19", percent: 42 });
     expect(screen.getByText("Downloading… 42%")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Install and restart" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("names a newer engine build with an Install button when auto-update is off", async () => {
+    settings = { ...defaultSettings, autoUpdate: false };
+    await show({ status: "current", engine: "b11203" });
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
+    expect(screen.getByText("b11146")).toBeTruthy();
+    expect(screen.getByText("b11203")).toBeTruthy();
+    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    await act(async () => screen.getByRole("button", { name: "Install" }).click());
+    expect(api.installEngine).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a newer engine build on the tab when its install failed, and says so", async () => {
+    await show({ status: "current", engine: "b11203", engineFailed: true });
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
+    expect(screen.getByText("The install failed. Something went wrong. Diagnostics has the details.")).toBeTruthy();
+  });
+
+  it("tells the user to stop the running model when engine install is busy", async () => {
+    await show({ status: "current", engine: "b11203", engineBusy: true });
+    expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
+    expect(screen.getByText("Stop the running local model before installing this engine update.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("names the reason a check failed and the last one that worked", async () => {
@@ -253,6 +281,14 @@ describe("the Updates tab", () => {
     }
   });
 
+  it("reads the engine's build again after a check installed a newer one", async () => {
+    await show({ status: "current" });
+    expect(screen.getByText("b11146")).toBeTruthy();
+    api.engineBuild = "b12870";
+    await push({ status: "current", engineInstalled: "b12870" });
+    expect(await screen.findByText("b12870")).toBeTruthy();
+  });
+
   it("leaves the sandbox out where it is not set up, and says when there is no engine", async () => {
     api.image = null;
     api.engineBuild = null;
@@ -285,7 +321,7 @@ describe("the update state", () => {
 });
 
 describe("going back online", () => {
-  it("checks again as a check the user did not ask for", () => {
+  it("checks again as a check the user did not ask for, leaving the engine to its pace", () => {
     renderHook(() => useRecheckOnline());
     window.dispatchEvent(new Event("online"));
     expect(api.check).toHaveBeenCalledWith({ auto: true });

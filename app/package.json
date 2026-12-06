@@ -43,7 +43,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "docx": "^9.16.1",
+    "docx": "^9.16.2",
     "docx-preview": "0.4.1"
   },
   "overrides": {
@@ -72,7 +72,7 @@
     "@types/react-syntax-highlighter": "^15.5.13",
     "@vitejs/plugin-react": "^6.3.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "autoprefixer": "^10.7.0",
+    "autoprefixer": "^10.7.1",
     "cross-env": "^10.1.0",
     "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -97,7 +97,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "rollup-plugin-license": "^3.7.2",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.74.0",

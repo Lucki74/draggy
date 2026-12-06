@@ -1,12 +1,14 @@
 //! Updater channels: the state stream, the check on request and the install trigger.
 //! Checks run at launch and every six hours; a download starts only when the user asks to install.
-//! With "Auto-update at startup" off, checks still run but nothing installs at launch.
+//! Each check also runs the local engine's own updater. With "Auto-update at startup" on it installs a newer llama.cpp
+//! build by itself; with it off, checks still run but nothing installs or downloads by itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use draggy_engine::engine_updater::UpdateStatus;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -26,6 +28,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "updater:state" => state);
     register!(registry, "updater:check" => check_now);
     register!(registry, "updater:install" => install);
+    register!(registry, "updater:install-engine" => install_engine_now);
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,6 +45,16 @@ pub struct State {
     failed: Option<&'static str>,
     /// Why, as a code the window words: timeout, unreachable, server, feed or other.
     reason: Option<&'static str>,
+    /// A newer local engine build that was found and not installed.
+    engine: Option<String>,
+    /// Whether the last try to install `engine` failed.
+    engine_failed: bool,
+    /// Whether the user clicked Install on `engine` and it is downloading/swapping now.
+    engine_installing: bool,
+    /// Whether the user asked to install `engine` while a local model server was still running.
+    engine_busy: bool,
+    /// The build the last engine check installed, so the tab reads its engine row again.
+    engine_installed: Option<String>,
     checked_at: Option<i64>,
 }
 
@@ -56,6 +69,11 @@ impl State {
             size: None,
             failed: None,
             reason: None,
+            engine: None,
+            engine_failed: false,
+            engine_installing: false,
+            engine_busy: false,
+            engine_installed: None,
             checked_at: None,
         }
     }
@@ -98,12 +116,22 @@ impl State {
                     notes,
                     released_at,
                     size,
+                    engine: self.engine.take(),
+                    engine_failed: self.engine_failed,
+                    engine_installing: self.engine_installing,
+                    engine_busy: self.engine_busy,
+                    engine_installed: self.engine_installed.take(),
                     ..Self::idle()
                 };
             }
             Answer::Current => {
                 *self = Self {
                     status: "current",
+                    engine: self.engine.take(),
+                    engine_failed: self.engine_failed,
+                    engine_installing: self.engine_installing,
+                    engine_busy: self.engine_busy,
+                    engine_installed: self.engine_installed.take(),
                     ..Self::idle()
                 }
             }
@@ -115,12 +143,44 @@ impl State {
             }
         }
     }
+
+    /// Applies an engine update check outcome to the state shown on the Updates tab.
+    /// Background `Recent` leaves a standing notice or failure intact so it does not vanish inside the three-day window.
+    fn apply_engine_status(&mut self, status: UpdateStatus, user_triggered: bool) {
+        self.engine_installing = false;
+        if let UpdateStatus::Installed { tag, .. } = &status {
+            self.engine_installed = Some(tag.clone());
+        }
+        match status {
+            UpdateStatus::Recent if !user_triggered => {}
+            UpdateStatus::Available { tag } => {
+                self.engine = Some(tag);
+                self.engine_failed = false;
+                self.engine_busy = user_triggered;
+            }
+            UpdateStatus::Failed { tag, .. } => {
+                self.engine = Some(tag);
+                self.engine_failed = true;
+                self.engine_busy = false;
+            }
+            UpdateStatus::NoEngine
+            | UpdateStatus::Recent
+            | UpdateStatus::Current { .. }
+            | UpdateStatus::Installed { .. } => {
+                self.engine = None;
+                self.engine_failed = false;
+                self.engine_busy = false;
+            }
+        }
+    }
 }
 
 static STATE: Mutex<State> = Mutex::new(State::idle());
 /// Set by the first `start`, so the launch check runs once whichever of boot or setup comes first.
 /// Until then updates are held, and a check on request does nothing.
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// One engine check or install at a time.
+static ENGINE_CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static FOUND: Mutex<Option<Arc<Update>>> = Mutex::new(None);
 
 async fn state(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -159,6 +219,17 @@ async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let now = snapshot();
     if may_install(now.status, now.version.as_deref(), &current_version(&app)) {
         start_install(&app);
+    }
+    Ok(json!(published(&app)))
+}
+
+/// Installs the newer engine build the tab names when the user presses Install, with auto-update on or off.
+async fn install_engine_now(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let snap = snapshot();
+    if snap.engine.is_some() {
+        // Reuse the cached `available` release unless retrying after a failure. A running server answers `Available`,
+        // which shows as busy.
+        run_engine_update(&app, snap.engine_failed, true, true);
     }
     Ok(json!(published(&app)))
 }
@@ -241,6 +312,8 @@ fn start_with(app: &AppHandle, first_delay: Duration) {
         set(app, |s| s.status = "disabled");
         return;
     }
+    // The engine keeps its own three-day pace, so it is asked at every launch and with every app check.
+    check_engine(app, false);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(first_delay).await;
@@ -312,6 +385,7 @@ async fn check(app: &AppHandle, forced: bool) {
     if !checkable(snapshot().status) {
         return;
     }
+    check_engine(app, forced);
     set(app, |s| s.begin_check(forced));
     let found = match updater_with(app, REQUEST_TIMEOUT) {
         Ok(updater) => updater.check().await,
@@ -334,6 +408,57 @@ async fn check(app: &AppHandle, forced: bool) {
             set(app, |s| s.settle(forced, Answer::Failed(reason_of(&error))));
         }
     }
+}
+
+/// Runs the engine updater in the background. It installs only with auto-update on; with it off it only reports a
+/// newer build. `force` is the user's own check, which skips the updater's three-day pause.
+fn check_engine(app: &AppHandle, force: bool) {
+    let auto = app
+        .try_state::<AppState>()
+        .is_some_and(|state| auto_update(&state.storage));
+    run_engine_update(app, force, auto, false);
+}
+
+/// The turn to run an engine check. A background check is skipped while another runs; Install waits for it, so a
+/// press during a background check is not lost.
+fn engine_turn(
+    user_triggered: bool,
+) -> Option<impl Future<Output = tokio::sync::MutexGuard<'static, ()>>> {
+    let held = ENGINE_CHECK.try_lock().ok();
+    (held.is_some() || user_triggered).then_some(async move {
+        match held {
+            Some(guard) => guard,
+            None => ENGINE_CHECK.lock().await,
+        }
+    })
+}
+
+fn run_engine_update(app: &AppHandle, force: bool, allow_install: bool, user_triggered: bool) {
+    let Some(turn) = engine_turn(user_triggered) else {
+        return;
+    };
+    if user_triggered {
+        set(app, |s| {
+            s.engine_installing = true;
+            s.engine_failed = false;
+            s.engine_busy = false;
+        });
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _guard = turn.await;
+        let status = super::gguf::check_engine(&app, force, allow_install).await;
+        // A check that got no answer leaves the last one on the tab.
+        if let Some(status) = status {
+            set(&app, |s| s.apply_engine_status(status, user_triggered));
+        } else if user_triggered {
+            set(&app, |s| {
+                s.engine_installing = false;
+                s.engine_failed = true;
+                s.engine_busy = false;
+            });
+        }
+    });
 }
 
 fn offer(app: &AppHandle, update: Update) {
@@ -689,9 +814,79 @@ mod tests {
             "size",
             "failed",
             "reason",
+            "engine",
             "checkedAt",
         ] {
             assert!(value[key].is_null(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_failed_engine_install_stays_named_on_the_tab() {
+        let idle = json!(State::idle());
+        assert_eq!(idle["engineFailed"], false);
+        assert_eq!(idle["engineInstalling"], false);
+        assert_eq!(idle["engineBusy"], false);
+
+        let mut state = State::idle();
+        state.apply_engine_status(
+            UpdateStatus::Failed {
+                tag: "b12870".to_owned(),
+                error: "swap refused".to_owned(),
+            },
+            false,
+        );
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_failed);
+        assert!(!state.engine_busy);
+
+        // A background check inside the three-day window leaves the standing failure on the tab.
+        state.apply_engine_status(UpdateStatus::Recent, false);
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_failed);
+
+        // User clicking Install while a model starts mid-download marks the engine busy.
+        state.apply_engine_status(
+            UpdateStatus::Available {
+                tag: "b12870".to_owned(),
+            },
+            true,
+        );
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(!state.engine_failed);
+        assert!(state.engine_busy);
+
+        // App update settle keeps the busy engine state intact.
+        state.settle(false, Answer::Current);
+        assert_eq!(state.engine.as_deref(), Some("b12870"));
+        assert!(state.engine_busy);
+
+        // Installing clears the notice and busy flag.
+        state.apply_engine_status(
+            UpdateStatus::Installed {
+                tag: "b12870".to_owned(),
+                variant: "vulkan".to_owned(),
+            },
+            true,
+        );
+        assert_eq!(state.engine, None);
+        assert!(!state.engine_failed);
+        assert!(!state.engine_busy);
+        assert_eq!(state.engine_installed.as_deref(), Some("b12870"));
+    }
+
+    #[tokio::test]
+    async fn install_pressed_during_a_background_engine_check_runs_after_it() {
+        let check = engine_turn(false).expect("no check runs yet").await;
+        assert!(
+            engine_turn(false).is_none(),
+            "a second background check is skipped"
+        );
+        let pressed = engine_turn(true).expect("Install waits for the running check");
+        let install = tokio::spawn(async move { drop(pressed.await) });
+        tokio::task::yield_now().await;
+        assert!(!install.is_finished());
+        drop(check);
+        install.await.expect("Install runs after the check");
     }
 }

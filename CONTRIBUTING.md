@@ -43,7 +43,7 @@ That stages the sidecar, then starts Vite on port 5173 with hot reload inside th
 npm run check
 ```
 
-That runs the typecheck, the linter and the tests. CI runs the same command on every pull request, on Windows, macOS and Linux, plus the Rust format, clippy and test checks in `app/src-tauri/`. Pull requests get squash merged.
+That runs the typecheck, the linter and the tests. CI runs the same command on every pull request on Windows, and the Rust format, clippy and test checks on Windows, macOS and Linux. Pull requests get squash merged.
 
 Tests run without a GPU and without a Tauri window, so keep new logic away from the hardware and the window shell, that way it stays testable.
 
