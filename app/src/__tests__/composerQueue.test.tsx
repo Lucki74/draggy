@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
@@ -119,6 +120,50 @@ describe("Composer while a reply generates", () => {
     expect(queue.sendQueuedNow).toHaveBeenCalledWith("b");
     fireEvent.click(screen.getAllByRole("button", { name: "Remove from queue" })[1]);
     expect(queue.removeQueued).toHaveBeenCalledWith("b");
+  });
+});
+
+describe("Double-clicks on controls that move under the pointer", () => {
+  it("the second click of a double-click on Send does not stop the turn it started", () => {
+    const onStop = vi.fn();
+    function Chat() {
+      const [generating, setGenerating] = useState(false);
+      return <ComposerPreview generating={generating} attachedFiles={[]} onSendMessage={() => setGenerating(true)} onStopGeneration={onStop} />;
+    }
+    render(
+      <ComposerQueueContext.Provider value={queueFixture()}>
+        <Chat />
+      </ComposerQueueContext.Provider>,
+    );
+
+    fireEvent.change(field(), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }), { detail: 1 });
+    const stop = screen.getByRole("button", { name: /^Stop/ });
+    fireEvent.click(stop, { detail: 2 });
+    expect(onStop).not.toHaveBeenCalled();
+
+    fireEvent.click(stop, { detail: 1 });
+    fireEvent.click(stop, { detail: 0 });
+    expect(onStop).toHaveBeenCalledTimes(2);
+  });
+
+  it("the second click of a double-click on Send now does not send the row that slid up", () => {
+    const sent: string[] = [];
+    function Chat() {
+      const [queue, setQueue] = useState(queueFixture().queue);
+      const value = { ...queueFixture(), queue, sendQueuedNow: (id: string) => { sent.push(id); setQueue((q) => q.filter((m) => m.id !== id)); } };
+      return (
+        <ComposerQueueContext.Provider value={value}>
+          <ComposerPreview generating />
+        </ComposerQueueContext.Provider>
+      );
+    }
+    render(<Chat />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Send now" })[0], { detail: 1 });
+    fireEvent.click(screen.getAllByRole("button", { name: "Send now" })[0], { detail: 2 });
+    expect(sent).toEqual(["a"]);
+    expect(screen.getByText("second note")).toBeTruthy();
   });
 });
 
