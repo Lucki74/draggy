@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,7 +66,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/previous"
           if [ -n "$LAST" ]; then
             for file in $(node app/scripts/sandbox-files.mjs --names); do
-              gh release download "b-$LAST" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$RUNNER_TEMP/previous" || true
+              gh release download "b-$LAST" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$RUNNER_TEMP/previous" \
+                || echo "::warning::$file could not be downloaded from b-$LAST, so it will be built instead"
             done
           fi
           node app/scripts/sandbox-files.mjs --plan "$RUNNER_TEMP/previous" "$RUNNER_TEMP/copied" | tee -a "$GITHUB_OUTPUT"
@@ -477,7 +478,7 @@ jobs:
   # release that installed apps would pick up.
   publish:
     needs: [prepare, windows, macos, linux, sandbox-pins]
-    if: ${{ !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
