@@ -26,20 +26,6 @@ export interface SandboxState {
 /** macOS, where Draggy has no command sandbox, known before the status arrives so texts can say so from the start. */
 export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
 
-/** The text that names each reason no sandbox can start, for the notice and a command's card. */
-export const UNAVAILABLE = {
-  arch: "sandboxUnavailableArch",
-  noKvm: "sandboxUnavailableNoKvm",
-  kvmDenied: "sandboxUnavailableKvmDenied",
-  noLauncher: "sandboxUnavailableNoLauncher",
-  noLibkrun: "sandboxUnavailableNoLibkrun",
-  noZstd: "sandboxUnavailableNoZstd",
-  noWsl: "sandboxUnavailableNoWsl",
-  wslOld: "sandboxUnavailableWslOld",
-  noVirtualization: "sandboxUnavailableNoVirtualization",
-  restartPending: "sandboxUnavailableRestartPending",
-} as const;
-
 let state: SandboxState = {
   status: { state: "loading" },
   checking: false,
@@ -177,8 +163,10 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where commands run: a ready sandbox in every mode, after a running setup. Else YOLO runs them here unasked and other
- * modes ask for each one. Undefined until the status is read. The prompt, the notice and the boot read this. */
+/** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
+ * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
+ * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
+ * the boot all read this. */
 export function commandSandbox(
   status: SandboxStatus,
   yolo: boolean,
@@ -188,6 +176,7 @@ export function commandSandbox(
   if (status.state === "macos") return "mac";
   // Auto mode skips the approvals, not the sandbox: a ready VM runs its commands too.
   if (status.state === "ready") return "vm";
+  // A setup that runs makes commands wait for it in every mode, and outside YOLO the state names why commands ask.
   if (setup.installing) return "settingUp";
   if (yolo) return "host";
   if (status.state === "failed" || status.state === "unavailable") return status.state;

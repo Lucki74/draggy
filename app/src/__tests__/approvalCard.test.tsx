@@ -210,7 +210,7 @@ describe("a command that would run on this computer because no sandbox is ready"
 
   it.each([
     ["failed", { state: "failed", error: "E_UNEXPECTED" }, "The sandbox is not working: E_UNEXPECTED"],
-    ["unavailable", { state: "unavailable", reason: "noKvm" }, "The sandbox cannot start here: /dev/kvm is missing. Turn on virtualization in the firmware settings."],
+    ["unavailable", { state: "unavailable", reason: "noKvm" }, "The sandbox cannot start here. The line above the message box says why."],
   ] as const)("names why when the sandbox is %s, and offers only this one command or No", (place, status, why) => {
     sandbox.status = status;
     render(<ApprovalCard step={fallback(place)} t={t} />);

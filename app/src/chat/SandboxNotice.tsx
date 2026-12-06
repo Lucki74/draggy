@@ -1,11 +1,24 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { UNAVAILABLE, commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import { commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
 const LINK_BUTTON =
   "text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current disabled:opacity-60";
+
+const UNAVAILABLE = {
+  arch: "sandboxUnavailableArch",
+  noKvm: "sandboxUnavailableNoKvm",
+  kvmDenied: "sandboxUnavailableKvmDenied",
+  noLauncher: "sandboxUnavailableNoLauncher",
+  noLibkrun: "sandboxUnavailableNoLibkrun",
+  noZstd: "sandboxUnavailableNoZstd",
+  noWsl: "sandboxUnavailableNoWsl",
+  wslOld: "sandboxUnavailableWslOld",
+  noVirtualization: "sandboxUnavailableNoVirtualization",
+  restartPending: "sandboxUnavailableRestartPending",
+} as const;
 
 /** Puts `value` in for `{name}`. A function replacer, since a string one would expand `$&` from a guest's path. */
 const fill = (text: string, name: string, value: string) => text.replace(`{${name}}`, () => value);

@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef } from "react";
 import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
-import { UNAVAILABLE, useSandbox } from "../app/sandbox";
+import { useSandbox } from "../app/sandbox";
 
 interface ApprovalCardProps {
   step: SearchStep;
@@ -37,8 +37,8 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
       ? t("sandboxCardNotSetUp")
       : place === "failed"
         ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`
-        : place === "unavailable" && status.state === "unavailable"
-          ? `${t("sandboxCardUnavailable")} ${t(UNAVAILABLE[status.reason])}`
+        : place === "unavailable"
+          ? t("sandboxCardUnavailable")
           : null;
   const choices: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
     ...(setUp ? [{ answer: "sandbox" as const, label: setUp.label, primary: true }] : []),
