@@ -298,7 +298,7 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
   }
 }
 
-const SAVE_DEBOUNCE_MS = 700;
+const SAVE_DELAY_MS = 700;
 
 type SaveFailure = (session: ChatSession, reason: string) => void;
 
@@ -338,14 +338,20 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
   return write;
 }
 
+/** Writes the newest version within SAVE_DELAY_MS of the first unsaved change. Later changes
+ * never push the write back, or a streaming reply would not be saved until it ends. */
 export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure): void {
-  const existing = pending.get(session.id);
-  if (existing) clearTimeout(existing.timer);
+  const queued = pending.get(session.id);
+  if (queued) {
+    pending.set(session.id, { ...queued, session, onFailure });
+    return;
+  }
 
   const timer = setTimeout(() => {
+    const due = pending.get(session.id);
     pending.delete(session.id);
-    void writeSession({ session, onFailure });
-  }, SAVE_DEBOUNCE_MS);
+    if (due) void writeSession(due);
+  }, SAVE_DELAY_MS);
 
   pending.set(session.id, { session, onFailure, timer });
 }

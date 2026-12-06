@@ -55,9 +55,10 @@ const savedIds = () => bridge.saved.map((session) => session.id);
 const lastWords = (session: ChatSession | undefined) => session?.messages.at(-1)?.content;
 const quit = () => Promise.all([...bridge.quitHandlers].map((handler) => handler()));
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  await flushSessionSaves();
   bridge.saved = [];
   bridge.stored = [];
   bridge.hold = null;
@@ -113,6 +114,21 @@ describe("flushing the saves still waiting", () => {
   });
 });
 
+describe("saving while a reply streams", () => {
+  it("writes the reply as it grows, not once per chunk", async () => {
+    vi.useFakeTimers();
+    let content = "";
+    for (let elapsed = 0; elapsed < 5000; elapsed += 100) {
+      content += "word ";
+      queueSessionSave(chat("s1", content));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+
+    expect(bridge.saved.length).toBeGreaterThanOrEqual(6);
+    expect(bridge.saved.length).toBeLessThanOrEqual(8);
+  });
+});
+
 describe("the conversations hook", () => {
   const reply = (id: string, content: string) => (session: ChatSession) => ({
     ...session,
@@ -131,6 +147,15 @@ describe("the conversations hook", () => {
 
     expect(savedIds()).toEqual(["h1"]);
     expect(lastWords(bridge.saved[0])).toBe("the last words");
+  });
+
+  it("writes a new chat without waiting for another change", async () => {
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    act(() => result.current.addSession(chat("n1", "first words")));
+
+    await waitFor(() => expect(savedIds()).toEqual(["n1"]), { timeout: 2000 });
   });
 
   it("saves the second of two updates batched into one render", async () => {
