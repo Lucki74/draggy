@@ -86,7 +86,7 @@ import {
   toolGroup,
   withoutTools,
 } from "../tools/registry";
-import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
+import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
 import { trackSubagent } from "./subagentStop";
@@ -421,6 +421,13 @@ export interface AgentHost {
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
   takeSteering?: () => string[];
+  /** Where commands run now, read before each command so a setup that ends partway through the turn counts at once.
+   * Absent keeps the place the turn started with. */
+  commandPlace?: () => Promise<CommandSandbox | undefined>;
+  /** Resolves when the sandbox setup that is running ends. */
+  sandboxSettled?: () => Promise<void>;
+  /** Runs the sandbox setup the user chose on a command's card, and resolves when it ends. */
+  setUpSandbox?: () => Promise<void>;
   /** Runs the hooks for an event; only a deny result changes the turn. Absent means no hooks. */
   runHooks?: (event: "PreToolUse" | "PostToolUse", toolName: string, toolInput: unknown, toolResponse?: string) => Promise<HookDecision>;
   /** SessionStart runs before a chat's first model call; Stop runs at the final answer and may send the model back. */
@@ -1152,6 +1159,9 @@ async function runTurn(
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
       requestAnswer: host.requestAnswer,
+      commandPlace: host.commandPlace,
+      sandboxSettled: host.sandboxSettled,
+      setUpSandbox: host.setUpSandbox,
       // A grant the child gets is kept by the parent too, so the parent does not ask again for it.
       onGrant: (grant) => {
         grants = addGrant(grants, grant);
@@ -1226,10 +1236,25 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const place = environment.commandSandbox;
-    if (name === "run_command" && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
-    // With no sandbox, every command runs on the computer after the user approves it.
-    if (name === "run_command" && place === "none") {
+    const command = name === "run_command";
+    let place = command && host.commandPlace ? await host.commandPlace() : environment.commandSandbox;
+    if (command && place === "settingUp" && host.sandboxSettled) {
+      const waitId = generateId();
+      pushStep({ id: waitId, type: "command", content: `${host.t("sandboxWaiting")} \`${String(args.command)}\``, isComplete: false });
+      await raceAbort(signal, host.sandboxSettled(), undefined);
+      patchStep(waitId, { isComplete: true });
+      syncSteps();
+      if (signal.aborted) return CANCELLED_RESULT;
+      place = host.commandPlace ? await host.commandPlace() : place;
+    }
+    if (command && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
+    const placed = place === environment.commandSandbox ? environment : { ...environment, commandSandbox: place };
+    // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
+    const noSandbox = command && (place === "notSetUp" || place === "failed" || place === "unavailable") ? place : undefined;
+    const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
+    const hostFallback = hostPlace !== undefined;
+    const asked = { name, args };
+    if (noSandbox) {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
@@ -1245,11 +1270,11 @@ async function runTurn(
     const verdict =
       typing && isHarmlessInput(args)
         ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
-        : decide({ mode, tool: name, annotations, target, grants, rules, shell });
+        : decide({ mode, tool: name, annotations, target, grants, rules, shell, hostFallback });
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.
-    const remembered = typing ? [] : grantsFor(name, target, annotations, shell);
+    const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
 
     if (verdict.decision === "allow") {
       const toolStart = performance.now();
@@ -1257,7 +1282,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          runTool(name, args, toolContext, environment),
+          runTool(name, args, toolContext, placed),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1306,6 +1331,7 @@ async function runTurn(
         reason: verdict.reason,
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+        ...(hostPlace ? { sandbox: hostPlace } : {}),
       },
     });
 
@@ -1326,6 +1352,15 @@ async function runTurn(
 
     if (answer === "no") return deniedByUser(name);
 
+    // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
+    if (answer === "sandbox") {
+      await raceAbort(signal, host.setUpSandbox?.() ?? Promise.resolve(), undefined);
+      if (signal.aborted) return CANCELLED_RESULT;
+      const ready = host.commandPlace ? await host.commandPlace() : place;
+      if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
+      return raceAbort(signal, runTool(asked.name, asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT);
+    }
+
     // "once" leaves nothing behind: the next call of the same tool asks again.
     if (answer === "task" || answer === "workspace") {
       for (const grant of remembered) grants = addGrant(grants, grant);
@@ -1334,7 +1369,7 @@ async function runTurn(
       for (const grant of remembered) host.onGrant?.(grant);
     }
 
-    return raceAbort(signal, runTool(name, args, toolContext, environment), CANCELLED_RESULT);
+    return raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT);
   }
 
   /** One repair per turn for a malformed call: asked again with a JSON schema, so the sampler

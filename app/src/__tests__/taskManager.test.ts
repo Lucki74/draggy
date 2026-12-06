@@ -162,10 +162,10 @@ describe("the task manager", () => {
     manager.send("chat-1", "question");
     await Promise.resolve();
     expect(pending).toHaveLength(0);
-    answer("none");
+    answer("notSetUp");
     await vi.waitFor(() => expect(pending).toHaveLength(1));
     expect(asked).toEqual([false]);
-    expect(pending[0].request.environment.commandSandbox).toBe("none");
+    expect(pending[0].request.environment.commandSandbox).toBe("notSetUp");
   });
 
   it("reads where commands run for an agent's narrowed mode, not the chat's", async () => {

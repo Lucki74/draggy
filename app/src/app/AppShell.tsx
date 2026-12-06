@@ -394,7 +394,7 @@ export default function AppShell({
     browserActions: effectiveSettings.browserActions !== false,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
-    commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
+    commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto", sandbox),
     sandboxNetwork: effectiveSettings.sandboxNetwork === true,
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),

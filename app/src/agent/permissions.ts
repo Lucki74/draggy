@@ -65,6 +65,8 @@ export interface PermissionQuery {
   rules?: PermissionRule[];
   /** The shell a command runs in; a missing one reads as the strictest grammar. */
   shell?: string | null;
+  /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
+  hostFallback?: boolean;
 }
 
 const PLAN_REFUSAL =
@@ -275,6 +277,7 @@ export function decide(query: PermissionQuery): Verdict {
     grants = [],
     rules = [],
     shell = null,
+    hostFallback = false,
   } = query;
   const isReadOnly = annotations.readOnlyHint ?? annotations.readOnly;
   const isDestructive = annotations.destructiveHint ?? annotations.destructive;
@@ -299,6 +302,11 @@ export function decide(query: PermissionQuery): Verdict {
             "The server says this tool only reads, so the user confirms it first.",
         }
       : { decision: "deny", reason: PLAN_REFUSAL };
+  }
+
+  // Neither an earlier Always nor an allow rule covers it: the user agrees to each command that leaves for the host.
+  if (hostFallback) {
+    return { decision: "ask", reason: "This runs a command on the user's computer, so the user is asked for this one command." };
   }
 
   if (rules.some((rule) => rule.effect === "allow" && allows(rule, call))) {

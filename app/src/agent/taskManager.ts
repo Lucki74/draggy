@@ -97,6 +97,10 @@ export interface TaskHost {
   checkBudget?: (model: string) => Promise<string | null>;
   /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
   commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
+  /** Resolves when the sandbox setup that is running ends. */
+  sandboxSettled?: () => Promise<void>;
+  /** Runs the sandbox setup the user chose on a command's card. */
+  setUpSandbox?: () => Promise<void>;
   t: (key: string) => string;
 }
 
@@ -634,8 +638,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
       const base = context?.environment ?? host.getEnvironment();
       const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
-      const environment = host.commandPlace
-        ? { ...base, commandSandbox: await Promise.race([host.commandPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
+      const readPlace = host.commandPlace;
+      const environment = readPlace
+        ? { ...base, commandSandbox: await Promise.race([readPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
         : base;
       if (controller.signal.aborted) return;
 
@@ -699,6 +704,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const childCosts: Promise<TurnCost | undefined>[] = [];
       const callbacks: AgentHost = {
         t: host.t,
+        commandPlace: readPlace && (() => readPlace(yolo)),
+        sandboxSettled: host.sandboxSettled,
+        setUpSandbox: host.setUpSandbox,
         runHooks: hooks.runHooks,
         runLifecycleHook: hooks.runLifecycleHook,
         getPlan: () => host.getSession(chatId)?.plan ?? null,

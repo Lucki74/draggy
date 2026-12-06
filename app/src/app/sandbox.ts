@@ -26,6 +26,20 @@ export interface SandboxState {
 /** macOS, where Draggy has no command sandbox, known before the status arrives so texts can say so from the start. */
 export const NO_SANDBOX = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
 
+/** The text that names each reason no sandbox can start, for the notice and a command's card. */
+export const UNAVAILABLE = {
+  arch: "sandboxUnavailableArch",
+  noKvm: "sandboxUnavailableNoKvm",
+  kvmDenied: "sandboxUnavailableKvmDenied",
+  noLauncher: "sandboxUnavailableNoLauncher",
+  noLibkrun: "sandboxUnavailableNoLibkrun",
+  noZstd: "sandboxUnavailableNoZstd",
+  noWsl: "sandboxUnavailableNoWsl",
+  wslOld: "sandboxUnavailableWslOld",
+  noVirtualization: "sandboxUnavailableNoVirtualization",
+  restartPending: "sandboxUnavailableRestartPending",
+} as const;
+
 let state: SandboxState = {
   status: { state: "loading" },
   checking: false,
@@ -82,46 +96,71 @@ export function recheckSandbox(): void {
   if (state.status.state === "failed" && !state.checking) void refreshSandbox();
 }
 
+/** The setup that is running, WSL's step and the download after it as one, so a command can wait for all of it. */
+let setup: Promise<void> | null = null;
+
+/** Starts a setup unless one runs, and resolves when it ends. `installing` stays true until the status after it is read. */
+function startSetup(run: (api: NonNullable<Window["draggy"]>["sandbox"]) => Promise<void>): Promise<void> {
+  const api = window.draggy?.sandbox;
+  if (!api) return Promise.resolve();
+  setup ??= (async () => {
+    publish({ installing: true, failure: null, wslOffline: false });
+    try {
+      await run(api);
+    } finally {
+      setup = null;
+      publish({ installing: false });
+    }
+  })();
+  return setup;
+}
+
+/** Resolves when the running setup ends, at once when none runs. */
+export function whenSetUp(): Promise<void> {
+  return setup ?? Promise.resolve();
+}
+
 /** Windows: runs the installer's WSL step, which shows Windows' administrator prompt. Call it only after the user
  * agreed. A No at the prompt changes nothing; when no restart is needed, the download follows at once. */
-export async function installWsl(): Promise<void> {
-  const api = window.draggy?.sandbox;
-  if (!api || state.installing) return;
-  publish({ installing: true, failure: null, wslOffline: false });
-  let installed = false;
-  try {
-    const answer = await api.installWsl();
-    installed = answer.success;
-    publish({
-      failure: answer.success || answer.declined === true ? null : (answer.error ?? ""),
-      wslOffline: answer.offline === true,
-    });
-  } catch (error) {
-    logRendererError("sandbox", "WSL install failed", error);
-    publish({ failure: String(error) });
-  } finally {
-    publish({ installing: false });
+export function installWsl(): Promise<void> {
+  return startSetup(async (api) => {
+    let installed = false;
+    try {
+      const answer = await api.installWsl();
+      installed = answer.success;
+      publish({
+        failure: answer.success || answer.declined === true ? null : (answer.error ?? ""),
+        wslOffline: answer.offline === true,
+      });
+    } catch (error) {
+      logRendererError("sandbox", "WSL install failed", error);
+      publish({ failure: String(error) });
+    }
     await refreshSandbox();
-  }
-  // The user agreed to the download with WSL, so it follows at once unless Windows waits for a restart.
-  if (installed && state.status.state === "missing") await installSandbox();
+    // The user agreed to the download with WSL, so it follows at once unless Windows waits for a restart.
+    if (installed && state.status.state === "missing") await download(api);
+  });
 }
 
 /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
-export async function installSandbox(): Promise<void> {
-  const api = window.draggy?.sandbox;
-  if (!api || state.installing) return;
-  publish({ installing: true, failure: null, wslOffline: false });
+export function installSandbox(): Promise<void> {
+  return startSetup(download);
+}
+
+/** The setup a status asks for: WSL's step first where WSL is missing, else the download. */
+export function setUpSandbox(): Promise<void> {
+  return state.status.state === "needsWsl" ? installWsl() : installSandbox();
+}
+
+async function download(api: NonNullable<Window["draggy"]>["sandbox"]): Promise<void> {
   try {
     const answer = await api.install();
     publish({ failure: answer.success ? null : (answer.error ?? "") });
   } catch (error) {
     logRendererError("sandbox", "install failed", error);
     publish({ failure: String(error) });
-  } finally {
-    publish({ installing: false });
-    await refreshSandbox();
   }
+  await refreshSandbox();
 }
 
 /** Keeps what core reported about git in a project, after each command and when a chat opens. */
@@ -138,23 +177,28 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run: the sandbox, on this computer after a yes because no sandbox can start, on this
- * computer without asking in YOLO, or on a Mac. Undefined until the status is read: a Mac then offers no command tools,
- * Linux and Windows send commands to the sandbox, which waits or asks by its own rules. The prompt, the notice and
- * the boot all read this. */
-export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
+/** Where commands run: a ready sandbox in every mode, after a running setup. Else YOLO runs them here unasked and other
+ * modes ask for each one. Undefined until the status is read. The prompt, the notice and the boot read this. */
+export function commandSandbox(
+  status: SandboxStatus,
+  yolo: boolean,
+  setup: Pick<SandboxState, "installing" | "failure"> = { installing: false, failure: null },
+): CommandSandbox | undefined {
   if (status.state === "loading") return undefined;
   if (status.state === "macos") return "mac";
   // Auto mode skips the approvals, not the sandbox: a ready VM runs its commands too.
   if (status.state === "ready") return "vm";
-  return yolo ? "host" : "none";
+  if (setup.installing) return "settingUp";
+  if (yolo) return "host";
+  if (status.state === "failed" || status.state === "unavailable") return status.state;
+  return setup.failure === null ? "notSetUp" : "failed";
 }
 
-/** Where a turn's commands run, read when the turn starts. Only a Mac waits for the status: elsewhere the WSL probe can
- * take a minute, and a turn that starts first goes on as it did before the status existed. */
+/** Where a turn's commands run, read at its start and before each command. Only a Mac waits for the status: elsewhere
+ * the WSL probe can take a minute, and a turn that starts first goes on as before. */
 export async function commandPlace(yolo: boolean): Promise<CommandSandbox | undefined> {
   if (state.status.state === "loading" && NO_SANDBOX) await refreshSandbox();
-  return commandSandbox(state.status, yolo);
+  return commandSandbox(state.status, yolo, state);
 }
 
 /** A VM's first start takes seconds, so it boots as soon as a chat whose commands go to it is open. The chat's git

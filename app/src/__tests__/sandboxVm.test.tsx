@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
 import { SandboxGroup } from "../settings/CodePages";
-import { commandSandbox, publishGitNotice, recheckSandbox, refreshSandbox, useSandbox, useVmBoot } from "../app/sandbox";
+import { commandPlace, commandSandbox, installSandbox, publishGitNotice, recheckSandbox, refreshSandbox, useSandbox, useVmBoot, whenSetUp } from "../app/sandbox";
 import { translations } from "../translations";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
 
@@ -71,6 +71,75 @@ describe("the notice when no VM can run commands", () => {
   });
 });
 
+describe("setting the sandbox up from the chat", () => {
+  const missing = { state: "missing", bytes: 164_000_000 } as const;
+  const idle = { installing: false, failure: null };
+
+  it("names the state of the sandbox for every status, setup and mode", () => {
+    const table: [SandboxStatus, { installing: boolean; failure: string | null }, string | undefined, string | undefined][] = [
+      [{ state: "loading" }, idle, undefined, undefined],
+      [{ state: "macos" }, idle, "mac", "mac"],
+      [{ state: "ready" }, idle, "vm", "vm"],
+      [{ state: "ready" }, { installing: true, failure: "old" }, "vm", "vm"],
+      [missing, { installing: true, failure: null }, "settingUp", "settingUp"],
+      [{ state: "needsWsl", reason: "noWsl", bytes: 1 }, { installing: true, failure: null }, "settingUp", "settingUp"],
+      [missing, idle, "notSetUp", "host"],
+      [{ state: "needsWsl", reason: "wslOld", bytes: 1 }, idle, "notSetUp", "host"],
+      [missing, { installing: false, failure: "the image hash did not match" }, "failed", "host"],
+      [{ state: "failed", error: "E_UNEXPECTED" }, idle, "failed", "host"],
+      [{ state: "unavailable", reason: "noKvm" }, idle, "unavailable", "host"],
+      // An old setup failure does not hide what stops the sandbox now.
+      [{ state: "unavailable", reason: "restartPending" }, { installing: false, failure: "0x1" }, "unavailable", "host"],
+    ];
+    for (const [status, setup, asks, yolo] of table) {
+      expect([commandSandbox(status, false, setup), commandSandbox(status, true, setup)]).toEqual([asks, yolo]);
+    }
+  });
+
+  it("says while setup runs that commands wait for it, then lets a waiting command run in it", async () => {
+    const api = await withStatus(missing);
+    let finish = (_: { success: boolean }) => {};
+    api.install.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<SandboxNotice t={t} />);
+    let started: Promise<void> = Promise.resolve();
+    act(() => {
+      started = installSandbox();
+    });
+    expect(screen.getByRole("status").textContent).toBe("sandboxSettingUp");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await commandPlace(false)).toBe("settingUp");
+    let settled = false;
+    const waiting = whenSetUp().then(() => (settled = true));
+    api.status.mockResolvedValue({ state: "ready" });
+    await act(async () => finish({ success: true }));
+    await waiting;
+    await started;
+    expect(settled).toBe(true);
+    // The status after the setup is read before the wait ends, so the command goes to the sandbox.
+    expect(await commandPlace(false)).toBe("vm");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a failed setup with its error and Try again, which sets up again without asking twice", async () => {
+    const api = await withStatus(missing);
+    api.install.mockResolvedValue({ success: false, error: "the image hash did not match" } as { success: boolean });
+    render(<SandboxNotice t={t} />);
+    await act(async () => {
+      await installSandbox();
+    });
+    expect(screen.getByRole("status").textContent).toBe("sandboxSetupFailed the image hash did not match sandboxSetupFailedAsks sandboxTryAgain");
+    expect(await commandPlace(false)).toBe("failed");
+    api.install.mockResolvedValue({ success: true });
+    api.status.mockResolvedValue({ state: "ready" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.install).toHaveBeenCalledTimes(2);
+    expect(await commandPlace(false)).toBe("vm");
+  });
+});
+
 describe("a sandbox that did not answer", () => {
   const noAnswer = { state: "failed", error: "wslc.exe did not answer in 90 s" } as const;
 
@@ -108,7 +177,7 @@ describe("a sandbox that did not answer", () => {
     recheckSandbox();
     expect(api.status).toHaveBeenCalledTimes(2);
     expect(api.status).toHaveBeenLastCalledWith(undefined);
-    expect(commandSandbox(result.current.status, false)).toBe("none");
+    expect(commandSandbox(result.current.status, false)).toBe("failed");
     await act(async () => answer({ state: "ready" }));
     expect(commandSandbox(result.current.status, false)).toBe("vm");
   });
@@ -160,10 +229,8 @@ describe("setting up the sandbox on Windows", () => {
     api.installWsl.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     render(<SandboxNotice t={t} />);
     await setUpWsl();
-    const button = screen.getByRole("button", { name: "sandboxInstalling" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.click(button);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("sandboxSettingUp");
+    expect(screen.queryByRole("button")).toBeNull();
     expect(api.installWsl).toHaveBeenCalledTimes(1);
     await act(async () => finish({ success: true }));
   });
@@ -195,18 +262,32 @@ describe("setting up the sandbox on Windows", () => {
     api.installWsl.mockResolvedValue({ success: false, error: "WSL's installer failed: exit code 0x1" });
     await setUpWsl();
     expect(screen.getByRole("status").textContent).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1");
-    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
     expect(api.installWsl).toHaveBeenCalledTimes(2);
+    // Try again runs WSL's step once more, behind Windows' own prompt, without asking twice.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.installWsl).toHaveBeenCalledTimes(3);
+    // A step that works clears the failure, so it does not carry into the next test.
+    api.installWsl.mockResolvedValue({ success: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
   });
 
-  it("shows the failure, then that Windows reports no internet, and keeps the button", async () => {
+  it("shows the failure, then that Windows reports no internet, and offers to try again", async () => {
     const api = await withStatus({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 });
     render(<SandboxNotice t={t} />);
     api.installWsl.mockResolvedValue({ success: false, offline: true, error: "WSL's installer failed: exit code 0x1" });
     await setUpWsl();
     const text = screen.getByRole("status").textContent;
     expect(text).toContain("sandboxSetupFailed WSL's installer failed: exit code 0x1 sandboxWslOffline");
-    expect(screen.getByRole("button", { name: "sandboxWslSetUp" })).toBeTruthy();
+    api.installWsl.mockResolvedValue({ success: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
+    });
+    expect(api.installWsl).toHaveBeenCalledTimes(2);
   });
 
   it("does not blame the internet for a download that fails after WSL's step did", async () => {
@@ -219,10 +300,10 @@ describe("setting up the sandbox on Windows", () => {
       await refreshSandbox();
     });
     api.install.mockResolvedValue({ success: false, error: "the image hash did not match" } as { success: boolean });
-    fireEvent.click(screen.getByRole("button", { name: "sandboxSetUp" }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "sandboxConfirmDownload" }));
+      fireEvent.click(screen.getByRole("button", { name: "sandboxTryAgain" }));
     });
+    expect(api.install).toHaveBeenCalledTimes(1);
     const text = screen.getByRole("status").textContent;
     expect(text).toContain("sandboxSetupFailed the image hash did not match");
     expect(text).not.toContain("sandboxWslOffline");
@@ -276,8 +357,9 @@ describe("setting up the sandbox on Windows", () => {
       { state: "unavailable", reason: "restartPending" },
       { state: "failed", error: "E_UNEXPECTED" },
     ] as const;
+    const places = { needsWsl: "notSetUp", unavailable: "unavailable", failed: "failed" } as const;
     for (const status of windows) {
-      expect(commandSandbox(status, false)).toBe("none");
+      expect(commandSandbox(status, false)).toBe(places[status.state]);
       expect(commandSandbox(status, true)).toBe("host");
       await withStatus(status);
       const lead = status.state === "failed" ? "sandboxNoAnswer" : "sandboxFallback";
@@ -323,7 +405,7 @@ describe("booting the VM when a chat opens", () => {
 
   it("leaves it alone when it is not set up or the chat runs no commands", async () => {
     const api = await withStatus({ state: "missing", bytes: 1 });
-    renderHook(() => useVmBoot({ ...chat, commands: "none" }));
+    renderHook(() => useVmBoot({ ...chat, commands: "notSetUp" }));
     renderHook(() => useVmBoot({ ...chat, runsCommands: false }));
     expect(api.prepare).not.toHaveBeenCalled();
   });
@@ -363,7 +445,7 @@ describe("the network setting", () => {
 });
 
 describe("what a sandbox did to git", () => {
-  const chat = { commands: "none" as const, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
+  const chat = { commands: "unavailable" as const, runsCommands: true, workspaceId: "project-7", chatId: "chat-1", chatFolder: false, network: false };
   const withValues = (key: string) => `${key} {path}{file}{error}{count}`;
   const none: GitNotice = { planted: [], changed: [], more: 0, gitOff: null };
 
@@ -467,13 +549,13 @@ describe("where a turn's commands run while the status loads", () => {
   });
 
   it.each([
-    { state: "failed", error: "E_UNEXPECTED" },
-    { state: "missing", bytes: 154_000_000 },
-  ] as const)("on Windows with the sandbox $state, every command asks first", async (failed) => {
+    [{ state: "failed", error: "E_UNEXPECTED" }, "failed"],
+    [{ state: "missing", bytes: 154_000_000 }, "notSetUp"],
+  ] as const)("on Windows with the sandbox %o, every command asks first", async (failed, place) => {
     const { sandbox, answer } = await loadingOn(WINDOWS);
     const read = sandbox.refreshSandbox();
     answer(failed);
     await read;
-    expect(await sandbox.commandPlace(false)).toBe("none");
+    expect(await sandbox.commandPlace(false)).toBe(place);
   });
 });
