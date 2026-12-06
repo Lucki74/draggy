@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { forgetRemoteModelInfo } from "../llama";
 import { providerOf } from "../ai/providers";
-import type { DiscoveredServer, ProviderCatalogEntry, ProviderFailure, ProviderInstance } from "../types";
+import type { DiscoveredServer, ProviderCatalogEntry, ProviderFailure, ProviderInstance, ScanProgress } from "../types";
 import { logRendererEvent, swallowed } from "../logger";
 
 const listeners = new Set<() => void>();
@@ -29,6 +29,13 @@ function providersChanged() {
 type Api = NonNullable<NonNullable<Window["draggy"]>["providers"]>;
 const api = (): Api | undefined => (typeof window === "undefined" ? undefined : window.draggy?.providers);
 
+/** Where the last scan stands: running with its latest progress, done with its counts, or failed. */
+export type ScanState =
+  | { phase: "idle" }
+  | { phase: "scanning"; progress: ScanProgress | null }
+  | { phase: "done"; checked: number; found: number }
+  | { phase: "failed" };
+
 export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: false; error: ProviderFailure };
 
 /** The providers the user set up, the catalog to add from, and the servers found on this computer.
@@ -37,7 +44,7 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
   const [instances, setInstances] = useState<ProviderInstance[]>([]);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [servers, setServers] = useState<DiscoveredServer[]>([]);
-  const [scanning, setScanning] = useState(false);
+  const [scanState, setScanState] = useState<ScanState>({ phase: "idle" });
 
   const reload = useCallback(async () => {
     const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
@@ -47,10 +54,19 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
   const scan = useCallback(async () => {
     const providers = api();
     if (!providers) return;
-    setScanning(true);
+    setScanState({ phase: "scanning", progress: null });
+    // A report can land after the answer; it never turns a finished scan back into a running one.
+    const stop = providers.onScanProgress?.((progress) =>
+      setScanState((state) => (state.phase === "scanning" ? { phase: "scanning", progress } : state)),
+    );
     const answer = await providers.scan().catch(swallowed("providers", "the main process already logged this call", null));
-    if (answer?.success) setServers(answer.servers);
-    setScanning(false);
+    stop?.();
+    if (answer?.success) {
+      setServers(answer.servers);
+      setScanState({ phase: "done", checked: answer.checked, found: answer.servers.length });
+    } else {
+      setScanState({ phase: "failed" });
+    }
   }, []);
 
   useEffect(() => {
@@ -89,7 +105,8 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     instances,
     catalog,
     servers,
-    scanning,
+    scanState,
+    scanning: scanState.phase === "scanning",
     scan,
     add: (input: Parameters<Api["add"]>[0]) => change((p) => p.add(input)),
     update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),

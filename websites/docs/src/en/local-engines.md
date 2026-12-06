@@ -11,7 +11,7 @@ The Draggy engine comes first, with the models you downloaded in `Settings → M
 > [!NOTE]
 > The colibri engine is for large mixture-of-experts models that do not fit in memory. It reads parts of the model from the drive as it goes, so it is slow.
 
-Start the server, then press **Scan**. Draggy tries each one's usual port on this computer and lists the models it finds. For a server on another port or another machine, set its **Address** under **Advanced**. Some servers share a default port (colibri, vLLM and Lemonade on 8000; llama.cpp, LocalAI and llamafile on 8080), so a scan can list the wrong one.
+Start the server, then press **Scan**. Draggy tries each one's usual port on this computer and other common ports, and lists the servers that answer with a model list. One it cannot name shows as **OpenAI-compatible server**. For a server on another port or another machine, set its **Address** under **Advanced**. Some servers share a default port (colibri, vLLM and Lemonade on 8000; llama.cpp, LocalAI and llamafile on 8080), so a scan can list the wrong one.
 
 ## Local API
 
