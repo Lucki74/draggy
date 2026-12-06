@@ -134,15 +134,10 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         return Ok(result);
     }
 
-    let outside = flag(options, "outsideSandbox");
-    let sandboxed = if from_chat {
-        !outside
-    } else {
-        flag(options, "sandbox") && !outside
-    };
+    let place = route(from_chat, options, cfg!(any(target_os = "linux", windows)));
     // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
     #[cfg(any(target_os = "linux", windows))]
-    if sandboxed {
+    if place == Route::Vm {
         if flag(options, "background") {
             return Ok(refused(
                 "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
@@ -168,7 +163,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
     // macOS has no sandbox yet: a boxed command is refused, so the model asks to run it outside.
-    if sandboxed {
+    if place != Route::Host {
         return Ok(refused(launch::NO_SANDBOX));
     }
 
@@ -224,6 +219,24 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     Ok(commands::run(tasks_manager(&app), request).await)
 }
 
+/// Where a command goes. One meant for the sandbox never falls through to this computer.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    Vm,
+    Refused,
+    Host,
+}
+
+/// A chat's own folder is always sandboxed unless the user approved running outside it.
+fn route(from_chat: bool, options: Option<&Value>, has_vm: bool) -> Route {
+    let sandboxed = !flag(options, "outsideSandbox") && (from_chat || flag(options, "sandbox"));
+    match (sandboxed, has_vm) {
+        (false, _) => Route::Host,
+        (true, true) => Route::Vm,
+        (true, false) => Route::Refused,
+    }
+}
+
 async fn commands_detach(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(commands::detach(&text(args.first())))
 }
@@ -261,4 +274,70 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
         .ok_or_else(|| "That chat has no folder.".to_owned())?;
     fs::create_dir_all(&dir).map_err(|_| "The chat folder could not be created.".to_owned())?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(sandbox: Option<bool>, outside: Option<bool>) -> Value {
+        let mut options = serde_json::Map::new();
+        if let Some(sandbox) = sandbox {
+            options.insert("sandbox".into(), json!(sandbox));
+        }
+        if let Some(outside) = outside {
+            options.insert("outsideSandbox".into(), json!(outside));
+        }
+        Value::Object(options)
+    }
+
+    #[test]
+    fn routes_each_command_by_its_options() {
+        let table = [
+            // (from chat, sandbox, outsideSandbox, has a VM) -> route
+            (false, None, None, true, Route::Host),
+            (false, Some(false), None, true, Route::Host),
+            (false, Some(true), None, true, Route::Vm),
+            (false, Some(true), None, false, Route::Refused),
+            (false, Some(true), Some(true), true, Route::Host),
+            (true, None, None, true, Route::Vm),
+            (true, Some(false), None, true, Route::Vm),
+            (true, None, None, false, Route::Refused),
+            (true, None, Some(true), true, Route::Host),
+            (true, Some(true), Some(true), false, Route::Host),
+        ];
+        for (from_chat, sandbox, outside, has_vm, want) in table {
+            let options = options(sandbox, outside);
+            assert_eq!(
+                route(from_chat, Some(&options), has_vm),
+                want,
+                "chat {from_chat} sandbox {sandbox:?} outside {outside:?} vm {has_vm}"
+            );
+        }
+        assert_eq!(route(false, None, true), Route::Host);
+        assert_eq!(route(true, None, false), Route::Refused);
+    }
+
+    #[test]
+    fn a_sandboxed_command_never_routes_to_the_host() {
+        let flags = [None, Some(false), Some(true)];
+        for from_chat in [false, true] {
+            for sandbox in flags {
+                for outside in flags {
+                    for has_vm in [false, true] {
+                        let options = options(sandbox, outside);
+                        let sandboxed =
+                            outside != Some(true) && (from_chat || sandbox == Some(true));
+                        if sandboxed {
+                            assert_ne!(
+                                route(from_chat, Some(&options), has_vm),
+                                Route::Host,
+                                "chat {from_chat} sandbox {sandbox:?} vm {has_vm}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
