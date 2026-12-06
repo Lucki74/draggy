@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -14,7 +14,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, Progress, ports};
-use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
+use draggy_providers::http::{
+    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, TransportError, read_text,
+};
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, Keystore, KvStore, Registry};
 use draggy_providers::remote_catalog::{
@@ -328,6 +330,120 @@ fn draggys_own_ports_are_left_out_of_the_scan() {
     assert!(!scanned.contains(&8080));
     assert!(!scanned.contains(&5173));
     assert!(scanned.contains(&11434));
+}
+
+/// Local servers that stream each body in 64 KiB chunks and count what is read. Any other URL gets a 404.
+struct StreamingNet {
+    routes: Vec<(&'static str, Arc<[u8]>)>,
+    read: Arc<AtomicUsize>,
+}
+
+impl StreamingNet {
+    fn new(routes: Vec<(&'static str, Vec<u8>)>) -> Self {
+        Self {
+            routes: routes
+                .into_iter()
+                .map(|(url, body)| (url, body.into()))
+                .collect(),
+            read: Arc::default(),
+        }
+    }
+}
+
+/// A model listing of exactly `size` bytes, padded with spaces that JSON allows after the value.
+fn listing(size: usize) -> Vec<u8> {
+    let item = r#"{"id":"m","object":"model"},"#;
+    let items = item.repeat((size - 64) / item.len());
+    let body = format!(
+        r#"{{"object":"list","data":[{}]}}"#,
+        items.trim_end_matches(',')
+    );
+    let mut body = body.into_bytes();
+    body.resize(size, b' ');
+    body
+}
+
+struct Chunks {
+    body: Arc<[u8]>,
+    at: usize,
+    read: Arc<AtomicUsize>,
+}
+
+impl ByteStream for Chunks {
+    fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        let end = (self.at + 64 * 1024).min(self.body.len());
+        let chunk = self.body[self.at..end].to_vec();
+        self.at = end;
+        self.read.fetch_add(chunk.len(), Ordering::SeqCst);
+        Ok((!chunk.is_empty()).then_some(chunk))
+    }
+
+    fn cancel(&mut self) {
+        self.at = self.body.len();
+    }
+}
+
+impl HttpClient for &StreamingNet {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let (head, mut body) = self.open(request)?;
+        Ok(HttpResponse {
+            status: head.status,
+            headers: head.headers,
+            body: read_text(body.as_mut())?,
+        })
+    }
+
+    fn open(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
+        let route = self
+            .routes
+            .iter()
+            .find(|(url, _)| request.url.ends_with(url));
+        let head = HttpHead {
+            status: if route.is_some() { 200 } else { 404 },
+            headers: BTreeMap::new(),
+        };
+        let body = Chunks {
+            body: route.map_or_else(|| Arc::from([]), |(_, body)| body.clone()),
+            at: 0,
+            read: self.read.clone(),
+        };
+        Ok((head, Box::new(body)))
+    }
+}
+
+#[test]
+fn a_probe_stops_reading_a_body_past_one_mebibyte() {
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(4 * 1024 * 1024))]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert!(found.is_empty(), "a cut-off listing is not a server");
+    assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024);
+}
+
+#[test]
+fn a_probe_reads_a_listing_of_one_mebibyte_but_not_one_byte_more() {
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024))]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].base_url, "http://127.0.0.1:3000/v1");
+
+    let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024 + 1))]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert!(found.is_empty());
+}
+
+#[test]
+fn a_huge_metrics_page_does_not_hide_vllm_on_port_8000() {
+    let net = StreamingNet::new(vec![
+        (":8000/metrics", vec![b'#'; 2 * 1024 * 1024]),
+        (":8000/version", br#"{"version":"0.11.0"}"#.to_vec()),
+    ]);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[8000], |_| {});
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].server_type, "vllm");
+    assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024 + 64);
 }
 
 /// The Ed25519 pair the signed-catalog cases sign with, from a fixed seed so every run is the same.
