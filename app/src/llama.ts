@@ -5,6 +5,7 @@ import type { PromptProfile } from "./prompts";
 import { logSwallow, newCorrelationId, swallowed } from "./logger";
 import { readTokenUsage, type TokenUsage } from "./stats/tokenUsage";
 import { uiFill } from "./i18n";
+import { ratioFor } from "./agent/contextFit";
 
 /** How long the GGUF engine is asked to keep a model resident. The engine itself has no such
  * setting; kept only so callers built around the idea need no changes. */
@@ -320,12 +321,13 @@ export function foldWindow(
 /** Tokens a window keeps free above the prompt for the reply. */
 export const REPLY_HEADROOM_TOKENS = 2048;
 
+/** The smallest window that holds `promptTokens` and a reply. */
 export function pickContextSize(
-  charEstimate: number,
+  promptTokens: number,
   maxContext: number | null,
 ): number {
   const cap = windowCeiling(maxContext);
-  const needed = Math.ceil(charEstimate / 4) + REPLY_HEADROOM_TOKENS;
+  const needed = Math.ceil(promptTokens) + REPLY_HEADROOM_TOKENS;
 
   for (const bucket of CONTEXT_BUCKETS) {
     if (bucket >= needed) return Math.min(bucket, cap);
@@ -350,7 +352,7 @@ function syncFixedContext(fixedContext?: number | "max" | null): void {
 
 export function contextSizeFor(
   model: string,
-  charEstimate: number,
+  promptTokens: number,
   maxContext: number | null,
   fixedContext?: number | "max" | null,
 ): number {
@@ -368,7 +370,7 @@ export function contextSizeFor(
   }
   const size = underCeiling(model, Math.max(
     loadedContextSizes.get(model) ?? 0,
-    pickContextSize(charEstimate, maxContext),
+    pickContextSize(promptTokens, maxContext),
   ));
   loadedContextSizes.set(model, size);
   return size;
@@ -409,7 +411,7 @@ export function growContext(model: string, maxContext: number | null, from = 0):
  * tally, and with it force a reload later. */
 export function peekContextSize(
   model: string,
-  charEstimate: number,
+  promptTokens: number,
   maxContext: number | null,
   fixedContext?: number | "max" | null,
 ): number {
@@ -419,7 +421,7 @@ export function peekContextSize(
   if (typeof fixedContext === "number") {
     return fixedContext;
   }
-  return underCeiling(model, Math.max(loadedContextSizes.get(model) ?? 0, pickContextSize(charEstimate, maxContext)));
+  return underCeiling(model, Math.max(loadedContextSizes.get(model) ?? 0, pickContextSize(promptTokens, maxContext)));
 }
 
 /** Requests generating right now, anywhere in the app. A measurement waits for none of them and
@@ -648,9 +650,10 @@ export async function warmModel(
   if (typeof window === "undefined" || isRemote(name)) return;
 
   const info = await getModelInfo(name);
+  // Before a start there is no engine to count with, so the model's last real count stands in.
   const numCtx = contextSizeFor(
     name,
-    charEstimate + SYSTEM_PROMPT_CHARS,
+    Math.ceil((charEstimate + SYSTEM_PROMPT_CHARS) / ratioFor(name)),
     info?.contextLength ?? null,
     fixedContext,
   );

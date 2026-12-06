@@ -1,4 +1,5 @@
-import { CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE } from "./compaction";
+import { COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE } from "./compaction";
+import { FALLBACK_CHARS_PER_TOKEN } from "./contextFit";
 
 /** What the context window is spent on. The model reports one number; the parts are measured from
  * what Draggy sent and scaled to add up to it. */
@@ -55,7 +56,8 @@ const FIXED: Exclude<ContextCategory, "messages">[] = [
   "summary",
 ];
 
-export const tokensOf = (chars: number) => Math.max(0, Math.ceil(chars / CHARS_PER_TOKEN));
+export const tokensOf = (chars: number, charsPerToken = FALLBACK_CHARS_PER_TOKEN) =>
+  Math.max(0, Math.ceil(chars / charsPerToken));
 
 /** Splits a measured count: fixed parts estimated from length, the conversation gets the rest.
  * Overshooting estimates are scaled down together, never below zero. */
@@ -63,14 +65,16 @@ export function measureBreakdown(
   parts: PromptParts,
   measuredTokens: number,
   conversationChars = 0,
+  charsPerToken = FALLBACK_CHARS_PER_TOKEN,
 ): ContextBreakdown {
+  const tokens = (chars: number) => tokensOf(chars, charsPerToken);
   const fixed: Omit<ContextBreakdown, "messages"> = {
-    system: tokensOf(parts.systemChars),
-    tools: tokensOf(parts.toolChars),
-    memory: tokensOf(parts.memoryChars),
-    skills: tokensOf(parts.skillChars),
-    loadedSkills: tokensOf(parts.loadedSkillChars ?? 0),
-    summary: tokensOf(parts.summaryChars),
+    system: tokens(parts.systemChars),
+    tools: tokens(parts.toolChars),
+    memory: tokens(parts.memoryChars),
+    skills: tokens(parts.skillChars),
+    loadedSkills: tokens(parts.loadedSkillChars ?? 0),
+    summary: tokens(parts.summaryChars),
   };
 
   const total = (values: Omit<ContextBreakdown, "messages">) =>
@@ -79,7 +83,7 @@ export function measureBreakdown(
 
   // Nothing measured: an estimate of everything is the best there is.
   if (!(measuredTokens > 0)) {
-    return { ...fixed, messages: tokensOf(conversationChars) };
+    return { ...fixed, messages: tokens(conversationChars) };
   }
 
   if (fixedTotal <= measuredTokens) {
@@ -173,10 +177,11 @@ export function compactBudgetChars(
   limitTokens: number | null,
   paid: boolean,
   fixedTokens: number,
+  charsPerToken = FALLBACK_CHARS_PER_TOKEN,
 ): number {
   const threshold = compactThreshold(windowTokens, limitTokens, paid);
   if (!threshold) return 0;
-  return Math.max(1, (threshold.tokens - fixedTokens) * CHARS_PER_TOKEN);
+  return Math.max(1, Math.floor((threshold.tokens - fixedTokens) * charsPerToken));
 }
 
 /** Every token sent is billed on every turn, so a paid provider's huge window is folded long before it fills. */

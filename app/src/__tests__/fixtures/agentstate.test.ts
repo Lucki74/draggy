@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  CHARS_PER_TOKEN,
   COMPACT_RESERVE_MAX,
   COMPACT_RESERVE_SHARE,
   KEEP_RECENT_MESSAGES,
@@ -39,6 +38,7 @@ import {
   tokensOf,
 } from "../../agent/contextBreakdown";
 import type { PromptParts } from "../../agent/contextBreakdown";
+import { FALLBACK_CHARS_PER_TOKEN, charsPerToken } from "../../agent/contextFit";
 import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation } from "../../agent/resume";
 import type { SearchStep } from "../../types";
 import { chooseChannel, looksLikeCall, readRepair, repairPrompt, repairSchema } from "../../agent/toolChannel";
@@ -181,7 +181,7 @@ function compactionCase(input: Json): unknown {
   switch (input.op) {
     case "constants":
       return {
-        CHARS_PER_TOKEN,
+        FALLBACK_CHARS_PER_TOKEN,
         COMPACT_RESERVE_SHARE,
         COMPACT_RESERVE_MAX,
         KEEP_RECENT_MESSAGES,
@@ -202,7 +202,7 @@ function compactionCase(input: Json): unknown {
     case "planManual":
       return planManualCompaction(messages, existing);
     case "foldedTokens":
-      return foldedTokens(messages, input.plan as CompactionPlan);
+      return foldedTokens(messages, input.plan as CompactionPlan, ratioOf(input));
     case "renderTranscript":
       return renderTranscript(messages);
     case "buildSummaryMessages":
@@ -271,12 +271,22 @@ async function requestBody(input: Json): Promise<unknown> {
 // contextBreakdown
 // ---------------------------------------------------------------------------------------------------------------
 
+/** The case's characters per token; absent means the fallback, as before any real count. */
+const ratioOf = (input: Json) => (input.charsPerToken ?? undefined) as number | undefined;
+
 function contextCase(input: Json): unknown {
   switch (input.op) {
     case "tokensOf":
-      return tokensOf(input.chars as number);
+      return tokensOf(input.chars as number, ratioOf(input));
+    case "charsPerToken":
+      return charsPerToken((input.checkpoint ?? null) as { tokens: number; chars: number } | null);
     case "measureBreakdown":
-      return measureBreakdown(input.parts as PromptParts, input.measured as number, (input.conversationChars ?? 0) as number);
+      return measureBreakdown(
+        input.parts as PromptParts,
+        input.measured as number,
+        (input.conversationChars ?? 0) as number,
+        ratioOf(input),
+      );
     case "describeContextWindow":
       return describeContextWindow(input.input as Parameters<typeof describeContextWindow>[0]);
     case "compactThreshold":
@@ -291,7 +301,19 @@ function contextCase(input: Json): unknown {
         (input.limit ?? null) as number | null,
         Boolean(input.paid),
         (input.fixed ?? 0) as number,
+        ratioOf(input),
       );
+    case "compactionTrigger": {
+      // The automatic fold as the task manager runs it: the budget for the window, then the plan against it.
+      const budgetChars = compactBudgetChars(
+        input.window as number,
+        (input.limit ?? null) as number | null,
+        false,
+        input.fixed as number,
+        ratioOf(input),
+      );
+      return { budgetChars, plan: planCompaction(input.messages as Message[], { existing: null, budgetChars }) };
+    }
     case "maxLimitFor":
       return maxLimitFor(input.window as number);
     case "parseTokenCount": {

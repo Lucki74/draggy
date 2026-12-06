@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateChars, measureTurn, prepareTurn, runAgentTurn } from "../agent/agentLoop";
 import type { TurnInput } from "../agent/agentLoop";
 import type { LiveTurn } from "../agent/liveTurn";
+import { FALLBACK_CHARS_PER_TOKEN } from "../agent/contextFit";
 import {
   beginLlamaWork,
   forgetContextSize,
@@ -87,7 +88,7 @@ function installGguf(options: {
 /** The window the model would be loaded at for this input, as a turn works it out. */
 async function windowFor(request: TurnInput) {
   const turn = await prepareTurn(request);
-  return peekContextSize(MODEL, estimateChars(turn.wire), 32768);
+  return peekContextSize(MODEL, Math.ceil(estimateChars(turn.wire) / FALLBACK_CHARS_PER_TOKEN), 32768);
 }
 
 beforeEach(() => {
@@ -106,8 +107,10 @@ afterEach(() => {
 describe("counting the next turn", () => {
   it("asks the model for one token of the very prompt a turn sends, and reports its count", async () => {
     const request = input();
-    const size = await windowFor(request);
+    let size = 0;
     const chats = installGguf({ loadedAt: () => size, chat: () => json({ usage: { prompt_tokens: 1234 } }) });
+    // Worked out with the engine in place, as the prompt a loaded model gets is the one counted.
+    size = await windowFor(request);
 
     const counted = await measureTurn(request, { signal: new AbortController().signal, allowLoad: false });
 
