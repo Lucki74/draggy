@@ -54,11 +54,15 @@ const closedMidPrompt = (step: SearchStep): ChatSession => ({
   ],
 });
 
-async function restore(step: SearchStep) {
-  bridge.stored = [closedMidPrompt(step)];
+async function load(session: ChatSession) {
+  bridge.stored = [session];
   const { result } = renderHook(() => useSessions());
   await waitFor(() => expect(result.current.hydrated).toBe(true));
-  return result.current.sessions[0].messages[1].steps![0];
+  return result.current.sessions[0];
+}
+
+async function restore(step: SearchStep) {
+  return (await load(closedMidPrompt(step))).messages[1].steps![0];
 }
 
 afterEach(cleanup);
@@ -98,10 +102,46 @@ describe("a prompt left waiting when Draggy closed", () => {
     expect(step.subagent?.steps[0].answer).toBe("no");
   });
 
-  it("tells the model on Resume that the question was never answered", async () => {
-    const step = await restore(question);
+  it("closes an approval in a helper an older build already stopped", async () => {
+    const helper: SearchStep = {
+      id: "s1",
+      type: "subagent",
+      content: "Helper",
+      isComplete: true,
+      subagent: { task: "tidy", label: "Helper", status: "stopped", readOnly: false, toolCount: 1, steps: [{ ...approval, isComplete: true }] },
+    };
+    const step = await restore(helper);
 
-    expect(buildResumeMessage([step])).toContain("Which database should I use? No answer came");
+    expect(step.subagent?.steps[0].answer).toBe("no");
+  });
+
+  it("still offers Resume on the reply the prompt cut short", async () => {
+    const reply = (await load(closedMidPrompt(approval))).messages[1];
+
+    expect(reply.interrupted).toBe(true);
+  });
+
+  it("closes a question in an earlier reply the user chatted past", async () => {
+    const session = closedMidPrompt({ ...question, isComplete: true });
+    session.messages.push({ id: "u2", role: "user", content: "never mind" }, { id: "r2", role: "assistant", content: "Fine." });
+    const step = (await load(session)).messages[1].steps![0];
+
+    expect(step.reply).toBe("cancelled");
+  });
+
+  it("closes an approval in an older version of the reply", async () => {
+    const session = closedMidPrompt(approval);
+    session.messages[1] = { id: "r1", role: "assistant", content: "Done.", versions: [{ content: "", steps: [approval] }] };
+    const step = (await load(session)).messages[1].versions![0].steps![0];
+
+    expect(step.answer).toBe("no");
+    expect(step.isComplete).toBe(true);
+  });
+
+  it("tells the model on Resume that the question was never answered", async () => {
+    const step = await restore({ ...question, question: { ...question.question!, more: [{ text: "Which port", options: [], multiple: false }] } });
+
+    expect(buildResumeMessage([step])).toContain('The user did not answer "Which database should I use?" and "Which port".');
   });
 
   it("tells the model on Resume that the call was never approved", async () => {
