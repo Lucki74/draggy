@@ -810,10 +810,12 @@ export function AddProvider({
   }, [refused]);
   const needle = query.trim().toLowerCase();
   // Accounts are signed in to from their own group, never added with a key. The generic server only names found
-  // servers, which have an address; Custom is the way to add one by hand.
-  const shown = catalog.filter(
-    (entry) => entry.kind !== "account" && entry.id !== GENERIC && (!needle || entry.name.toLowerCase().includes(needle)),
-  );
+  // servers, which have an address; Custom is the way to add one by hand, and it leads the list.
+  const shown = catalog
+    .filter(
+      (entry) => entry.kind !== "account" && entry.id !== GENERIC && (!needle || entry.name.toLowerCase().includes(needle)),
+    )
+    .sort((a, b) => Number(b.id === "custom") - Number(a.id === "custom"));
 
   const planOf = (entry: ProviderCatalogEntry) =>
     onPlan && entry.vendor ? catalog.find((other) => other.kind === "account" && other.vendor === entry.vendor) : undefined;

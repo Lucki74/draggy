@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ProvidersPage from "../settings/ProvidersPage";
 import { translations } from "../translations";
 import type { DiscoveredServer, ProviderCatalogEntry, ProviderInstance, ScanProgress } from "../types";
@@ -364,6 +364,15 @@ describe("the Providers page", () => {
     await screen.findByText("Mistral");
     const shown = [...container.querySelectorAll("[data-icon]")].map((icon) => (icon as HTMLElement).dataset.icon);
     expect(shown).toEqual(expect.arrayContaining(["openai", "lmstudio", "mistral"]));
+  });
+
+  it("lists the keyed providers with no heading, and offers a custom provider first", async () => {
+    stubMain({ catalog: [entry("openai", { name: "OpenAI" }), entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true })] });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    const list = (await screen.findByRole("button", { name: "OpenAI" })).closest("ul")!;
+    expect(screen.queryByText(/api keys/i)).toBeNull();
+    expect(within(list).getAllByRole("button").map((item) => item.textContent)).toEqual(["Custom (OpenAI-compatible)", "OpenAI"]);
   });
 
   it("marks a provider whose curated models grew with a new badge", async () => {

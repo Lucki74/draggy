@@ -13,11 +13,13 @@ use tracing::info;
 use url::Url;
 
 use crate::catalog::{Catalog, CatalogEntry};
-use crate::http::{HttpClient, HttpRequest, HttpResponse, Method};
+use crate::http::{ByteStream, HttpClient, HttpRequest, Method};
 use crate::js::truthy;
 
 const HOST: &str = "127.0.0.1";
 const TIMEOUT_MS: u64 = 400;
+/// The most of an answer a probe reads. A local server could stream megabytes within the timeout.
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// The dev server's port, which is never probed while Draggy runs in development.
 const DEV_PORT: u16 = 5173;
 /// Ports where other local servers and OpenAI-compatible proxies often listen, probed after the catalog's own.
@@ -223,13 +225,13 @@ impl<H: HttpClient> Discovery<H> {
             body: None,
             timeout_ms: Some(TIMEOUT_MS),
         };
-        match self.http.send(&request) {
+        match self.http.open(&request) {
             Err(_) => Probe::Refused,
-            Ok(response) if !response.ok() => Probe::Answer {
+            Ok((head, _)) if !head.ok() => Probe::Answer {
                 json: None,
                 text: String::new(),
             },
-            Ok(response) => answer_of(response),
+            Ok((_, mut body)) => read_capped(body.as_mut()).map_or(Probe::Refused, answer_of),
         }
     }
 
@@ -291,11 +293,22 @@ impl<H: HttpClient> Discovery<H> {
     }
 }
 
-/// The JSON and the text of a 2xx answer. A body that is not JSON (metrics, an empty body) has no JSON.
-fn answer_of(response: HttpResponse) -> Probe {
-    let json = serde_json::from_str::<Value>(&response.body).ok();
-    Probe::Answer {
-        json,
-        text: response.body,
+/// A body as text, or None when reading fails. One that would pass `MAX_BODY_BYTES` is aborted and read as empty,
+/// so the next probe on the port still runs.
+fn read_capped(body: &mut dyn ByteStream) -> Option<String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next_chunk().ok()? {
+        if bytes.len() + chunk.len() > MAX_BODY_BYTES {
+            body.cancel();
+            return Some(String::new());
+        }
+        bytes.extend_from_slice(&chunk);
     }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The JSON and the text of a 2xx answer. A body that is not JSON (metrics, an empty body) has no JSON.
+fn answer_of(text: String) -> Probe {
+    let json = serde_json::from_str::<Value>(&text).ok();
+    Probe::Answer { json, text }
 }
