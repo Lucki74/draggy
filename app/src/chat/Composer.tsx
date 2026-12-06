@@ -964,7 +964,8 @@ export function Composer({
                             )}
 
                             {chat.isGenerating ? (
-                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" size="dense" variant="primary" onClick={onStopGeneration} />
+                                // Stop appears where Send was, so the second click of a double-click on Send lands here.
+                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" size="dense" variant="primary" onClick={(e) => e.detail < 2 && onStopGeneration()} />
                             ) : (
                                 <IconButton
                                     type="submit"
