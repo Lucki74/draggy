@@ -1488,8 +1488,15 @@ export interface DiscoveredServer {
   name: string;
   port: number;
   baseUrl: string;
-  /** Named after the port's usual server, since it answered only a model listing. */
+  /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+}
+
+/** How far a local scan has got: ports checked out of the total, and servers found so far. */
+export interface ScanProgress {
+  checked: number;
+  total: number;
+  found: number;
 }
 
 /** One limit window of a subscription plan, as Claude Code or Codex reports it; `resetsAt` in epoch seconds. */
@@ -2521,7 +2528,9 @@ declare global {
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[] }>>;
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** Hears after each port a running scan checks. */
+        onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */
         accountSignIn: (id: string) => Promise<ProviderResult<{ status: AccountStatus }>>;
         accountCancel: (id: string) => Promise<ProviderResult<object>>;

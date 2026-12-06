@@ -8,7 +8,7 @@ import { VENDOR_NAMES } from "./vendors";
 import { ProviderIcon } from "./ProviderIcon";
 import Logo from "../Logo";
 import { accountSubtitle } from "./accountSubtitle";
-import type { Providers } from "./useProviders";
+import type { Providers, ScanState } from "./useProviders";
 import type {
   AccountProgress,
   AccountStatus,
@@ -101,19 +101,57 @@ export function EngineRow({ count, t }: { count: number; t: Translate }) {
   return <RowHead on icon={<Logo className="w-5 h-5 flex-shrink-0 text-text-primary" />} name={t("draggyEngine")} subtitle={fill(t("engineSubtitle"), { count: String(count) })} />;
 }
 
+/** One count in the scan summary, in the plural form the app's language takes for it. */
+function counted(n: number, one: string, other: string): string {
+  const form = new Intl.PluralRules(document.documentElement.lang || "en").select(n);
+  return fill(form === "one" ? one : other, { n: String(n) });
+}
+
+function scanText(state: Exclude<ScanState, { phase: "idle" }>, t: Translate): string {
+  switch (state.phase) {
+    case "scanning":
+      return state.progress
+        ? fill(t("scanProgress"), { checked: String(state.progress.checked), total: String(state.progress.total) })
+        : t("scanStarting");
+    case "done":
+      return [
+        counted(state.checked, t("scanChecked_one"), t("scanChecked_other")),
+        state.found > 0 ? counted(state.found, t("scanFound_one"), t("scanFound_other")) : t("scanNoneFound"),
+      ].join(" · ");
+    case "failed":
+      return t("scanFailed");
+  }
+}
+
+/** Beside the Scan button: how far the scan has got, what it found, or that it failed. */
+export function ScanStatus({ state, t }: { state: ScanState; t: Translate }) {
+  if (state.phase === "idle") return null;
+  const color = state.phase === "failed" ? "text-danger" : "text-text-secondary";
+  return (
+    <p role="status" className={`text-xs font-medium ${color}`}>
+      {scanText(state, t)}
+    </p>
+  );
+}
+
 /** A server found on this computer and not added yet: switching it on adds it. */
-export function DiscoveredRow({ server, providers }: { server: DiscoveredServer; providers: Providers }) {
+export function DiscoveredRow({ server, providers, t }: { server: DiscoveredServer; providers: Providers; t: Translate }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const turnOn = async () => {
     setBusy(true);
     const added = await providers.add({ type: server.type, baseUrl: server.baseUrl });
+    setFailed(!added.ok);
     if (added.ok && added.instance) await providers.update(added.instance.id, { enabled: true });
     setBusy(false);
   };
   return (
-    <RowHead on={false} icon={<ProviderIcon type={server.type} name={server.name} />} name={server.name} subtitle={hostOf(server.baseUrl)}>
-      <Toggle checked={false} disabled={busy} onChange={() => void turnOn()} label={server.name} />
-    </RowHead>
+    <div>
+      <RowHead on={false} icon={<ProviderIcon type={server.type} name={server.name} />} name={server.name} subtitle={hostOf(server.baseUrl)}>
+        <Toggle checked={false} disabled={busy} onChange={() => void turnOn()} label={server.name} />
+      </RowHead>
+      {failed && <p className="px-4 pb-3 ps-[68px] text-xs font-medium text-danger">{t("serverAddFailed")}</p>}
+    </div>
   );
 }
 
