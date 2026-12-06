@@ -5,11 +5,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::{Discovery, ports};
+use draggy_providers::discovery::{Discovery, Progress, ports};
 use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, Keystore, KvStore, Registry};
@@ -219,18 +223,98 @@ fn a_catalog_swap_changes_which_models_are_offered_as_new() {
     );
 }
 
+/// Loopback for a scan, shared by its probing threads: the ports that list models at `/v1/models`, a delay on every
+/// request, and a count of how many were open at once.
+#[derive(Default)]
+struct Loopback {
+    listings: HashMap<u16, &'static str>,
+    delay: Duration,
+    requests: Mutex<Vec<HttpRequest>>,
+    open: AtomicUsize,
+    most_open: AtomicUsize,
+}
+
+impl HttpClient for &Loopback {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        self.requests.lock().unwrap().push(request.clone());
+        let now = self.open.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_open.fetch_max(now, Ordering::SeqCst);
+        thread::sleep(self.delay);
+        self.open.fetch_sub(1, Ordering::SeqCst);
+        let url = url::Url::parse(&request.url).unwrap();
+        let refused = TransportError {
+            message: "fetch failed".to_owned(),
+            cause_message: Some("ECONNREFUSED".to_owned()),
+            code: None,
+        };
+        let listing = self.listings.get(&url.port().unwrap()).ok_or(refused)?;
+        let (status, body) = match url.path() {
+            "/v1/models" => (200, (*listing).to_owned()),
+            _ => (404, "not found".to_owned()),
+        };
+        Ok(HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body,
+        })
+    }
+}
+
 #[test]
 fn a_probe_of_a_local_server_gives_up_within_its_400_millisecond_timeout() {
-    let net = FakeNet::default();
-    let seen = net.requests.clone();
-    let found = Discovery::new(net).scan(&Catalog::bundled(), &[], false);
+    let net = Loopback::default();
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |_| {});
     assert!(found.is_empty());
-    let requests = seen.borrow();
+    let requests = net.requests.lock().unwrap();
     assert!(!requests.is_empty());
     assert!(
         requests
             .iter()
             .all(|r| r.timeout_ms == Some(400) && r.url.starts_with("http://127.0.0.1:"))
+    );
+}
+
+#[test]
+fn a_scan_reports_each_port_as_it_is_checked_and_what_it_found() {
+    let listing = r#"{"object":"list","data":[{"id":"m","object":"model"}]}"#;
+    let net = Loopback {
+        listings: HashMap::from([(3000, listing), (9090, listing)]),
+        ..Loopback::default()
+    };
+    let total = ports(&Catalog::bundled(), &[], false).len();
+    let seen = Mutex::new(Vec::new());
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |progress| {
+        seen.lock().unwrap().push(progress)
+    });
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        seen.iter().map(|p| p.checked).collect::<Vec<_>>(),
+        (1..=total).collect::<Vec<_>>(),
+        "one report per port, counting up to the total"
+    );
+    assert!(seen.iter().all(|p| p.total == total));
+    assert!(seen.windows(2).all(|pair| pair[0].found <= pair[1].found));
+    assert_eq!(
+        seen.last(),
+        Some(&Progress {
+            checked: total,
+            total,
+            found: 2
+        })
+    );
+}
+
+#[test]
+fn a_scan_probes_ports_side_by_side() {
+    let net = Loopback {
+        delay: Duration::from_millis(20),
+        ..Loopback::default()
+    };
+    Discovery::new(&net).scan(&Catalog::bundled(), &[], false, |_| {});
+    assert!(
+        net.most_open.load(Ordering::SeqCst) > 1,
+        "ports are probed at the same time, not one after another"
     );
 }
 

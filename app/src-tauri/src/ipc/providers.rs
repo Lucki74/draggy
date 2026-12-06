@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::Discovery;
+use draggy_providers::discovery::{Discovery, ports as scan_ports};
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
@@ -34,6 +34,7 @@ const API_CONFIG_KEY: &str = "apiServer";
 const FIRST_REFRESH: Duration = Duration::from_secs(30);
 const EVERY_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 const MODELS_CHANGED: &str = "providers:models-changed";
+const SCAN_PROGRESS: &str = "providers:scan-progress";
 /// A focus refresh is skipped when the last one was this recent.
 const FOCUS_GAP: Duration = Duration::from_secs(60);
 /// The remote catalog is checked hourly; the file itself is fetched at most once a day.
@@ -210,15 +211,19 @@ async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn scan(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     blocking(move || {
-        let ports = [ENGINE_PORT, api_port(&app)];
-        let servers =
-            Discovery::new(AppHttp).scan(&active_catalog(), &ports, cfg!(debug_assertions));
+        let own = [ENGINE_PORT, api_port(&app)];
+        let catalog = active_catalog();
+        let is_dev = cfg!(debug_assertions);
+        let servers = Discovery::new(AppHttp).scan(&catalog, &own, is_dev, |progress| {
+            emit(&app, SCAN_PROGRESS, json!(progress));
+        });
         diag(&app).info(
             "providers.ipc",
             "scan done",
             Some(json!({ "servers": servers.len() })),
         );
-        json!({ "success": true, "servers": servers })
+        let checked = scan_ports(&catalog, &own, is_dev).len();
+        json!({ "success": true, "servers": servers, "checked": checked })
     })
     .await
 }
