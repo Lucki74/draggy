@@ -13,6 +13,7 @@
     "allow-gateway-info",
     "opener:default",
     "dialog:default",
+    "notification:allow-is-permission-granted",
     "core:window:allow-minimize",
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",

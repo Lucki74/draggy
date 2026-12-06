@@ -391,18 +391,91 @@
       ]
     },
     {
-      "name": "OpenAI: an empty stream finishes as a stop with no counts",
+      "name": "OpenAI: an empty stream was cut off",
       "input": {
         "protocol": "openai",
         "chunks": []
       },
       "expected": [
         {
+          "type": "error",
+          "error": {
+            "kind": "provider-unreachable",
+            "status": 0,
+            "message": "The stream closed before the reply finished.",
+            "providerMessage": "The stream closed before the reply finished."
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: a finish reason with no [DONE] is a stop",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
           "type": "finish",
           "reason": "stop",
           "usage": {
             "prompt_tokens": 0,
             "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: [DONE] with no finish reason is a stop",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: a stream that closes mid-sentence was cut off",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The answer is\"},\"finish_reason\":null}]}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "The answer is"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unreachable",
+            "status": 0,
+            "message": "The stream closed before the reply finished.",
+            "providerMessage": "The stream closed before the reply finished."
           }
         }
       ]
@@ -734,6 +807,56 @@
       ]
     },
     {
+      "name": "Anthropic: a stream that closes mid-sentence was cut off",
+      "input": {
+        "protocol": "anthropic",
+        "chunks": [
+          "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+          "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+          "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"The answer is\"}}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "The answer is"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unreachable",
+            "status": 0,
+            "message": "The stream closed before the reply finished.",
+            "providerMessage": "The stream closed before the reply finished."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Anthropic: message_stop with no stop reason is a stop",
+      "input": {
+        "protocol": "anthropic",
+        "chunks": [
+          "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\n",
+          "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
       "name": "Gemini: thoughts, text and parallel calls, with the signatures tagged for its instance",
       "input": {
         "protocol": "gemini",
@@ -963,6 +1086,30 @@
       ]
     },
     {
+      "name": "Gemini: a stream that closes mid-sentence was cut off",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"The answer is\"}]}}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "The answer is"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unreachable",
+            "status": 0,
+            "message": "The stream closed before the reply finished.",
+            "providerMessage": "The stream closed before the reply finished."
+          }
+        }
+      ]
+    },
+    {
       "name": "Ollama: text and thinking, then the counts",
       "input": {
         "protocol": "ollama",
@@ -1132,6 +1279,30 @@
           "type": "error",
           "error": {
             "kind": "provider-unknown-error"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ollama: a stream that closes mid-sentence was cut off",
+      "input": {
+        "protocol": "ollama",
+        "chunks": [
+          "{\"message\":{\"content\":\"The answer is\"},\"done\":false}\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "The answer is"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unreachable",
+            "status": 0,
+            "message": "The stream closed before the reply finished.",
+            "providerMessage": "The stream closed before the reply finished."
           }
         }
       ]

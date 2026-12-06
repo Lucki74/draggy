@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use draggy_providers::adapters::common::{Connection, ListedModel, Stream};
 use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
@@ -495,8 +496,8 @@ fn remote_case(input: &Value) -> Value {
 /// A fake of loopback for discovery: each port answers the paths it names, and counts every probe it gets.
 #[derive(Clone)]
 struct LoopbackHttp {
-    servers: Rc<BTreeMap<u16, BTreeMap<String, Value>>>,
-    probes: Rc<RefCell<BTreeMap<String, u64>>>,
+    servers: Arc<BTreeMap<u16, BTreeMap<String, Value>>>,
+    probes: Arc<Mutex<BTreeMap<String, u64>>>,
 }
 
 impl HttpClient for LoopbackHttp {
@@ -505,7 +506,8 @@ impl HttpClient for LoopbackHttp {
         let port = url.port().unwrap_or_default();
         *self
             .probes
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .entry(port.to_string())
             .or_insert(0) += 1;
         let Some(server) = self.servers.get(&port) else {
@@ -561,18 +563,18 @@ fn discovery_case(input: &Value) -> Value {
         })
         .unwrap_or_default();
     let is_dev = input.get("isDev").and_then(Value::as_bool).unwrap_or(false);
-    let probes = Rc::new(RefCell::new(BTreeMap::new()));
+    let probes = Arc::new(Mutex::new(BTreeMap::new()));
     let http = LoopbackHttp {
-        servers: Rc::new(servers),
+        servers: Arc::new(servers),
         probes: probes.clone(),
     };
     let catalog = Catalog::bundled();
-    let found = Discovery::new(http).scan(&catalog, &excluded, is_dev);
     let scanned_ports = ports(&catalog, &excluded, is_dev);
+    let found = Discovery::new(http).scan(&catalog, &scanned_ports, |_| {});
     json!({
         "ports": scanned_ports,
         "found": found.iter().map(view_json).collect::<Vec<_>>(),
-        "probes": probes.borrow().clone(),
+        "probes": probes.lock().unwrap().clone(),
     })
 }
 

@@ -363,6 +363,16 @@ export interface UpdaterState {
   failed?: "check" | "download" | "install" | null;
   /** Why, as a code: timeout, unreachable, server, feed or other. */
   reason?: string | null;
+  /** A newer local engine build that was found and not installed: auto-update is off or a model is running. */
+  engine?: string | null;
+  /** The last try to install `engine` failed; Diagnostics has why. */
+  engineFailed?: boolean;
+  /** True while the user-triggered engine update is downloading or swapping in. */
+  engineInstalling?: boolean;
+  /** True when the user asked to install `engine` while a local model server was still running. */
+  engineBusy?: boolean;
+  /** The build the last engine check installed. */
+  engineInstalled?: string | null;
   /** When a check last got an answer, in milliseconds. */
   checkedAt?: number | null;
 }
@@ -1105,6 +1115,8 @@ export interface MessageVersion {
   errorKind?: TurnErrorKind;
   /** The user stopped this reply; what it had written is kept. */
   stopped?: boolean;
+  /** The model's length limit ended this reply before it finished. */
+  cut?: boolean;
   /** On a user message's earlier wording. */
   attachments?: Attachment[];
   /** The conversation that followed this version, put back when it is shown again. */
@@ -1149,6 +1161,8 @@ export interface Message {
   errorKind?: TurnErrorKind;
   /** The user stopped this reply; what it had written is kept. */
   stopped?: boolean;
+  /** The model's length limit ended this reply before it finished. */
+  cut?: boolean;
   /** The app closed while this reply was being written. */
   interrupted?: boolean;
   /** A note the app sent for the user, such as background tasks ending: shown as a quiet line, not a bubble. */
@@ -1488,8 +1502,15 @@ export interface DiscoveredServer {
   name: string;
   port: number;
   baseUrl: string;
-  /** Named after the port's usual server, since it answered only a model listing. */
+  /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+}
+
+/** How far a local scan has got: ports checked out of the total, and servers found so far. */
+export interface ScanProgress {
+  checked: number;
+  total: number;
+  found: number;
 }
 
 /** One limit window of a subscription plan, as Claude Code or Codex reports it; `resetsAt` in epoch seconds. */
@@ -1715,7 +1736,7 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
-  /** Install a found update at startup. Checks run either way. */
+  /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
@@ -2377,9 +2398,10 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up. */
+        /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up, and the engine keeps its pace. */
         check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
+        installEngine?: () => Promise<UpdaterState>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };
 
@@ -2521,7 +2543,9 @@ declare global {
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[] }>>;
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** Hears after each port a running scan checks. */
+        onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */
         accountSignIn: (id: string) => Promise<ProviderResult<{ status: AccountStatus }>>;
         accountCancel: (id: string) => Promise<ProviderResult<object>>;

@@ -363,11 +363,13 @@ Draggy comprueba cada modelo de imagen descargado con una suma de comprobación.
 
 ### No se pudo contactar con el proveedor {#provider-unreachable}
 
-Por qué Draggy no recibió respuesta de un proveedor en la nube o de un servidor local, y qué revisar.
+Por qué Draggy no recibió respuesta, o solo una parte, de un proveedor en la nube o de un servidor local, y qué revisar.
 
 #### Qué significa
 
 Draggy envió el mensaje al proveedor y no recibió nada: ninguna conexión, un nombre que no se resolvió, o un servidor que no estaba escuchando. Con un proveedor en la nube suele ser la red. Con un servidor local como Ollama o LM Studio, suele ser que el servidor no está en marcha.
+
+La conexión también puede cortarse mientras se escribe la respuesta. El texto que ya llegó se queda en el chat, y la respuesta indica que falló la conexión.
 
 #### Qué hacer
 

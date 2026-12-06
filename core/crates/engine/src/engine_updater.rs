@@ -1,9 +1,9 @@
-//! Keeps the llama.cpp engine current: stage a faster or newer build, swap it in at launch, and roll back a build
-//! whose first load crashes. The background timers belong to the shell.
+//! Keeps the llama.cpp engine current. A check looks for a newer build of the kind installed. With automatic updates
+//! on and no server running from the engine folder it downloads, probes and swaps that build in, deleting the old one;
+//! otherwise it only reports it. The background timers belong to the shell.
 
 use std::collections::HashSet;
-use std::fs;
-use std::io;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -12,72 +12,40 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::binary_manager::{
-    BinaryError, Downloader, Extractor, GpuProfile, Release, Toolkit, build_number,
-    detect_gpu_runner, download_engine, engine_environment, gpu_profile, iso_from_ms,
-    make_executable, ms_from_iso, newest_release, pick_release_assets, read_engine_meta,
-    remove_tree, settled, verifiable, write_engine_meta,
+    BinaryError, Downloader, Extractor, GpuProfile, Release, RunnerOptions, Toolkit, build_number,
+    detect_gpu_runner, detect_gpu_runner_with, download_engine, engine_environment, gpu_profile,
+    iso_from_ms, make_executable, ms_from_iso, newest_release, pick_release_assets_with,
+    read_engine_meta, recover_engine, remove_tree, replace_engine, settled, verifiable,
+    write_engine_meta,
 };
+use crate::card_probe;
 use crate::command::{CommandRunner, ProcessSpec};
-use crate::js;
-use crate::platform::{Os, Platform};
+use crate::platform::{Arch, Os, Platform};
 
 const CHECK_EVERY_MS: i64 = 3 * 24 * 3600 * 1000;
 const FAILED_TAG_LIMIT: usize = 20;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(30000);
 
-static CUDA_RUNTIME: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:cudart64_|libcudart\.so\.)([0-9]+)").ok());
 static BUILD_FROM_BANNER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\(build ([0-9]+)").ok());
 static BUILD_OLD_BANNER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"version:\s*([0-9]+)\s*\(").ok());
 
-/// Where the staged build waits for the next launch.
-fn pending_dir(llama_dir: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.pending", llama_dir.display()))
+/// Where a check downloads and probes a build before it is swapped in.
+fn staging_dir(llama_dir: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.update-staging", llama_dir.display()))
 }
 
-fn previous_dir(llama_dir: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.previous", llama_dir.display()))
-}
-
-fn failed_dir(llama_dir: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.failed", llama_dir.display()))
-}
-
-/// "cuda-12.4" becomes "cuda-12", "rocm-10.0" becomes "rocm", "vulkan" stays "vulkan".
-pub fn variant_family(variant: &str) -> String {
-    let mut parts = variant.split('-');
-    let kind = parts.next().unwrap_or("");
-    let version = parts.next().unwrap_or("");
-    if kind == "cuda" && !version.is_empty() {
-        let major = js::parse_int(version).map_or_else(|| "NaN".to_owned(), |n| format!("{n}"));
-        return format!("cuda-{major}");
+/// The kind of build a variant names: "cuda-12.4" is "cuda", "rocm-10.0" or "hip" is "rocm", "vulkan" stays "vulkan".
+fn kind_of(variant: &str) -> &str {
+    match variant.split('-').next().unwrap_or("") {
+        "hip" => "rocm",
+        other => other,
     }
-    kind.to_owned()
 }
 
-/// Which CUDA major a folder's runtime libraries are for, or 0.
-pub fn cuda_major_in(dir: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if let Some(major) = CUDA_RUNTIME
-            .as_ref()
-            .and_then(|re| re.captures(&name))
-            .and_then(|captures| captures.get(1))
-            .and_then(|m| m.as_str().parse::<u64>().ok())
-        {
-            return major;
-        }
-    }
-    0
-}
-
-/// The family of what is installed, even for an engine installed before engine.json existed.
-pub fn installed_family(
+/// The kind of build installed, even for an engine installed before engine.json existed.
+pub fn installed_kind(
     platform: &Platform,
     llama_dir: &Path,
     meta: &Map<String, Value>,
@@ -88,22 +56,66 @@ pub fn installed_family(
         && variant != "adopted"
         && !variant.is_empty()
     {
-        return variant_family(variant);
+        return kind_of(variant).to_owned();
     }
-    let runner_type = detect_gpu_runner(platform, llama_dir, vram_gb, nvidia).runner_type;
-    if runner_type != "cuda" {
-        return runner_type.to_owned();
-    }
-    match cuda_major_in(llama_dir) {
-        0 => "cuda".to_owned(),
-        major => format!("cuda-{major}"),
-    }
+    detect_gpu_runner(platform, llama_dir, vram_gb, nvidia)
+        .runner_type
+        .to_owned()
 }
 
-/// Whether `installed` already is the build `wanted` would give. A bare "cuda" from before engine.json matches any CUDA build.
-pub fn same_family(installed: &str, wanted: &str) -> bool {
-    let family = variant_family(wanted);
-    installed == family || (!installed.contains('-') && family.split('-').next() == Some(installed))
+/// Whether `wanted` is the kind of build installed (strict check without driver upgrade).
+pub fn keeps_kind(installed: &str, wanted: &str) -> bool {
+    keeps_kind_for(installed, wanted, false)
+}
+
+/// Whether `wanted` is acceptable for an engine of `installed` kind.
+/// Same kind normally passes; with `cuda_upgrade` (x64 Linux or Windows with an NVIDIA driver) a Vulkan or CPU folder
+/// takes only CUDA.
+pub fn keeps_kind_for(installed: &str, wanted: &str, cuda_upgrade: bool) -> bool {
+    let have = kind_of(installed);
+    let next = kind_of(wanted);
+    if cuda_upgrade && matches!(have, "vulkan" | "cpu") {
+        return next == "cuda";
+    }
+    have == next
+}
+
+/// Whether this host can move a Vulkan or CPU folder to CUDA.
+fn wants_cuda_upgrade(platform: &Platform, gpu: GpuProfile) -> bool {
+    gpu.nvidia && gpu.vram_gb > 0.0 && platform.arch == Arch::X64 && platform.os != Os::MacOs
+}
+
+/// What to ask the release picker for so it returns a build of `kind`. A ROCm folder keeps ROCm once its probe said it
+/// uses the card; until then a model start probes it first. A Vulkan or CPU folder moves to CUDA with an NVIDIA driver.
+/// None for a CPU folder on a PC with a card: a model start replaces it, so an update of it would be wasted.
+fn build_for_kind(
+    platform: &Platform,
+    kind: &str,
+    meta: &Map<String, Value>,
+    gpu: GpuProfile,
+) -> Option<(GpuProfile, RunnerOptions)> {
+    let card = GpuProfile {
+        vram_gb: gpu.vram_gb.max(1.0),
+        nvidia: false,
+        cuda13: false,
+    };
+    let repaired_at_start = meta.get("variant").and_then(Value::as_str) == Some("cpu")
+        && gpu.vram_gb > 0.0
+        && !(platform.os == Os::Windows && platform.arch == Arch::Arm64);
+    Some(match kind {
+        "vulkan" | "cpu" if wants_cuda_upgrade(platform, gpu) => (gpu, RunnerOptions::default()),
+        "cpu" if repaired_at_start => return None,
+        "vulkan" => (card, RunnerOptions::default()),
+        "rocm" if card_probe::recorded(meta) == Some(true) => (card, RunnerOptions { rocm: true }),
+        "cpu" => (
+            GpuProfile {
+                vram_gb: 0.0,
+                ..gpu
+            },
+            RunnerOptions::default(),
+        ),
+        _ => (gpu, RunnerOptions::current()),
+    })
 }
 
 /// Reads the build number from `--version` output, old ("version: 6789 (abc)") or new ("version: 0.25.1 (build 11146, commit abc)"). 0 when absent.
@@ -187,74 +199,154 @@ pub fn engine_env(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {
     NoEngine,
-    Pending,
     Recent,
-    Current { tag: Option<String> },
-    Staged { tag: String, variant: String },
-    Failed { error: String },
+    Current {
+        tag: Option<String>,
+    },
+    /// A newer build is out and was left alone: automatic updates are off or a server runs from the engine folder.
+    Available {
+        tag: String,
+    },
+    Installed {
+        tag: String,
+        variant: String,
+    },
+    Failed {
+        tag: String,
+        error: String,
+    },
 }
 
-/// Looks for a better engine and stages it for the next launch. Never touches the running one.
-pub async fn check_for_update<R, D, X>(
+/// Looks for a newer build of the installed kind, at most every three days unless `force`. A newer build is recorded in
+/// engine.json with its files, and swapped in when `may_install` says so; the shell answers with the switch and whether a
+/// server runs from the engine folder. It is asked again just before the swap.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_for_update<R, D, X, F, Fut>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     user_data: &Path,
     vram_gb: f64,
     nvidia: bool,
     force: bool,
+    may_install: F,
     now: i64,
 ) -> Result<UpdateStatus, BinaryError>
 where
     R: CommandRunner,
     D: Downloader,
     X: Extractor,
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
 {
     let llama_dir = platform.engine_dir(user_data);
+    let stage = staging_dir(&llama_dir);
+    recover_engine(platform, user_data).await;
+    let mut meta = read_engine_meta(&llama_dir);
+    let recorded: Option<Release> = meta
+        .get("available")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    // A check killed mid-download leaves its folder; only a build kept for a later swap stays.
+    if staged_tag(platform, &stage)
+        .is_none_or(|tag| Some(&tag) != recorded.as_ref().map(|r| &r.tag_name))
+        && let Err(error) = remove_tree(&stage)
+    {
+        tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+    }
     let server_path = llama_dir.join(platform.server_name());
     if !server_path.exists() {
         return Ok(UpdateStatus::NoEngine);
     }
-    if pending_dir(&llama_dir)
-        .join(platform.server_name())
-        .exists()
-    {
-        return Ok(UpdateStatus::Pending);
-    }
-
-    let mut meta = read_engine_meta(&llama_dir);
     let last_check = meta
         .get("lastCheck")
         .and_then(Value::as_str)
         .and_then(ms_from_iso)
         .unwrap_or(0);
-    if !force && now - last_check < CHECK_EVERY_MS {
+    let recent = !force && now - last_check < CHECK_EVERY_MS;
+    if recent && recorded.is_none() {
         return Ok(UpdateStatus::Recent);
+    }
+    // After a failed install the build is tried again at the next three-day check, or at once when the user presses
+    // Install (`force`), so a build that keeps failing is not downloaded at every check.
+    if recent
+        && meta.contains_key("failedAt")
+        && let Some(entry) = &recorded
+    {
+        return Ok(UpdateStatus::Failed {
+            tag: entry.tag_name.clone(),
+            error: "the last install of this build failed".to_owned(),
+        });
     }
 
     let gpu = gpu_profile(kit.runner, vram_gb, nvidia).await;
-    let failed = failed_tags(&meta);
-    let release = newest_release(kit.downloader, kit.policy, |entry| {
-        !entry.draft
+    let cuda_upgrade = wants_cuda_upgrade(platform, gpu);
+    let checked = |meta: &mut Map<String, Value>, fetched: bool| {
+        if fetched {
+            meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
+        }
+        write_engine_meta(&llama_dir, meta);
+    };
+    let unchanged = |tag: Option<String>, fetched: bool| {
+        if !fetched {
+            UpdateStatus::Recent
+        } else {
+            UpdateStatus::Current { tag }
+        }
+    };
+    let kind = installed_kind(platform, &llama_dir, &meta, vram_gb, nvidia);
+    let Some((profile, options)) = build_for_kind(platform, &kind, &meta, gpu) else {
+        return Ok(UpdateStatus::Recent);
+    };
+    let pick_with_failed = |entry: &Release, failed: &[String]| {
+        let picked =
+            pick_release_assets_with(platform.os, platform.arch, &entry.assets, &profile, options);
+        let allowed = !entry.draft
             && build_number(&entry.tag_name) > 0
             && !failed.contains(&entry.tag_name)
             && settled(entry.published_at.as_deref(), now)
-            && verifiable(
-                &pick_release_assets(platform.os, platform.arch, &entry.assets, &gpu),
-                now,
-            )
-    })
-    .await?;
-    meta.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
-    write_engine_meta(&llama_dir, &meta);
-
-    let Some(release) = release else {
-        return Ok(UpdateStatus::Current { tag: None });
+            && verifiable(&picked, now)
+            && picked
+                .variant
+                .as_deref()
+                .is_some_and(|variant| keeps_kind_for(&kind, variant, cuda_upgrade));
+        allowed.then(|| Release {
+            assets: [picked.main, picked.extra]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+            ..entry.clone()
+        })
     };
-
-    let wanted = pick_release_assets(platform.os, platform.arch, &release.assets, &gpu)
-        .variant
-        .unwrap_or_default();
-    let family = installed_family(platform, &llama_dir, &meta, vram_gb, nvidia);
+    let cached_release = if recent {
+        // A build found inside the three days is taken from the record without fetching the list,
+        // unless hardware or failed-tag state changed so the recorded assets no longer fit.
+        let failed = failed_tags(&meta);
+        recorded
+            .as_ref()
+            .and_then(|entry| pick_with_failed(entry, &failed))
+    } else {
+        None
+    };
+    let fetched = cached_release.is_none();
+    let found_release = if let Some(entry) = cached_release {
+        Some(entry)
+    } else {
+        // Read up to RELEASE_PAGES (#382).
+        let failed = failed_tags(&meta);
+        let matched = newest_release(kit.downloader, kit.policy, |entry| {
+            pick_with_failed(entry, &failed).is_some()
+        })
+        .await?;
+        meta = read_engine_meta(&llama_dir);
+        let failed = failed_tags(&meta);
+        matched.and_then(|entry| pick_with_failed(&entry, &failed))
+    };
+    meta.remove("available");
+    meta.remove("failedAt");
+    let Some(release) = found_release else {
+        checked(&mut meta, fetched);
+        return Ok(unchanged(None, fetched));
+    };
     let have_build = match meta
         .get("tag")
         .and_then(Value::as_str)
@@ -271,112 +363,199 @@ where
         }
         build => build,
     };
-    let newer = build_number(&release.tag_name) > have_build;
-    let better = !same_family(&family, &wanted);
-    if !newer && !better {
+    if build_number(&release.tag_name) <= have_build {
+        checked(&mut meta, fetched);
         let tag = meta
             .get("tag")
             .and_then(Value::as_str)
             .map_or_else(|| format!("b{have_build}"), str::to_owned);
-        return Ok(UpdateStatus::Current { tag: Some(tag) });
+        return Ok(unchanged(Some(tag), fetched));
+    }
+    // Only this machine's files are kept, so a later check can install it without the 8.8 MB list.
+    meta.insert(
+        "available".to_owned(),
+        serde_json::to_value(&release).unwrap_or(Value::Null),
+    );
+    let tag = release.tag_name.clone();
+    if !may_install().await {
+        checked(&mut meta, fetched);
+        return Ok(UpdateStatus::Available { tag });
     }
 
     tracing::info!(
         target: "engine.update",
-        tag = release.tag_name.as_str(),
-        variant = wanted.as_str(),
+        tag = tag.as_str(),
         have_build,
-        family = family.as_str(),
-        better,
-        "staging engine update"
+        kind = kind.as_str(),
+        "installing engine update"
     );
-    let stage = PathBuf::from(format!("{}.update-staging", llama_dir.display()));
-    remove_tree(&stage)?;
-    let staged = stage_release(
-        kit, platform, user_data, &llama_dir, &stage, &release, gpu, vram_gb, nvidia, &meta,
-        have_build, now,
+    let installed = install_release(
+        kit,
+        platform,
+        user_data,
+        &stage,
+        &release,
+        (profile, options),
+        vram_gb,
+        nvidia,
+        &meta,
+        &may_install,
+        now,
     )
     .await;
-    if let Err(error) = remove_tree(&stage) {
-        tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
-    }
-    match staged {
-        Ok((tag, variant)) => Ok(UpdateStatus::Staged { tag, variant }),
+    match installed {
+        Ok(Some((tag, variant))) => {
+            if let Err(error) = remove_tree(&stage) {
+                tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+            }
+            Ok(UpdateStatus::Installed { tag, variant })
+        }
+        Ok(None) => {
+            tracing::info!(target: "engine.update", tag = tag.as_str(), "the engine was in use or replaced during the download; the build waits for the next check");
+            // Read again: a model-start repair may have rewritten engine.json meanwhile.
+            let mut latest = read_engine_meta(&llama_dir);
+            latest.insert(
+                "available".to_owned(),
+                serde_json::to_value(&release).unwrap_or(Value::Null),
+            );
+            checked(&mut latest, fetched);
+            Ok(UpdateStatus::Available { tag })
+        }
         Err(error) => {
             tracing::warn!(target: "engine.update", error = %error, "engine update skipped");
+            if let Err(error) = remove_tree(&stage) {
+                tracing::warn!(target: "engine.update", kind = ?error.kind(), "update staging folder not removed");
+            }
+            let mut latest = read_engine_meta(&llama_dir);
             if matches!(
                 error,
                 BinaryError::NoGpuBackend(_) | BinaryError::DoesNotStart(_)
             ) {
-                let mut latest = read_engine_meta(&llama_dir);
-                let mut list = failed_tags(&meta);
-                list.push(release.tag_name.clone());
+                latest.remove("available");
+                latest.remove("failedAt");
+                let mut list = failed_tags(&latest);
+                list.push(tag.clone());
                 latest.insert("failedTags".to_owned(), tags_value(&list));
-                write_engine_meta(&llama_dir, &latest);
+            } else {
+                // Keep the found release recorded so Install can retry it.
+                latest.insert(
+                    "available".to_owned(),
+                    serde_json::to_value(&release).unwrap_or(Value::Null),
+                );
+                latest.insert("failedAt".to_owned(), Value::from(iso_from_ms(now)));
             }
+            checked(&mut latest, fetched);
             Ok(UpdateStatus::Failed {
+                tag,
                 error: error.to_string(),
             })
         }
     }
 }
 
-/// Downloads a release into `stage`, checks that it starts, and moves it to the pending folder.
+/// The tag of a probed build kept in `stage` for a later swap.
+fn staged_tag(platform: &Platform, stage: &Path) -> Option<String> {
+    let built = stage.join("engine");
+    if !built.join(platform.server_name()).exists() {
+        return None;
+    }
+    read_engine_meta(&built)
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Downloads a release into `stage` unless a probed copy waits there, checks that it starts, and swaps it in for the
+/// engine the way setup does. None when `may_install` now says no: the build stays in `stage` without its archives.
 #[allow(clippy::too_many_arguments)]
-async fn stage_release<R, D, X>(
+async fn install_release<R, D, X, F, Fut>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     user_data: &Path,
-    llama_dir: &Path,
     stage: &Path,
     release: &Release,
-    gpu: GpuProfile,
+    (profile, options): (GpuProfile, RunnerOptions),
     vram_gb: f64,
     nvidia: bool,
     meta: &Map<String, Value>,
-    have_build: u64,
+    may_install: &F,
     now: i64,
-) -> Result<(String, String), BinaryError>
+) -> Result<Option<(String, String)>, BinaryError>
 where
     R: CommandRunner,
     D: Downloader,
     X: Extractor,
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
 {
-    let downloaded =
-        download_engine(kit, platform, stage, gpu, Some(release), false, &|_| {}).await?;
-    let out_dir = downloaded.out_dir.clone();
-    let staged_server = out_dir.join(platform.server_name());
-    let runner_type = detect_gpu_runner(platform, &out_dir, vram_gb, nvidia).runner_type;
-    let wants_gpu = vram_gb > 0.0 && platform.os != Os::MacOs;
-    if wants_gpu && runner_type == "cpu" {
-        return Err(BinaryError::NoGpuBackend(downloaded.tag));
+    let out_dir = stage.join("engine");
+    if staged_tag(platform, stage).as_deref() != Some(release.tag_name.as_str()) {
+        remove_tree(stage)?;
+        let downloaded = download_engine(
+            kit,
+            platform,
+            stage,
+            profile,
+            options,
+            Some(release),
+            false,
+            &|_| {},
+        )
+        .await?;
+        let staged_server = out_dir.join(platform.server_name());
+        // Pass `options` so an unprobed staged ROCm folder (no `usesCard` yet for the new tag) is not read as cpu.
+        let runner_type =
+            detect_gpu_runner_with(platform, &out_dir, vram_gb, nvidia, options).runner_type;
+        let wants_gpu =
+            vram_gb > 0.0 && !downloaded.variant.starts_with("cpu") && platform.os != Os::MacOs;
+        if wants_gpu && runner_type == "cpu" {
+            return Err(BinaryError::NoGpuBackend(downloaded.tag));
+        }
+        make_executable(&staged_server, platform.os)?;
+        let env = engine_env(platform, user_data, vram_gb, &staged_server, nvidia);
+        if !probe_engine(kit.runner, &staged_server, &env).await.ok {
+            return Err(BinaryError::DoesNotStart(downloaded.tag));
+        }
+        // Leave `usesCard` unset on the new build: for Windows ROCm, the next model start runs card_probe on the new tag.
+        let mut record = Map::new();
+        record.insert("tag".to_owned(), Value::from(downloaded.tag));
+        record.insert("variant".to_owned(), Value::from(downloaded.variant));
+        record.insert("failedTags".to_owned(), tags_value(&failed_tags(meta)));
+        write_engine_meta(&out_dir, &record);
     }
-    make_executable(&staged_server, platform.os)?;
-    let env = engine_env(platform, user_data, vram_gb, &staged_server, nvidia);
-    if !probe_engine(kit.runner, &staged_server, &env).await.ok {
-        return Err(BinaryError::DoesNotStart(downloaded.tag));
+    // A model started during the download: Windows would refuse to move its folder.
+    if !may_install().await {
+        if let Err(error) = remove_tree(&stage.join("_work")) {
+            tracing::warn!(target: "engine.update", kind = ?error.kind(), "downloaded archives not removed");
+        }
+        return Ok(None);
     }
-
-    let previous = match meta.get("tag").and_then(Value::as_str) {
-        Some(tag) => Value::from(tag.to_owned()),
-        None if have_build > 0 => Value::from(format!("b{have_build}")),
-        None => Value::Null,
-    };
-    let mut record = Map::new();
-    record.insert("tag".to_owned(), Value::from(downloaded.tag.clone()));
-    record.insert(
-        "variant".to_owned(),
-        Value::from(downloaded.variant.clone()),
-    );
-    record.insert("previousTag".to_owned(), previous);
-    record.insert("failedTags".to_owned(), tags_value(&failed_tags(meta)));
+    // A model-start repair may have replaced the folder during the download; this build was picked for the old one.
+    let live = read_engine_meta(&platform.engine_dir(user_data));
+    if ["tag", "variant"]
+        .iter()
+        .any(|key| live.get(*key) != meta.get(*key))
+    {
+        remove_tree(stage)?;
+        return Ok(None);
+    }
+    let mut record = read_engine_meta(&out_dir);
+    record.insert("installedAt".to_owned(), Value::from(iso_from_ms(now)));
     record.insert("lastCheck".to_owned(), Value::from(iso_from_ms(now)));
     write_engine_meta(&out_dir, &record);
-
-    remove_tree(&pending_dir(llama_dir))?;
-    fs::rename(&out_dir, pending_dir(llama_dir))?;
-    tracing::info!(target: "engine.update", tag = downloaded.tag.as_str(), "engine staged for the next launch");
-    Ok((downloaded.tag, downloaded.variant))
+    let tag = record
+        .get("tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let variant = record
+        .get("variant")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    replace_engine(platform, user_data, &out_dir).await?;
+    tracing::info!(target: "engine.update", tag = tag.as_str(), "engine updated");
+    Ok(Some((tag, variant)))
 }
 
 /// The tags a build was refused for, as the list in engine.json.
@@ -403,193 +582,29 @@ fn tags_value(tags: &[String]) -> Value {
     )
 }
 
-/// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
-pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
-    for attempt in 0..10 {
-        match fs::rename(source, target) {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let busy = error.kind() == io::ErrorKind::PermissionDenied
-                    || matches!(error.raw_os_error(), Some(16 | 32));
-                if attempt == 9 || !busy {
-                    return Err(error);
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-        }
-    }
-    Err(io::Error::other("rename retries exhausted"))
-}
-
-/// What applying a staged engine did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApplyOutcome {
-    pub applied: bool,
-    pub tag: Option<String>,
-    pub error: Option<String>,
-}
-
-/// Swaps a staged engine in. Only safe before anything has started llama-server.
-pub fn apply_pending_engine(platform: &Platform, user_data: &Path, now: i64) -> ApplyOutcome {
-    let llama_dir = platform.engine_dir(user_data);
-    let pending = pending_dir(&llama_dir);
-    if !pending.join(platform.server_name()).exists() {
-        if let Err(error) = remove_tree(&pending) {
-            tracing::warn!(target: "engine.update", kind = ?error.kind(), "pending folder not removed");
-        }
-        return ApplyOutcome {
-            applied: false,
-            tag: None,
-            error: None,
-        };
-    }
-    let previous = previous_dir(&llama_dir);
-    let swap = || -> io::Result<()> {
-        remove_tree(&previous)?;
-        if llama_dir.exists() {
-            safe_rename(&llama_dir, &previous)?;
-        }
-        if let Err(error) = safe_rename(&pending, &llama_dir) {
-            if previous.exists() {
-                safe_rename(&previous, &llama_dir)?;
-            }
-            return Err(error);
-        }
-        Ok(())
-    };
-    if let Err(error) = swap() {
-        // A locked file leaves both folders as they were; the swap is tried again next launch.
-        tracing::warn!(target: "engine.update", kind = ?error.kind(), "could not switch to the staged engine yet");
-        return ApplyOutcome {
-            applied: false,
-            tag: None,
-            error: Some(error.to_string()),
-        };
-    }
-    let mut meta = read_engine_meta(&llama_dir);
-    meta.insert("installedAt".to_owned(), Value::from(iso_from_ms(now)));
-    meta.insert("unconfirmed".to_owned(), Value::Bool(true));
-    write_engine_meta(&llama_dir, &meta);
-    let tag = meta.get("tag").and_then(Value::as_str).map(str::to_owned);
-    tracing::info!(target: "engine.update", tag = tag.as_deref().unwrap_or("staged build"), "switched the engine");
-    ApplyOutcome {
-        applied: true,
-        tag,
-        error: None,
-    }
-}
-
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-/// Whether the engine in place was swapped in and has not yet loaded a model.
-pub fn is_unconfirmed(platform: &Platform, user_data: &Path) -> bool {
-    let llama_dir = platform.engine_dir(user_data);
-    let flagged = read_engine_meta(&llama_dir)
-        .get("unconfirmed")
-        .is_some_and(is_truthy);
-    flagged && previous_dir(&llama_dir).exists()
-}
-
-/// A model loaded on the new engine: it stays, and the old one goes. False when there was nothing to confirm.
-pub fn confirm_engine(platform: &Platform, user_data: &Path) -> bool {
-    let llama_dir = platform.engine_dir(user_data);
-    let mut meta = read_engine_meta(&llama_dir);
-    if !meta.get("unconfirmed").is_some_and(is_truthy) {
-        return false;
-    }
-    meta.remove("unconfirmed");
-    write_engine_meta(&llama_dir, &meta);
-    if let Err(error) = remove_tree(&previous_dir(&llama_dir)) {
-        tracing::warn!(target: "engine.update", kind = ?error.kind(), "previous engine not removed");
-    }
-    true
-}
-
-/// What a rollback did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RollbackOutcome {
-    pub rolled_back: bool,
-    pub tag: Option<String>,
-    pub error: Option<String>,
-}
-
-/// The first load on a new engine crashed: bring the old engine back and never offer that build again.
-pub fn rollback_engine(platform: &Platform, user_data: &Path) -> RollbackOutcome {
-    let llama_dir = platform.engine_dir(user_data);
-    if !is_unconfirmed(platform, user_data) {
-        return RollbackOutcome {
-            rolled_back: false,
-            tag: None,
-            error: None,
-        };
-    }
-    let bad_tag = read_engine_meta(&llama_dir)
-        .get("tag")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let failed = failed_dir(&llama_dir);
-    let restore = || -> io::Result<()> {
-        remove_tree(&failed)?;
-        safe_rename(&llama_dir, &failed)?;
-        if let Err(error) = safe_rename(&previous_dir(&llama_dir), &llama_dir) {
-            if failed.exists() {
-                safe_rename(&failed, &llama_dir)?;
-            }
-            return Err(error);
-        }
-        remove_tree(&failed)?;
-        Ok(())
-    };
-    if let Err(error) = restore() {
-        tracing::error!(target: "engine.update", kind = ?error.kind(), "could not restore the previous engine");
-        return RollbackOutcome {
-            rolled_back: false,
-            tag: None,
-            error: Some(error.to_string()),
-        };
-    }
-    let mut meta = read_engine_meta(&llama_dir);
-    let mut tags = failed_tags(&meta);
-    tags.extend(bad_tag.clone());
-    let mut unique: Vec<String> = Vec::new();
-    for tag in tags {
-        if !unique.contains(&tag) {
-            unique.push(tag);
-        }
-    }
-    meta.insert("failedTags".to_owned(), tags_value(&unique));
-    meta.remove("unconfirmed");
-    write_engine_meta(&llama_dir, &meta);
-    tracing::warn!(target: "engine.update", bad_tag = bad_tag.as_deref().unwrap_or("update"), "engine failed its first load, rolled back");
-    RollbackOutcome {
-        rolled_back: true,
-        tag: bad_tag,
-        error: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::binary_manager::META_FILE;
-    use crate::platform::{Arch, Env};
 
     #[test]
-    fn builds_compare_by_what_they_run_on() {
-        assert_eq!(variant_family("cuda-12.4"), "cuda-12");
-        assert_eq!(variant_family("rocm-10.0"), "rocm");
-        assert!(same_family("cuda-12", "cuda-12.8"));
-        assert!(!same_family("cuda-12", "cuda-13.4"));
-        assert!(!same_family("vulkan", "cuda-12.4"));
-        assert!(same_family("cuda", "cuda-13.4"));
+    fn a_build_keeps_its_kind_and_moves_to_cuda_with_nvidia() {
+        assert!(keeps_kind("cuda-12.4", "cuda-13.1"));
+        assert!(keeps_kind("rocm", "rocm-7.1"));
+        assert!(keeps_kind("hip", "rocm-7.1"));
+        assert!(keeps_kind("vulkan", "vulkan"));
+        assert!(!keeps_kind("cuda-12", "vulkan"));
+        assert!(!keeps_kind("rocm", "vulkan"));
+        assert!(!keeps_kind("vulkan", "cuda-12.4"));
+        assert!(!keeps_kind("cpu", "vulkan"));
+        assert!(!keeps_kind("vulkan", "cpu"));
+        // Vulkan or CPU moves to CUDA once an NVIDIA driver is present.
+        assert!(keeps_kind_for("vulkan", "cuda-12.4", true));
+        assert!(keeps_kind_for("cpu", "cuda-12.8", true));
+        assert!(!keeps_kind_for("vulkan", "vulkan", true));
+        assert!(!keeps_kind_for("cpu", "cpu", true));
+        assert!(!keeps_kind_for("rocm", "cuda-12.4", true));
+        assert!(keeps_kind_for("rocm", "rocm-7.1", true));
+        assert!(!keeps_kind_for("vulkan", "cuda-12.4", false));
     }
 
     #[test]
@@ -600,85 +615,5 @@ mod tests {
         );
         assert_eq!(parse_build("version: 6789 (a1b2c3)\nbuilt with MSVC"), 6789);
         assert_eq!(parse_build("usage: llama-server"), 0);
-    }
-
-    #[test]
-    fn a_swap_is_kept_until_a_model_loads_and_then_dropped() {
-        let root = tempfile::tempdir().expect("temp dir");
-        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
-        let llama = platform.engine_dir(root.path());
-        write_engine(&llama, r#"{"tag":"b100"}"#);
-        write_engine(
-            &pending_dir(&llama),
-            r#"{"tag":"b200","previousTag":"b100"}"#,
-        );
-
-        let applied = apply_pending_engine(&platform, root.path(), 0);
-        assert_eq!(
-            applied,
-            ApplyOutcome {
-                applied: true,
-                tag: Some("b200".to_owned()),
-                error: None
-            }
-        );
-        assert_eq!(
-            read_engine_meta(&llama).get("tag").and_then(Value::as_str),
-            Some("b200")
-        );
-        assert!(is_unconfirmed(&platform, root.path()));
-        assert!(!pending_dir(&llama).exists());
-
-        assert!(confirm_engine(&platform, root.path()));
-        assert!(!is_unconfirmed(&platform, root.path()));
-        assert!(!previous_dir(&llama).exists());
-    }
-
-    #[test]
-    fn a_crashed_first_load_brings_the_old_engine_back_and_blocks_the_build() {
-        let root = tempfile::tempdir().expect("temp dir");
-        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
-        let llama = platform.engine_dir(root.path());
-        write_engine(&llama, r#"{"tag":"b100"}"#);
-        write_engine(&pending_dir(&llama), r#"{"tag":"b200"}"#);
-        apply_pending_engine(&platform, root.path(), 0);
-
-        let rolled = rollback_engine(&platform, root.path());
-        assert_eq!(
-            rolled,
-            RollbackOutcome {
-                rolled_back: true,
-                tag: Some("b200".to_owned()),
-                error: None
-            }
-        );
-        let meta = read_engine_meta(&llama);
-        assert_eq!(meta.get("tag").and_then(Value::as_str), Some("b100"));
-        assert_eq!(failed_tags(&meta), vec!["b200".to_owned()]);
-        assert!(!is_unconfirmed(&platform, root.path()));
-        assert!(!rollback_engine(&platform, root.path()).rolled_back);
-    }
-
-    #[test]
-    fn nothing_is_applied_without_a_complete_staged_engine() {
-        let root = tempfile::tempdir().expect("temp dir");
-        let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
-        write_engine(&platform.engine_dir(root.path()), r#"{"tag":"b100"}"#);
-        assert!(!apply_pending_engine(&platform, root.path(), 0).applied);
-    }
-
-    #[test]
-    fn the_cuda_major_is_read_from_the_runtime_library() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        fs::write(dir.path().join("cudart64_13.dll"), "x").expect("write");
-        assert_eq!(cuda_major_in(dir.path()), 13);
-        let empty = tempfile::tempdir().expect("temp dir");
-        assert_eq!(cuda_major_in(empty.path()), 0);
-    }
-
-    fn write_engine(dir: &Path, meta: &str) {
-        fs::create_dir_all(dir).expect("create engine dir");
-        fs::write(dir.join("llama-server"), "x").expect("write server");
-        fs::write(dir.join(META_FILE), meta).expect("write meta");
     }
 }

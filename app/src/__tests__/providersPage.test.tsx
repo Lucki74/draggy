@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ProvidersPage from "../settings/ProvidersPage";
 import { translations } from "../translations";
-import type { DiscoveredServer, ProviderCatalogEntry, ProviderInstance } from "../types";
+import type { DiscoveredServer, ProviderCatalogEntry, ProviderInstance, ScanProgress } from "../types";
 
 const en = (key: string) => translations.en[key];
 
@@ -22,7 +22,8 @@ function stubMain({ instances = [] as ProviderInstance[], catalog = [entry("open
   const api = {
     catalog: vi.fn(async () => catalog),
     list: vi.fn(async () => kept.map((item) => ({ ...item }))),
-    scan: vi.fn(async () => ({ success: true, servers })),
+    scan: vi.fn(async (): Promise<unknown> => ({ success: true, servers, checked: 37 })),
+    onScanProgress: vi.fn((_callback: (progress: ScanProgress) => void) => () => {}),
     add: vi.fn(async (input: { type: string; baseUrl?: string }) => {
       const added = instance(input.type, { kind: "local", needsKey: false, baseUrl: input.baseUrl ?? "" });
       kept = [...kept, added];
@@ -77,6 +78,67 @@ describe("the Providers page", () => {
     fireEvent.click(await screen.findByRole("switch", { name: "LM Studio" }));
     await waitFor(() => expect(api.update).toHaveBeenCalledWith("lmstudio", { enabled: true }));
     expect(api.add).toHaveBeenCalledWith({ type: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1" });
+  });
+
+  it("shows the scan's progress as ports are checked, then that it found nothing", async () => {
+    const api = stubMain();
+    let report: (progress: ScanProgress) => void = () => {};
+    let finish: (answer: unknown) => void = () => {};
+    api.onScanProgress.mockImplementation((callback) => {
+      report = callback;
+      return () => {};
+    });
+    api.scan.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    page();
+    expect(await screen.findByText(en("scanStarting"))).toBeTruthy();
+    act(() => report({ checked: 14, total: 37, found: 0 }));
+    expect(screen.getByText("Checking ports: 14 of 37")).toBeTruthy();
+    await act(async () => finish({ success: true, servers: [], checked: 37 }));
+    expect(screen.getByText("Checked 37 ports · No local servers found")).toBeTruthy();
+    act(() => report({ checked: 37, total: 37, found: 0 }));
+    expect(screen.getByText("Checked 37 ports · No local servers found")).toBeTruthy();
+  });
+
+  it("counts the servers a scan found, and offers each with its switch", async () => {
+    stubMain({
+      servers: [
+        { type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false },
+        { type: "openai-compatible", name: "OpenAI-compatible server", port: 3000, baseUrl: "http://127.0.0.1:3000", guessed: true },
+      ],
+    });
+    page();
+    expect(await screen.findByText("Checked 37 ports · Found 2 servers")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "LM Studio" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "OpenAI-compatible server" })).toBeTruthy();
+  });
+
+  it("names each found generic server after its port, so two never share a name", async () => {
+    const generic = (port: number) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true });
+    const api = stubMain({ servers: [generic(8001), generic(9000)] });
+    page();
+    for (const toggle of await screen.findAllByRole("switch", { name: "OpenAI-compatible server" })) fireEvent.click(toggle);
+    await waitFor(() => expect(api.add).toHaveBeenCalledTimes(2));
+    expect(api.add.mock.calls.map(([input]) => input)).toEqual([
+      { type: "openai-compatible", label: "OpenAI-compatible server (:8001)", baseUrl: "http://127.0.0.1:8001/v1" },
+      { type: "openai-compatible", label: "OpenAI-compatible server (:9000)", baseUrl: "http://127.0.0.1:9000/v1" },
+    ]);
+  });
+
+  it("says the scan failed rather than that it found nothing", async () => {
+    const api = stubMain();
+    api.scan.mockRejectedValue(new Error("ipc down"));
+    page();
+    expect(await screen.findByText(en("scanFailed"))).toBeTruthy();
+    expect(screen.queryByText(/No local servers found/)).toBeNull();
+  });
+
+  it("says when a found server cannot be switched on", async () => {
+    const api = stubMain({ servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }] });
+    api.add.mockResolvedValue({ success: false, error: { kind: "provider-unknown-error" } } as never);
+    page();
+    fireEvent.click(await screen.findByRole("switch", { name: "LM Studio" }));
+    expect(await screen.findByText(en("serverAddFailed"))).toBeTruthy();
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it("keeps a keyed provider off until it has a key, and never shows the key back", async () => {
@@ -145,6 +207,19 @@ describe("the Providers page", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", baseUrl: "http://192.168.64.1:1234/v1" }));
     expect(await screen.findByRole("switch", { name: "custom" })).toBeTruthy();
+  });
+
+  it("leaves the generic server, which only names found servers, out of the Add list", async () => {
+    stubMain({
+      catalog: [
+        entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null }),
+        entry("openai-compatible", { name: "OpenAI-compatible server", kind: "local", needsKey: false, editableBaseUrl: true, baseUrl: "http://127.0.0.1:8000/v1" }),
+      ],
+    });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    expect(await screen.findByRole("button", { name: "Custom (OpenAI-compatible)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /OpenAI-compatible server/ })).toBeNull();
   });
 
   const customEntry = () => entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null });

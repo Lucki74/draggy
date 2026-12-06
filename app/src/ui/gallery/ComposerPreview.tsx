@@ -39,6 +39,7 @@ export function ComposerPreview({
     narrow = false,
     model = "qwen3:8b",
     onSendMessage = noop,
+    onStopGeneration = noop,
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
@@ -54,6 +55,7 @@ export function ComposerPreview({
     /** Empty for a first run with no model loaded. */
     model?: string;
     onSendMessage?: ComposerProps["onSendMessage"];
+    onStopGeneration?: () => void;
     clearAttachments?: () => void;
     attachedFiles?: ComposerProps["attachedFiles"];
     pickFiles?: ComposerProps["pickFiles"];
@@ -90,7 +92,7 @@ export function ComposerPreview({
         variant,
         t,
         onSendMessage,
-        onStopGeneration: noop,
+        onStopGeneration,
         onSelectModel: noop,
         onOpenSettings,
         onPatchSettings: (patch: Partial<AppSettings>) => setSettings((s) => ({ ...s, ...patch })),

@@ -343,6 +343,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       state: () => ipc.invoke("updater:state"),
       check: (options) => ipc.invoke("updater:check", options),
       install: () => ipc.invoke("updater:install"),
+      installEngine: () => ipc.invoke("updater:install-engine"),
       onState: (callback) => subscribe("updater-state", callback),
     },
 
@@ -473,6 +474,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       accountLimits: (id) => ipc.invoke("providers:account-limits", id),
       onAccountProgress: (callback) => subscribe("providers:account-progress", callback),
       onModelsChanged: (callback) => subscribe("providers:models-changed", callback),
+      onScanProgress: (callback) => subscribe("providers:scan-progress", callback),
     },
 
     appInfo: () => ipc.invoke("app:version"),

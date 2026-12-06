@@ -630,7 +630,7 @@ pub fn install_staged(
             safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        // The new engine is in place; a held file only delays this, and the next setup tries again.
+        // The new engine is in place; a held file only delays this, and the next check or setup tries again.
         if let Err(error) = remove_tree(&old) {
             tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
         }
@@ -664,6 +664,21 @@ fn recover_replaced(platform: &Platform, llama_dir: &Path) {
     {
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
     }
+}
+
+/// [`recover_replaced`] for callers outside setup, one install at a time.
+pub async fn recover_engine(platform: &Platform, user_data: &Path) {
+    let _one_install = INSTALL.lock().await;
+    recover_replaced(platform, &platform.engine_dir(user_data));
+}
+
+/// Swaps a finished build in for the engine the way setup does, one install at a time. The old engine is deleted once
+/// the new one is in place; a failed swap leaves the old one.
+pub async fn replace_engine(platform: &Platform, user_data: &Path, built: &Path) -> io::Result<()> {
+    let _one_install = INSTALL.lock().await;
+    let llama_dir = platform.engine_dir(user_data);
+    recover_replaced(platform, &llama_dir);
+    install_staged(platform, built, &llama_dir, true)
 }
 
 /// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
@@ -910,11 +925,13 @@ fn unwrap_dir(dir: &Path) -> io::Result<PathBuf> {
 
 /// Downloads the engine for this machine from `wanted`, or from the newest release that has one. Checks the published
 /// sha256, unpacks each archive and returns the folder with the release tag and build variant.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_engine<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     stage_dir: &Path,
     profile: GpuProfile,
+    options: RunnerOptions,
     wanted: Option<&Release>,
     server_in_place: bool,
     progress: &(dyn Fn(DownloadProgress) + Sync),
@@ -933,7 +950,13 @@ where
                 !entry.draft
                     && settled(entry.published_at.as_deref(), now)
                     && verifiable(
-                        &pick_release_assets(platform.os, platform.arch, &entry.assets, &profile),
+                        &pick_release_assets_with(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                            options,
+                        ),
                         now,
                     )
             })
@@ -941,7 +964,13 @@ where
             .ok_or(BinaryError::NoRelease)?
         }
     };
-    let picked = pick_release_assets(platform.os, platform.arch, &release.assets, &profile);
+    let picked = pick_release_assets_with(
+        platform.os,
+        platform.arch,
+        &release.assets,
+        &profile,
+        options,
+    );
     let (Some(main), variant) = (picked.main, picked.variant.clone().unwrap_or_default()) else {
         return Err(BinaryError::NoRelease);
     };
@@ -1152,6 +1181,7 @@ where
     R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
+    // Not under `INSTALL`: an update's swap can land before the spawn; Windows refuses that rename, Linux runs the new build.
     let found = find_llama_binary(platform, user_data);
     let own = platform.engine_dir(user_data);
     let reason = match &found {
@@ -1191,7 +1221,8 @@ async fn repair_reason(
     let llama_dir = platform.engine_dir(user_data);
     let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
-    if variant == "cpu" {
+    // Setup decides from the files: a GPU build under a "cpu" record would be kept, so it is no repair.
+    if variant == "cpu" && !engine_state(platform, &llama_dir, vram_gb, nvidia).complete {
         return Some("replacing the CPU engine with a build for the graphics card");
     }
     if !(variant.starts_with("rocm") || variant.starts_with("hip")) {
@@ -1232,6 +1263,7 @@ where
         platform,
         stage_dir,
         profile,
+        RunnerOptions::current(),
         None,
         llama_dir.join(platform.server_name()).exists(),
         progress,

@@ -75,7 +75,7 @@ function machine({ instances = [] as ProviderInstance[], catalog = [entry()], in
     providers: {
       list: vi.fn(async () => instances),
       catalog: vi.fn(async () => catalog),
-      scan: vi.fn(async () => ({ success: true, servers: [] })),
+      scan: vi.fn(async () => ({ success: true, servers: [], checked: 37 })),
       models: vi.fn(async (id: string) => ({
         success: true,
         models: [{ id: "gpt-x", ref: `@${id}/gpt-x`, contextLength: null, maxOutputTokens: null, capabilities: ["completion"], cloud: true, pinned: true, override: null }],
@@ -150,6 +150,17 @@ describe("the provider step", () => {
     await waitFor(() => expect(onFinish).toHaveBeenCalledWith("@openai/gpt-x", expect.objectContaining({ path: "provider" })));
     expect(api.onboarding.complete).toHaveBeenCalledWith("provider");
     expect(api.gguf.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("says what the scan found on the step, and when a scan again fails", async () => {
+    const api = machine({ instances: [openai()] });
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+
+    expect(await screen.findByText("Checked 37 ports · No local servers found")).toBeTruthy();
+    api.providers.scan.mockRejectedValueOnce(new Error("ipc down"));
+    fireEvent.click(screen.getByRole("button", { name: en("scanServers") }));
+    expect(await screen.findByText(en("scanFailed"))).toBeTruthy();
   });
 
   it("holds Continue until a provider is on with a model ticked", async () => {

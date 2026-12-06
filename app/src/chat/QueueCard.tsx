@@ -108,7 +108,8 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                     name="skip-forward"
                                     label={t("queueSendNow")}
                                     size="dense"
-                                    onClick={() => onSendNow(item.id)}
+                                    // The next row slides up under the pointer, so a double-click's second click would send it too.
+                                    onClick={(e) => e.detail < 2 && onSendNow(item.id)}
                                 />
                                 <IconButton
                                     name="pencil-simple"

@@ -489,6 +489,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           error: _error,
           errorKind: _kind,
           stopped: _stopped,
+          cut: _cut,
           interrupted: _interrupted,
           ...resumed
         } = isContinuation ? promoteShown(msgs[lastIdx]) : msgs[lastIdx];
@@ -874,6 +875,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           {
             steps: result.steps,
             textContent: result.textContent,
+            ...(result.outOfContext ? { cut: true } : {}),
             ...(result.providerState && !result.aborted ? { provider_state: result.providerState } : {}),
             // A continuation adds to the tool output the reply already carried.
             ...(result.toolResults?.length
