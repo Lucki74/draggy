@@ -284,6 +284,38 @@ describe("removing a chat while it is being saved", () => {
     expect(bridge.calls).toEqual(["save x4", "saved x4", "clear", "save n2", "saved n2"]);
   });
 
+  // runs.stop ends a reply this way, and the same click then removes the chat.
+  const stopReply = (s: ChatSession) => ({ ...s, isGenerating: false });
+
+  it("sends no save after deleting a chat stopped in the same click", async () => {
+    const result = await hydrate([chat("k1", "question")]);
+
+    act(() => {
+      result.current.updateSession("k1", stopReply);
+      result.current.updateSession("k1", stopReply);
+      result.current.deleteSession("k1");
+    });
+    await act(() => flushSessionSaves());
+
+    expect(bridge.calls).toEqual(["delete k1"]);
+  });
+
+  it("sends no save after forgetting a project whose chats were stopped in the same click", async () => {
+    const result = await hydrate([project("r1", "gone"), project("r2", "gone"), project("r3", "kept")]);
+
+    let forgetting: Promise<unknown> = Promise.resolve();
+    act(() => {
+      result.current.updateSession("r1", stopReply);
+      result.current.updateSession("r2", stopReply);
+      forgetting = result.current.forgetWorkspace("gone");
+    });
+    await act(() => forgetting);
+    bridge.calls.push("workspace:delete");
+    await act(() => flushSessionSaves());
+
+    expect(bridge.calls).toEqual(["workspace:delete"]);
+  });
+
   it("lets a project go only after its chats' saves have landed", async () => {
     const result = await hydrate([project("p1", "proj"), project("p2", "other")]);
     const release = await saveInFlight(result, "p1");
