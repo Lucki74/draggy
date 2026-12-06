@@ -66,10 +66,6 @@ export function useSessions(): SessionStore {
   const sessionsRef = useRef(sessions);
 
   useEffect(() => {
-    sessionsRef.current = sessions;
-  }, [sessions]);
-
-  useEffect(() => {
     let cancelled = false;
 
     (async () => {
@@ -92,7 +88,7 @@ export function useSessions(): SessionStore {
 
       markSessionsSaved(restored);
       sessionsRef.current = restored;
-      setSessions(restored);
+      setSessions(sessionsRef.current);
       setHydrated(true);
     })();
 
@@ -128,10 +124,8 @@ export function useSessions(): SessionStore {
     if (!sessionsRef.current.some((s) => s.id === session.id)) {
       sessionsRef.current = [session, ...sessionsRef.current];
       persistSession(session);
+      setSessions(sessionsRef.current);
     }
-    setSessions((prev) =>
-      prev.some((s) => s.id === session.id) ? prev : [session, ...prev],
-    );
   }, [persistSession]);
 
   const updateSession = useCallback(
@@ -144,17 +138,7 @@ export function useSessions(): SessionStore {
       if (after === before) return;
       sessionsRef.current = sessionsRef.current.map((s) => (s.id === chatId ? after : s));
       persistSession(after);
-      setSessions((prev) => {
-        const idx = prev.findIndex((s) => s.id === chatId);
-        if (idx === -1) return prev;
-
-        const updated = updater(prev[idx]);
-        if (updated === prev[idx]) return prev;
-
-        const next = prev.slice();
-        next[idx] = updated;
-        return next;
-      });
+      setSessions(sessionsRef.current);
     },
     [persistSession],
   );
@@ -203,21 +187,21 @@ export function useSessions(): SessionStore {
     forgetChatTasks(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
-    setSessions((prev) => prev.filter((s) => s.id !== chatId));
+    setSessions(sessionsRef.current);
     deleteStoredSession(chatId)
       .catch((error: unknown) => {
         // The chat is still on disk and would come back on the next launch, so it comes back now instead.
         swallowed("app", "the chat stays listed when its file could not be removed")(error);
         if (!removed || sessionsRef.current.some((s) => s.id === chatId)) return;
         sessionsRef.current = [removed, ...sessionsRef.current];
-        setSessions((prev) => (prev.some((s) => s.id === chatId) ? prev : [removed, ...prev]));
+        setSessions(sessionsRef.current);
       });
   }, []);
 
   const clearSessions = useCallback(() => {
     for (const session of sessionsRef.current) forgetChatTasks(session.id);
     sessionsRef.current = [];
-    setSessions([]);
+    setSessions(sessionsRef.current);
     clearStoredSessions().catch(swallowed("app", "best effort, the screen works without it"));
   }, []);
 
@@ -239,7 +223,7 @@ export function useSessions(): SessionStore {
   const forgetWorkspace = useCallback(async (workspaceId: string) => {
     const doomed = sessionsRef.current.filter((session) => workspaceIdOf(session) === workspaceId);
     sessionsRef.current = sessionsRef.current.filter((session) => workspaceIdOf(session) !== workspaceId);
-    setSessions((prev) => prev.filter((session) => workspaceIdOf(session) !== workspaceId));
+    setSessions(sessionsRef.current);
     // A save still queued or under way would write a removed session back.
     await Promise.all(doomed.map((session) => cancelSessionSave(session.id)));
     return doomed;

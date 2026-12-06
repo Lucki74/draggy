@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { useEffect, useLayoutEffect } from "react";
 import { flushSessionSaves, markSessionsSaved, queueSessionSave } from "../storage";
 import { useSessions } from "../app/useSessions";
 import type { ChatSession, Message } from "../types";
@@ -173,6 +174,20 @@ describe("saving while a reply streams", () => {
   });
 });
 
+// Two stream chunks: the first lands after a commit but before that commit's effects run, the second in an effect.
+function useTwoLateChunks() {
+  const store = useSessions();
+  const { sessions, updateSession } = store;
+  const shown = sessions.find((s) => s.id === "l1");
+  useLayoutEffect(() => {
+    if (shown?.isGenerating && shown.title === "l1") updateSession("l1", (s) => ({ ...s, title: "tail" }));
+  });
+  useEffect(() => {
+    if (shown?.isGenerating) updateSession("l1", (s) => ({ ...s, isGenerating: false }));
+  });
+  return store;
+}
+
 describe("the conversations hook", () => {
   const reply = (id: string, content: string) => (session: ChatSession) => ({
     ...session,
@@ -215,6 +230,45 @@ describe("the conversations hook", () => {
 
     await waitFor(() => expect(bridge.saved.length).toBeGreaterThan(0), { timeout: 2000 });
     expect(lastWords(bridge.saved.at(-1))).toBe("second");
+  });
+
+  it("keeps an update made before React runs the effects of the last render", async () => {
+    bridge.stored = [chat("l1", "question")];
+    const { result } = renderHook(() => useTwoLateChunks());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    act(() => result.current.updateSession("l1", (s) => ({ ...s, isGenerating: true })));
+    await act(() => flushSessionSaves());
+
+    expect(result.current.sessions[0]).toMatchObject({ title: "tail", isGenerating: false });
+    expect(bridge.saved.at(-1)?.title).toBe("tail");
+  });
+
+  it("saves the same message it shows when the update makes an id", async () => {
+    bridge.stored = [chat("g1", "question")];
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    let made = 0;
+    act(() => result.current.updateSession("g1", (s) => reply(`g1-${++made}`, "note")(s)));
+    await act(() => flushSessionSaves());
+
+    expect(bridge.saved.at(-1)?.messages.at(-1)?.id).toBe("g1-1");
+    expect(result.current.sessions[0].messages.at(-1)?.id).toBe("g1-1");
+  });
+
+  it("does not write a chat again at quit once its last edit has landed", async () => {
+    bridge.stored = [chat("e1", "question")];
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    act(() => result.current.updateSession("e1", (s) => ({ ...s, title: "renamed" })));
+    await act(() => flushSessionSaves());
+    bridge.calls = [];
+
+    await act(quit);
+
+    expect(bridge.calls).toEqual([]);
   });
 });
 
