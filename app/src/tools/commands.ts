@@ -1,5 +1,5 @@
 import { registerTools, toolFailed, toolOk } from "./registry";
-import type { ToolEnvironment, ToolOutcome } from "./registry";
+import type { CommandSandbox, ToolEnvironment, ToolOutcome } from "./registry";
 import { registerTaskTools } from "./tasks";
 import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
@@ -78,7 +78,7 @@ const requestOutsideSandbox: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it on this computer',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  // In YOLO, and on a Mac, run_command already runs on this computer, so there is nothing to ask for.
+  // In Auto mode without a sandbox, and on a Mac, run_command already runs on this computer, so there is nothing to ask for.
   available: (environment) =>
     canRunCommands(environment) && environment.commandSandbox !== "host" && environment.commandSandbox !== "mac",
   run: (args, ctx) => runInBox(args, ctx, true),
@@ -114,7 +114,7 @@ async function runInBox(
     const background = args.background === true;
     const stepId = ctx.newId();
     const api = window.draggy?.commands;
-    const place = sandboxOptions(ctx.permissionMode, outside || ctx.environment?.commandSandbox === "mac");
+    const place = sandboxOptions(ctx.permissionMode, ctx.environment?.commandSandbox, outside);
     const sandboxed = "sandbox" in place;
     recheckSandbox();
 
@@ -250,8 +250,9 @@ ${result.notice}` : "";
 }
 
 /** YOLO and an approved request run outside the sandbox; every other mode runs in it. */
-function sandboxOptions(mode: string | undefined, outside: boolean) {
-  if (outside || mode === "auto") return { outsideSandbox: true as const };
+function sandboxOptions(mode: string | undefined, where: CommandSandbox | undefined, outside: boolean) {
+  // Only a turn with no answer yet about the sandbox falls back to Auto mode's old place, this computer.
+  if (outside || where === "host" || where === "mac" || (where === undefined && mode === "auto")) return { outsideSandbox: true as const };
   return { sandbox: true as const };
 }
 

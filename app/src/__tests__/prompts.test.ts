@@ -121,7 +121,8 @@ describe("where commands run", () => {
   });
   const PLACES: Array<[string, CommandSandbox | undefined]> = [
     ["vm", commandSandbox({ state: "ready" }, false)],
-    ["host", commandSandbox({ state: "ready" }, true)],
+    ["vm", commandSandbox({ state: "ready" }, true)],
+    ["host", commandSandbox({ state: "failed", error: "E_UNEXPECTED" }, true)],
     ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
     ["none", commandSandbox({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 }, false)],
     ["mac", commandSandbox({ state: "macos" }, false)],
