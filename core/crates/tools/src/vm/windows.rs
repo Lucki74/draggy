@@ -625,6 +625,8 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             r#"ExecShellWait "runas" "${SYSTEM_DIR}\wsl.exe" "$0""#.to_owned(),
             r#"${If} ${FileExists} "${WSL_DIR}\wslc.exe""#.to_owned(),
             format!(r#"FileOpen $1 "${{DATA_DIR}}\sandbox\wsl\{REQUESTED}" w"#),
+            // Every install, updates and silent ones too, leaves the marker once WSL can run the sandbox.
+            r#"!insertmacro DRAGGY_RESUME_SANDBOX "$PROGRAMFILES64\WSL" "$APPDATA\Draggy""#.to_owned(),
         ] {
             assert!(hooks.contains(&line), "hooks.nsi lacks {line}");
         }

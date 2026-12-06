@@ -145,8 +145,9 @@ export function useGitNotice(): SandboxGitNotice | null {
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
   if (status.state === "loading") return undefined;
   if (status.state === "macos") return "mac";
-  if (yolo) return "host";
-  return status.state === "ready" ? "vm" : "none";
+  // Auto mode skips the approvals, not the sandbox: a ready VM runs its commands too.
+  if (status.state === "ready") return "vm";
+  return yolo ? "host" : "none";
 }
 
 /** Where a turn's commands run, read when the turn starts. Only a Mac waits for the status: elsewhere the WSL probe can

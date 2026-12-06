@@ -311,14 +311,14 @@ describe("booting the VM when a chat opens", () => {
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
-  it("does not show a boot failure in YOLO, where commands run on this computer", async () => {
+  it("shows a boot failure in YOLO too, whose commands go to the same VM", async () => {
     const api = await withStatus({ state: "ready" });
     api.prepare.mockResolvedValueOnce({ success: false, error: "out of memory" });
     const { rerender } = render(<SandboxNotice t={t} />);
     renderHook(() => useVmBoot({ ...chat, chatId: "chat-3" }));
     await screen.findByRole("status");
     rerender(<SandboxNotice t={t} yolo />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("sandboxBootFailed out of memory");
   });
 
   it("leaves it alone when it is not set up or the chat runs no commands", async () => {
@@ -328,11 +328,18 @@ describe("booting the VM when a chat opens", () => {
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
-  it("boots none in YOLO, which runs commands on this computer", async () => {
+  it("boots none in YOLO without a ready sandbox, which runs commands on this computer", async () => {
     const api = await withStatus({ state: "ready" });
-    const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: { ...chat, commands: commandSandbox({ state: "ready" }, true) } });
+    const { rerender } = renderHook((props) => useVmBoot(props), { initialProps: { ...chat, commands: commandSandbox({ state: "failed", error: "E_UNEXPECTED" }, true) } });
     expect(api.prepare).not.toHaveBeenCalled();
     rerender(chat);
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps YOLO commands in a ready sandbox", async () => {
+    const api = await withStatus({ state: "ready" });
+    expect(commandSandbox({ state: "ready" }, true)).toBe("vm");
+    renderHook(() => useVmBoot({ ...chat, commands: commandSandbox({ state: "ready" }, true) }));
     expect(api.prepare).toHaveBeenCalledTimes(1);
   });
 });
