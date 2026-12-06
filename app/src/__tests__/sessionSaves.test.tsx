@@ -5,21 +5,33 @@ import { flushSessionSaves, markSessionsSaved, queueSessionSave } from "../stora
 import { useSessions } from "../app/useSessions";
 import type { ChatSession, Message } from "../types";
 
-/** Saves are debounced, so a quit has to write the last ones itself before storage closes. */
+/** Saves wait up to 700 ms, so a quit has to write the last ones itself before storage closes. */
 
 const bridge = vi.hoisted(() => {
   const state = {
     saved: [] as ChatSession[],
     stored: [] as ChatSession[],
     hold: null as Promise<void> | null,
+    /** Each write and delete as the database receives it, so a test can check their order. */
+    calls: [] as string[],
     quitHandlers: new Set<() => unknown>(),
   };
 
   (window as unknown as { draggy: unknown }).draggy = {
     db: {
       saveChat: async (session: ChatSession) => {
+        state.calls.push(`save ${session.id}`);
         if (state.hold) await state.hold;
         state.saved.push(session);
+        state.calls.push(`saved ${session.id}`);
+        return { success: true };
+      },
+      deleteChat: async (id: string) => {
+        state.calls.push(`delete ${id}`);
+        return { success: true };
+      },
+      clearChats: async () => {
+        state.calls.push("clear");
         return { success: true };
       },
       loadChats: async () => ({ success: true, chats: state.stored }),
@@ -55,14 +67,29 @@ const savedIds = () => bridge.saved.map((session) => session.id);
 const lastWords = (session: ChatSession | undefined) => session?.messages.at(-1)?.content;
 const quit = () => Promise.all([...bridge.quitHandlers].map((handler) => handler()));
 
+let releaseHeld = () => {};
+
 afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  // A test that failed while a save was held would otherwise hang this flush.
+  releaseHeld();
   await flushSessionSaves();
   bridge.saved = [];
   bridge.stored = [];
   bridge.hold = null;
+  bridge.calls = [];
 });
+
+const holdSaves = () => {
+  let release = () => {};
+  bridge.hold = new Promise((resolve) => (release = resolve));
+  releaseHeld = () => {
+    bridge.hold = null;
+    release();
+  };
+  return releaseHeld;
+};
 
 describe("flushing the saves still waiting", () => {
   it("writes a queued save straight away, and only once", async () => {
@@ -127,6 +154,23 @@ describe("saving while a reply streams", () => {
     expect(bridge.saved.length).toBeGreaterThanOrEqual(6);
     expect(bridge.saved.length).toBeLessThanOrEqual(8);
   });
+
+  it("sends a newer version only after the older one has landed", async () => {
+    vi.useFakeTimers();
+    const release = holdSaves();
+    queueSessionSave(chat("o1", "older"));
+    await vi.advanceTimersByTimeAsync(700);
+
+    queueSessionSave(chat("o1", "newer"));
+    const flushing = flushSessionSaves();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.calls).toEqual(["save o1"]);
+
+    release();
+    await flushing;
+    expect(bridge.calls).toEqual(["save o1", "saved o1", "save o1", "saved o1"]);
+    expect(lastWords(bridge.saved.at(-1))).toBe("newer");
+  });
 });
 
 describe("the conversations hook", () => {
@@ -135,7 +179,7 @@ describe("the conversations hook", () => {
     messages: [...session.messages, message(id, "assistant", content)],
   });
 
-  it("writes the last reply when Draggy is about to quit, not a debounce later", async () => {
+  it("writes the last reply when Draggy is about to quit, without waiting 700 ms", async () => {
     bridge.stored = [chat("h1", "question"), chat("h2", "untouched")];
     const { result } = renderHook(() => useSessions());
     await waitFor(() => expect(result.current.hydrated).toBe(true));
@@ -171,5 +215,91 @@ describe("the conversations hook", () => {
 
     await waitFor(() => expect(bridge.saved.length).toBeGreaterThan(0), { timeout: 2000 });
     expect(lastWords(bridge.saved.at(-1))).toBe("second");
+  });
+});
+
+describe("removing a chat while it is being saved", () => {
+  const project = (id: string, workspaceId: string): ChatSession => ({ ...chat(id, "question"), workspaceId });
+
+  const hydrate = async (stored: ChatSession[]) => {
+    bridge.stored = stored;
+    const hook = renderHook(() => useSessions());
+    await waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    return hook.result;
+  };
+
+  const saveInFlight = async (result: Awaited<ReturnType<typeof hydrate>>, id: string) => {
+    const release = holdSaves();
+    act(() => result.current.updateSession(id, (s) => ({ ...s, title: "renamed" })));
+    await waitFor(() => expect(bridge.calls).toEqual([`save ${id}`]), { timeout: 2000 });
+    return release;
+  };
+
+  it("deletes it only after the save has landed", async () => {
+    const result = await hydrate([chat("x1", "question")]);
+    const release = await saveInFlight(result, "x1");
+
+    act(() => result.current.deleteSession("x1"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(bridge.calls).toEqual(["save x1"]);
+
+    release();
+    await waitFor(() => expect(bridge.calls).toEqual(["save x1", "saved x1", "delete x1"]));
+  });
+
+  it("waits for that delete when Draggy quits", async () => {
+    const result = await hydrate([chat("x2", "question")]);
+    const release = await saveInFlight(result, "x2");
+    act(() => result.current.deleteSession("x2"));
+
+    const quitting = quit();
+    release();
+    await quitting;
+
+    expect(bridge.calls).toEqual(["save x2", "saved x2", "delete x2"]);
+  });
+
+  it("clears every chat only after the saves under way have landed", async () => {
+    const result = await hydrate([chat("x3", "question")]);
+    const release = await saveInFlight(result, "x3");
+
+    act(() => result.current.clearSessions());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(bridge.calls).toEqual(["save x3"]);
+
+    release();
+    await waitFor(() => expect(bridge.calls).toEqual(["save x3", "saved x3", "clear"]));
+  });
+
+  it("writes a chat started during the clear after it, so the clear cannot wipe it", async () => {
+    const result = await hydrate([chat("x4", "question")]);
+    const release = await saveInFlight(result, "x4");
+    act(() => result.current.clearSessions());
+
+    act(() => result.current.addSession(chat("n2", "new after the clear")));
+    const flushing = flushSessionSaves();
+    release();
+    await flushing;
+
+    expect(bridge.calls).toEqual(["save x4", "saved x4", "clear", "save n2", "saved n2"]);
+  });
+
+  it("lets a project go only after its chats' saves have landed", async () => {
+    const result = await hydrate([project("p1", "proj"), project("p2", "other")]);
+    const release = await saveInFlight(result, "p1");
+
+    // AppShell removes the project from the database once this settles.
+    let forgotten = false;
+    let forgetting: Promise<unknown> = Promise.resolve();
+    act(() => {
+      forgetting = result.current.forgetWorkspace("proj").then(() => (forgotten = true));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(forgotten).toBe(false);
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["p2"]);
+
+    release();
+    await act(() => forgetting);
+    expect(bridge.calls).toEqual(["save p1", "saved p1"]);
   });
 });

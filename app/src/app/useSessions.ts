@@ -3,6 +3,8 @@ import { forgetChatTasks } from "../tasks/taskStore";
 import type { ChatSession, MessageVersion } from "../types";
 import {
   cancelSessionSave,
+  clearStoredSessions,
+  deleteStoredSession,
   flushSessionSaves,
   markSessionsSaved,
   migrateFromLocalStorage,
@@ -43,8 +45,8 @@ export interface SessionStore {
   clearSessions: () => void;
   /** Deletes the conversations that match, and keeps the rest. */
   deleteSessionsWhere: (matches: (session: ChatSession) => boolean) => void;
-  /** After a project is removed: the database has already deleted its sessions. */
-  forgetWorkspace: (workspaceId: string) => void;
+  /** Before a project is removed: hides its sessions and waits for their saves under way. Returns them. */
+  forgetWorkspace: (workspaceId: string) => Promise<ChatSession[]>;
 }
 
 export function useSessions(): SessionStore {
@@ -193,12 +195,10 @@ export function useSessions(): SessionStore {
   );
 
   const deleteSession = useCallback((chatId: string) => {
-    cancelSessionSave(chatId);
     forgetChatTasks(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     setSessions((prev) => prev.filter((s) => s.id !== chatId));
-    storageBackend()
-      .deleteSession(chatId)
+    deleteStoredSession(chatId)
       .catch((error: unknown) => {
         // The chat is still on disk and would come back on the next launch, so it comes back now instead.
         swallowed("app", "the chat stays listed when its file could not be removed")(error);
@@ -207,14 +207,9 @@ export function useSessions(): SessionStore {
   }, []);
 
   const clearSessions = useCallback(() => {
-    for (const session of sessionsRef.current) {
-      cancelSessionSave(session.id);
-      forgetChatTasks(session.id);
-    }
+    for (const session of sessionsRef.current) forgetChatTasks(session.id);
     setSessions([]);
-    storageBackend()
-      .clearSessions()
-      .catch(swallowed("app", "best effort, the screen works without it"));
+    clearStoredSessions().catch(swallowed("app", "best effort, the screen works without it"));
   }, []);
 
   const deleteSessionsWhere = useCallback(
@@ -232,12 +227,12 @@ export function useSessions(): SessionStore {
     [clearSessions, deleteSession],
   );
 
-  const forgetWorkspace = useCallback((workspaceId: string) => {
-    // A save still queued would write a removed session back.
-    for (const session of sessionsRef.current) {
-      if (workspaceIdOf(session) === workspaceId) cancelSessionSave(session.id);
-    }
+  const forgetWorkspace = useCallback(async (workspaceId: string) => {
+    const doomed = sessionsRef.current.filter((session) => workspaceIdOf(session) === workspaceId);
     setSessions((prev) => prev.filter((session) => workspaceIdOf(session) !== workspaceId));
+    // A save still queued or under way would write a removed session back.
+    await Promise.all(doomed.map((session) => cancelSessionSave(session.id)));
+    return doomed;
   }, []);
 
   return {
