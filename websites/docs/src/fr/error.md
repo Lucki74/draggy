@@ -363,11 +363,13 @@ Draggy vérifie chaque modèle d'image téléchargé avec une somme de contrôle
 
 ### Le fournisseur est injoignable {#provider-unreachable}
 
-Pourquoi Draggy n'a reçu aucune réponse d'un fournisseur cloud ou d'un serveur local, et quoi vérifier.
+Pourquoi Draggy n'a reçu aucune réponse, ou seulement une partie, d'un fournisseur cloud ou d'un serveur local, et quoi vérifier.
 
 #### Ce que cela veut dire
 
 Draggy a envoyé le message au fournisseur et n'a rien reçu en retour : pas de connexion, un nom introuvable, ou un serveur qui n'écoutait pas. Pour un fournisseur cloud, c'est le plus souvent le réseau. Pour un serveur local comme Ollama ou LM Studio, c'est le plus souvent le serveur qui n'est pas lancé.
+
+La connexion peut aussi être coupée pendant l'écriture de la réponse. Le texte déjà reçu reste dans le chat, et la réponse indique que la connexion a échoué.
 
 #### Que faire
 

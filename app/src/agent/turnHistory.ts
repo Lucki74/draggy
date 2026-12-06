@@ -111,7 +111,7 @@ export function retryAt(messages: Message[], index: number): Message[] | null {
     steps: [],
     metrics: null,
   };
-  for (const key of ["provider_state", "toolResults", "failed", "error", "errorKind", "stopped"] as const) delete fresh[key];
+  for (const key of ["provider_state", "toolResults", "failed", "error", "errorKind", "stopped", "cut"] as const) delete fresh[key];
   return [...messages.slice(0, index), fresh];
 }
 

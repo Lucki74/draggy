@@ -39,6 +39,7 @@ const MESSAGE_KEYS: &[&str] = &[
     "error",
     "errorKind",
     "stopped",
+    "cut",
     "interrupted",
     "notice",
     "skillDraft",
@@ -58,6 +59,7 @@ const VERSION_KEYS: &[&str] = &[
     "error",
     "errorKind",
     "stopped",
+    "cut",
     "attachments",
     "tail",
 ];
@@ -303,9 +305,9 @@ mod tests {
                  "attachments": [{"name": "a.txt", "type": "text/plain", "content": "attached text"}],
                  "versions": [{"content": "old ask", "provider_state": state,
                    "tail": [{"id": "t1", "role": "assistant", "content": "old reply", "provider_state": state,
-                     "versions": [{"content": "older reply", "provider_state": state}]}]}],
+                     "versions": [{"content": "older reply", "provider_state": state, "cut": true}]}]}],
                  "currentVersionIndex": 1},
-                {"role": "assistant", "id": "a1", "content": "done", "provider_state": state, "future_field": SECRET,
+                {"role": "assistant", "id": "a1", "content": "done", "cut": true, "provider_state": state, "future_field": SECRET,
                  "steps": [{"id": "s1", "type": "edit_file", "content": ".env", "checkpointId": 1,
                    "before": "DATABASE_PASSWORD=old", "after": "DATABASE_PASSWORD=new"}],
                  "toolResults": [{"name": "run_command", "stdout": "token printed by a command"}]},
@@ -382,6 +384,7 @@ mod tests {
         let chat: Value = serde_json::from_slice(&files[0].1).unwrap();
         let first = &chat["messages"][0];
         assert_eq!(first["versions"][0]["tail"][0]["content"], "old reply");
+        assert_eq!(first["versions"][0]["tail"][0]["versions"][0]["cut"], true);
         let blob = first["attachments"][0]["blob"].as_str().unwrap();
         assert!(
             files
@@ -389,6 +392,7 @@ mod tests {
                 .any(|(name, body)| name == &format!("blobs/{blob}") && body == b"attached text")
         );
         let reply = &chat["messages"][1];
+        assert_eq!(reply["cut"], true);
         assert_eq!(reply["steps"][0]["checkpointId"], 1);
         assert_eq!(reply["steps"][0]["after"], "DATABASE_PASSWORD=new");
         assert_eq!(

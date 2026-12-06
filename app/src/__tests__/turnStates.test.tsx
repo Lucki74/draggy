@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AssistantTurn, type AssistantTurnProps } from "../chat/AssistantTurn";
 import { defaultSettings } from "../app/settings";
+import { shownMessage, switchAt } from "../agent/turnHistory";
+import { rewindCut } from "../chat/rewind";
 import { translations } from "../translations";
 import type { Message, SearchStep } from "../types";
 
@@ -102,6 +104,17 @@ describe("stopped and interrupted replies", () => {
     expect(screen.getByText(t("replyCutOff"))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("continueGenerating") }));
     expect(props.onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels a rewound cut reply as stopped and keeps the cut label on its old version", () => {
+    const rewound = rewindCut([{ id: "u1", role: "user", content: "q" }, baseMessage({ cut: true })], 0)!;
+    renderTurn(rewound[1]);
+    expect(screen.getByText(t("replyStopped"))).toBeTruthy();
+    expect(screen.queryByText(t("replyCutOff"))).toBeNull();
+
+    cleanup();
+    renderTurn(shownMessage(switchAt(rewound, 1, 0)[1]));
+    expect(screen.getByText(t("replyCutOff"))).toBeTruthy();
   });
 });
 

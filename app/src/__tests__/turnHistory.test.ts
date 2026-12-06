@@ -66,6 +66,15 @@ describe("turnHistory", () => {
     expect(retryAt([user("u1", "hi"), blank, user("u2", "more")], 1)![1].versions?.[0].tail).toHaveLength(1);
   });
 
+  it("keeps a cut reply's label on its own version only", () => {
+    const retried = retryAt([user("u1", "hi"), reply("a1", "long partial", { cut: true })], 1)!;
+    expect(retried[1].cut).toBeUndefined();
+    expect(shownMessage(switchAt(retried, 1, 0)[1]).cut).toBe(true);
+
+    const cutNewest = [user("u1", "hi"), { ...retryAt([user("u1", "hi"), reply("a1", "whole")], 1)![1], content: "half", cut: true }];
+    expect(shownMessage(switchAt(cutNewest, 1, 0)[1]).cut).toBeUndefined();
+  });
+
   it("branches an edited user message", () => {
     const edited = editAt(chat(), 0, "hello there")!;
     expect(edited).toHaveLength(1);
