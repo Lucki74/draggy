@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -14,7 +14,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, Progress, ports};
-use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
+use draggy_providers::http::{
+    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, TransportError, read_text,
+};
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, Keystore, KvStore, Registry};
 use draggy_providers::remote_catalog::{
@@ -328,6 +330,95 @@ fn draggys_own_ports_are_left_out_of_the_scan() {
     assert!(!scanned.contains(&8080));
     assert!(!scanned.contains(&5173));
     assert!(scanned.contains(&11434));
+}
+
+/// A server on port 3000 that streams a model listing of about `size` bytes in 64 KiB chunks, counting what is read.
+struct BigListing {
+    body: Arc<[u8]>,
+    read: Arc<AtomicUsize>,
+}
+
+impl BigListing {
+    fn new(size: usize) -> Self {
+        let item = r#"{"id":"m","object":"model"},"#;
+        let items = item.repeat(size / item.len());
+        let body = format!(
+            r#"{{"object":"list","data":[{}]}}"#,
+            items.trim_end_matches(',')
+        );
+        Self {
+            body: body.into_bytes().into(),
+            read: Arc::default(),
+        }
+    }
+}
+
+struct Chunks {
+    body: Arc<[u8]>,
+    at: usize,
+    read: Arc<AtomicUsize>,
+}
+
+impl ByteStream for Chunks {
+    fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        let end = (self.at + 64 * 1024).min(self.body.len());
+        let chunk = self.body[self.at..end].to_vec();
+        self.at = end;
+        self.read.fetch_add(chunk.len(), Ordering::SeqCst);
+        Ok((!chunk.is_empty()).then_some(chunk))
+    }
+
+    fn cancel(&mut self) {
+        self.at = self.body.len();
+    }
+}
+
+impl HttpClient for &BigListing {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let (head, mut body) = self.open(request)?;
+        Ok(HttpResponse {
+            status: head.status,
+            headers: head.headers,
+            body: read_text(body.as_mut())?,
+        })
+    }
+
+    fn open(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
+        let status = if request.url.ends_with(":3000/v1/models") {
+            200
+        } else {
+            404
+        };
+        let head = HttpHead {
+            status,
+            headers: BTreeMap::new(),
+        };
+        let body = Chunks {
+            body: self.body.clone(),
+            at: 0,
+            read: self.read.clone(),
+        };
+        Ok((head, Box::new(body)))
+    }
+}
+
+#[test]
+fn a_probe_stops_reading_a_body_past_one_mebibyte() {
+    let net = BigListing::new(4 * 1024 * 1024);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert!(found.is_empty(), "a cut-off listing is not a server");
+    assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024);
+}
+
+#[test]
+fn a_probe_reads_a_listing_just_under_one_mebibyte() {
+    let net = BigListing::new(1024 * 1024 - 1024);
+    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].base_url, "http://127.0.0.1:3000/v1");
 }
 
 /// The Ed25519 pair the signed-catalog cases sign with, from a fixed seed so every run is the same.
