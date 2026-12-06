@@ -173,7 +173,7 @@ describe("the provider step", () => {
   });
 
   it("lists the keyed providers with no heading, and offers a custom provider first", async () => {
-    const custom = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: undefined, needsKey: false, editableBaseUrl: true };
+    const custom = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: null, needsKey: false, editableBaseUrl: true };
     machine({ catalog: [entry(), custom] });
     render(<Harness onFinish={() => {}} />);
     await toProvider("onbSourceProvider");
