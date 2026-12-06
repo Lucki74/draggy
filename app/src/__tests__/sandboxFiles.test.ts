@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain script, no types
-import { checkAndCopy, pinnedFiles } from "../../scripts/sandbox-files.mjs";
+import { checkAndCopy, pinnedFiles, planCopies } from "../../scripts/sandbox-files.mjs";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const made: string[] = [];
@@ -104,5 +104,29 @@ describe("sandbox files in a build release", () => {
   it("refuses a file whose size differs from its pin", () => {
     const wrong = pins((pin) => (pin.vz.arm64.Image.size = 6));
     expect(checkAndCopy(wrong, artifacts())).toEqual(["Image is 5 bytes, not the pinned 6"]);
+  });
+
+  it("copies each pipeline the previous release holds and builds the rest", () => {
+    const out = temp();
+    expect(planCopies(pins(), artifacts("Image"), out)).toEqual({ image: "copy", krun: "copy", vz: "build" });
+    expect(fs.readdirSync(path.join(out, "krun")).sort()).toEqual(["k-amd64.tar.zst", "k-arm64.tar.zst", "k-src.tar.zst"]);
+    expect(fs.existsSync(path.join(out, "vz"))).toBe(false);
+  });
+
+  it("builds a pipeline whose pin changed since the previous release", () => {
+    const changed = pins((pin) => (pin.krun.amd64.sha256 = sha("new")));
+    expect(planCopies(changed, artifacts(), temp())).toEqual({ image: "copy", krun: "build", vz: "copy" });
+  });
+
+  it("builds everything when the previous release has no sandbox files", () => {
+    expect(planCopies(pins(), temp(), temp())).toEqual({ image: "build", krun: "build", vz: "build" });
+  });
+
+  it("prints the plan as workflow outputs and the pinned names to download", () => {
+    const script = path.join(__dirname, "../../scripts/sandbox-files.mjs");
+    const plan = spawnSync(process.execPath, [script, "--plan", temp(), temp()], { encoding: "utf8" });
+    expect(plan.stdout).toBe("image=build\nkrun=build\nvz=build\n");
+    const names = spawnSync(process.execPath, [script, "--names"], { encoding: "utf8" });
+    expect(names.stdout.trim().split("\n")).toEqual(pinnedFiles(path.join(__dirname, "../../scripts")).map((f: { file: string }) => f.file));
   });
 });

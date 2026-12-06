@@ -41,7 +41,7 @@ It prints the unpacked and compressed sizes. Each file must stay under 500 MB co
 
 ## Check that the build is reproducible
 
-The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside every Release run. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
+The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside a Release run whose previous build release lacks the pinned files. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
 
 To compare by hand, build twice into two folders and compare the hashes.
 
@@ -54,7 +54,7 @@ To compare by hand, build twice into two folders and compare the hashes.
 
 ## Publish
 
-The Release workflow builds the image with this workflow and attaches both tarballs and both disks to every `b-N` release, so nothing is published by hand. Until the next build release, set a sandbox up from the run's `sandbox-image` artifact with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
+The Release workflow attaches both tarballs and both disks to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and set a sandbox up from them with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
 
 ## Boot it with libkrun (Linux)
 

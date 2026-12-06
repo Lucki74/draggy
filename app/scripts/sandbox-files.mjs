@@ -10,21 +10,20 @@ export function pinnedFiles(dir) {
   const krun = pin(dir, "krun");
   const vz = pin(dir, "vz");
   return [
-    ...["amd64", "arm64"].flatMap((arch) => [image[arch], image[arch].disk]),
-    krun.amd64,
-    krun.arm64,
-    krun.source,
-    ...Object.entries(vz.arm64).map(([file, { size, sha256 }]) => ({ file, size, sha256 })),
-  ].map(({ file, size, sha256 }) => ({ file, size, sha256 }));
+    ...["amd64", "arm64"].flatMap((arch) => [image[arch], image[arch].disk]).map((entry) => ({ ...entry, pipeline: "image" })),
+    ...[krun.amd64, krun.arm64, krun.source].map((entry) => ({ ...entry, pipeline: "krun" })),
+    ...Object.entries(vz.arm64).map(([file, { size, sha256 }]) => ({ file, size, sha256, pipeline: "vz" })),
+  ].map(({ pipeline, file, size, sha256 }) => ({ pipeline, file, size, sha256 }));
 }
 
-export function checkAndCopy(pins, from, out) {
+export function checkAndCopy(pins, from, out, pipeline) {
   const found = new Map();
   for (const entry of readdirSync(from, { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) found.set(entry.name, [...(found.get(entry.name) ?? []), join(entry.parentPath, entry.name)]);
   }
   const problems = [];
-  const files = pinnedFiles(pins).map(({ file, size, sha256 }) => {
+  const pinned = pinnedFiles(pins).filter((entry) => !pipeline || entry.pipeline === pipeline);
+  const files = pinned.map(({ file, size, sha256 }) => {
     const paths = found.get(file) ?? [];
     const bytes = paths.length === 1 && statSync(paths[0]).size;
     if (!sha256) problems.push(`${file} has no SHA-256 in its pin`);
@@ -43,11 +42,24 @@ export function checkAndCopy(pins, from, out) {
   return problems;
 }
 
+// A pipeline is built only when the previous release lacks a file its pin names, as after a pin change.
+export function planCopies(pins, previous, out) {
+  const plan = (pipeline) => (checkAndCopy(pins, previous, join(out, pipeline), pipeline).length ? "build" : "copy");
+  return { image: plan("image"), krun: plan("krun"), vz: plan("vz") };
+}
+
 if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [from, out] = process.argv.slice(2);
-  if (!from) throw new Error("usage: sandbox-files.mjs <dir> [<out>]");
-  const problems = checkAndCopy(import.meta.dirname, from, out);
-  for (const problem of problems) console.error(`::error::${problem}`);
-  if (problems.length) process.exit(1);
-  console.log(`${pinnedFiles(import.meta.dirname).length} sandbox files match their pins`);
+  if (!from) throw new Error("usage: sandbox-files.mjs <dir> [<out>] | --plan <previous> <out> | --names");
+  if (from === "--names") {
+    for (const { file } of pinnedFiles(import.meta.dirname)) console.log(file);
+  } else if (from === "--plan") {
+    const [previous, copied] = process.argv.slice(3);
+    for (const [pipeline, step] of Object.entries(planCopies(import.meta.dirname, previous, copied))) console.log(`${pipeline}=${step}`);
+  } else {
+    const problems = checkAndCopy(import.meta.dirname, from, out);
+    for (const problem of problems) console.error(`::error::${problem}`);
+    if (problems.length) process.exit(1);
+    console.log(`${pinnedFiles(import.meta.dirname).length} sandbox files match their pins`);
+  }
 }

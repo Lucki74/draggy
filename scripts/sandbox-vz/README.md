@@ -26,7 +26,7 @@ sha256sum out/Image out/initramfs.cpio.gz
 
 ## Check that the build is reproducible
 
-The Sandbox kernel workflow (`.github/workflows/sandbox-vz.yml`) builds twice in separate jobs and fails when the two builds differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside every Release run. Its `sandbox-vz` artifact holds both files and `SHA256SUMS.txt`.
+The Sandbox kernel workflow (`.github/workflows/sandbox-vz.yml`) builds twice in separate jobs and fails when the two builds differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside a Release run whose previous build release lacks the pinned files. Its `sandbox-vz` artifact holds both files and `SHA256SUMS.txt`.
 
 To check by hand, build and compare each file's size and SHA-256 with the pin.
 
@@ -40,4 +40,4 @@ To check by hand, build and compare each file's size and SHA-256 with the pin.
 
 ## Publish
 
-The Release workflow builds both files with this workflow and attaches them to every `b-N` release, so nothing is published by hand. See "The sandbox files" in [RELEASING.md](../../RELEASING.md).
+The Release workflow attaches both files to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. See "The sandbox files" in [RELEASING.md](../../RELEASING.md).

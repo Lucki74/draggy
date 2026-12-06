@@ -24,7 +24,7 @@ sha256sum out/*.tar.zst
 
 ## Check that the build is reproducible, update the pin, publish
 
-These work as for the guest image (see [../sandbox-image/README.md](../sandbox-image/README.md)), with the Sandbox libkrun workflow (`.github/workflows/sandbox-krun.yml`) and its `sandbox-krun` artifact. The Release workflow builds both libraries and the source tarball with it, bundles the amd64 libraries in the Linux packages and attaches all three files to every `b-N` release. `app/scripts/fetch-krun.sh` fetches the amd64 tarball for builds made elsewhere. To move to newer libraries, change the commits, versions and kernel tarball with its SHA-256, empty the `file`, `size` and `sha256` fields of both architectures and the source, and run the workflow on the branch.
+These work as for the guest image (see [../sandbox-image/README.md](../sandbox-image/README.md)), with the Sandbox libkrun workflow (`.github/workflows/sandbox-krun.yml`) and its `sandbox-krun` artifact. The Release workflow copies both libraries and the source tarball from the previous build release, or builds them with it after a pin change, bundles the amd64 libraries in the Linux packages and attaches all three files to every `b-N` release. `app/scripts/fetch-krun.sh` fetches the amd64 tarball for builds made elsewhere. To move to newer libraries, change the commits, versions and kernel tarball with its SHA-256, empty the `file`, `size` and `sha256` fields of both architectures and the source, and run the workflow on the branch.
 
 ## Network on
 
