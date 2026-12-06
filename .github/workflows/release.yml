@@ -58,6 +58,7 @@ jobs:
 
       - name: Take the pinned files from the previous build release
         id: plan
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           LAST: ${{ needs.prepare.outputs.last }}
