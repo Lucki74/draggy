@@ -134,10 +134,10 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         return Ok(result);
     }
 
-    let place = route(from_chat, options, cfg!(any(target_os = "linux", windows)));
+    let sandboxed = in_sandbox(from_chat, options);
     // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
     #[cfg(any(target_os = "linux", windows))]
-    if place == Route::Vm {
+    if sandboxed {
         if flag(options, "background") {
             return Ok(refused(
                 "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
@@ -163,7 +163,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
     // macOS has no sandbox yet: a boxed command is refused, so the model asks to run it outside.
-    if place != Route::Host {
+    if sandboxed {
         return Ok(refused(launch::NO_SANDBOX));
     }
 
@@ -219,22 +219,10 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     Ok(commands::run(tasks_manager(&app), request).await)
 }
 
-/// Where a command goes. One meant for the sandbox never falls through to this computer.
-#[derive(Debug, PartialEq, Eq)]
-enum Route {
-    Vm,
-    Refused,
-    Host,
-}
-
-/// A chat's own folder is always sandboxed unless the user approved running outside it.
-fn route(from_chat: bool, options: Option<&Value>, has_vm: bool) -> Route {
-    let sandboxed = !flag(options, "outsideSandbox") && (from_chat || flag(options, "sandbox"));
-    match (sandboxed, has_vm) {
-        (false, _) => Route::Host,
-        (true, true) => Route::Vm,
-        (true, false) => Route::Refused,
-    }
+/// A command meant for the sandbox runs in the VM or is refused, never on this computer. A chat's own folder is
+/// always sandboxed unless the user approved that one command outside it.
+fn in_sandbox(from_chat: bool, options: Option<&Value>) -> bool {
+    !flag(options, "outsideSandbox") && (from_chat || flag(options, "sandbox"))
 }
 
 async fn commands_detach(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -280,64 +268,44 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
 mod tests {
     use super::*;
 
-    fn options(sandbox: Option<bool>, outside: Option<bool>) -> Value {
-        let mut options = serde_json::Map::new();
-        if let Some(sandbox) = sandbox {
-            options.insert("sandbox".into(), json!(sandbox));
-        }
-        if let Some(outside) = outside {
-            options.insert("outsideSandbox".into(), json!(outside));
-        }
-        Value::Object(options)
-    }
-
     #[test]
-    fn routes_each_command_by_its_options() {
+    fn only_an_approved_command_leaves_the_sandbox() {
         let table = [
-            // (from chat, sandbox, outsideSandbox, has a VM) -> route
-            (false, None, None, true, Route::Host),
-            (false, Some(false), None, true, Route::Host),
-            (false, Some(true), None, true, Route::Vm),
-            (false, Some(true), None, false, Route::Refused),
-            (false, Some(true), Some(true), true, Route::Host),
-            (true, None, None, true, Route::Vm),
-            (true, Some(false), None, true, Route::Vm),
-            (true, None, None, false, Route::Refused),
-            (true, None, Some(true), true, Route::Host),
-            (true, Some(true), Some(true), false, Route::Host),
+            // (from chat, options) -> sandboxed
+            (false, json!({}), false),
+            (false, json!({ "sandbox": false }), false),
+            (false, json!({ "sandbox": true }), true),
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": false }),
+                true,
+            ),
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": true }),
+                false,
+            ),
+            (false, json!({ "outsideSandbox": true }), false),
+            (true, json!({}), true),
+            (true, json!({ "sandbox": false }), true),
+            (true, json!({ "outsideSandbox": false }), true),
+            (true, json!({ "outsideSandbox": true }), false),
+            // Only a real true counts: a string or a number never takes a command out of the sandbox.
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": "true" }),
+                true,
+            ),
+            (true, json!({ "outsideSandbox": 1 }), true),
         ];
-        for (from_chat, sandbox, outside, has_vm, want) in table {
-            let options = options(sandbox, outside);
+        for (from_chat, options, want) in table {
             assert_eq!(
-                route(from_chat, Some(&options), has_vm),
+                in_sandbox(from_chat, Some(&options)),
                 want,
-                "chat {from_chat} sandbox {sandbox:?} outside {outside:?} vm {has_vm}"
+                "chat {from_chat} {options}"
             );
         }
-        assert_eq!(route(false, None, true), Route::Host);
-        assert_eq!(route(true, None, false), Route::Refused);
-    }
-
-    #[test]
-    fn a_sandboxed_command_never_routes_to_the_host() {
-        let flags = [None, Some(false), Some(true)];
-        for from_chat in [false, true] {
-            for sandbox in flags {
-                for outside in flags {
-                    for has_vm in [false, true] {
-                        let options = options(sandbox, outside);
-                        let sandboxed =
-                            outside != Some(true) && (from_chat || sandbox == Some(true));
-                        if sandboxed {
-                            assert_ne!(
-                                route(from_chat, Some(&options), has_vm),
-                                Route::Host,
-                                "chat {from_chat} sandbox {sandbox:?} vm {has_vm}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        assert!(in_sandbox(true, None));
+        assert!(!in_sandbox(false, None));
     }
 }
