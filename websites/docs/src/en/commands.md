@@ -4,7 +4,7 @@ description: "What the model may run, in which shell, and what an allowance cove
 section: control
 ---
 
-In Code the model runs commands in the project folder: git, gh, package managers, tests, builds. **Ask first** and **Accept edits** run read-only commands on their own and ask for the rest, with the full command shown first. **Turbo** and **YOLO** run them without asking. Plan only refuses commands. On Windows and Linux they run in a [sandbox](doc:permissions#sandbox).
+In Code the model runs commands in the project folder: git, gh, package managers, tests, builds. **Ask first** and **Accept edits** run read-only commands on their own and ask for the rest, with the full command shown first. **Turbo** and **YOLO** run them without asking. Plan only refuses commands. On Windows, Linux and Apple silicon Macs they run in a [sandbox](doc:permissions#sandbox).
 
 ## Which shell
 

@@ -162,6 +162,15 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
         "{}",
         escape.output
     );
+    // The guest resolves a link in the project in its own file system, not the Mac's.
+    std::os::unix::fs::symlink(outside.path(), project.path().join("outside")).expect("link");
+    let linked = run(&pool, project.path(), false, "cat outside/secret.txt").await;
+    assert!(!linked.success, "a link out of the project leads nowhere");
+    assert!(
+        !linked.output.contains("host-only-text"),
+        "{}",
+        linked.output
+    );
     let mounts = run(
         &pool,
         project.path(),

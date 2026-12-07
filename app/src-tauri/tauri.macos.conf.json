@@ -18,6 +18,7 @@
     ],
     "resources": {
       "binaries/draggy.exe": null,
+      "../sandbox/target/release/draggy-sandbox": "sandbox/draggy-sandbox",
       "binaries/node-res/node": "node/node",
       "binaries/npm/": "npm/"
     },

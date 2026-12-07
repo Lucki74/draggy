@@ -105,6 +105,8 @@ pub enum Unavailable {
     NoHypervisor,
     /// The draggy-sandbox launcher is not installed next to the program.
     NoLauncher,
+    /// macOS: the launcher is installed but did not run, as when Gatekeeper blocks it.
+    LauncherBlocked,
     /// libkrun is not installed with the program.
     NoLibkrun,
     /// The root disk still has to be downloaded, and `zstd`, which unpacks it, is not on PATH.

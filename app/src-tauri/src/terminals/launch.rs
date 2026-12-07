@@ -4,9 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Told to the model when a command or hook asks for a sandbox this system has none of, so it asks the user instead.
-pub const NO_SANDBOX: &str = "This system has no sandbox yet, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
-
 /// The program a command starts with.
 pub struct Spawn<'a> {
     pub file: &'a Path,
@@ -38,7 +35,8 @@ impl Launch {
     }
 }
 
-/// A helper the app ships under `sandbox/`, such as Linux's VM launcher; in debug builds also the dev build.
+/// A helper the app ships under `sandbox/`, such as the VM launcher on Linux and macOS; in debug builds also the dev
+/// build. The app starts the macOS launcher from inside its bundle, as it does node.
 pub fn find_launcher(resource_dir: Option<&Path>, name: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(dir) = resource_dir {

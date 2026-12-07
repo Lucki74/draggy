@@ -14,7 +14,7 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-El agente ejecuta comandos de terminal y scripts en la carpeta del proyecto mediante el panel de terminal. En Windows y Linux se ejecutan en un [entorno aislado](doc:permissions#sandbox). Cada comando respeta el modo de permisos activo. Un comando largo pasa a una tarea en segundo plano, que el modelo puede leer, esperar o detener.
+El agente ejecuta comandos de terminal y scripts en la carpeta del proyecto mediante el panel de terminal. En Windows, Linux y los Mac con Apple silicon se ejecutan en un [entorno aislado](doc:permissions#sandbox). Cada comando respeta el modo de permisos activo. Un comando largo pasa a una tarea en segundo plano, que el modelo puede leer, esperar o detener.
 
 ## La carpeta del chat
 

@@ -99,3 +99,19 @@ else
   echo "npm missing at $vendor/node/npm; run scripts/fetch-sidecars-unix.sh" >&2
   exit 1
 fi
+
+# The VM sandbox launcher, built beforehand by `cargo build --release` in app/sandbox. The Virtualization framework
+# refuses it without the entitlement, which only the launcher carries, never the app.
+launcher="$here/../sandbox/target/release/draggy-sandbox"
+if [ ! -f "$launcher" ]; then
+  echo "sandbox launcher missing at $launcher; run cargo build --release in app/sandbox" >&2
+  exit 1
+fi
+# Signing rewrites the file, which rebuilds the app crate, so a launcher already signed with the entitlement is kept.
+if codesign --verify "$launcher" 2>/dev/null && codesign -d --entitlements - --xml "$launcher" 2>/dev/null \
+  | plutil -convert json -o - - | grep -qF '"com.apple.security.virtualization":true'; then
+  echo "the sandbox launcher is already signed"
+else
+  codesign --force --sign - --entitlements "$here/../sandbox/vz.entitlements" "$launcher"
+  echo "signed the sandbox launcher"
+fi

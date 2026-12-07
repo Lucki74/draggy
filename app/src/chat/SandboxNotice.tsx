@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import { NO_SANDBOX, commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -11,7 +11,9 @@ const UNAVAILABLE = {
   arch: "sandboxUnavailableArch",
   noKvm: "sandboxUnavailableNoKvm",
   kvmDenied: "sandboxUnavailableKvmDenied",
+  noHypervisor: "sandboxUnavailableNoHypervisor",
   noLauncher: "sandboxUnavailableNoLauncher",
+  launcherBlocked: "sandboxUnavailableLauncherBlocked",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",
   noWsl: "sandboxUnavailableNoWsl",
@@ -82,6 +84,8 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   if (status.state === "loading" || status.state === "macos" || status.state === "ready") return null;
 
   const host = commands === "host";
+  // The launcher check is kept for the app's run, so after the user allows it only an explicit fresh check sees it.
+  const retry = status.state === "failed" || (status.state === "unavailable" && status.reason === "launcherBlocked");
   const text =
     status.state === "failed"
       ? `${t(host ? "sandboxNoAnswerYolo" : "sandboxNoAnswer")} ${status.error}`
@@ -93,7 +97,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   return (
     <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
       {text}
-      {status.state === "failed" && (
+      {retry && (
         <>
           {" "}
           <button type="button" disabled={checking} onClick={() => void refreshSandbox(true)} className={LINK_BUTTON}>
@@ -131,7 +135,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}
-          body={t("sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
+          body={t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
           confirmLabel={t("sandboxConfirmDownload")}
           cancelLabel={t("cancel")}
           tone="primary"

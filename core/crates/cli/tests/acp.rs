@@ -661,25 +661,43 @@ fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
     assert_eq!(editor.finish(), Some(0));
 }
 
-/// Sets the sandbox up from a local copy of the pinned disk, then runs one command per mode: the editor allows it in
+/// The variable that moves the app's data folder, which holds the sandbox.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DATA_HOME: &str = if cfg!(target_os = "macos") {
+    "APPDATA"
+} else {
+    "XDG_DATA_HOME"
+};
+
+/// The folder of sandbox files and the launcher, when the variables that boot a VM here are set.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn vm_files_and_launcher() -> Option<(String, String)> {
+    let var = |name| std::env::var(name).ok();
+    #[cfg(target_os = "linux")]
+    let launcher = var("DRAGGY_KRUN_LIB_DIR").and(var("DRAGGY_KRUN_LAUNCHER"));
+    #[cfg(target_os = "macos")]
+    let launcher = var("DRAGGY_VZ_LAUNCHER");
+    let found = var("DRAGGY_SANDBOX_FILES").zip(launcher);
+    if found.is_none() {
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES and DRAGGY_KRUN_LAUNCHER with DRAGGY_KRUN_LIB_DIR on Linux, or DRAGGY_VZ_LAUNCHER on macOS, to boot a VM"
+        );
+    }
+    found
+}
+
+/// Sets the sandbox up from local copies of the pinned files, then runs one command per mode: the editor allows it in
 /// ask mode and it runs in the VM; in yolo it runs on this computer. Runs only when the VM variables are set.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn once_installed_commands_run_in_the_vm_except_in_yolo() {
-    let (Ok(files), Ok(launcher), Ok(_)) = (
-        std::env::var("DRAGGY_SANDBOX_FILES"),
-        std::env::var("DRAGGY_KRUN_LAUNCHER"),
-        std::env::var("DRAGGY_KRUN_LIB_DIR"),
-    ) else {
-        eprintln!(
-            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
-        );
+    let Some((files, launcher)) = vm_files_and_launcher() else {
         return;
     };
     let data = tempfile::tempdir().expect("temp dir");
     let data = data.path().to_string_lossy().into_owned();
     let env = [
-        ("XDG_DATA_HOME", data.as_str()),
+        (DATA_HOME, data.as_str()),
         ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
     ];
     let install = spawn_task_blocking(
