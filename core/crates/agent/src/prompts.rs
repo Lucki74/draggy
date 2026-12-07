@@ -105,15 +105,18 @@ const LIBRARY_PROMPT: &str = r##"The user indexed local documents in a private l
 const COMMANDS_PROMPT: &str = r##"Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success."##;
 
-/// Where commands run, one note per `CommandSandbox`.
-const VM_COMMANDS_PROMPT: &str = r##"Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM."##;
+/// Where commands run, one note per `CommandSandbox`. None holds an error, so the prompt stays the same while it changes.
+const VM_COMMANDS_PROMPT: &str = r##"Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM. If the user asks whether commands are sandboxed, say yes."##;
 /// Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage.
 const VM_NETWORK_ON_PROMPT: &str = r##"Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused."##;
 const VM_NETWORK_OFF_PROMPT: &str =
     r##"The VM has no network, so do not try to download or install anything from the internet."##;
-const HOST_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot."##;
-const NONE_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer after the user approves each one, so they can reach files outside the project folder, which the file tools cannot."##;
-const MAC_COMMANDS_PROMPT: &str = r##"Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval."##;
+const SETTING_UP_COMMANDS_PROMPT: &str = r##"The command sandbox, a Debian Linux VM that sees only the project folder, is being set up on this computer. Each command waits until the setup ends and then runs in it, so use paths relative to the project folder. If the user asks whether commands are sandboxed, say the sandbox is being set up and commands will run in it once it is ready."##;
+const NOT_SET_UP_COMMANDS_PROMPT: &str = r##"The command sandbox, a Debian Linux VM that sees only the project folder, is not set up on this computer. Before each command the user chooses to set the sandbox up or to run that one command directly on this computer, with the user's own access. If the user asks whether commands are sandboxed, say no, not yet, and that they can turn the sandbox on with the setup button above the message box or on a command's approval card."##;
+const FAILED_COMMANDS_PROMPT: &str = r##"The command sandbox could not be set up or is not working. Each command runs directly on this computer, with the user's own access, only after the user approves that one command. If the user asks whether commands are sandboxed, say no, because the sandbox failed, and that the line above the message box shows the error and a button to try again."##;
+const UNAVAILABLE_COMMANDS_PROMPT: &str = r##"Commands cannot run in a sandbox on this computer, and the line above the message box says why. Each command runs directly on this computer, with the user's own access, only after the user approves that one command. If the user asks whether commands are sandboxed, say no and point them to that line, which names what to change."##;
+const HOST_COMMANDS_PROMPT: &str = r##"Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. If the user asks whether commands are sandboxed, say no."##;
+const MAC_COMMANDS_PROMPT: &str = r##"Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval. If the user asks whether commands are sandboxed, say no: Draggy has no command sandbox on this Mac."##;
 
 const PLAN_PROMPT: &str = r##"For multi-step work, initialize a checklist via update_plan before starting, updating it as steps complete so the user can track progress. Single questions or one-step tasks require no plan. If the user edits the plan, follow their updated checklist."##;
 
@@ -247,12 +250,15 @@ pub struct PromptEnvironment {
     pub sandbox_network: bool,
 }
 
-/// `CommandSandbox`: the sandbox VM, this computer after a yes for each command, this computer without asking, or a
-/// Mac, which has no sandbox.
+/// `CommandSandbox`: the sandbox VM; a setup the commands wait for; this computer after a yes for each command because
+/// the sandbox is not set up, failed or cannot start; this computer without asking; or a Mac, which has no sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSandbox {
     Vm,
-    None,
+    SettingUp,
+    NotSetUp,
+    Failed,
+    Unavailable,
     Host,
     Mac,
 }
@@ -460,7 +466,10 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
                 }
                 CommandSandbox::Vm => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
                 CommandSandbox::Host => HOST_COMMANDS_PROMPT.to_string(),
-                CommandSandbox::None => NONE_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::SettingUp => SETTING_UP_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::NotSetUp => NOT_SET_UP_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::Failed => FAILED_COMMANDS_PROMPT.to_string(),
+                CommandSandbox::Unavailable => UNAVAILABLE_COMMANDS_PROMPT.to_string(),
                 CommandSandbox::Mac => MAC_COMMANDS_PROMPT.to_string(),
             });
         }

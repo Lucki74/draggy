@@ -603,6 +603,8 @@ export interface SearchStep {
     kind?: "command";
     /** For a command: what "always allow" would remember. Empty when it cannot be remembered. */
     allows?: string[];
+    /** Why a command would run on this computer: no sandbox is ready, so the card offers no Always. */
+    sandbox?: "notSetUp" | "failed" | "unavailable" | "mac";
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;
@@ -769,7 +771,8 @@ export interface ImageResult {
 
 /** How far an approval goes: this call only, the rest of this task, or every time in this
  * workspace. "no" is a refusal of the call in front of the user. */
-export type ApprovalAnswer = "once" | "task" | "workspace" | "no";
+/** `sandbox` is the card's setup button: set the sandbox up, then run the command there. */
+export type ApprovalAnswer = "once" | "task" | "workspace" | "no" | "sandbox";
 
 /** One question the model asks the user: pick from the options, or write an answer. */
 export interface QuestionItem {

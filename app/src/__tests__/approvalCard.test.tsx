@@ -3,10 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import ApprovalCard from "../chat/ApprovalCard";
 import { translations } from "../translations";
-import type { ApprovalAnswer, SearchStep } from "../types";
+import type { ApprovalAnswer, SandboxStatus, SearchStep } from "../types";
 
 /** The card a turn parks on. Everything about it is a promise to the user: the buttons say how far
  * the permission goes, and once it is answered it stops being a question. */
+
+// The sandbox status the card reads, set by each test.
+const sandbox = vi.hoisted(() => ({ status: { state: "missing", bytes: 164_000_000 } as SandboxStatus, failure: null as string | null }));
+vi.mock("../app/sandbox", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../app/sandbox")>()),
+  useSandbox: () => sandbox,
+}));
 
 const t = (key: string) => translations.en[key] || key;
 
@@ -174,5 +181,46 @@ describe("a command waiting on the user", () => {
     expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /allow for this task/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /always allow/i })).toBeNull();
+  });
+});
+
+describe("a command that would run on this computer because no sandbox is ready", () => {
+  const fallback = (sandbox: "notSetUp" | "failed" | "unavailable" | "mac"): SearchStep => ({
+    ...waiting,
+    approval: { id: "step-1", tool: "request_outside_sandbox", target: "make test", reason: "", kind: "command", allows: [], sandbox },
+  });
+
+  it("offers the setup with its size, then this one command, then No, and never Always", () => {
+    sandbox.status = { state: "missing", bytes: 164_000_000 };
+    const onAnswer = vi.fn();
+    render(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    const buttons = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(buttons).toEqual(["Set up the sandbox (164 MB)1", "Run once on this computer2", "Don't3"]);
+    expect(screen.getByText("The sandbox is not set up yet.")).toBeTruthy();
+    expect(screen.getByText(/from its GitHub releases and checks it against the hash/)).toBeTruthy();
+    screen.getByRole("button", { name: /Set up the sandbox/ }).click();
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "sandbox");
+  });
+
+  it("offers WSL's step where WSL is missing", () => {
+    sandbox.status = { state: "needsWsl", reason: "noWsl", bytes: 154_000_000 };
+    render(<ApprovalCard step={fallback("notSetUp")} t={t} />);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Set up WSL1", "Run once on this computer2", "Don't3"]);
+  });
+
+  it.each([
+    ["failed", { state: "failed", error: "E_UNEXPECTED" }, "The sandbox is not working: E_UNEXPECTED"],
+    ["unavailable", { state: "unavailable", reason: "noKvm" }, "The sandbox cannot start here. The line above the message box says why."],
+  ] as const)("names why when the sandbox is %s, and offers only this one command or No", (place, status, why) => {
+    sandbox.status = status;
+    render(<ApprovalCard step={fallback(place)} t={t} />);
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Run once on this computer1", "Don't2"]);
+  });
+
+  it("on a Mac offers only this one command or No", () => {
+    sandbox.status = { state: "macos" };
+    render(<ApprovalCard step={fallback("mac")} t={t} />);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Run once on this computer1", "Don't2"]);
   });
 });

@@ -506,7 +506,10 @@ fn prompts(input: &Value) -> Value {
                 has_skills: flag(&input["environment"]["hasSkills"]),
                 command_sandbox: match optional(&input["environment"]["commandSandbox"]) {
                     Some("vm") => Some(CommandSandbox::Vm),
-                    Some("none") => Some(CommandSandbox::None),
+                    Some("settingUp") => Some(CommandSandbox::SettingUp),
+                    Some("notSetUp") => Some(CommandSandbox::NotSetUp),
+                    Some("failed") => Some(CommandSandbox::Failed),
+                    Some("unavailable") => Some(CommandSandbox::Unavailable),
                     Some("host") => Some(CommandSandbox::Host),
                     Some("mac") => Some(CommandSandbox::Mac),
                     _ => None,

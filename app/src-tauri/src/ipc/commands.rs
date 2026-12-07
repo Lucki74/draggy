@@ -134,12 +134,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         return Ok(result);
     }
 
-    let outside = flag(options, "outsideSandbox");
-    let sandboxed = if from_chat {
-        !outside
-    } else {
-        flag(options, "sandbox") && !outside
-    };
+    let sandboxed = in_sandbox(from_chat, options);
     // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
     #[cfg(any(target_os = "linux", windows))]
     if sandboxed {
@@ -224,6 +219,12 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     Ok(commands::run(tasks_manager(&app), request).await)
 }
 
+/// A command meant for the sandbox runs in the VM or is refused, never on this computer. A chat's own folder is
+/// always sandboxed unless the user approved that one command outside it.
+fn in_sandbox(from_chat: bool, options: Option<&Value>) -> bool {
+    !flag(options, "outsideSandbox") && (from_chat || flag(options, "sandbox"))
+}
+
 async fn commands_detach(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(commands::detach(&text(args.first())))
 }
@@ -261,4 +262,50 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
         .ok_or_else(|| "That chat has no folder.".to_owned())?;
     fs::create_dir_all(&dir).map_err(|_| "The chat folder could not be created.".to_owned())?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_approved_command_leaves_the_sandbox() {
+        let table = [
+            // (from chat, options) -> sandboxed
+            (false, json!({}), false),
+            (false, json!({ "sandbox": false }), false),
+            (false, json!({ "sandbox": true }), true),
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": false }),
+                true,
+            ),
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": true }),
+                false,
+            ),
+            (false, json!({ "outsideSandbox": true }), false),
+            (true, json!({}), true),
+            (true, json!({ "sandbox": false }), true),
+            (true, json!({ "outsideSandbox": false }), true),
+            (true, json!({ "outsideSandbox": true }), false),
+            // Only a real true counts: a string or a number never takes a command out of the sandbox.
+            (
+                false,
+                json!({ "sandbox": true, "outsideSandbox": "true" }),
+                true,
+            ),
+            (true, json!({ "outsideSandbox": 1 }), true),
+        ];
+        for (from_chat, options, want) in table {
+            assert_eq!(
+                in_sandbox(from_chat, Some(&options)),
+                want,
+                "chat {from_chat} {options}"
+            );
+        }
+        assert!(in_sandbox(true, None));
+        assert!(!in_sandbox(false, None));
+    }
 }
