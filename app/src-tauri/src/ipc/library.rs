@@ -340,8 +340,10 @@ async fn index_files<E: Embedder>(
     for (position, file) in files.iter().enumerate() {
         progress(position + 1, &file.path);
         let previous = existing.remove(&*file.path.to_string_lossy());
+        // A file's own rows are replaced, so they do not count against the ceiling it is checked against.
+        let own = previous.as_ref().map_or(0, |row| row.chunks);
         if !unchanged(previous.as_ref(), file, model)
-            && db(dir, |s| s.total_chunks()).await? >= ceiling
+            && db(dir, |s| s.total_chunks()).await? - own >= ceiling
         {
             full = true;
             continue;
@@ -573,6 +575,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
+    /// The tests share one store, so a test that writes passages holds this while another counts them.
+    static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Returns a vector per input without touching a server; counts the calls.
     struct Fake {
         calls: AtomicUsize,
@@ -628,6 +633,7 @@ mod tests {
 
     #[tokio::test]
     async fn index_file_stores_one_vector_per_passage() {
+        let _writes = WRITES.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let file_path = dir.path().join("notes.md");
         let body = "Payment is due within thirty days of the invoice date. ".repeat(40);
@@ -670,6 +676,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_full_library_keeps_the_rows_of_unchanged_files() {
+        let _writes = WRITES.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let key = dir.path().to_string_lossy().into_owned();
         let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
@@ -713,6 +720,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_embedding_model_embeds_unchanged_files_again() {
+        let _writes = WRITES.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let key = dir.path().to_string_lossy().into_owned();
         let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
@@ -745,6 +753,47 @@ mod tests {
             rows.values().next().and_then(|row| row.model.as_deref()),
             Some("mxbai")
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_embedding_model_embeds_files_again_in_a_full_library() {
+        let _writes = WRITES.lock().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let files = notes(dir.path(), &["a.md", "b.md"]);
+        index_files(
+            dir.path(),
+            &fake,
+            source_id,
+            &files,
+            "nomic",
+            i64::MAX,
+            |_, _| {},
+        )
+        .await
+        .expect("first model");
+        // The library is exactly full with the first model's passages.
+        let ceiling = db(dir.path(), |s| s.total_chunks()).await.expect("total");
+        let outcome = index_files(
+            dir.path(),
+            &fake,
+            source_id,
+            &files,
+            "mxbai",
+            ceiling,
+            |_, _| {},
+        )
+        .await
+        .expect("new model");
+        assert_eq!(outcome["indexed"], json!(2));
+        assert_eq!(outcome["ceiling"], json!(false));
     }
 
     #[tokio::test]

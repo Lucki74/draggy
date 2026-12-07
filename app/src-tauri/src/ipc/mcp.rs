@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use draggy_mcp::catalogue;
-use draggy_mcp::definition::ServerConfig;
+use draggy_mcp::definition::{ServerConfig, is_remote};
 use draggy_mcp::server::CallOptions;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
@@ -220,10 +220,20 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 async fn start_enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let stored = read_object(&app, CONFIG_KEY).await;
     let host = host(&app);
-    // A server the user switched on stays on across launches, remote ones included.
-    for id in enabled_ids(&app).await {
-        let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
-        host.start(&id, &server_config(&app, &id, &entry)).await;
+    // A server the user switched on stays on across launches, remote ones included. Local servers start first, so a
+    // remote host that is slow to answer does not hold them up.
+    let mut servers: Vec<(String, ServerConfig)> = enabled_ids(&app)
+        .await
+        .into_iter()
+        .map(|id| {
+            let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
+            let config = server_config(&app, &id, &entry);
+            (id, config)
+        })
+        .collect();
+    servers.sort_by_key(|(id, config)| is_remote(id, config));
+    for (id, config) in &servers {
+        host.start(id, config).await;
     }
     let servers = host.list().await;
     emit(&app, "mcp-state", json!({ "servers": servers }));

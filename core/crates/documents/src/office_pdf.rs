@@ -11,12 +11,18 @@ use crate::js::{Pattern, compile, replace_all, trim};
 use crate::office_error::OfficeError;
 use crate::office_files::{DOCUMENT_TEXT_LIMIT, MAX_PDF_PAGES};
 
-/// The most one stream may inflate to. A few kilobytes of flate, filters chained, can inflate to gigabytes.
+/// The most one stream, or one page's content, may inflate to. A few kilobytes of flate, filters chained, can inflate
+/// to gigabytes.
 #[cfg(not(test))]
-const MAX_PDF_STREAM_BYTES: usize = 64 * 1024 * 1024;
-/// Small under test, so the refusal can be shown with a stream that is cheap to build.
+const MAX_PDF_STREAM_BYTES: usize = 16 * 1024 * 1024;
+/// The most all pages' content may inflate to together. Every page may point at the same small stream.
+#[cfg(not(test))]
+const MAX_PDF_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+/// Small under test, so the refusals can be shown with streams that are cheap to build.
 #[cfg(test)]
 const MAX_PDF_STREAM_BYTES: usize = 1024 * 1024;
+#[cfg(test)]
+const MAX_PDF_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 
 static SPACES: Pattern = LazyLock::new(|| compile(r"[ \t]+"));
 static BLANK_LINES: Pattern = LazyLock::new(|| compile(r"\n{3,}"));
@@ -65,9 +71,14 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     let pages = total.min(MAX_PDF_PAGES);
     let mut sections = Vec::new();
     let mut length = 0;
+    let mut budget = MAX_PDF_DOCUMENT_BYTES;
 
     for (number, page_id) in pages_by_number.into_iter().take(pages) {
-        let text = normalize_page_text(&page_content_text(&document, page_id));
+        if budget == 0 {
+            tracing::debug!(target: "files.documents", "pdf inflate budget spent");
+            break;
+        }
+        let text = normalize_page_text(&page_content_text(&document, page_id, &mut budget));
         if text.is_empty() {
             continue;
         }
@@ -94,7 +105,9 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
 
 /// The text shown on one page, in content order. A text line that moves to a new height starts a new line. A page
 /// whose content cannot be decoded, or inflates past the limit, has no text here, as pdf.js reads on past such damage.
-fn page_content_text(document: &Document, page_id: ObjectId) -> String {
+/// What the content inflates to comes out of `budget`; a page that hits its limit spends all of it.
+fn page_content_text(document: &Document, page_id: ObjectId, budget: &mut usize) -> String {
+    let limit = MAX_PDF_STREAM_BYTES.min(*budget);
     let fonts = document.get_page_fonts(page_id).unwrap_or_default();
     let encodings: BTreeMap<Vec<u8>, Encoding<'_>> = fonts
         .into_iter()
@@ -104,10 +117,11 @@ fn page_content_text(document: &Document, page_id: ObjectId) -> String {
                 .map(|encoding| (name, encoding))
         })
         .collect();
-    let decoded = document
-        .get_page_content_with_limit(page_id, MAX_PDF_STREAM_BYTES)
-        .ok()
-        .and_then(|content| Content::decode(&content).ok());
+    let inflated = document.get_page_content_with_limit(page_id, limit).ok();
+    *budget -= inflated
+        .as_ref()
+        .map_or(limit, |content| content.len().min(limit));
+    let decoded = inflated.and_then(|content| Content::decode(&content).ok());
     let Some(content) = decoded else {
         tracing::debug!(target: "files.documents", "pdf page content skipped");
         return String::new();
@@ -240,6 +254,11 @@ mod tests {
     /// A one-page PDF saved with object streams. Its content stream holds `content`, flate-compressed, with
     /// Helvetica as /F1. A `title` of that many spaces lands inside the compressed object stream.
     fn pdf_with_page(content: Vec<u8>, title: usize) -> Vec<u8> {
+        pdf_with_pages(content, title, 1)
+    }
+
+    /// Like `pdf_with_page`, with `count` pages that all show the same content stream.
+    fn pdf_with_pages(content: Vec<u8>, title: usize, count: usize) -> Vec<u8> {
         use lopdf::{SaveOptions, Stream, StringFormat, dictionary};
         let mut document = Document::with_version("1.5");
         let pages_id = document.new_object_id();
@@ -249,14 +268,20 @@ mod tests {
         let mut stream = Stream::new(dictionary! {}, content);
         stream.compress().expect("compresses");
         let content_id = document.add_object(stream);
-        let page_id = document.add_object(dictionary! {
-            "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
-        });
+        let kids: Vec<Object> = (0..count)
+            .map(|_| {
+                document
+                    .add_object(dictionary! {
+                        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+                        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+                    })
+                    .into()
+            })
+            .collect();
         document.objects.insert(
             pages_id,
             Object::Dictionary(
-                dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 },
+                dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count as i64 },
             ),
         );
         let catalog_id = document.add_object(dictionary! {
@@ -291,6 +316,18 @@ mod tests {
         let bytes = pdf_with_page(content, 16);
         assert!(bytes.len() < 64 * 1024, "the bomb is small on disk");
         assert!(matches!(read_pdf(&bytes), Err(OfficeError::PdfNoText)));
+    }
+
+    #[test]
+    fn pages_that_share_one_stream_stop_at_the_document_limit() {
+        // Each page inflates to just under the page limit, so only four fit in the document limit.
+        let mut content = HELLO.to_vec();
+        content.resize(MAX_PDF_STREAM_BYTES - 1024, b' ');
+        let bytes = pdf_with_pages(content, 16, 10);
+        assert!(bytes.len() < 64 * 1024, "the bomb is small on disk");
+        let text = read_pdf(&bytes).expect("reads");
+        assert!(text.contains("--- Page 4 ---"));
+        assert!(!text.contains("--- Page 5 ---"));
     }
 
     #[test]
