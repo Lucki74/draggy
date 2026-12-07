@@ -16,8 +16,18 @@ const SCOPE: &str = "proc.elevate";
 /// The exit code Windows gives when the UAC prompt is declined.
 pub const DECLINED: i64 = 1223;
 
+/// The file is UTF-8, so cmd switches to that code page before it reads the path. cmd expands `%` even inside quotes,
+/// so it is doubled. A failed `cd` ends the run, since an elevated cmd otherwise starts in System32.
 pub fn batch_text(command: &str, cwd: &Path) -> String {
-    format!("@echo off\r\ncd /d \"{}\"\r\n{command}\r\n", cwd.display())
+    format!(
+        "@echo off\r\nchcp 65001 >nul\r\ncd /d \"{}\" || exit /b 1\r\n{command}\r\n",
+        cwd.display().to_string().replace('%', "%%")
+    )
+}
+
+/// What the run printed. Programs may still write their own code page, which must not empty the whole output.
+fn read_output(out: &Path) -> String {
+    String::from_utf8_lossy(&fs::read(out).unwrap_or_default()).into_owned()
 }
 
 /// What cmd runs as administrator: the batch file, its output and errors going to `out`.
@@ -208,7 +218,7 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
             return refused(&error);
         }
     };
-    let output = fs::read_to_string(&out).unwrap_or_default();
+    let output = read_output(&out);
     let _ = fs::remove_dir_all(&dir);
 
     let declined = declined_prompt || (code == Some(DECLINED) && output.is_empty());
@@ -255,7 +265,37 @@ mod tests {
     #[test]
     fn batch_runs_in_the_folder_then_the_command() {
         let text = batch_text("dir", Path::new("C:\\work"));
-        assert_eq!(text, "@echo off\r\ncd /d \"C:\\work\"\r\ndir\r\n");
+        assert_eq!(
+            text,
+            "@echo off\r\nchcp 65001 >nul\r\ncd /d \"C:\\work\" || exit /b 1\r\ndir\r\n"
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_folder_is_read_as_utf8_and_a_failed_cd_stops_the_run() {
+        for folder in ["C:\\Users\\José\\app", "D:\\Проекты\\сайт"] {
+            let text = batch_text("del build.log", Path::new(folder));
+            let lines: Vec<&str> = text.split("\r\n").collect();
+            assert_eq!(lines[1], "chcp 65001 >nul", "{text}");
+            assert_eq!(lines[2], format!("cd /d \"{folder}\" || exit /b 1"));
+            assert_eq!(lines[3], "del build.log");
+        }
+        let text = batch_text("del build.log", Path::new("C:\\work\\100% done"));
+        assert!(
+            text.contains("cd /d \"C:\\work\\100%% done\" || exit /b 1"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn output_in_another_code_page_is_kept() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let out = dir.path().join("out.txt");
+        // "Отказано в доступе." in code page 866, as a Russian cmd prints it.
+        let mut bytes = b"build ok\r\n".to_vec();
+        bytes.extend([0x8e, 0xe2, 0xaa, 0xa0, 0xa7, 0xa0, 0xad, 0xae]);
+        fs::write(&out, bytes).expect("writes");
+        assert!(read_output(&out).starts_with("build ok\r\n"));
     }
 
     #[test]

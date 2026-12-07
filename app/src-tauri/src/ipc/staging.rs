@@ -5,8 +5,11 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde_json::Value;
 
-const MAX_CHUNKS: usize = 512;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// The renderer's chunk size in UTF-16 units (`stagedArgs.ts`); each unit is at least one UTF-8 byte.
+const STAGE_CHUNK: usize = 48 * 1024;
+/// Enough chunks for MAX_BYTES to be the limit; a chunk can stop one unit short to keep a surrogate pair whole.
+const MAX_CHUNKS: usize = MAX_BYTES.div_ceil(STAGE_CHUNK - 1);
 const MAX_STAGED: usize = 8;
 
 struct Staged {
@@ -41,6 +44,8 @@ pub fn stage(id: &str, index: usize, total: usize, chunk: String) -> Result<(), 
     }
     let previous = entry.chunks[index].as_ref().map_or(0, String::len);
     if entry.bytes - previous + chunk.len() > MAX_BYTES {
+        // The renderer stops at the first refused chunk, so the rest of the payload would never be taken.
+        map.remove(id);
         return Err("staged payload too large".to_owned());
     }
     entry.bytes = entry.bytes - previous + chunk.len();
@@ -89,6 +94,47 @@ mod tests {
         assert!(stage("../x", 0, 1, "[]".to_owned()).is_err());
         assert!(stage("t-count", 0, 0, "[]".to_owned()).is_err());
         assert!(stage("t-index", 2, 2, "[]".to_owned()).is_err());
+    }
+
+    #[test]
+    fn the_chunk_size_matches_the_renderer() {
+        let renderer = include_str!("../../../src/platform/stagedArgs.ts");
+        assert!(renderer.contains("const STAGE_CHUNK = 48 * 1024;"));
+    }
+
+    /// About 30 MB, as a chat with a few phone photos or a 3 MB PDF as a JSON byte array becomes.
+    #[test]
+    fn a_30_mb_payload_assembles() {
+        let text = format!("[\"{}\"]", "x".repeat(30 * 1024 * 1024));
+        let chunks: Vec<&str> = text
+            .as_bytes()
+            .chunks(STAGE_CHUNK)
+            .map(|chunk| std::str::from_utf8(chunk).expect("ascii"))
+            .collect();
+        for (index, chunk) in chunks.iter().enumerate() {
+            stage("t-large", index, chunks.len(), (*chunk).to_owned()).expect("stage");
+        }
+        let args = take("t-large").expect("take");
+        assert_eq!(args[0].as_str().map(str::len), Some(30 * 1024 * 1024));
+    }
+
+    #[test]
+    fn the_byte_cap_still_binds() {
+        assert!(stage("t-many", 0, MAX_CHUNKS + 1, "[".to_owned()).is_err());
+        let error = stage("t-big", 0, 2, "x".repeat(MAX_BYTES + 1)).expect_err("too large");
+        assert_eq!(error, "staged payload too large");
+        let _ = take("t-big");
+    }
+
+    #[test]
+    fn a_payload_refused_partway_leaves_no_entry() {
+        stage("t-partway", 0, 2, "x".repeat(MAX_BYTES - 1)).expect("stage");
+        let error = stage("t-partway", 1, 2, "xx".to_owned()).expect_err("too large");
+        assert_eq!(error, "staged payload too large");
+        assert_eq!(
+            take("t-partway").expect_err("gone"),
+            "unknown staged payload"
+        );
     }
 
     #[test]

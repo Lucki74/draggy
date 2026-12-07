@@ -14,6 +14,8 @@ use crate::spawn::{CancelToken, CaptureLimits};
 
 /// How long a VM with nothing running stays up.
 pub const IDLE_STOP: Duration = Duration::from_secs(5 * 60);
+/// How long app exit waits for the VMs to stop.
+const STOP_ALL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 struct Slot<B> {
     network: bool,
@@ -154,6 +156,15 @@ where
     ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
         let vm = self.vm(&busy, project).await?;
+        // A Stop or timeout during the boot must keep the command from ever reaching the guest.
+        if cancel.is_cancelled() {
+            return Ok(ExecOutput {
+                exit: None,
+                cancelled: true,
+                stdout: Default::default(),
+                stderr: Default::default(),
+            });
+        }
         let result = vm.exec(request, cancel, limits).await;
         if let Err(SandboxError::Agent(_) | SandboxError::Gone(_)) = &result {
             self.retire(project, &busy.slot);
@@ -219,7 +230,8 @@ where
         }
     }
 
-    /// Stops every VM, for app exit.
+    /// Stops every VM, for app exit. Gives up after STOP_ALL, since a hung backend or a boot in flight would hold
+    /// quit; leftover VMs are swept at the next start.
     pub async fn stop_all(&self) {
         let all: Vec<Arc<Slot<B>>> = {
             let mut slots = self
@@ -228,8 +240,13 @@ where
                 .unwrap_or_else(|poison| poison.into_inner());
             slots.drain().map(|(_, slot)| slot).collect()
         };
-        for slot in all {
-            stop_when_free(slot).await;
+        let stopping = async {
+            for slot in all {
+                stop_when_free(slot).await;
+            }
+        };
+        if tokio::time::timeout(STOP_ALL, stopping).await.is_err() {
+            tracing::warn!(target: "tools.vm", "vm stop gave up at exit");
         }
     }
 }
@@ -263,6 +280,8 @@ async fn stop_when_free<B: Sandbox>(mut slot: Arc<Slot<B>>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
     use crate::vm::wire;
 
@@ -270,7 +289,10 @@ mod tests {
     struct Log {
         starts: AtomicUsize,
         stops: AtomicUsize,
+        execs: AtomicUsize,
         networks: Mutex<Vec<bool>>,
+        slow_boot: AtomicBool,
+        stuck_stop: AtomicBool,
     }
 
     /// Answers every run at once, or after a cancel when the command is `hang`.
@@ -284,6 +306,9 @@ mod tests {
         async fn start((log, network): Self::Config) -> Result<Self, SandboxError> {
             log.starts.fetch_add(1, Ordering::SeqCst);
             log.networks.lock().expect("log").push(network);
+            if log.slow_boot.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
             Ok(Self { log })
         }
 
@@ -293,6 +318,7 @@ mod tests {
             cancel: &CancelToken,
             _: CaptureLimits,
         ) -> Result<ExecOutput, SandboxError> {
+            self.log.execs.fetch_add(1, Ordering::SeqCst);
             // Gone on the first VM only, as after WSL forgot it.
             if request.command == "gone" && self.log.starts.load(Ordering::SeqCst) == 1 {
                 return Err(SandboxError::Gone("not found".into()));
@@ -318,6 +344,9 @@ mod tests {
         }
 
         async fn stop(self) {
+            if self.log.stuck_stop.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             self.log.stops.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -424,6 +453,42 @@ mod tests {
         later.cancel();
         let output = running.await.expect("joins").expect("ends");
         assert!(output.cancelled);
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_the_boot_never_sends_the_command() {
+        let (pool, log) = pool(IDLE_STOP);
+        log.slow_boot.store(true, Ordering::SeqCst);
+        let cancel = CancelToken::new();
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            later.cancel();
+        });
+        let output = pool
+            .exec(
+                Path::new("/p"),
+                false,
+                &run("rm -rf build"),
+                &cancel,
+                CaptureLimits::unbounded(),
+            )
+            .await
+            .expect("ends");
+        assert!(output.cancelled);
+        assert_eq!(output.exit, None);
+        assert_eq!(log.starts.load(Ordering::SeqCst), 1, "the boot finished");
+        assert_eq!(log.execs.load(Ordering::SeqCst), 0, "the command never ran");
+    }
+
+    #[tokio::test]
+    async fn exit_does_not_wait_forever_for_a_vm_that_will_not_stop() {
+        let (pool, log) = pool(IDLE_STOP);
+        log.stuck_stop.store(true, Ordering::SeqCst);
+        pool.prepare(Path::new("/p"), false).await.expect("starts");
+        let stopped = tokio::time::timeout(STOP_ALL * 3, pool.stop_all()).await;
+        assert!(stopped.is_ok(), "stop_all gave up after its limit");
+        assert!(pool.running().is_empty());
     }
 
     #[tokio::test]
