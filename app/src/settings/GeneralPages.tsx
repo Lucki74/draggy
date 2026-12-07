@@ -195,7 +195,6 @@ function CommandLineToolRow({ t }: { t: Translate }) {
   );
 }
 
-/** The running version and the update check. */
 /** A shell's name as a terminal tab shows it. */
 function shellLabel(id: string): string {
   if (id === "pwsh") return "PowerShell 7";
