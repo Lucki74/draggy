@@ -229,13 +229,9 @@ mod host {
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
         let vms = vms(data_dir, resource_dir);
-        let status = last(&vms.setup).await;
-        if status != Status::Ready {
-            return refusal(&status);
-        }
         let cancel = CancelToken::new();
-        if let Ok(mut runs) = RUNS.lock() {
-            runs.insert(run.run_id.clone(), cancel.clone());
+        if let Err(refused) = ready_to_run(&run.run_id, &cancel, last(&vms.setup)).await {
+            return refused;
         }
         let request = CommandRequest {
             cwd: run.root.clone(),
@@ -276,6 +272,29 @@ mod host {
                 json!({ "success": false, "error": error.to_string(), "gitNotice": git_notice })
             }
         }
+    }
+
+    /// Registers the run's Stop before the status wait, up to 90 s on Windows, so a Stop pressed during it is kept.
+    async fn ready_to_run(
+        run_id: &str,
+        cancel: &CancelToken,
+        status: impl std::future::Future<Output = Status>,
+    ) -> Result<(), Value> {
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(run_id.to_owned(), cancel.clone());
+        }
+        let status = status.await;
+        let refused = if status != Status::Ready {
+            refusal(&status)
+        } else if cancel.is_cancelled() {
+            json!({ "success": false, "cancelled": true, "exitCode": null, "timedOut": false, "output": "" })
+        } else {
+            return Ok(());
+        };
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.remove(run_id);
+        }
+        Err(refused)
     }
 
     /// Why a command was not run, for the model, with the status the renderer words it from for the user.
@@ -339,7 +358,33 @@ mod host {
                 .insert("run-1".into(), token.clone());
             stop_all().await;
             assert!(token.is_cancelled());
-            assert!(RUNS.lock().expect("runs").is_empty());
+            assert!(!RUNS.lock().expect("runs").contains_key("run-1"));
+        }
+
+        #[tokio::test]
+        async fn a_stop_during_the_status_check_is_kept() {
+            let cancel = CancelToken::new();
+            let checking = async {
+                super::cancel("run-stopped-early");
+                Status::Ready
+            };
+            let refused = ready_to_run("run-stopped-early", &cancel, checking)
+                .await
+                .expect_err("the command does not run");
+            assert_eq!(refused["cancelled"], true);
+            assert!(cancel.is_cancelled());
+            assert!(!RUNS.lock().expect("runs").contains_key("run-stopped-early"));
+        }
+
+        #[tokio::test]
+        async fn a_refused_run_leaves_no_stop_behind() {
+            let refused = ready_to_run("run-refused", &CancelToken::new(), async {
+                Status::Missing { bytes: 1 }
+            })
+            .await
+            .expect_err("refused");
+            assert_eq!(refused["error"], NOT_READY);
+            assert!(!RUNS.lock().expect("runs").contains_key("run-refused"));
         }
 
         /// Answers one request with `length` as Content-Length, then `body`, then holds the connection open.

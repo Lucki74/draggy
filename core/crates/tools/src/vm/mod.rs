@@ -95,10 +95,13 @@ impl LiveStream {
         let len = text.len();
         let mut chunks = Vec::with_capacity(2);
         if self.skipped > 0 {
-            // A diagnostic inside command output, like the shell's own messages, so it stays English.
-            chunks.push(format!("[{} bytes of live output skipped]\n", self.skipped));
+            chunks.push(skipped_marker(self.skipped));
         }
         chunks.push(text);
+        if output.capacity() < chunks.len() + END_MARKERS {
+            self.skipped += len;
+            return;
+        }
         match output.try_reserve_many(chunks.len()) {
             Ok(permits) => {
                 for (permit, chunk) in permits.zip(chunks) {
@@ -111,6 +114,22 @@ impl LiveStream {
             Err(mpsc::error::TrySendError::Closed(())) => {}
         }
     }
+
+    /// At the end of the run: a marker for bytes skipped after the last send that fit, in a slot `send` kept free.
+    pub fn finish(&mut self, output: &mpsc::Sender<(Stream, String)>) {
+        if self.skipped > 0 {
+            let _ = output.try_send((self.stream, skipped_marker(self.skipped)));
+            self.skipped = 0;
+        }
+    }
+}
+
+/// Slots `send` leaves free, one end marker per stream, so output cut at the very end is never cut silently.
+const END_MARKERS: usize = 2;
+
+/// A diagnostic inside command output, like the shell's own messages, so it stays English.
+fn skipped_marker(bytes: usize) -> String {
+    format!("[{bytes} bytes of live output skipped]\n")
 }
 
 /// How a run ended. `exit` is None when it was cancelled.
@@ -430,7 +449,7 @@ mod tests {
         let mut stderr = LiveStream::new(Stream::Stderr);
         let mut seen = Vec::new();
         // The caller reads whenever the channel is full, never falling further behind.
-        for burst in numbered_chunks().chunks(OUTPUT_CHUNKS) {
+        for burst in numbered_chunks().chunks(OUTPUT_CHUNKS - END_MARKERS) {
             for (stream, text) in burst {
                 let live = if *stream == Stream::Stdout {
                     &mut stdout
@@ -451,13 +470,13 @@ mod tests {
         let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
         let mut stdout = LiveStream::new(Stream::Stdout);
         let mut stderr = LiveStream::new(Stream::Stderr);
-        for _ in 0..OUTPUT_CHUNKS {
+        for _ in 0..OUTPUT_CHUNKS - END_MARKERS {
             stdout.send(&sender, "a".into());
         }
         stdout.send(&sender, "bb".into());
         stderr.send(&sender, "c".into());
         stdout.send(&sender, "ddd".into());
-        for _ in 0..OUTPUT_CHUNKS {
+        for _ in 0..OUTPUT_CHUNKS - END_MARKERS {
             assert_eq!(chunks.try_recv(), Ok((Stream::Stdout, "a".into())));
         }
         stdout.send(&sender, "next".into());
@@ -477,6 +496,32 @@ mod tests {
                 chunk(Stream::Stderr, "[1 bytes of live output skipped]\n"),
                 chunk(Stream::Stderr, "err"),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn output_skipped_at_the_very_end_is_still_reported() {
+        let vm = FakeSandbox::start(numbered_chunks_then_exit)
+            .await
+            .expect("starts");
+        let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+        let request = ExecRequest {
+            output: Some(sender),
+            ..request("cat big.log", "")
+        };
+        vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
+            .await
+            .expect("runs");
+        drop(request);
+        let mut live = Vec::new();
+        while let Ok(chunk) = chunks.try_recv() {
+            live.push(chunk);
+        }
+        // 30 chunks of 1001 bytes fit, half of each stream; the other 85 of each are skipped.
+        let marker = |stream| (stream, "[85085 bytes of live output skipped]\n".to_string());
+        assert_eq!(
+            live[live.len() - 2..],
+            [marker(Stream::Stdout), marker(Stream::Stderr)]
         );
     }
 

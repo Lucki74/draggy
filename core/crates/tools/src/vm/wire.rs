@@ -118,6 +118,9 @@ impl Sink {
     fn finish(mut self, output: Option<&mpsc::Sender<(Stream, String)>>) -> Captured {
         let rest = String::from_utf8_lossy(&self.cut).into_owned();
         self.push(rest, output);
+        if let Some(output) = output {
+            self.live.finish(output);
+        }
         self.capture.finish()
     }
 }
@@ -135,6 +138,15 @@ pub async fn run<S: AsyncRead + AsyncWrite + Unpin>(
     let mut stderr = Sink::new(limits, Stream::Stderr);
     let body =
         serde_json::to_vec(request).map_err(|error| SandboxError::Protocol(error.to_string()))?;
+    // A run stopped before it reached the guest must never start there.
+    if cancel.is_cancelled() {
+        return Ok(ExecOutput {
+            exit: None,
+            cancelled: true,
+            stdout: stdout.finish(output),
+            stderr: stderr.finish(output),
+        });
+    }
     write_frame(&mut stream, REQUEST, &body)
         .await
         .map_err(SandboxError::Agent)?;
@@ -197,6 +209,24 @@ mod tests {
         let mut bytes: &[u8] = &[STDOUT, 0xff, 0xff, 0xff, 0xff];
         let error = read_frame(&mut bytes).await.expect_err("refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn a_run_cancelled_before_it_starts_never_sends_its_request() {
+        let (host, mut guest) = tokio::io::duplex(1 << 16);
+        let request = Request {
+            argv: vec!["/bin/sh".into(), "-c".into(), "rm -rf build".into()],
+            cwd: "/mnt/project".into(),
+            env: Vec::new(),
+        };
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let output = run(host, &request, None, &cancel, CaptureLimits::unbounded())
+            .await
+            .expect("ends");
+        assert!(output.cancelled);
+        assert_eq!(output.exit, None);
+        assert!(read_frame(&mut guest).await.expect("reads").is_none());
     }
 
     #[test]

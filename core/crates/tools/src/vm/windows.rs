@@ -320,7 +320,10 @@ impl Setup {
             return Err("The sandbox does not run on this processor.".into());
         };
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        let part = fetch_checked(&self.dir, &fetch, &download).await?;
+        let part = match fetch_checked(&self.dir, &fetch, &download).await {
+            Ok(part) => part,
+            Err(error) => return self.not_installed(error),
+        };
         let tarball = self.dir.join(&download.file);
         let result = match std::fs::rename(&part, &tarball) {
             Ok(()) => {
@@ -334,9 +337,17 @@ impl Setup {
         self.forget();
         match result {
             Ok(output) if output.success => self.done(),
-            Ok(output) => Err(format!("The image could not be imported: {}", output.text)),
-            Err(error) => Err(format!("The image could not be imported: {error}")),
+            Ok(output) => {
+                self.not_installed(format!("The image could not be imported: {}", output.text))
+            }
+            Err(error) => self.not_installed(format!("The image could not be imported: {error}")),
         }
+    }
+
+    /// A failed download or import drops the resume marker, so the next start asks first instead of downloading again.
+    fn not_installed(&self, error: String) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.requested());
+        Err(error)
     }
 
     fn done(&self) -> Result<(), String> {
@@ -921,6 +932,30 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         assert!(!tarball.exists(), "the tarball is deleted after the import");
         assert!(!setup.resume_pending());
+    }
+
+    /// A resumed setup that fails would otherwise download the image again at every start without asking.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_download_or_import_is_not_resumed_at_the_next_start() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "wsl/wslc.exe",
+            r#"case "$1 $2" in "image inspect") echo "not found"; exit 1;; "image list") exit 0;; import*) echo "Access is denied."; exit 1;; esac"#,
+        );
+        let setup = machine.setup().with_download(download_of("image"));
+        let offline = |_: Download, _: PathBuf| async { Err("offline".to_owned()) };
+        std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
+        setup.install(offline).await.expect_err("no download");
+        assert!(!setup.resume_pending(), "a failed download");
+
+        let fetch = |_: Download, dest: PathBuf| async move {
+            std::fs::write(dest, "image").map_err(|error| error.to_string())
+        };
+        std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
+        let error = setup.install(fetch).await.expect_err("no import");
+        assert!(error.contains("Access is denied."), "{error}");
+        assert!(!setup.resume_pending(), "a failed import");
     }
 
     /// Two requests at once, as after a page reload during the import: one download and one import serve both.

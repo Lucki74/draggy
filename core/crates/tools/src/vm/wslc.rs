@@ -125,7 +125,7 @@ impl Sandbox for WslcSandbox {
             .map_err(SandboxError::Boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
-            let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
+            let _ = run_within(WSLC.as_path(), &remove_args(&name), ANSWER).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
         let mut sandbox = Self {
@@ -152,6 +152,10 @@ impl Sandbox for WslcSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
+        // A run stopped before it reached the container must never start there.
+        if cancel.is_cancelled() {
+            return Ok(Sink::new(limits, None).finish(None));
+        }
         let guest = with_proxy(guest_request(request)?, self.relay.is_some());
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
@@ -194,7 +198,7 @@ impl Sandbox for WslcSandbox {
                     // A client nobody reads blocks the session, so the kill below would wait behind it forever.
                     let _ = child.kill().await;
                     if let Some(args) = guard.args.take() {
-                        let _ = spawn::exec_hidden(WSLC.as_path(), &args, |_| {}).await;
+                        let _ = run_within(WSLC.as_path(), &args, ANSWER).await;
                     }
                     return Ok(sink.finish(None));
                 }
@@ -216,7 +220,7 @@ impl Sandbox for WslcSandbox {
             relay.abort();
             let _ = relay.await;
         }
-        let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&self.name), |_| {}).await;
+        let _ = run_within(WSLC.as_path(), &remove_args(&self.name), ANSWER).await;
     }
 }
 
@@ -451,6 +455,11 @@ impl<'a> Sink<'a> {
     fn finish(mut self, exit: Option<wire::Exit>) -> ExecOutput {
         for (stream, text) in std::mem::take(&mut self.held) {
             self.forward(stream, &text);
+        }
+        if let Some(output) = self.output {
+            for live in &mut self.live {
+                live.finish(output);
+            }
         }
         ExecOutput {
             cancelled: exit.is_none(),
