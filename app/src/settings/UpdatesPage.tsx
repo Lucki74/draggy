@@ -3,6 +3,7 @@ import { Button, Group, Page, Row, Toggle } from "./Controls";
 import { buildLabel, buildNumber, versionLabel } from "../app/buildLabel";
 import { formatBytes } from "../formatBytes";
 import { swallowed } from "../logger";
+import { flushSessionSaves } from "../storage";
 import { Icon, type IconName } from "../ui/icons/Icon";
 import { ReleaseNotes } from "../updates/ReleaseNotes";
 import { putOff, useLaterVersion } from "../updates/offer";
@@ -279,7 +280,12 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       t={t}
       onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
       onCheck={() => updater?.check().then(setState).catch(logged())}
-      onInstall={() => updater?.install().then(setState).catch(logged())}
+      onInstall={() =>
+        // The restart skips the quit save, so a reply written in the last moments would be lost.
+        void flushSessionSaves()
+          .catch(swallowed("updates", "the install goes ahead with what is already saved"))
+          .then(() => updater?.install().then(setState).catch(logged()))
+      }
       onInstallEngine={() => updater?.installEngine?.().then(setState).catch(logged())}
     />
   );

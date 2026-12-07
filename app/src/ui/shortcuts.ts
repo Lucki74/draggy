@@ -17,6 +17,11 @@ export function pressedKey(event: Pick<KeyboardEvent, "key" | "code" | "altKey">
   return event.key.toLowerCase();
 }
 
+/** An IME confirms its candidate with Enter, which WebKit sends as key code 229; that key is the IME's, not the app's. */
+export function composing(event: { keyCode: number; isComposing?: boolean; nativeEvent?: { isComposing: boolean } }): boolean {
+  return Boolean(event.isComposing || event.nativeEvent?.isComposing) || event.keyCode === 229;
+}
+
 const MAC_SYMBOLS: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Mod: "⌘", Enter: "↩", Tab: "⇥", Del: "⌦" };
 
 /** A shortcut as this system writes it: ⇧⌘P on macOS, in Apple's modifier order, and Ctrl+Shift+P elsewhere. */

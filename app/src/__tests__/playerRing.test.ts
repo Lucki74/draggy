@@ -99,9 +99,17 @@ describe("player ring", () => {
     expect(worst).toBeLessThan(0.001);
   });
 
-  it("refuses audio that would overflow three seconds", () => {
+  it("keeps a cloud fragment that arrives all at once", () => {
     const ring = createPlayerRing(RATE);
-    expect(ring.write(tone(2, RATE), RATE)).toBe(true);
-    expect(ring.write(tone(2, RATE), RATE)).toBe(false);
+    const frame = tone(0.04, 24000);
+    let kept = 0;
+    for (let i = 0; i < 300; i++) if (ring.write(frame, 24000)) kept++;
+    expect(kept).toBe(300);
+  });
+
+  it("refuses audio that would overflow a minute", () => {
+    const ring = createPlayerRing(RATE);
+    expect(ring.write(tone(40, RATE), RATE)).toBe(true);
+    expect(ring.write(tone(30, RATE), RATE)).toBe(false);
   });
 });

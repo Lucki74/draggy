@@ -1305,6 +1305,48 @@ describe("continuing a truncated answer", () => {
     expect(result.textContent).toContain("and then it ended.");
   });
 
+  it("ends a hosted model's request on the note, with the cut-off reply before it", async () => {
+    const { requests } = installFetch([{ content: [" and then it ended."] }], []);
+
+    const result = await runAgentTurn(
+      {
+        model: "@anthropic/claude-x",
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("tell me a story")],
+        isContinuation: true,
+        seed: { content: "Once upon a time", textContent: "Once upon a time", steps: [] },
+        signal: new AbortController().signal,
+      },
+      makeHost().host,
+    );
+
+    const sent = (requests[0] as { messages: { role: string; content: string }[] }).messages;
+    expect(sent.at(-1)?.role).toBe("user");
+    expect(sent.at(-2)).toMatchObject({ role: "assistant", content: "Once upon a time" });
+    expect(result.textContent).toContain("Once upon a time and then it ended.");
+  });
+
+  it("keeps the cut-off reply as the last message for the built-in engine to complete", async () => {
+    const { requests } = installFetch([{ content: [" and then it ended."] }], []);
+
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("tell me a story")],
+        isContinuation: true,
+        seed: { content: "Once upon a time", textContent: "Once upon a time", steps: [] },
+        signal: new AbortController().signal,
+      },
+      makeHost().host,
+    );
+
+    const sent = (requests[0] as { messages: { role: string; content: string }[] }).messages;
+    expect(sent.at(-1)).toMatchObject({ role: "assistant", content: "Once upon a time" });
+  });
+
   it("sends the tool output the cut-off reply gathered back whole", async () => {
     const { requests } = installFetch([{ content: [" done."] }], []);
 
@@ -2854,6 +2896,31 @@ describe("a provider's state through a turn", () => {
     installFetch([{ content: ["Hi"], state: { instanceId: "openai", state: {} } }], []);
     const result = await runAgentTurn(turnInput("@anthropic/claude-x", [userMessage("hi")]), makeHost().host);
     expect(result.providerState).toBeUndefined();
+  });
+
+  it("leaves out a past turn's signed thinking, which is bound to the request it answered", async () => {
+    const thinking = { instanceId: "anthropic", state: { blocks: [{ type: "thinking", thinking: "t", signature: "sig-past" }] } };
+    const history: Message[] = [userMessage("hi"), { ...assistantMessage("hello"), provider_state: thinking }, { ...userMessage("again"), id: "u2" }];
+
+    const remote = installFetch([{ content: ["ok"] }], []);
+    await runAgentTurn(turnInput("@anthropic/claude-x", history), makeHost().host);
+
+    expect(JSON.stringify(remote.requests[0])).not.toContain("sig-past");
+  });
+
+  it("still carries signed thinking between the passes of the turn under way", async () => {
+    const thinking = { instanceId: "anthropic", state: { blocks: [{ type: "thinking", thinking: "t", signature: "sig-now" }] } };
+    const { requests } = installFetch(
+      [
+        { toolCalls: [{ function: { name: "search_web", arguments: { query: "x" } } }], state: thinking },
+        { content: ["Done."] },
+      ],
+      ["tools"],
+    );
+    await runAgentTurn(turnInput(TOOL_PROVIDER_MODEL, [userMessage("go")]), makeHost().host);
+
+    const second = requests[1] as { messages: { role: string; tool_calls?: unknown; provider_state?: unknown }[] };
+    expect(second.messages.find((m) => m.role === "assistant" && m.tool_calls)?.provider_state).toEqual(thinking);
   });
 
   it("goes back to its own instance next turn, and never to the built-in engine", async () => {

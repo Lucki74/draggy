@@ -20,6 +20,7 @@ import type {
   ProviderModel,
 } from "../types";
 import { swallowed } from "../logger";
+import { composing } from "../ui/shortcuts";
 
 type Translate = (key: string) => string;
 
@@ -954,8 +955,7 @@ export function AddProvider({
               value={address}
               onChange={(event) => setAddress(event.target.value)}
               onKeyDown={(event) => {
-                // An IME confirms its candidate with Enter; that key is not an add.
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (composing(event)) return;
                 if (event.key === "Enter") addAddressed();
                 else if (event.key === "Escape") {
                   // Onboarding takes Escape as a step back; here it only closes the field.

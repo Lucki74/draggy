@@ -25,7 +25,11 @@ const publish = (next: TaskState) => {
 const upsert = (tasks: BackgroundTask[], task: BackgroundTask) =>
   tasks.some((one) => one.uid === task.uid) ? tasks.map((one) => (one.uid === task.uid ? task : one)) : [...tasks, task];
 
+/** Chats deleted this session: a killed task still reports its exit, which must not bring the row back. */
+const forgotten = new Set<string>();
+
 export function applyTaskEvent(event: TaskEvent): void {
+  if (forgotten.has(event.chatId)) return;
   if (event.type === "output") {
     const tail = ((state.tails[event.uid] ?? "") + event.chunk).slice(-MAX_TAIL_CHARS);
     publish({ ...state, tails: { ...state.tails, [event.uid]: tail } });
@@ -80,22 +84,35 @@ export function acknowledgeFailed(chatId: string): void {
   publish({ ...state });
 }
 
-/** Drops a chat's tasks when the chat is deleted. */
+/** Stops and drops a chat's tasks when the chat is deleted: the Tasks view could no longer stop them. */
 export function forgetChatTasks(chatId: string): void {
+  forgotten.add(chatId);
   publish({
     tasks: state.tasks.filter((task) => task.chatId !== chatId),
     tails: Object.fromEntries(
       Object.entries(state.tails).filter(([uid]) => !uid.startsWith(`${chatId}/`)),
     ),
   });
-  void window.draggy?.tasks?.forget(chatId).catch((error) => logSwallow("tasks", error, "the main process drops them when the app quits"));
+  const api = window.draggy?.tasks;
+  if (api) void stopAndForget(api, chatId).catch((error) => logSwallow("tasks", error, "the main process drops them when the app quits"));
   void window.draggy?.commands?.resetState(chatId).catch((error) => logSwallow("tasks", error, "the saved folder is dropped when the app quits"));
+}
+
+type TaskApi = NonNullable<NonNullable<Window["draggy"]>["tasks"]>;
+
+// The main process only forgets tasks that have ended.
+async function stopAndForget(api: TaskApi, chatId: string): Promise<void> {
+  const listed = await api.list(chatId);
+  const running = (listed.tasks ?? []).filter((task) => task.status === "running");
+  await Promise.allSettled(running.map((task) => api.stop(chatId, task.id)));
+  await api.forget(chatId);
 }
 
 export function resetTaskStore(): void {
   stopWatchingTasks();
   state = { tasks: [], tails: {} };
   seen.clear();
+  forgotten.clear();
 }
 
 /** Commands running in the foreground right now, newest last, so a shortcut can send the latest away. */

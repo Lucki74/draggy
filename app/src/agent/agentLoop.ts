@@ -319,8 +319,15 @@ ${work}`;
     content: content.trim() || " ",
     ...(thinking ? { thinking } : {}),
     ...(images.length > 0 ? { images } : {}),
-    ...(message.provider_state ? { provider_state: message.provider_state } : {}),
+    ...(message.provider_state && !signsThinking(message.provider_state) ? { provider_state: message.provider_state } : {}),
   };
+}
+
+// Signed thinking binds the exact request it answered, which later turns rewrite, so the API refuses it there.
+// Only the turn under way replays it; a thread id of an account stays.
+function signsThinking(tagged: ProviderState): boolean {
+  const state = tagged.state as { blocks?: unknown } | null;
+  return Array.isArray(state?.blocks);
 }
 
 /** The texts of a wire the engine's tokenizer can count: the tool definitions, then each message's words,
@@ -765,13 +772,17 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     const gathered = seedResults.length > 0 ? `\n\n${TOOL_RESULTS_HEADING}\n${seedResults.join("\n\n")}` : "";
     if (resume || gathered) wire.push({ role: "user", content: `${resume ?? ""}${gathered}`.trim() });
 
+    // Hosted models refuse a request that ends on an assistant message, so the partial reply goes before the note.
+    const tailPrefill = !isRemote(model);
+    if (prefill && !tailPrefill) wire.push({ role: "assistant", content: prefill });
+
     wire.push({
       role: "user",
       content:
         "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.",
     });
 
-    if (prefill) {
+    if (prefill && tailPrefill) {
       wire.push({ role: "assistant", content: prefill });
     }
   }

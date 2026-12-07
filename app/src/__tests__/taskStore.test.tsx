@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskChip } from "../chat/TaskChip";
-import { applyTaskEvent, failedOf, latestForeground, markForeground, resetTaskStore, runningOf, taskSnapshot, unmarkForeground } from "../tasks/taskStore";
+import { applyTaskEvent, failedOf, forgetChatTasks, latestForeground, markForeground, resetTaskStore, runningOf, taskSnapshot, unmarkForeground } from "../tasks/taskStore";
 import { currentTerminalView, resetTerminalBus } from "../terminal/terminalBus";
 import type { BackgroundTask, TaskEvent } from "../types";
 
@@ -63,6 +63,31 @@ describe("task store", () => {
     expect(taskSnapshot().tasks).toHaveLength(1);
     expect(runningOf(taskSnapshot().tasks)).toHaveLength(0);
     expect(failedOf(taskSnapshot().tasks)).toHaveLength(1);
+  });
+
+  it("stops a deleted chat's running tasks before the main process forgets them", async () => {
+    const calls: string[] = [];
+    const api = window.draggy!.tasks as unknown as Record<string, unknown>;
+    api.list = vi.fn().mockResolvedValue({ success: true, tasks: [task(), task({ uid: "chat/t2", id: "t2", status: "exited" })] });
+    api.stop = vi.fn(async (_chat: string, id: string) => {
+      calls.push(`stop ${id}`);
+      return { success: true };
+    });
+    api.forget = vi.fn(async () => {
+      calls.push("forget");
+      return { success: true };
+    });
+
+    forgetChatTasks("chat");
+
+    await vi.waitFor(() => expect(calls).toEqual(["stop t1", "forget"]));
+  });
+
+  it("keeps a deleted chat's killed task out of the list when its exit arrives", () => {
+    applyTaskEvent({ type: "started", chatId: "chat", task: task() });
+    forgetChatTasks("chat");
+    applyTaskEvent({ type: "ended", chatId: "chat", task: task({ status: "exited", endedAt: 5_000 }), wake: false });
+    expect(taskSnapshot().tasks).toHaveLength(0);
   });
 
   it("keeps only the end of a long output", () => {

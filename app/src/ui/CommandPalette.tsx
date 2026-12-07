@@ -3,6 +3,7 @@ import { Icon, type IconName } from "./icons/Icon";
 import Logo from "../Logo";
 import { Kbd } from "./Kbd";
 import { registerOverlay, wholeWindow } from "./overlays";
+import { composing } from "./shortcuts";
 
 export interface PaletteItem {
   id: string;
@@ -82,6 +83,7 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (composing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();

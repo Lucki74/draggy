@@ -462,7 +462,7 @@ export default function AppShell({
   const handleDeleteChat = useCallback(
     (e: React.MouseEvent, chatId: string) => {
       e.stopPropagation();
-      runs.stop(chatId);
+      runs.forget(chatId);
       store.deleteSession(chatId);
       setSelectedChatId((current) => (current === chatId ? null : current));
     },
@@ -625,7 +625,7 @@ export default function AppShell({
         (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
 
       for (const session of store.sessions) {
-        if (inSide(session)) runs.stop(session.id);
+        if (inSide(session)) runs.forget(session.id);
       }
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
@@ -714,7 +714,7 @@ export default function AppShell({
 
   const removeProject = useCallback(
     async (id: string) => {
-      for (const session of sessionsIn(store.sessions, id)) runs.stop(session.id);
+      for (const session of sessionsIn(store.sessions, id)) runs.forget(session.id);
 
       // Its chats go first, so no save of theirs can land after the database drops them.
       const forgotten = await store.forgetWorkspace(id);

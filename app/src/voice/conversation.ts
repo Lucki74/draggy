@@ -559,6 +559,22 @@ export async function openConversation(
     hooks.onStep({ label, percent, measured });
   };
 
+  // A download reports from a worker, where a throw is lost, so its progress only stops being shown.
+  const progressOf = (label: string) => (progress: { percent: number }) => {
+    if (!config.signal?.aborted) hooks.onStep({ label, percent: progress.percent, measured: true });
+  };
+
+  // The awaits below do not see the signal, so Cancel closes the microphone and drops any turn right away.
+  const onAbort = () => {
+    closed = true;
+    listening++;
+    stopPartials();
+    abandon(false);
+    speaker?.cancel();
+    capture?.stop();
+  };
+  config.signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
     step(hooks.strings.preparing, 0, false);
 
@@ -616,10 +632,12 @@ export async function openConversation(
       },
       onFrame: (frame) => detector?.push(frame),
     });
+    guard();
 
     detector = await createDetector((frame, probability) => {
       gate?.push(frame, probability, speaking);
     });
+    guard();
     publish({ detector: detector.kind });
 
     answering = model;
@@ -630,10 +648,7 @@ export async function openConversation(
     const warming = warmTalkModel(model);
 
     step(hooks.strings.loadingSpeechModel, 0, true);
-    await prepareSpeech(
-      (progress) => step(hooks.strings.loadingSpeechModel, progress.percent, true),
-      config.language,
-    );
+    await prepareSpeech(progressOf(hooks.strings.loadingSpeechModel), config.language);
 
     const onSpeakingChange = (active: boolean) => {
       speaking = active;
@@ -654,7 +669,7 @@ export async function openConversation(
             voice: config.neuralVoice,
             rate: config.rate,
             onSpeakingChange,
-            onProgress: (progress) => step(hooks.strings.loadingNeuralVoice, progress.percent, true),
+            onProgress: progressOf(hooks.strings.loadingNeuralVoice),
           });
           publish({ device: neural.device });
           return neural;
@@ -736,6 +751,7 @@ export async function openConversation(
     step(hooks.strings.warmingUp, 100, false);
     await warming;
     guard();
+    config.signal?.removeEventListener("abort", onAbort);
 
     logRendererEvent("renderer.voice", "INFO", "conversation live", {
       engine: engine.id,

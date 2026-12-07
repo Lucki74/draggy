@@ -3,7 +3,8 @@
  * directly. A jitter buffer holds playback until enough audio has arrived; an underrun fades out
  * rather than clicking; cancel fades over 30 ms and drops everything behind the fade. */
 
-const CAPACITY_SECONDS = 3;
+// A cloud voice delivers a whole fragment at once, often well over 3 s; a write that does not fit is lost.
+const CAPACITY_SECONDS = 60;
 const PREBUFFER_MS = 120;
 const EDGE_FADE_MS = 10;
 const CANCEL_FADE_MS = 30;

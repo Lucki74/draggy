@@ -75,6 +75,7 @@ export interface AgentRuns {
   /** What the model counts for the next turn of a conversation, draft included. */
   measure: TaskManager["measure"];
   stop: (chatId: string) => void;
+  forget: TaskManager["forget"];
   stopAll: () => void;
   /** Messages waiting for each conversation's turn to end. */
   queues: Record<string, QueuedMessage[]>;
@@ -168,6 +169,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       compact: manager.compact,
       measure: manager.measure,
       stop: manager.stop,
+      forget: manager.forget,
       stopAll: manager.stopAll,
       queues,
       pendingSteers,

@@ -336,6 +336,89 @@ describe("the task manager", () => {
     await vi.waitFor(() => expect(manager.running()).toEqual(["chat-1"]));
   });
 
+  it("keeps a follow-up queued while another project is on screen and sends it in its own project", async () => {
+    let onScreen = "project-a";
+    const { sessions, host } = createHost();
+    const live: TaskHost = { ...host, getWorkspaceId: () => onScreen };
+    const manager = createTaskManager(live);
+
+    manager.send("chat-1", "first");
+    manager.enqueue("chat-1", "follow-up");
+    onScreen = "project-b";
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(pending).toHaveLength(1);
+    expect(manager.queues()["chat-1"].map((item) => item.content)).toEqual(["follow-up"]);
+
+    onScreen = "project-a";
+    manager.configure(live);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1].request.workspaceId).toBe("project-a");
+    expect(manager.queues()["chat-1"] ?? []).toEqual([]);
+  });
+
+  it("holds a parked message of a chat whose project is no longer on screen", async () => {
+    let onScreen = "project-a";
+    const { sessions, host } = createHost();
+    const live: TaskHost = { ...host, getWorkspaceId: () => onScreen, oneTurnAtATime: true };
+    const manager = createTaskManager(live);
+
+    manager.send("chat-1", "first");
+    manager.send("chat-2", "second");
+    onScreen = "project-b";
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([]));
+    expect(pending).toHaveLength(1);
+
+    onScreen = "project-a";
+    manager.configure(live);
+    await vi.waitFor(() => expect(manager.running()).toEqual(["chat-2"]));
+    expect(sessions.get("chat-2")?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+
+  it("does not bring back a deleted chat to send its queued message", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager({ ...host, oneTurnAtATime: true });
+
+    manager.send("chat-1", "first");
+    manager.enqueue("chat-1", "follow-up");
+    manager.send("chat-2", "second");
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual(["chat-2"]));
+
+    manager.forget("chat-1");
+    sessions.delete("chat-1");
+    expect(manager.queues()["chat-1"]).toBeUndefined();
+
+    pending[1].resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pending).toHaveLength(2);
+    expect(sessions.has("chat-1")).toBe(false);
+  });
+
+  it("drops the queue of a chat deleted outside the task manager instead of sending into it", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager({ ...host, oneTurnAtATime: true });
+
+    manager.send("chat-1", "first");
+    manager.enqueue("chat-1", "follow-up");
+    manager.send("chat-2", "second");
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual(["chat-2"]));
+
+    manager.stop("chat-1");
+    sessions.delete("chat-1");
+    pending[1].resolve(finished());
+    await vi.waitFor(() => expect(manager.running()).toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pending).toHaveLength(2);
+    expect(sessions.has("chat-1")).toBe(false);
+    expect(manager.queues()["chat-1"]).toBeUndefined();
+  });
+
   it("finishes a turn for a conversation that is no longer the one on screen", async () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);

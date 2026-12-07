@@ -22,6 +22,7 @@ import { setLiveTurn } from "./liveTurn";
 import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
 import { isSlowModel } from "../slowMode";
+import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../logger";
 import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { Grant } from "./permissions";
@@ -176,6 +177,8 @@ export interface TaskManager {
     options: { signal: AbortSignal; allowLoad: boolean },
   ) => Promise<ContextMeasurement | null>;
   stop: (chatId: string) => void;
+  /** Stops a deleted chat and drops its queue, so nothing sends into it later. */
+  forget: (chatId: string) => void;
   stopAll: () => void;
   isRunning: (chatId: string) => boolean;
   running: () => string[];
@@ -271,6 +274,25 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   >();
 
   const chatContexts = new Map<string, ChatContext>();
+  /** Chats whose next message waits until their project is on screen again. */
+  const heldForProject = new Set<string>();
+
+  /** A turn without its own context takes the on-screen project's folder and mode, so it must not start elsewhere. */
+  function inOtherProject(session: ChatSession): boolean {
+    return !chatContexts.has(session.id) && workspaceIdOf(session) !== host.getWorkspaceId();
+  }
+
+  /** Starts what waited for the project now on screen. */
+  function resumeHeld() {
+    for (const chatId of [...heldForProject]) {
+      const session = host.getSession(chatId);
+      if (session && inOtherProject(session)) continue;
+      heldForProject.delete(chatId);
+      if (!session || runs.has(chatId)) continue;
+      if (engineBusy() && holdsEngine([turnModel(chatId, queueOf(chatId)[0]?.agent) ?? ""])) waitForTurn(chatId);
+      else if (!dispatchNext(chatId)) void wakeForEnded(chatId);
+    }
+  }
   /** The models each running turn uses right now: its own, then any child's on another model. */
   const turnModels = new Map<string, string[]>();
   /** The local engine runs one model at a time, so a run holds it while any of its models is not a cloud one. */
@@ -969,7 +991,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           // A reply the context cut resumes at the next window up, ahead of queued messages.
           const cutSession = failed ? undefined : host.getSession(chatId);
           const cut = cutSession?.isOutOfContext ? cutSession.outOfContextInfo : undefined;
-          if (cutSession && cut && model && autoContinueWindow(cut, nextContextSize(model, cut.modelMax, cut.loaded)) !== null) {
+          if (cutSession && cut && model && !inOtherProject(cutSession) && autoContinueWindow(cut, nextContextSize(model, cut.modelMax, cut.loaded)) !== null) {
             growWindow(chatId, model, cut);
             dismissOutOfContext(chatId);
             void run(chatId, cutSession.messages, { isContinuation: true, agent: chatAgent.get(chatId) });
@@ -994,6 +1016,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   /** Sends the first queued message, if any. */
   function dispatchNext(chatId: string): boolean {
+    const session = host.getSession(chatId);
+    // Sending into a deleted chat would bring it back.
+    if (!session) {
+      parked.delete(chatId);
+      setQueue(chatId, []);
+      return false;
+    }
+    if ((parked.has(chatId) || queueOf(chatId).length > 0) && inOtherProject(session)) {
+      heldForProject.add(chatId);
+      return false;
+    }
     const held = parked.get(chatId);
     if (held) {
       parked.delete(chatId);
@@ -1087,7 +1120,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
    * report is taken from the main process only once the turn is certain to start, so nothing is lost. */
   async function wakeForEnded(chatId: string) {
     const tasks = typeof window === "undefined" ? undefined : window.draggy?.tasks;
-    if (!tasks || !host.getSession(chatId)) return;
+    const session = host.getSession(chatId);
+    if (!tasks || !session) return;
+    if (inOtherProject(session)) {
+      heldForProject.add(chatId);
+      return;
+    }
     if (runs.has(chatId) || parked.has(chatId) || folds.has(chatId) || queueOf(chatId).length > 0) return;
     if (stoppedByUser.has(chatId) || (wakes.get(chatId) ?? 0) >= MAX_CONSECUTIVE_WAKES) return;
 
@@ -1462,8 +1500,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     folds.get(chatId)?.controller.abort();
     folds.delete(chatId);
+    heldForProject.delete(chatId);
 
     host.updateSession(chatId, (s) => ({ ...s, isGenerating: false }));
+  }
+
+  function forget(chatId: string) {
+    stop(chatId);
+    const place = waitingTurn.indexOf(chatId);
+    if (place !== -1) waitingTurn.splice(place, 1);
+    setQueue(chatId, []);
   }
 
   function stopAll() {
@@ -1481,6 +1527,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   return {
     configure: (next: TaskHost) => {
       host = next;
+      if (heldForProject.size > 0) resumeHeld();
     },
     run,
     send,
@@ -1496,6 +1543,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     compact: (chatId: string) => compactChat(chatId, true),
     measure,
     stop,
+    forget,
     stopAll,
     enqueue,
     editQueued,

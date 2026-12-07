@@ -117,6 +117,7 @@ export async function startCapture(events: CaptureEvents): Promise<Capture> {
   };
 
   source.connect(node);
+  let stopped = false;
   logRendererEvent("renderer.voice", "INFO", "capture started", { sampleRate: context.sampleRate, denoiser: Boolean(denoiser) });
 
   return {
@@ -125,6 +126,9 @@ export async function startCapture(events: CaptureEvents): Promise<Capture> {
     denoising: () => denoising,
 
     stop: () => {
+      // Cancel while opening stops it once, and the failed start again.
+      if (stopped) return;
+      stopped = true;
       logRendererEvent("renderer.voice", "INFO", "capture stopped");
       node.port.onmessage = null;
       node.port.postMessage({ type: "dispose" });

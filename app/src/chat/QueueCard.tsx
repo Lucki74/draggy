@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon, IconButton } from "../ui";
 import type { QueuedMessage } from "../types";
+import { composing } from "../ui/shortcuts";
 
 export interface QueueCardProps {
     queue: QueuedMessage[];
@@ -88,6 +89,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                 rows={1}
                                 onChange={(e) => setEditing({ id: item.id, text: e.target.value })}
                                 onKeyDown={(e) => {
+                                    if (composing(e)) return;
                                     if (e.key === "Escape") {
                                         e.preventDefault();
                                         e.stopPropagation();

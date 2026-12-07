@@ -151,6 +151,42 @@ describe("calling through to the server", () => {
     );
   });
 
+  it("hands array and object arguments to the server as JSON values, not text", async () => {
+    const call = vi.fn(async () => ({ success: true, text: "ok" }));
+    const files = tool({
+      name: "push_files",
+      qualifiedName: "github__push_files",
+      inputSchema: {
+        properties: { repo: { type: "string" }, files: { type: "array" }, meta: { type: "object" } },
+        required: ["repo", "files"],
+      },
+    });
+    const spec = describeMcpTool("github", files, call);
+
+    await spec.run({ repo: "a/b", files: '[{"path":"a.md"}]', meta: '{"draft":true}' }, context());
+
+    expect(call).toHaveBeenCalledWith("github", "push_files", { repo: "a/b", files: [{ path: "a.md" }], meta: { draft: true } }, undefined);
+  });
+
+  it("leaves an array the model already sent as one alone", async () => {
+    const call = vi.fn(async () => ({ success: true, text: "ok" }));
+    const spec = describeMcpTool("github", tool({ inputSchema: { properties: { labels: { type: "array" } } } }), call);
+
+    await spec.run({ labels: ["bug"] }, context());
+
+    expect(call).toHaveBeenCalledWith("github", "create_issue", { labels: ["bug"] }, undefined);
+  });
+
+  it("tells the model which argument is not valid JSON instead of calling the server", async () => {
+    const call = vi.fn(async () => ({ success: true, text: "ok" }));
+    const spec = describeMcpTool("github", tool({ inputSchema: { properties: { labels: { type: "array" } } } }), call);
+
+    const result = await spec.run({ labels: "bug, docs" }, context());
+
+    expect(call).not.toHaveBeenCalled();
+    expect(result).toContain("labels must be JSON (array)");
+  });
+
   it("returns what the tool said", async () => {
     const call = vi.fn(async () => ({ success: true, text: "Issue #4 opened" }));
     const spec = describeMcpTool("github", tool(), call);
@@ -259,6 +295,25 @@ describe("keeping the registry in step with the running servers", () => {
     );
 
     expect(result).toContain("ok");
+  });
+
+  it("offers a long tool name cut to 64 characters and still calls the right tool", async () => {
+    const long = (suffix: string) =>
+      tool({ name: `search_knowledge_base_${suffix}`, qualifiedName: `local_company_knowledge_base_staging__search_knowledge_base_${suffix}` });
+    syncMcpTools([server({ id: "local-company-knowledge-base-staging", tools: [long("articles"), long("authors")] })], call);
+
+    const names = allTools().map((spec) => spec.name).filter((name) => name.startsWith("local_"));
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    for (const name of names) expect(name.length).toBeLessThanOrEqual(64);
+
+    await runTool(names[1], { repo: "a/b", title: "Bug" }, context(), ENVIRONMENT);
+    expect(call).toHaveBeenLastCalledWith("local-company-knowledge-base-staging", "search_knowledge_base_authors", { repo: "a/b", title: "Bug" }, undefined);
+  });
+
+  it("starts a tool name with a letter or an underscore", () => {
+    syncMcpTools([server({ id: "1password", tools: [tool({ name: "read", qualifiedName: "1password__read" })] })], call);
+    expect(allTools().map((spec) => spec.name)).toContain("_1password__read");
   });
 
   it("still enforces required arguments", async () => {
