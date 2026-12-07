@@ -121,7 +121,6 @@ impl RunOptions {
     }
 }
 
-/// The help text, with the tool names this system offers read from the table so it cannot drift.
 /// `build N`, the app's build number, which the release job passes as DRAGGY_BUILD; `dev build` otherwise.
 pub(crate) fn version() -> String {
     version_of(option_env!("DRAGGY_BUILD"))
@@ -134,6 +133,7 @@ fn version_of(build: Option<&str>) -> String {
     }
 }
 
+/// The help text, with the tool names this system offers read from the table so it cannot drift.
 fn usage() -> String {
     let names = tools::choose("all").unwrap_or_default();
     let commands = if cfg!(windows) {

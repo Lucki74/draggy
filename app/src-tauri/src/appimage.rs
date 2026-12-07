@@ -16,7 +16,8 @@ pub fn run_cli() -> Option<ExitCode> {
     Some(ExitCode::FAILURE)
 }
 
-/// The tool and its environment, when `ARGV0`, which the AppImage runtime sets, ends in `draggy`.
+/// The tool and its environment, when `ARGV0`, which the AppImage runtime sets, ends in `draggy` and the AppImage
+/// file itself is not named `draggy`, so an AppImage saved as `draggy` still opens the app.
 fn cli_launch(vars: Vec<(OsString, OsString)>) -> Option<(PathBuf, Vec<(OsString, OsString)>)> {
     let var = |name: &str| {
         vars.iter()
@@ -24,7 +25,8 @@ fn cli_launch(vars: Vec<(OsString, OsString)>) -> Option<(PathBuf, Vec<(OsString
             .map(|(_, value)| value)
     };
     let started_as = Path::new(var("ARGV0")?).file_name()?;
-    if started_as != "draggy" || var("APPIMAGE").is_none() {
+    let file_name = Path::new(var("APPIMAGE")?).file_name()?;
+    if started_as != "draggy" || file_name == "draggy" {
         return None;
     }
     let appdir = PathBuf::from(var("APPDIR")?);
@@ -135,5 +137,16 @@ mod tests {
         }
         let packaged = vars(&[("ARGV0", "draggy"), ("PATH", "/usr/bin")]);
         assert!(cli_launch(packaged).is_none());
+    }
+
+    #[test]
+    fn an_appimage_file_named_draggy_opens_the_app() {
+        let mut renamed = appimage("/home/ann/.local/bin/draggy");
+        for (key, value) in &mut renamed {
+            if key == "APPIMAGE" {
+                *value = OsString::from("/home/ann/.local/bin/draggy");
+            }
+        }
+        assert!(cli_launch(renamed).is_none());
     }
 }
