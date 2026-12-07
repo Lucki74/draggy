@@ -63,6 +63,10 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 const TAIL_LINES: usize = 40;
 
+/// How long a stop waits for the process to go. A child stuck in the kernel, such as on a GPU driver hang, never
+/// exits, and app quit must not wait on it.
+const STOP_WAIT: Duration = Duration::from_secs(10);
+
 fn pump<R: AsyncRead + Unpin + Send + 'static>(reader: R, tail: Arc<Mutex<Vec<String>>>) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -166,11 +170,11 @@ impl Supervisor {
         }
     }
 
-    /// Stops the process and everything it started, and waits until it is gone.
+    /// Stops the process and everything it started, and waits until it is gone, for up to `STOP_WAIT`.
     pub async fn stop(&self) {
         let exited = self.signal_stop();
         if let Some(mut exited) = exited {
-            let _ = exited.wait_for(|gone| *gone).await;
+            let _ = tokio::time::timeout(STOP_WAIT, exited.wait_for(|gone| *gone)).await;
         }
     }
 
@@ -181,7 +185,7 @@ impl Supervisor {
         if let Some(kill) = inner.kill.take() {
             let _ = kill.send(true);
         }
-        inner.exited.take()
+        inner.exited.clone()
     }
 }
 
@@ -269,6 +273,19 @@ mod tests {
         assert!(
             !mark.exists(),
             "a process the child started outlived the stop"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_gives_up_on_a_process_that_never_exits() {
+        let supervisor = Supervisor::new();
+        let (_never_exits, exited) = watch::channel(false);
+        locked(&supervisor.inner).exited = Some(exited);
+        supervisor.stop().await;
+        supervisor.stop_sync();
+        assert!(
+            locked(&supervisor.inner).exited.is_some(),
+            "a later stop has nothing to wait on"
         );
     }
 

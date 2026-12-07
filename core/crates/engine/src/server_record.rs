@@ -20,9 +20,13 @@ struct Record {
 /// This Draggy process. Windows records nothing, so it needs no pid.
 fn this_process() -> u32 {
     #[cfg(unix)]
-    return nix::unistd::getpid().as_raw().unsigned_abs();
+    {
+        nix::unistd::getpid().as_raw().unsigned_abs()
+    }
     #[cfg(not(unix))]
-    0
+    {
+        0
+    }
 }
 
 fn file(user_data: &Path) -> PathBuf {

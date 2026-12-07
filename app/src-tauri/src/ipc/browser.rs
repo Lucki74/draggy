@@ -97,6 +97,27 @@ impl Panes {
     fn lock(&self) -> MutexGuard<'_, Tabs<Webview>> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn lead(&self, agent: bool) {
+        self.agent_led.store(agent, Ordering::SeqCst);
+    }
+
+    /// The user's own bar actions take the pane over, so the page they go to is theirs to choose.
+    fn bar_takes_over(&self, action: &str) {
+        if matches!(action, "back" | "forward" | "reload" | "navigate") {
+            self.lead(false);
+        }
+    }
+
+    /// Whether a link the user clicked in the main window may open in the pane. One that may takes the pane over.
+    fn user_opens(&self, url: &Url) -> bool {
+        let allowed =
+            matches!(url.scheme(), "http" | "https") && policy::check_typed(url.as_str()).is_ok();
+        if allowed {
+            self.lead(false);
+        }
+        allowed
+    }
 }
 
 pub fn register_all(registry: &mut Registry) {
@@ -931,9 +952,7 @@ fn end_run(app: &AppHandle) {
 
 /// Records whether the agent leads the pane, which decides where its pages may send it.
 fn lead(app: &AppHandle, agent: bool) {
-    app.state::<Panes>()
-        .agent_led
-        .store(agent, Ordering::SeqCst);
+    app.state::<Panes>().lead(agent);
 }
 
 /// Where a pane page may go. Once the agent leads, a page cannot redirect it to a loopback or private address, which
@@ -1680,6 +1699,7 @@ async fn bar_action_on(
 ) -> Result<Value, IpcError> {
     let action = text_arg(&args, 0);
     let value = text_arg(&args, 1);
+    app.state::<Panes>().bar_takes_over(&action);
     let done = match action.as_str() {
         "back" | "forward" | "reload" => {
             step(&webview, &action).await;
@@ -1693,7 +1713,6 @@ async fn bar_action_on(
         }
         "navigate" => {
             if let Some(url) = typed_url(&value) {
-                lead(app, false);
                 load(&webview, &url).await;
             }
             true
@@ -1891,7 +1910,7 @@ pub fn open_from_main_window(app: &AppHandle, url: Url) {
 }
 
 async fn open_main_link(app: &AppHandle, url: Url) {
-    if !matches!(url.scheme(), "http" | "https") || policy::check_typed(url.as_str()).is_err() {
+    if !app.state::<Panes>().user_opens(&url) {
         return;
     }
     let empty = app.state::<Panes>().lock().views().is_empty();
@@ -2290,6 +2309,33 @@ mod tests {
         assert!(may_navigate(&to("https://example.com/next"), true));
         assert!(may_navigate(&to("about:blank"), true));
         assert!(!may_navigate(&to("file:///etc/passwd"), false));
+    }
+
+    #[test]
+    fn a_chat_link_the_user_clicks_opens_a_local_address_after_the_agent_browsed() {
+        let panes = Panes::default();
+        let local = Url::parse("http://localhost:5173/").expect("url");
+        panes.lead(true);
+        assert!(panes.user_opens(&local));
+        assert!(may_navigate(&local, panes.agent_led.load(Ordering::SeqCst)));
+        panes.lead(true);
+        assert!(!panes.user_opens(&Url::parse("file:///etc/passwd").expect("url")));
+        assert!(panes.agent_led.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_users_bar_actions_take_the_pane_from_the_agent() {
+        let panes = Panes::default();
+        for action in ["back", "forward", "reload", "navigate"] {
+            panes.lead(true);
+            panes.bar_takes_over(action);
+            assert!(!panes.agent_led.load(Ordering::SeqCst), "{action}");
+        }
+        for action in ["stop", "external", "popout"] {
+            panes.lead(true);
+            panes.bar_takes_over(action);
+            assert!(panes.agent_led.load(Ordering::SeqCst), "{action}");
+        }
     }
 
     #[test]

@@ -469,6 +469,21 @@ fn stored_validator(temp: &Path) -> Option<String> {
     strong_etag(Some(&text)).map(str::to_owned)
 }
 
+/// Keeps the partial's ETag beside it for the next resume. It only saves a restart, so failing to write it, as
+/// with a name past the file system's length limit, does not fail the download.
+fn keep_validator(temp: &Path, tag: Option<&str>) {
+    let path = validator_path(temp);
+    if let Some(tag) = tag {
+        match fs::write(&path, tag) {
+            Ok(()) => return,
+            Err(err) => {
+                warn!(target: "engine.models", file = %basename_of(temp), reason = %err, "resume validator not kept");
+            }
+        }
+    }
+    remove_quietly(&path);
+}
+
 /// Removes a partial and the validator kept beside it.
 fn remove_partial(temp: &Path) -> io::Result<()> {
     remove_if_present(temp)?;
@@ -918,10 +933,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             OpenOptions::new().append(true).create(true).open(temp)?
         } else {
             let file = File::create(temp)?;
-            match strong_etag(reply.header("etag")) {
-                Some(tag) => fs::write(validator_path(temp), tag)?,
-                None => remove_if_present(&validator_path(temp))?,
-            }
+            keep_validator(temp, strong_etag(reply.header("etag")));
             file
         };
         // A cancel that landed while the file was being created found nothing to remove; the file is ours to remove.

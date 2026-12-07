@@ -661,6 +661,23 @@ fn a_resume_asks_for_the_rest_only_if_the_file_is_still_the_same() {
 }
 
 #[test]
+fn a_validator_that_cannot_be_written_does_not_fail_the_download() {
+    let body = payload(2048);
+    let setup = setup(vec![tagged(full_reply(&body), "\"v1\"")]);
+    let mut validator = temp_path(&setup.dir.path().join("model.gguf")).into_os_string();
+    validator.push(".etag");
+    fs::create_dir(&validator).unwrap_or_else(|err| panic!("validator dir: {err}"));
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let done = block_on(downloader.download(request(setup.dir.path(), DATA), no_events));
+
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(
+        fs::read(setup.dir.path().join("model.gguf")).unwrap_or_default(),
+        body
+    );
+}
+
+#[test]
 fn a_file_changed_upstream_starts_over_even_when_the_server_ignores_if_range() {
     let old = payload(10_000);
     let new: Vec<u8> = old.iter().map(|byte| byte.wrapping_add(1)).collect();
