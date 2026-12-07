@@ -14,7 +14,7 @@ Cada llamada a una herramienta pasa por una misma comprobación antes de ejecuta
 - **Preguntar antes** pregunta antes de cada cambio en tus archivos y de cada comando que no sea de solo lectura.
 - **Aceptar cambios**, el valor por defecto en proyectos nuevos, edita archivos sin preguntar. Pregunta antes de borrar y antes de los comandos que no son de solo lectura.
 - **Turbo** edita, borra y mueve archivos dentro de la carpeta del proyecto y ejecuta comandos en un entorno aislado, sin preguntar. Pregunta antes de salir de la carpeta.
-- **YOLO** edita, borra y ejecuta comandos en todo el equipo, sin preguntar. Los comandos se ejecutan en el entorno aislado cuando está listo, y un comando fuera de él te sigue preguntando antes.
+- **YOLO** edita, borra y ejecuta comandos en todo el equipo, sin preguntar y sin entorno aislado.
 
 Leer nunca pregunta, en ningún modo. La tabla completa está en la página [Permisos](doc:permissions).
 
@@ -30,7 +30,7 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-En Windows, Linux y los Mac con Apple silicon, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. **YOLO** también usa el entorno aislado cuando está listo, y te pregunta antes de ejecutar un comando fuera de él. Donde ningún entorno aislado está listo, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
+En Windows, Linux y los Mac con Apple silicon, los comandos se ejecutan en un entorno aislado que solo ve la carpeta del proyecto. La carpeta se puede escribir en todos los modos, y el entorno aislado no tiene red salvo que **Red en el entorno aislado** esté activada, y entonces solo a través del proxy de Draggy. Ninguna de tus variables de entorno llega a él. En **YOLO**, y donde no hay entorno aislado, los comandos se ejecutan directamente en tu equipo con tu cuenta de usuario. La salida de más de 30 000 caracteres se recorta por el medio. Las páginas [Comandos](doc:tools#ejecutar-código) y [Permisos](doc:permissions) detallan los límites y reglas.
 
 ## Servidores remotos y lo que alcanzan
 

@@ -175,11 +175,11 @@ export function commandSandbox(
 ): CommandSandbox | undefined {
   if (status.state === "loading") return undefined;
   if (status.state === "macos") return "mac";
-  // Auto mode skips the approvals, not the sandbox: a ready VM runs its commands too.
-  if (status.state === "ready") return "vm";
-  // A setup that runs makes commands wait for it in every mode, and outside YOLO the state names why commands ask.
-  if (setup.installing) return "settingUp";
+  // YOLO runs commands outside the sandbox, even a ready one, and never waits for a setup.
   if (yolo) return "host";
+  if (status.state === "ready") return "vm";
+  // A setup that runs makes commands wait for it, and otherwise the state names why commands ask.
+  if (setup.installing) return "settingUp";
   if (status.state === "failed" || status.state === "unavailable") return status.state;
   return setup.failure === null ? "notSetUp" : "failed";
 }

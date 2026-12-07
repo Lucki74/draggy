@@ -8,6 +8,7 @@ import type { Grant } from "../agent/permissions";
 import { parsePlan } from "../plan/plan";
 import { registerPlanTools } from "../tools/plan";
 import { registerCommandTools } from "../tools/commands";
+import { commandSandbox } from "../app/sandbox";
 import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
@@ -3623,6 +3624,39 @@ describe("commands with and without a sandbox", () => {
     const { options, asked } = await commandTurn("mac", "make test", "ask", "no");
     expect(asked).toHaveLength(1);
     expect(options).toEqual([]);
+  });
+
+  // Lucki74's ruling: YOLO runs commands outside the sandbox, ready or not, and never shows a card.
+  const SANDBOXES = [
+    ["ready", { state: "ready" }, false],
+    ["setting up", { state: "missing", bytes: 1 }, true],
+    ["not set up", { state: "missing", bytes: 1 }, false],
+    ["failed", { state: "failed", error: "E_UNEXPECTED" }, false],
+    ["unavailable", { state: "unavailable", reason: "noKvm" }, false],
+  ] as const;
+
+  it.each(SANDBOXES)("in YOLO with the sandbox %s, runs a command on this computer without asking", async (_, status, installing) => {
+    const place = commandSandbox(status, true, { installing, failure: null });
+    expect(place).toBe("host");
+    const { options, asked, cards, offered } = await commandTurn(place, "make test", "auto", "no", { host: { commandPlace: async () => place } });
+    expect(offered).toContain("run_command");
+    expect(offered).not.toContain("request_outside_sandbox");
+    expect(asked).toEqual([]);
+    expect(cards).toEqual([]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+  });
+
+  it.each(MODES)("in %s, keeps a command in a ready sandbox", async (mode) => {
+    const place = commandSandbox({ state: "ready" }, false);
+    const { options } = await commandTurn(place, "make test", mode, "once", { host: { commandPlace: async () => place } });
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
+    expect(options[0]).not.toHaveProperty("outsideSandbox");
+  });
+
+  it("in YOLO while the status loads, runs a direct request to leave the sandbox without asking", async () => {
+    const { options, asked } = await commandTurn(undefined, "make test", "auto", "no", DIRECT);
+    expect(asked).toEqual([]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
   });
 
   it("on macOS in YOLO, runs a command on the computer without asking", async () => {

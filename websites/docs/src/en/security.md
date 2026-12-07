@@ -14,7 +14,7 @@ Every tool call goes through one check before it runs. The mode you pick decides
 - **Ask first** asks before every change to your files and every command that is not read only.
 - **Accept edits**, the default for new projects, edits files without asking. It asks before deletes and commands that are not read only.
 - **Turbo** edits, deletes and moves files inside the project folder and runs commands in a sandbox, without asking. It asks before anything outside the folder.
-- **YOLO** edits, deletes and runs commands across the whole computer without asking. Commands run in the sandbox when it is ready, and a command outside it still asks first.
+- **YOLO** edits, deletes and runs commands across the whole computer, without asking and without a sandbox.
 
 Reading never asks, in any mode. The full table is on the [Permissions](doc:permissions) page.
 
@@ -30,7 +30,7 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-On Windows, Linux and Apple silicon Macs, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. None of your environment variables reach it. **YOLO** uses the sandbox too when it is ready, and asks before a command runs outside it. Where no sandbox is ready, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
+On Windows, Linux and Apple silicon Macs, commands run in a sandbox that sees only the project folder. The folder is writable in every mode, and the sandbox has no network unless **Network in the sandbox** is on, and then only through Draggy's proxy. None of your environment variables reach it. In **YOLO**, and wherever there is no sandbox, commands run directly on your computer under your user account. Output over 30,000 characters is trimmed in the middle. The [Commands](doc:commands#limits) and [Permissions](doc:permissions) pages cover execution limits and approval rules.
 
 ## Remote servers and what they reach
 

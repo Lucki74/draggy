@@ -56,7 +56,7 @@ Draggy's spoken conversation mode, in the Chat sidebar. It listens, works out wh
 
 ### Sandbox {#sandbox}
 
-A restricted space that commands run in. On Windows, Linux and Apple silicon Macs it sees only the project folder and has no network unless **Network in the sandbox** is on. **YOLO** uses it too when it is ready. See [Permissions](doc:permissions#sandbox).
+A restricted space that commands run in. On Windows, Linux and Apple silicon Macs it sees only the project folder and has no network unless **Network in the sandbox** is on. **YOLO** has none. See [Permissions](doc:permissions#sandbox).
 
 ### Turbo (permission mode) {#turbo}
 
@@ -64,4 +64,4 @@ The permission mode that edits, deletes and moves files in the project folder an
 
 ### YOLO (permission mode) {#auto}
 
-The permission mode that edits files and runs commands across the whole computer without asking. Commands run in the sandbox when it is ready, and a command outside it still asks first. Keep it for machines you can restore. Web search has an Automatic setting too, and it does not change permissions. See [Permissions](doc:permissions).
+The permission mode that edits files and runs commands across the whole computer without asking and without a sandbox. Keep it for machines you can restore. Web search has an Automatic setting too, and it does not change permissions. See [Permissions](doc:permissions).

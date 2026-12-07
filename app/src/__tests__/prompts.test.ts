@@ -121,7 +121,7 @@ describe("where commands run", () => {
   });
   const PLACES: Array<[string, CommandSandbox | undefined]> = [
     ["vm", commandSandbox({ state: "ready" }, false)],
-    ["vm", commandSandbox({ state: "ready" }, true)],
+    ["host", commandSandbox({ state: "ready" }, true)],
     ["host", commandSandbox({ state: "failed", error: "E_UNEXPECTED" }, true)],
     ["settingUp", commandSandbox({ state: "missing", bytes: 164_000_000 }, false, { installing: true, failure: null })],
     ["notSetUp", commandSandbox({ state: "missing", bytes: 164_000_000 }, false)],

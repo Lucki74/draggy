@@ -56,7 +56,7 @@ El modo de conversación hablada de Draggy, en la barra lateral de Chat. Escucha
 
 ### Entorno aislado {#sandbox}
 
-Espacio restringido en el que se ejecutan los comandos. En Windows, Linux y los Mac con Apple silicon solo ve la carpeta del proyecto y no tiene red salvo que **Red en el entorno aislado** esté activada. **YOLO** también lo usa cuando está listo. Ver [Permisos](doc:permissions#sandbox).
+Espacio restringido en el que se ejecutan los comandos. En Windows, Linux y los Mac con Apple silicon solo ve la carpeta del proyecto y no tiene red salvo que **Red en el entorno aislado** esté activada. **YOLO** no lo tiene. Ver [Permisos](doc:permissions#sandbox).
 
 ### Turbo (modo de permisos) {#turbo}
 
@@ -64,4 +64,4 @@ El modo de permisos que edita, borra y mueve archivos en la carpeta del proyecto
 
 ### YOLO (modo de permisos) {#auto}
 
-El modo de permisos que edita archivos y ejecuta comandos en todo el equipo, sin preguntar. Los comandos se ejecutan en el entorno aislado cuando está listo, y antes de ejecutar uno fuera de él te sigue preguntando. Úsalo en equipos que puedas restaurar. La búsqueda web también tiene un ajuste Automático, que no cambia los permisos. Ver [Permisos](doc:permissions).
+El modo de permisos que edita archivos y ejecuta comandos en todo el equipo, sin preguntar y sin entorno aislado. Úsalo en equipos que puedas restaurar. La búsqueda web también tiene un ajuste Automático, que no cambia los permisos. Ver [Permisos](doc:permissions).
