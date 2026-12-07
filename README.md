@@ -17,15 +17,15 @@ A local AI assistant and coding agent for Windows, macOS and Linux. Free, open s
 
 </div>
 
-Draggy is a desktop app that chats, browses the web and works in your project folders, with open models running on your own computer. Despite the name, it's not slow at all and is blazingly fast (the core is written in Rust).
+Draggy is a desktop app that chats, browses the web and works in your project folders. Despite the name, it isn't slow. The core is written in Rust.
 
-For now, there is no account to be created and no telemetry, as well as no cloud features on the website.
+There is no account to make and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
 
-The models run locally through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face.
+Models run on your computer through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face. You can also add a cloud provider with an API key, sign in with a ChatGPT or Claude plan you already pay for, or use a local server you already run, such as Ollama or LM Studio. The full list is in [Providers](https://docs.draggy.org/providers).
 
-Updates are always on in packaged builds. It's the same Tauri 2 app on all three systems.
+Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch. It's the same Tauri 2 app on all three systems.
 
-If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It reads, edits and runs commands in a project folder, and works under one of five permission modes. It can also run big Mixture-of-Experts models that don't fit in memory, straight from your drive.
+If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It reads, edits and runs commands in a project folder, and works under one of five permission modes. In every mode but YOLO, its commands run in a sandbox. It can also use colibri, which runs big Mixture-of-Experts models that don't fit in memory straight from your drive.
 
 The full docs are at [docs.draggy.org](https://docs.draggy.org), in English, French, Spanish and Russian. Start with [Installation](https://docs.draggy.org/installation), or [Building and architecture](https://docs.draggy.org/development) if you want to work on the code.
 
@@ -34,28 +34,47 @@ The full docs are at [docs.draggy.org](https://docs.draggy.org), in English, Fre
 - Local GGUF models via llama.cpp
 - GPU acceleration with CUDA, Metal, Vulkan or ROCm
 - A coding agent with undoable diffs
-- A sandboxed agent environment
-- A folder and bundled Python for every chat
+- A sandbox for the agent's commands on Windows, macOS and Linux
+- Subagents with their own context
+- Hooks that run your own commands before and after tool calls
+- Rewind to an earlier message, fork a chat or export a session
+- A folder for every chat, where the model saves files and runs code
 - Separate chat and code workspaces
 - Deep research
 - Document generation
 - MCP servers and 572 built-in skills
-- Large MoE models from disk
+- Skills, instructions and MCP servers imported from Claude Code and Codex
+- Routines that run a saved prompt on a schedule
+- A Telegram bot, with approvals as buttons
+- One prompt sent to two, three or four models, side by side
+- Large MoE models from disk, through colibri
 - Voice chat, with a local or cloud voice
 - Image generation, local or through a cloud provider
 - Pictures in answers, opened in a viewer
 - Videos in chat, read frame by frame by a vision model
 - A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
-- External runtimes and cloud APIs
-- Cost counters for cloud usage, with local turns priced at OpenRouter rates
+- External runtimes, cloud APIs, and ChatGPT or Claude plans
+- Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
+
+## The sandbox
+
+In every permission mode but YOLO, the commands the agent runs go to a sandbox that sees only the project folder. The sandbox has no network unless you turn on Network in the sandbox in Code's settings. Even then, commands reach only the public internet, through a proxy Draggy runs on your computer.
+
+- Windows: a WSL container. A new install sets up WSL, so Windows asks for administrator rights and may need a restart.
+- Linux: a small Debian virtual machine. It needs `/dev/kvm`, open to your user.
+- macOS: the same Debian virtual machine, on Apple silicon.
+
+Draggy downloads the sandbox's disk once and checks it against a hash built into Draggy. Where the sandbox can't start, a line above the message box says why, and every command asks you first. YOLO has no sandbox and reaches the whole computer. The details are in [Permissions](https://docs.draggy.org/permissions#sandbox).
 
 ## Installing
 
 You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
 
-Image generation is optional. You install it from Settings, under Models. The engine is its own download, 17 to 900 MB depending on the build. Stable Diffusion 1.5 needs about 2 GB of video memory and Z-Image Turbo about 6 GB. With less, the weights stay in system memory. You can also pick a cloud image model from a provider you connected, and that one needs no engine at all.
+Draggy also comes with the `draggy` command line tool. The Windows installer asks whether to add it, the `.deb` and `.rpm` put it in `/usr/bin`, and on macOS and with the AppImage, Settings, General has a Command line tool row that adds it. How to use it is in [Command line](https://docs.draggy.org/cli).
 
-Large models live in Settings, under Models, in the Large models panel. Draggy downloads colibri when you need it, plus a small private Python runtime on Windows. When a model runs below 3 tokens per second, Draggy switches to slow mode: fewer tool rounds per turn, thinking off unless you turn it on, and a notification when a long answer is ready.
+Image generation is optional. You install it from Settings, under Models. The engine is its own download, 17 to 900 MB depending on the build. Stable Diffusion 1.5 needs about 2.5 GB of video memory and Z-Image Turbo about 6.5 GB. With less, the weights stay in system memory. You can also pick a cloud image model from a provider you connected, and that one needs no engine at all.
+
+colibri is a local server for large models. Start it, then press Scan in Settings, under Providers, and Draggy lists its models. It reads parts of the model from the drive as it goes, so it is slow.
 
 If Draggy is useful to you, starring the repo helps other people find it.
 
@@ -73,7 +92,7 @@ If Draggy is useful to you, starring the repo helps other people find it.
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/lucki74-draggy-1jbywd?v=cb3b9216ec8930f61be77210c1f8a9ce)](https://m8ven.ai/mcp/lucki74-draggy-1jbywd?s=readme)
 
-On Windows, macOS or Linux:
+On Windows, macOS or Linux, with Node 24:
 
 ```bash
 cd app
@@ -81,9 +100,9 @@ npm install
 npm run tauri:dev
 ```
 
-That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md).
+That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests.
 
-The repo layout is in [Building and architecture](https://docs.draggy.org/development). If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [RELEASING.md](RELEASING.md) explains how builds get out.
+The repo layout is in [Building and architecture](https://docs.draggy.org/development). If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [RELEASING.md](RELEASING.md) explains how builds get out. Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Logs
 
@@ -94,13 +113,14 @@ Draggy writes normal events to `app.log` in its data folder and detailed traces 
 - Answers are only as good as the model you pick, its size and its quantization.
 - Speed depends on how much CPU and GPU memory bandwidth you have.
 - Large models depend on your drive. A hard disk or a USB drive is usually too slow to be useful.
+- Background tasks don't run in the sandbox yet.
 
 ## Websites
 
 - [websites/www](websites/www): the source of [draggy.org](https://draggy.org)
 - [websites/docs](websites/docs): the source of [docs.draggy.org](https://docs.draggy.org)
 
-Report a problem with the website or the docs in its own repository.
+Report a problem with the website or the docs with the Website or Documentation form on the [new issue page](https://github.com/Lucki74/draggy/issues/new/choose).
 
 ## License
 

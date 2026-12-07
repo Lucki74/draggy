@@ -6,6 +6,42 @@ section: reference
 
 Chaque build de Draggy est une release sur GitHub, avec ses notes et ses installateurs : [versions de Draggy](https://github.com/Lucki74/draggy/releases).
 
+## Build 19
+
+- Les commandes de l'agent passent par un bac à sable qui ne voit que le dossier du projet, dans tous les modes sauf YOLO. Il n'a pas de réseau, sauf si vous activez **Réseau dans le bac à sable**, et n'atteint alors que l'internet public, par un proxy que Draggy fait tourner sur votre ordinateur.
+- Sous Windows, le bac à sable est un conteneur WSL. Une nouvelle installation met en place WSL : Windows demande les droits d'administrateur et peut demander un redémarrage. Après une mise à jour depuis la build 18, la ligne au-dessus de la zone de message propose **Configurer WSL**.
+- Sous Linux, le bac à sable est une petite machine virtuelle Debian qui a besoin de `/dev/kvm`. Les Mac Apple silicon font tourner la même machine virtuelle. Sur macOS, Draggy ne prend en charge que les Mac Apple silicon.
+- Là où le bac à sable ne peut pas démarrer, la ligne au-dessus de la zone de message dit pourquoi, et chaque commande vous demande d'abord. YOLO exécute les commandes directement sur votre ordinateur.
+- L'outil en ligne de commande `draggy` est fourni avec Draggy. L'installateur Windows vous demande s'il faut l'ajouter, les paquets .deb et .rpm le placent dans `/usr/bin`, et sur macOS et avec l'AppImage, **Outil en ligne de commande** dans `Paramètres → Général` l'ajoute.
+- Les crochets lancent vos propres commandes avant et après les appels d'outils. L'agent peut confier une tâche à un sous-agent qui a son propre contexte, affiché comme une carte que vous pouvez arrêter.
+- Les routines lancent une invite enregistrée selon un calendrier. Un bot Telegram peut parler à Draggy, avec les approbations sous forme de boutons.
+- **Comparer des modèles** envoie une même invite à deux, trois ou quatre modèles et affiche les réponses côte à côte.
+- **Revenir en arrière** ramène un chat et ses fichiers à un message précédent. Une session peut être exportée, et tout chat peut être copié dans une nouvelle conversation.
+- Draggy peut retenir de courtes notes sur vous et vos projets, et vous pouvez les modifier dans l'éditeur de mémoire.
+- `Paramètres → Extensions` a un onglet **Importer** qui copie les compétences, les instructions et les serveurs MCP de Claude Code et Codex. Les clés et les jetons ne sont jamais copiés.
+- **Rechercher** dans `Paramètres → Fournisseurs` trouve les serveurs locaux comme Ollama, LM Studio et colibri sur les ports courants.
+- Le moteur local se met à jour tout seul. Avec **Mise à jour automatique au démarrage** désactivée dans `Paramètres → Mises à jour`, Draggy n'installe rien au lancement et affiche un moteur plus récent avec un bouton **Installer**.
+- L'onglet Statistiques montre la part d'un abonnement ChatGPT ou Claude que vous avez utilisée, même avant votre premier chat.
+- Les longs chats se replient quand il reste un quart de la fenêtre du modèle. Les modèles locaux la comptent avec le tokenizer du moteur.
+- La taille du texte se règle en pixels, de 7 à 16, et s'applique à tout le texte de l'app.
+- **Ajouter des fichiers** accepte les vidéos. Les réponses peuvent dessiner des diagrammes Mermaid.
+- Les images des réponses venant de Wikimedia, Pexels, Pixabay et Flickr s'affichent tout de suite. Les autres s'affichent après un clic.
+
+### Corrections
+
+- Le moteur téléchargé à la première utilisation vient d'une version de llama.cpp vieille d'au moins trois jours, et un fichier sans somme de contrôle publiée est refusé.
+- Les chats sont de nouveau enregistrés dans la base de données de Draggy, y compris pendant une réponse, et les chats supprimés le restent.
+- Les réponses coupées avant la fin ne s'affichent plus comme terminées.
+- Échap sur une image ouverte ou dans les paramètres n'arrête plus l'agent. Sur une question en attente, il passe la question et le tour continue.
+- Un message mis en file pendant une réponse attend la fin de toute la réponse, et une relance attend que son propre projet soit à l'écran.
+- La modification d'un fichier qui n'est pas du texte UTF-8 est refusée au lieu d'abîmer le fichier. Les outils de fichiers ne peuvent plus rien changer dans un dossier .git.
+- Arrêter fonctionne pendant qu'un modèle local lit encore une longue invite. Sous macOS et Linux, le serveur du modèle local ne tourne plus après la fermeture ou le plantage de Draggy.
+- Les modèles Claude avec réflexion n'échouent plus au deuxième message ni sur **Régénérer**.
+- Les outils MCP reçoivent les arguments de type liste et objet tels qu'ils ont été écrits, et les outils aux noms longs fonctionnent.
+- Annuler Parler ferme le micro tout de suite, et les longues réponses dans une voix cloud ne sont plus coupées.
+- Une page ouverte par l'agent dans le navigateur ne peut plus l'envoyer vers une adresse de votre ordinateur ou de votre réseau local.
+- Sous Windows, une commande lancée en administrateur reste dans son dossier et sa sortie se lit correctement, et Git Bash ne laisse plus ses PATH et TEMP à la commande suivante.
+
 ## Build 18
 
 - Les clés d'API s'enregistrent sur tous les Mac et systèmes Linux. Un fichier de clé lié à la machine les chiffre, sans trousseau système.
