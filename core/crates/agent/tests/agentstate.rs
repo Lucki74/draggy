@@ -4,12 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use draggy_agent::agent_loop::{ContextBase, chars_per_token};
 use draggy_agent::compaction::{
-    CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, CompactionPlan, CompactionState,
-    KEEP_RECENT_MESSAGES, MIN_FOLD_MESSAGES, PlanOptions, SUMMARY_CHAR_BUDGET, append_summary,
-    build_summary_messages, compaction_survives, conversation_chars, folded_tokens, message_chars,
-    plan_compaction, plan_manual_compaction, render_compaction_block, render_transcript,
-    summary_from_response, summary_request_body, trim_summary,
+    COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, CompactionPlan, CompactionState,
+    FALLBACK_CHARS_PER_TOKEN, KEEP_RECENT_MESSAGES, MIN_FOLD_MESSAGES, PlanOptions,
+    SUMMARY_CHAR_BUDGET, append_summary, build_summary_messages, compaction_survives,
+    conversation_chars, folded_tokens, message_chars, plan_compaction, plan_manual_compaction,
+    render_compaction_block, render_transcript, summary_from_response, summary_request_body,
+    trim_summary,
 };
 use draggy_agent::context_breakdown::{
     ContextBreakdown, ContextDetails, ContextWindowInput, LoadedSkillName, MIN_COMPACT_LIMIT,
@@ -115,7 +117,7 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
 fn compaction(input: &Value) -> Value {
     match input["op"].as_str().unwrap_or_default() {
         "constants" => json!({
-            "CHARS_PER_TOKEN": CHARS_PER_TOKEN,
+            "FALLBACK_CHARS_PER_TOKEN": FALLBACK_CHARS_PER_TOKEN,
             "COMPACT_RESERVE_SHARE": COMPACT_RESERVE_SHARE,
             "COMPACT_RESERVE_MAX": COMPACT_RESERVE_MAX,
             "KEEP_RECENT_MESSAGES": KEEP_RECENT_MESSAGES,
@@ -145,7 +147,8 @@ fn compaction(input: &Value) -> Value {
         )),
         "foldedTokens" => json!(folded_tokens(
             &messages_of(&input["messages"]),
-            plan_of(&input["plan"])
+            plan_of(&input["plan"]),
+            ratio_of(input)
         )),
         "renderTranscript" => json!(render_transcript(&messages_of(&input["messages"]))),
         "buildSummaryMessages" => to_value(&build_summary_messages(
@@ -203,15 +206,35 @@ fn source_name(source: impl serde::Serialize) -> Value {
     to_value(&source)
 }
 
+/// The case's characters per token; absent means the fallback, as before any real count.
+fn ratio_of(input: &Value) -> f64 {
+    input["charsPerToken"]
+        .as_f64()
+        .unwrap_or(FALLBACK_CHARS_PER_TOKEN)
+}
+
 fn context_breakdown(input: &Value) -> Value {
     match input["op"].as_str().unwrap_or_default() {
-        "tokensOf" => json!(tokens_of(input["chars"].as_i64().unwrap_or(0))),
+        "tokensOf" => json!(tokens_of(
+            input["chars"].as_i64().unwrap_or(0),
+            ratio_of(input)
+        )),
+        "charsPerToken" => {
+            let checkpoint = &input["checkpoint"];
+            json!(chars_per_token(checkpoint.is_object().then(|| {
+                ContextBase {
+                    tokens: checkpoint["tokens"].as_f64().unwrap_or(0.0),
+                    chars: checkpoint["chars"].as_i64().unwrap_or(0),
+                }
+            })))
+        }
         "measureBreakdown" => {
             let parts: PromptParts = typed(&input["parts"], "parts");
             let breakdown = measure_breakdown(
                 &parts,
                 input["measured"].as_i64().unwrap_or(0),
                 input["conversationChars"].as_i64().unwrap_or(0),
+                ratio_of(input),
             );
             to_value(&breakdown)
         }
@@ -244,7 +267,23 @@ fn context_breakdown(input: &Value) -> Value {
             input["limit"].as_i64(),
             input["paid"].as_bool().unwrap_or(false),
             input["fixed"].as_i64().unwrap_or(0),
+            ratio_of(input),
         )),
+        "compactionTrigger" => {
+            let budget_chars = compact_budget_chars(
+                input["window"].as_i64(),
+                input["limit"].as_i64(),
+                false,
+                input["fixed"].as_i64().unwrap_or(0),
+                ratio_of(input),
+            );
+            let plan = plan_compaction(
+                &messages_of(&input["messages"]),
+                None,
+                PlanOptions::automatic(budget_chars),
+            );
+            json!({"budgetChars": budget_chars, "plan": to_value(&plan)})
+        }
         "maxLimitFor" => json!(max_limit_for(input["window"].as_i64().unwrap_or(0))),
         "parseTokenCount" => match parse_token_count(input["raw"].as_str().unwrap_or("")) {
             TokenCount::Limit(value) => json!(value),
@@ -722,7 +761,7 @@ fn wire_json(wire: &draggy_agent::agent_loop::WireMessage) -> Value {
 
 /// A fixture message read back into a wire message, keeping the fields the helpers look at.
 fn wire_from(entry: &Value) -> draggy_agent::agent_loop::WireMessage {
-    use draggy_agent::agent_loop::{DraggyRef, WireMessage};
+    use draggy_agent::agent_loop::{DraggyRef, ToolCall, WireMessage};
 
     let mut wire = WireMessage::text(
         entry["role"].as_str().unwrap_or("user"),
@@ -736,6 +775,22 @@ fn wire_from(entry: &Value) -> draggy_agent::agent_loop::WireMessage {
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    wire.tool_calls = entry["tool_calls"]
+        .as_array()
+        .map(|calls| {
+            calls
+                .iter()
+                .map(|call| ToolCall {
+                    id: call["id"].as_str().map(str::to_string),
+                    name: call["function"]["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    arguments: call["function"]["arguments"].clone(),
+                })
                 .collect()
         })
         .unwrap_or_default();

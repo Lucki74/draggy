@@ -248,7 +248,7 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     const original = fetchMock.getMockImplementation();
     let calls = 0;
     fetchMock.mockImplementation(async (url, init) => {
-      calls += 1;
+      if (url === "draggy-ai://chat") calls += 1;
       if (calls === 2) controller.abort();
       return original!(url as string, init);
     });
@@ -538,7 +538,8 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     let host: ReturnType<typeof makeHost> | null = null;
     const turns: Turn[] = [{ toolCall: { name: "run_subagent", arguments: { task: "Find the config file", tools: "files" } } }, { content: "unused" }, { content: "Carried on without it." }];
     scriptModel([]);
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://chat") return new Response("{}", { status: 404 });
       const index = next++;
       if (index !== 1) return sse(turns[Math.min(index, turns.length - 1)]);
       // The child's request waits until its own signal fires, then the card's stop is pressed.

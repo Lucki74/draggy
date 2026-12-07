@@ -33,9 +33,9 @@ describe("context budgeting", () => {
   });
 
   it("always leaves headroom above the estimated requirement", () => {
-    for (const chars of [0, 1000, 20000, 100000, 400000]) {
-      const chosen = pickContextSize(chars, 131072);
-      const needed = Math.ceil(chars / 4) + 2048;
+    for (const tokens of [0, 250, 5000, 25000, 100000]) {
+      const chosen = pickContextSize(tokens, 131072);
+      const needed = tokens + 2048;
       expect(chosen).toBeGreaterThanOrEqual(Math.min(needed, 131072));
     }
   });
@@ -205,11 +205,11 @@ describe("holding a model in memory", () => {
 
   it("grows the window when the conversation needs more room", () => {
     expect(contextSizeFor(MODEL, 100, 131072)).toBe(4096);
-    expect(contextSizeFor(MODEL, 200000, 131072)).toBe(65536);
+    expect(contextSizeFor(MODEL, 50000, 131072)).toBe(65536);
   });
 
   it("never shrinks it again, because shrinking costs a reload", () => {
-    contextSizeFor(MODEL, 200000, 131072);
+    contextSizeFor(MODEL, 50000, 131072);
 
     expect(contextSizeFor(MODEL, 100, 131072)).toBe(65536);
   });

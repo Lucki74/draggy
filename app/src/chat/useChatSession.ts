@@ -29,6 +29,7 @@ import {
 } from "../agent/contextBreakdown";
 import type { ContextBreakdown } from "../agent/contextBreakdown";
 import { useLiveTurn } from "../agent/liveTurn";
+import { ratioFor } from "../agent/contextFit";
 import { loadedSkillIds } from "../skills/skills";
 import { expandCustomCommand } from "./customCommands";
 import { useCustomCommands } from "./customCommandStore";
@@ -628,7 +629,7 @@ export function useChatSession({
         usedTokens === null
             ? null
             : parts
-              ? measureBreakdown(parts, usedTokens)
+              ? measureBreakdown(parts, usedTokens, 0, ratioFor(model))
               : lastMetrics?.breakdown && usedTokens === lastTotal
                 ? lastMetrics.breakdown
                 : { messages: usedTokens, system: 0, tools: 0, memory: 0, skills: 0, loadedSkills: 0, summary: 0 };

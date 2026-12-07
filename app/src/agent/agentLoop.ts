@@ -49,7 +49,7 @@ import {
 } from "../skills/skills";
 import type { LoadedSkill } from "../types";
 import { renderMemory } from "../project/memory";
-import { CHARS_PER_TOKEN, renderCompactionBlock } from "./compaction";
+import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
 import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
@@ -142,7 +142,8 @@ import {
   type ProjectLintConfig,
 } from "./lintLoop";
 import { toolGrammar } from "./toolGrammar";
-import { ContextOverflowError, charsPerToken, fitWire, keepToolResults, readOverflow } from "./contextFit";
+import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
+import { charsPerTokenOf } from "./tokenCount";
 import { loopLimitFor } from "../research/run";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type {
@@ -322,6 +323,12 @@ ${work}`;
   };
 }
 
+/** The texts of a wire the engine's tokenizer can count: the tool definitions, then each message's words,
+ * reasoning and tool calls. Images are not text, so they take the ratio these give. */
+export function wireTexts(messages: WireMessage[], toolsText: string): string[] {
+  return [toolsText, ...messages.flatMap((message) => [message.content, message.thinking ?? "", callsText(message)])];
+}
+
 /** `toolChars` is the tool definitions sent with every request: thousands of tokens the window needs
  * room for, and the reason a small chat could land just over a bucket and be refused. */
 export function estimateChars(messages: WireMessage[], toolChars = 0): number {
@@ -330,6 +337,7 @@ export function estimateChars(messages: WireMessage[], toolChars = 0): number {
       total +
       message.content.length +
       (message.thinking?.length || 0) +
+      callsText(message).length +
       (message.images?.length || 0) * 4000,
     0,
   );
@@ -847,9 +855,9 @@ export async function measureTurn(
 
   const turn = await prepareTurn(input);
   const definitions = turn.definitionsAfter([]);
-  const toolChars = turn.nativeTools ? JSON.stringify(definitions).length : 0;
-  const chars = estimateChars(turn.wire, toolChars);
-  const windowChars = chars;
+  const toolsText = turn.nativeTools ? JSON.stringify(definitions) : "";
+  const chars = estimateChars(turn.wire, toolsText.length);
+  const promptTokens = Math.ceil(chars / (await charsPerTokenOf(input.model, wireTexts(turn.wire, toolsText), options.signal)));
 
   // A user-fixed window overrides the automatic bucket; null means let Draggy choose.
   const maxContext = turn.info?.contextLength ?? null;
@@ -857,8 +865,8 @@ export async function measureTurn(
 
   // A look that may not load the model must not grow the window either, or a later turn reloads.
   const numCtx = options.allowLoad
-    ? contextSizeFor(input.model, windowChars, maxContext, fixedContext)
-    : peekContextSize(input.model, windowChars, maxContext, fixedContext);
+    ? contextSizeFor(input.model, promptTokens, maxContext, fixedContext)
+    : peekContextSize(input.model, promptTokens, maxContext, fixedContext);
 
   if (!options.allowLoad && (await isLoadedAt(input.model, numCtx)) !== true) return null;
   if (options.signal.aborted || llamaIsBusy()) return null;
@@ -1415,7 +1423,8 @@ async function runTurn(
   const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
-  let toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
+  let toolsText = nativeTools ? JSON.stringify(definitions) : "";
+  let toolChars = toolsText.length;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
   const autoWindow = settings.fixedContextSize == null && !isRemote(model);
   // Wire entries from here on are this turn's own work; the one before is the user's request.
@@ -1447,6 +1456,9 @@ async function runTurn(
   // Stream chunks stand in for tokens until a pass ends and the engine gives the real counts. Chunks
   // run a little under tokens, so each pass corrects the ratio for the next.
   let contextCheckpoint = request.contextBase ?? null;
+  if (contextCheckpoint) learnRatio(model, contextCheckpoint);
+  // Characters per token: the engine's own count of the wire when it can give one, else the last real count.
+  let wireRatio = ratioFor(model);
   let finishedTokens = 0;
   let tokensPerChunk = 1;
   let liveRate = 0;
@@ -1467,8 +1479,8 @@ async function runTurn(
     // Nothing added since the model last counted: that count still stands exactly.
     const unchanged = contextCheckpoint !== null && passChunks === 0 && wireChars === contextCheckpoint.chars;
     const known = contextCheckpoint
-      ? contextCheckpoint.tokens + Math.max(0, wireChars - contextCheckpoint.chars) / CHARS_PER_TOKEN
-      : wireChars / CHARS_PER_TOKEN;
+      ? contextCheckpoint.tokens + Math.max(0, wireChars - contextCheckpoint.chars) / wireRatio
+      : wireChars / wireRatio;
 
     host.onLive({
       responseTokens: Math.round(finishedTokens + streamed),
@@ -1577,7 +1589,8 @@ ${report}` });
     loopCount++;
     // A tool_search earlier in this turn declares what it loaded from this request on.
     definitions = definitionsAfter(steps);
-    toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
+    toolsText = nativeTools ? JSON.stringify(definitions) : "";
+    toolChars = toolsText.length;
 
     /** The plan, if any. First pass it catches the model up, which is also how a resumed task
      * restarts; after that only the user's edits are sent. */
@@ -1650,17 +1663,17 @@ ${report}` });
 
     // Recomputed each pass as tool results arrive, and asked of the shared
     // tally: a disagreement with the warm-up costs a full reload.
-    // Sized from the engine's last real count: four characters a token ran short and overflowed.
-    const ratio = charsPerToken(contextCheckpoint);
+    // Sized from a real count: four characters a token ran short and overflowed.
+    wireRatio = await charsPerTokenOf(model, wireTexts(wire, toolsText), signal);
     const priorCtx = autoWindow ? peekContextSize(model, 0, info?.contextLength ?? null, null) : 0;
     numCtx = contextSizeFor(
       model,
-      (estimateChars(wire, toolChars) * CHARS_PER_TOKEN) / ratio,
+      Math.ceil(estimateChars(wire, toolChars) / wireRatio),
       info?.contextLength ?? null,
       settings.fixedContextSize ?? null,
     );
     if (autoWindow) {
-      const budget = Math.floor((numCtx - REPLY_HEADROOM_TOKENS) * ratio * fitScale);
+      const budget = Math.floor((numCtx - REPLY_HEADROOM_TOKENS) * wireRatio * fitScale);
       const fitted = fitWire(wire, budget, toolChars, turnStart);
       turnStart -= fitted.dropped;
       if (fitted.changed) logAgentStep("context_fit", { numCtx, budget, dropped: fitted.dropped, fits: fitted.fits }, correlationId);
@@ -2106,6 +2119,7 @@ ${report}` });
             tokens: promptTokens + writtenTokens,
             chars: estimateChars(wire, toolChars) + rawChunk.length + thinkingText.length,
           };
+          learnRatio(model, contextCheckpoint);
         }
         emitLive(0, null, true);
       }
@@ -2125,7 +2139,7 @@ ${report}` });
           };
         } else {
           contextCheckpoint = {
-            tokens: Math.round(currentWireChars / CHARS_PER_TOKEN),
+            tokens: Math.round(currentWireChars / wireRatio),
             chars: currentWireChars,
           };
         }
@@ -2475,7 +2489,7 @@ ${report}` });
       ...metrics,
       gpuPercent: await gpuShareFor(model),
       contextTokens,
-      breakdown: measureBreakdown(promptParts, contextTokens),
+      breakdown: measureBreakdown(promptParts, contextTokens, 0, wireRatio),
     };
     host.onMetrics?.(metrics);
     // Counts and timings only: the speed this computer reached feeds the plan's estimate for the model.

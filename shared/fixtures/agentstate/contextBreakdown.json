@@ -40,13 +40,13 @@
         "measured": 5000
       },
       "expected": {
-        "system": 1000,
-        "tools": 500,
-        "memory": 200,
-        "skills": 100,
+        "system": 1334,
+        "tools": 667,
+        "memory": 267,
+        "skills": 134,
         "loadedSkills": 0,
         "summary": 0,
-        "messages": 3200
+        "messages": 2598
       }
     },
     {
@@ -64,13 +64,13 @@
         "measured": 5600
       },
       "expected": {
-        "system": 1000,
-        "tools": 500,
-        "memory": 200,
-        "skills": 100,
-        "loadedSkills": 600,
+        "system": 1334,
+        "tools": 667,
+        "memory": 267,
+        "skills": 134,
+        "loadedSkills": 800,
         "summary": 0,
-        "messages": 3200
+        "messages": 2398
       }
     },
     {
@@ -87,13 +87,13 @@
         "measured": 900
       },
       "expected": {
-        "system": 500,
-        "tools": 250,
+        "system": 499,
+        "tools": 249,
         "memory": 100,
         "skills": 50,
         "loadedSkills": 0,
         "summary": 0,
-        "messages": 0
+        "messages": 2
       }
     },
     {
@@ -111,13 +111,13 @@
         "conversationChars": 4000
       },
       "expected": {
-        "system": 1000,
-        "tools": 500,
-        "memory": 200,
-        "skills": 100,
+        "system": 1334,
+        "tools": 667,
+        "memory": 267,
+        "skills": 134,
         "loadedSkills": 0,
         "summary": 0,
-        "messages": 1000
+        "messages": 1334
       }
     },
     {
@@ -804,7 +804,7 @@
         "limit": null,
         "fixed": 10000
       },
-      "expected": 353216
+      "expected": 264912
     },
     {
       "name": "a prompt past the fold point still folds",
@@ -835,7 +835,7 @@
         "fixed": 2000,
         "paid": true
       },
-      "expected": 248000
+      "expected": 186000
     },
     {
       "name": "max limit leaves a tenth for the reply",
@@ -1066,7 +1066,7 @@
           {
             "id": "pdf",
             "name": "PDF",
-            "tokens": 120
+            "tokens": 160
           }
         ]
       }

@@ -17,6 +17,12 @@ describe("gatewayRequest", () => {
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer draggy-test");
   });
 
+  it("points the engine's tokenize route at the gateway too", () => {
+    const [url, init] = gatewayRequest("draggy-ai://tokenize", { method: "POST", body: "{}" }, info);
+    expect(url).toBe("http://127.0.0.1:4321/tokenize");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer draggy-test");
+  });
+
   it("leaves other URLs and their headers alone", () => {
     const [url, init] = gatewayRequest("https://example.test/x", undefined, info);
     expect(url).toBe("https://example.test/x");
