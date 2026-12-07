@@ -24,16 +24,20 @@ export function useTitleBarStart(): string {
     const win = NATIVE_CONTROLS ? currentWindow() : null;
     if (!win) return;
     let active = true;
+    // Reads can answer out of order, so only the latest one sets the state.
+    let latest = 0;
     const sync = () => {
+      const read = ++latest;
       void win
         .isFullscreen()
         .then((value) => {
-          if (active) setFullscreen(value);
+          if (active && read === latest) setFullscreen(value);
         })
         .catch(swallowed("window-controls", "full screen state read failed"));
     };
     sync();
     const unlisten = win.onResized(sync);
+    unlisten.catch(swallowed("window-controls", "resize listen failed"));
     return () => {
       active = false;
       void unlisten.then((stop) => stop()).catch(swallowed("window-controls", "unlisten failed"));

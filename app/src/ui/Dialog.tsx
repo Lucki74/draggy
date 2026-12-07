@@ -12,13 +12,15 @@ export interface DialogProps {
     actions?: React.ReactNode;
     closeLabel: string;
     width?: number;
+    /** False keeps the dialog open on a click on the scrim, such as while it holds unsaved edits. */
+    scrimCloses?: boolean;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Modal layer over a scrim. Focus moves in, Tab stays inside, Escape closes, and focus goes back
  * to whatever had it before the dialog opened. */
-export function Dialog({ open, onClose, title, description, children, actions, closeLabel, width = 440 }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, actions, closeLabel, width = 440, scrimCloses = true }: DialogProps) {
     const titleId = useId();
     const descId = useId();
     const boxRef = useRef<HTMLDivElement>(null);
@@ -66,7 +68,7 @@ export function Dialog({ open, onClose, title, description, children, actions, c
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-[var(--scrim)] fade-in" onClick={onClose} aria-hidden="true" />
+            <div className="absolute inset-0 bg-[var(--scrim)] fade-in" onClick={scrimCloses ? onClose : undefined} aria-hidden="true" />
             <div
                 ref={boxRef}
                 role="dialog"

@@ -8,6 +8,8 @@ export interface MemoryTab {
   /** Where it will be written, relative to the project folder, or a scope name. */
   path: string;
   initial: string;
+  /** The initial text is not on disk yet, such as a draft, so it saves even when nobody edits it. */
+  unsaved?: boolean;
   /** Shown under the path: an off or empty state, or how to edit. */
   note?: string;
   placeholder?: string;
@@ -40,11 +42,13 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
     setError(null);
   };
 
-  // The open tab always saves, since its text may hold a draft; the others only when edited.
+  const changed = tabs.map((item, index) => Boolean(item.unsaved) || texts[index] !== item.initial);
+
+  // The open tab always saves, as Save is pressed on it; any other tab when edited or holding a draft.
   const save = async () => {
     setSaving(true);
     for (const [index, item] of tabs.entries()) {
-      if (item.disabledReason || (index !== active && texts[index] === item.initial)) continue;
+      if (item.disabledReason || (index !== active && !changed[index])) continue;
       const failure = await item.onSave(texts[index]);
       if (failure) {
         setSaving(false);
@@ -63,6 +67,8 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
       onClose={() => {
         if (!saving) onClose();
       }}
+      // A stray click beside the editor would throw away every tab's changes, so only Escape, X or Cancel close it then.
+      scrimCloses={!changed.some(Boolean)}
       title={t("projectMemory")}
       closeLabel={t("closeDialog")}
       width={672}

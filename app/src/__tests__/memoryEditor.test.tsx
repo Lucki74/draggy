@@ -65,7 +65,20 @@ describe("saving every tab", () => {
     expect(saved).toEqual(["first: first edit", "second: second edit"]);
   });
 
-  it("always writes the open tab, whose text may be a draft nobody typed", async () => {
+  it("writes a drafted tab nobody typed in, even when Save is pressed from another tab", async () => {
+    const saved: string[] = [];
+    const onClose = vi.fn();
+    const record = (id: string) => async (text: string) => (saved.push(`${id}: ${text}`), null);
+    const tabs = [tab("instructions", { unsaved: true, onSave: record("instructions") }), tab("auto-user", { onSave: record("auto-user") })];
+    render(<MemoryEditor tabs={tabs} t={t} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("tab", { name: "auto-user" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "a note" } });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(saved).toEqual(["instructions: instructions text", "auto-user: a note"]);
+  });
+
+  it("always writes the open tab", async () => {
     const onSave = vi.fn(async () => null);
     render(<MemoryEditor tabs={[tab("instructions", { onSave })]} t={t} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "save" }));
@@ -124,5 +137,29 @@ describe("the editor as a dialog", () => {
     expect(onClose).not.toHaveBeenCalled();
     finish(null);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+});
+
+describe("closing with unsaved changes", () => {
+  const scrim = () => document.querySelector('[aria-hidden="true"].fade-in') as HTMLElement;
+
+  it("closes on a click beside it while nothing changed", () => {
+    const onClose = vi.fn();
+    render(<MemoryEditor tabs={[tab("first")]} t={t} onClose={onClose} />);
+    fireEvent.click(scrim());
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an edit", [tab("first")], true],
+    ["a draft", [tab("first", { unsaved: true })], false],
+  ])("ignores a click beside it while it holds %s, but Escape still closes it", (_what, tabs, edit) => {
+    const onClose = vi.fn();
+    render(<MemoryEditor tabs={tabs} t={t} onClose={onClose} />);
+    if (edit) fireEvent.change(screen.getByRole("textbox"), { target: { value: "unsaved edit" } });
+    fireEvent.click(scrim());
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
   });
 });

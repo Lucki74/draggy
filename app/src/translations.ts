@@ -2308,7 +2308,7 @@ export const translations: Record<string, Record<string, string>> = {
     permissionTurbo: "Turbo",
     permissionTurboHint: "Aucune limite dans le dossier du projet : modifie, supprime et déplace des fichiers et exécute des commandes dans un bac à sable. Demande avant tout ce qui sort du projet.",
     permissionTurboHintMac: "Modifie, supprime et déplace seul les fichiers du dossier du projet. Vous demande avant chaque commande, qui s'exécute directement sur cet ordinateur, et avant tout ce qui sort du dossier.",
-    permissionAutoHint: "Sans limite sur tout l'ordinateur, avec la possibilité de demander les droits administrateur. Les commandes s'exécutent dans le bac à sable quand il est prêt, et il vous demande avant d'en sortir. À réserver aux machines que vous pouvez restaurer.",
+    permissionAutoHint: "Sans limite sur tout l'ordinateur, avec la possibilité de demander les droits administrateur. Les commandes s'exécutent dans le bac à sable quand il est prêt, et YOLO vous demande avant d'en sortir. À réserver aux machines que vous pouvez restaurer.",
     permissionAutoHintMac: "Exécute toutes les commandes directement sur cet ordinateur sans rien vous demander, sans limite. À réserver aux machines que vous pouvez restaurer.",
     defaultWorkspace: "Discussions",
     newProject: "Nouveau projet",

@@ -64,4 +64,4 @@ Le mode d'autorisation qui modifie, supprime et déplace des fichiers dans le do
 
 ### YOLO (mode d'autorisation) {#auto}
 
-Le mode d'autorisation qui modifie les fichiers et exécute les commandes sur tout l'ordinateur, sans demander. Les commandes s'exécutent dans le bac à sable quand il est prêt, et il vous demande toujours votre accord avant d'exécuter une commande en dehors. À réserver aux machines que vous pouvez restaurer. La recherche web a aussi un réglage Automatique, qui ne change pas les autorisations. Voir [Autorisations](doc:permissions).
+Le mode d'autorisation qui modifie les fichiers et exécute les commandes sur tout l'ordinateur, sans demander. Les commandes s'exécutent dans le bac à sable quand il est prêt, et YOLO vous demande toujours votre accord avant d'exécuter une commande en dehors. À réserver aux machines que vous pouvez restaurer. La recherche web a aussi un réglage Automatique, qui ne change pas les autorisations. Voir [Autorisations](doc:permissions).

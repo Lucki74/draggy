@@ -605,6 +605,9 @@ export interface SearchStep {
     allows?: string[];
     /** Why a command would run on this computer: no sandbox is ready, so the card offers no Always. */
     sandbox?: "notSetUp" | "failed" | "unavailable" | "mac";
+    /** The model asked for run_command, which runs in the sandbox if it is ready by the answer. Without it the
+     * command runs on this computer whatever the sandbox does meanwhile. */
+    rerouted?: boolean;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;

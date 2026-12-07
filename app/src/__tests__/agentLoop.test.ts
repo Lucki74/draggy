@@ -3589,10 +3589,24 @@ describe("commands with and without a sandbox", () => {
       place = "vm";
       return "once" as const;
     };
-    const { options, asked } = await commandTurn("notSetUp", "make test", "ask", ready, { host: { commandPlace: async () => place } });
+    const { options, asked, cards } = await commandTurn("notSetUp", "make test", "ask", ready, { host: { commandPlace: async () => place } });
     expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
+    expect(cards).toEqual([expect.objectContaining({ sandbox: "notSetUp", rerouted: true })]);
     expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
     expect(options[0]).not.toHaveProperty("outsideSandbox");
+  });
+
+  it("runs a direct request on the computer even when the sandbox became ready while its card waited", async () => {
+    let place: CommandSandbox = "notSetUp";
+    const ready = () => {
+      place = "vm";
+      return "once" as const;
+    };
+    const { options, cards } = await commandTurn("notSetUp", "make test", "ask", ready, { host: { commandPlace: async () => place }, ...DIRECT });
+    // Not rerouted, so the card keeps saying the command runs on this computer.
+    expect(cards).toEqual([expect.objectContaining({ sandbox: "notSetUp" })]);
+    expect(cards[0]).not.toHaveProperty("rerouted");
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
   });
 
   it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command on the computer", async (mode) => {

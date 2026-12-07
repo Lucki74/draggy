@@ -191,9 +191,9 @@ describe("a command waiting on the user", () => {
 });
 
 describe("a command that would run on this computer because no sandbox is ready", () => {
-  const fallback = (sandbox: "notSetUp" | "failed" | "unavailable" | "mac"): SearchStep => ({
+  const fallback = (sandbox: "notSetUp" | "failed" | "unavailable" | "mac", rerouted?: true): SearchStep => ({
     ...waiting,
-    approval: { id: "step-1", tool: "request_outside_sandbox", target: "make test", reason: "", kind: "command", allows: [], sandbox },
+    approval: { id: "step-1", tool: "request_outside_sandbox", target: "make test", reason: "", kind: "command", allows: [], sandbox, rerouted },
   });
 
   it("offers the setup with its size, then this one command, then No, and never Always", () => {
@@ -238,18 +238,31 @@ describe("a command that would run on this computer because no sandbox is ready"
     expect(screen.getByText(/about 4.3 GB on this Mac/)).toBeTruthy();
   });
 
-  it("asks plainly once the sandbox becomes ready while it waits, since the command then runs there", () => {
+  it("asks plainly for a rerouted run_command once the sandbox becomes ready while it waits, since it then runs there", () => {
     sandbox.status = { state: "missing", bytes: 164_000_000 };
     const onAnswer = vi.fn();
-    const { rerender } = render(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    const { rerender } = render(<ApprovalCard step={fallback("notSetUp", true)} t={t} onAnswer={onAnswer} />);
     expect(screen.getByText("The sandbox is not set up yet.")).toBeTruthy();
 
     sandbox.status = { state: "ready" };
-    rerender(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    rerender(<ApprovalCard step={fallback("notSetUp", true)} t={t} onAnswer={onAnswer} />);
     expect(screen.queryByText("The sandbox is not set up yet.")).toBeNull();
     expect(screen.queryByText(/on this computer/)).toBeNull();
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Allow once1", "Don't2"]);
     screen.getByRole("button", { name: /Allow once/ }).click();
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
+  });
+
+  it("keeps saying a direct request runs on this computer after the sandbox becomes ready while it waits", () => {
+    sandbox.status = { state: "missing", bytes: 164_000_000 };
+    const onAnswer = vi.fn();
+    const { rerender } = render(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+
+    sandbox.status = { state: "ready" };
+    rerender(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    expect(screen.queryByText("The sandbox is not set up yet.")).toBeNull();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Run once on this computer1", "Don't2"]);
+    screen.getByRole("button", { name: /Run once on this computer/ }).click();
     expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
   });
 });

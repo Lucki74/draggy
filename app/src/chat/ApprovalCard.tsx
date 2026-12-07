@@ -23,8 +23,10 @@ const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
   const { status, failure } = useSandbox();
   const place = approval?.sandbox;
-  // A sandbox that became ready while the card waited takes the command, so the card asks plainly.
-  if (!place || status.state === "ready") return null;
+  if (!place) return null;
+  // A sandbox that became ready while the card waited takes a rerouted run_command, so the card asks plainly.
+  // A direct request to leave the sandbox still runs on this computer, so its card keeps saying so.
+  if (status.state === "ready" && approval?.rerouted) return null;
   const setUp =
     place !== "notSetUp"
       ? null
@@ -33,8 +35,11 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
         : status.state === "missing"
           ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
           : null;
+  // Once ready, the reason the card first gave no longer holds; the button still says where it runs.
   const why =
-    place === "notSetUp"
+    status.state === "ready"
+      ? null
+      : place === "notSetUp"
       ? t("sandboxCardNotSetUp")
       : place === "failed"
         ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`

@@ -46,6 +46,17 @@ describe("the title bar's start on macOS", () => {
     await waitFor(() => expect(result.current).toBe("ps-[78px]"));
   });
 
+  it("keeps the latest full screen state when an older read answers last", async () => {
+    let answerOld: (value: boolean) => void = () => undefined;
+    win.isFullscreen.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answerOld = resolve)));
+    const { result } = renderHook(() => useTitleBarStart());
+    win.isFullscreen.mockResolvedValue(false);
+    act(() => win.resized.forEach((handler) => handler()));
+    await act(async () => {});
+    await act(async () => answerOld(true));
+    expect(result.current).toBe("ps-[78px]");
+  });
+
   it("opens in full screen without the gap", async () => {
     win.isFullscreen.mockResolvedValue(true);
     const { result } = renderHook(() => useTitleBarStart());
