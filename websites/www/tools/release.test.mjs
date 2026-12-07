@@ -135,6 +135,34 @@ test("a build from before the version was in the setup's name still links draggy
   assert.equal(release.assets["windows-exe"].sha512, createHash("sha512").update(FILES[old]).digest("hex"));
 });
 
+test("the sandbox files and signatures of a build 19 release are not taken for a download", async (t) => {
+  const extra = [
+    `${EXE}.sig`,
+    "Draggy-3.0.2-macos-universal.app.tar.gz",
+    "draggy_3.0.2_amd64.AppImage",
+    "draggy_3.0.2_amd64.AppImage.sig",
+    "draggy-krun-1.19.8-5.6.4-amd64.tar.zst",
+    "draggy-sandbox-trixie-20261130-amd64.ext4.zst",
+    "draggy-sandbox-trixie-20261130-amd64.tar.zst",
+    "Image",
+    "initramfs.cpio.gz",
+    "latest-linux.json",
+    "SHA256SUMS.txt",
+  ];
+  for (const name of extra) FILES[name] = "other bytes";
+  t.after(() => extra.forEach((name) => delete FILES[name]));
+  stubGitHub(t);
+  const { assets } = await fetchRelease();
+
+  assert.deepEqual(Object.fromEntries(Object.entries(assets).map(([key, asset]) => [key, asset.name])), {
+    "windows-exe": EXE,
+    "macos-zip": "Draggy-3.0.2-macos-arm64.zip",
+    "linux-deb": "draggy_3.0.2-1_amd64.deb",
+    "linux-rpm": "draggy-3.0.2-1.x86_64.rpm",
+    "linux-appimage": "draggy_3.0.2_amd64.AppImage",
+  });
+});
+
 test("manifest entries are read by key, so the order of the keys does not matter", () => {
   const manifest = [
     "version: 3.0.2",
