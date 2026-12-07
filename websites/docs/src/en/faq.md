@@ -30,7 +30,7 @@ Yes, with local servers. Start one, then press Scan under Settings, Providers. D
 
 ## Does it ask before it changes things?
 
-In the default Accept edits mode, ordinary file edits go ahead without asking, but moving and deleting files ask first. Commands that only read run on their own inside a sandbox on Windows and Linux, and any other command asks first. Ask first also asks before each edit. Turbo goes ahead inside the project folder and asks before anything outside it. YOLO asks for nothing and has no sandbox. Plan only changes nothing. Edits made by the model can be undone; a command cannot, and deleted files go to the recycle bin.
+In the default Accept edits mode, ordinary file edits go ahead without asking, but moving and deleting files ask first. Commands that only read run on their own inside a sandbox on Windows, Linux and Apple silicon Macs, and any other command asks first. Ask first also asks before each edit. Turbo goes ahead inside the project folder and asks before anything outside it. YOLO asks for nothing and has no sandbox. Plan only changes nothing. Edits made by the model can be undone; a command cannot, and deleted files go to the recycle bin.
 
 ## Why does my computer warn me when I open it?
 

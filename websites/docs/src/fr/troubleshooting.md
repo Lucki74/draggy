@@ -30,7 +30,7 @@ Si Draggy dit qu'il ne peut pas utiliser le micro, autorisez-le dans les paramè
 
 ## Une commande a échoué faute d'accès ou de réseau
 
-Sous Windows et Linux, les commandes s'exécutent dans un [bac à sable](doc:permissions#sandbox) sans réseau : une commande comme `npm install` y échoue donc, sauf si vous activez **Réseau dans le bac à sable** dans les réglages de Code. Le modèle peut aussi demander à lancer cette seule commande hors du bac à sable, et vous répondez sur une carte.
+Sous Windows, sous Linux et sur les Mac Apple silicon, les commandes s'exécutent dans un [bac à sable](doc:permissions#sandbox) sans réseau : une commande comme `npm install` y échoue donc, sauf si vous activez **Réseau dans le bac à sable** dans les réglages de Code. Le modèle peut aussi demander à lancer cette seule commande hors du bac à sable, et vous répondez sur une carte.
 
 ## Il a refusé un chemin ou une adresse locale
 

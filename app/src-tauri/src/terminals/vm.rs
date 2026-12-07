@@ -1,12 +1,11 @@
-//! The model's commands in a sandbox: one per project from core's pool, a libkrun VM on Linux and a WSL container on
-//! Windows, set up only after the user agrees. macOS has no sandbox and answers `macos`.
+//! The model's commands in a sandbox: one per project from core's pool, a libkrun VM on Linux, a Virtualization
+//! framework VM on an Apple silicon Mac and a WSL container on Windows, set up only after the user agrees.
 
 use std::path::Path;
 
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, Notice};
 use serde_json::{Value, json};
 
-#[cfg(any(target_os = "linux", windows))]
 mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -17,6 +16,8 @@ mod host {
     use draggy_tools::spawn::CancelToken;
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+    #[cfg(target_os = "macos")]
+    use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
     use draggy_tools::vm::setup::{Download, Status};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
@@ -33,7 +34,7 @@ mod host {
         pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     const LAUNCHER: &str = "draggy-sandbox";
     /// A download that sends nothing for this long is given up.
     const STALL: Duration = Duration::from_secs(30);
@@ -65,6 +66,13 @@ mod host {
                 setup.sweep_runs();
                 Arc::new(setup)
             };
+            #[cfg(target_os = "macos")]
+            let setup = {
+                let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
+                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher);
+                setup.sweep_runs();
+                Arc::new(setup)
+            };
             #[cfg(windows)]
             let setup = {
                 let _ = resource_dir;
@@ -80,9 +88,9 @@ mod host {
         })
     }
 
-    /// Linux looks at files; Windows asks WSL once per run of the app.
+    /// Linux and macOS look at files; Windows asks WSL once per run of the app.
     async fn current(setup: &Setup) -> Status {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         return setup.status();
         #[cfg(windows)]
         return setup.status().await;
@@ -90,23 +98,33 @@ mod host {
 
     /// For a command: on Windows the last answer, so WSL that hangs refuses at once; the renderer and the button check again.
     async fn last(setup: &Setup) -> Status {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         return setup.status();
         #[cfg(windows)]
         return setup.last().await;
     }
 
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it. `fresh` asks WSL again at once, for the notice's button.
+    /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`. `fresh` asks WSL, or on a
+    /// Mac the launcher, again at once, for the notice's button.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         if fresh {
             setup.forget();
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         let _ = fresh;
-        let status = serde_json::to_value(current(setup).await)
+        let status = current(setup).await;
+        // No guest kernel is pinned for Intel Macs, so their commands keep asking first and running on the Mac.
+        #[cfg(target_os = "macos")]
+        if let Status::Unavailable {
+            reason: draggy_tools::vm::setup::Unavailable::Arch,
+        } = status
+        {
+            return json!({ "state": "macos" });
+        }
+        let status = serde_json::to_value(status)
             .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
         #[cfg(windows)]
         if setup.resume_pending() {
@@ -405,39 +423,21 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
-/// the reason, `failed` with WSL's error, or `macos`, which has no sandbox. `fresh` asks WSL again at once.
+/// the reason, `failed` with WSL's error, or `macos` on an Intel Mac, which has no sandbox. `fresh` asks WSL again at once.
 pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
-    #[cfg(any(target_os = "linux", windows))]
-    return host::status(data_dir, resource_dir, fresh).await;
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = (data_dir, resource_dir, fresh);
-        json!({ "state": "macos" })
-    }
+    host::status(data_dir, resource_dir, fresh).await
 }
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
 /// the Draggy installer began before Windows restarted. It never runs an administrator step.
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(any(target_os = "linux", windows))]
-    return host::install(data_dir, resource_dir).await;
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = (data_dir, resource_dir);
-        json!({ "success": false })
-    }
+    host::install(data_dir, resource_dir).await
 }
 
 /// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt, only after the user agreed.
 /// Answers `declined` when the user said No at the prompt, `offline` when Windows reported no internet.
 pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(any(target_os = "linux", windows))]
-    return host::install_wsl(data_dir, resource_dir).await;
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = (data_dir, resource_dir);
-        json!({ "success": false })
-    }
+    host::install_wsl(data_dir, resource_dir).await
 }
 
 /// Boots the project's VM ahead of its first command.
@@ -447,28 +447,10 @@ pub async fn prepare(
     root: &Path,
     network: bool,
 ) -> Value {
-    #[cfg(any(target_os = "linux", windows))]
-    return host::prepare(data_dir, resource_dir, root, network).await;
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = (data_dir, resource_dir, root, network);
-        json!({ "success": false })
-    }
+    host::prepare(data_dir, resource_dir, root, network).await
 }
 
-#[cfg(any(target_os = "linux", windows))]
 pub use host::{VmRun, cancel, cancel_all, run, stop_all};
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub fn cancel(_run_id: &str) -> bool {
-    false
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub fn cancel_all() {}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub async fn stop_all() {}
 
 #[cfg(test)]
 mod tests {

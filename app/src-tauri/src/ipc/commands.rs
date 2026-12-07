@@ -13,7 +13,6 @@ use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::terminals::commands::{self, Request};
 use crate::terminals::elevate;
-use crate::terminals::launch;
 use crate::terminals::tasks::StartOptions;
 use crate::terminals::vm;
 
@@ -136,7 +135,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 
     let sandboxed = in_sandbox(from_chat, options);
     // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
-    #[cfg(any(target_os = "linux", windows))]
     if sandboxed {
         if flag(options, "background") {
             return Ok(refused(
@@ -162,11 +160,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         };
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
-    // macOS has no sandbox yet: a boxed command is refused, so the model asks to run it outside.
-    if sandboxed {
-        return Ok(refused(launch::NO_SANDBOX));
-    }
-
     let shell = opt_text(options, "shell");
     let default_shell = opt_text(options, "defaultShell");
     if flag(options, "background") {

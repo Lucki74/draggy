@@ -1,5 +1,5 @@
 //! The command sandbox for the CLI: the same one the app uses, in the same data folder, set up with
-//! `draggy sandbox install`. A libkrun VM on Linux, a WSL container on Windows.
+//! `draggy sandbox install`. A libkrun VM on Linux, a Virtualization.framework VM on macOS, a WSL container on Windows.
 
 use std::future::Future;
 use std::io::{BufRead, Read};
@@ -12,6 +12,8 @@ use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
 use draggy_tools::vm::git_guard::GitGuard;
 #[cfg(target_os = "linux")]
 use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+#[cfg(target_os = "macos")]
+use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
 use draggy_tools::vm::setup::{Download, Status, Unavailable};
 #[cfg(windows)]
 use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
@@ -61,20 +63,34 @@ impl Vm {
     }
 }
 
-/// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
-#[cfg(target_os = "linux")]
+/// `DRAGGY_SANDBOX_LAUNCHER`, else the launcher that ships with this program.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher() -> Option<PathBuf> {
     if let Some(path) =
         std::env::var_os("DRAGGY_SANDBOX_LAUNCHER").filter(|value| !value.is_empty())
     {
         return Some(PathBuf::from(path));
     }
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join("draggy-sandbox"),
-    )
+    launcher_for(&std::env::current_exe().ok()?)
+}
+
+/// From the program's real path, so a link to it in /usr/local/bin finds the same launcher.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn launcher_for(program: &Path) -> Option<PathBuf> {
+    let program = program.canonicalize().ok()?;
+    Some(sandbox_dir(program.parent()?).join("draggy-sandbox"))
+}
+
+/// Next to the program, or in Draggy.app, which has the program in Contents/MacOS and the launcher in
+/// Contents/Resources/sandbox.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn sandbox_dir(here: &Path) -> PathBuf {
+    let packaged = here.join("../Resources/sandbox");
+    if here.join("draggy-sandbox").exists() || !packaged.is_dir() {
+        here.to_path_buf()
+    } else {
+        packaged
+    }
 }
 
 /// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
@@ -90,13 +106,15 @@ fn setup() -> Result<Setup, String> {
     let dir = app_data::data_dir(std::env::var_os("APPDATA"))?.join("sandbox");
     #[cfg(target_os = "linux")]
     return Ok(Setup::new(dir.join("vm"), launcher(), lib_dir()));
+    #[cfg(target_os = "macos")]
+    return Ok(Setup::new(dir.join("vm"), launcher()));
     #[cfg(windows)]
     return Ok(Setup::new(dir.join("wsl")));
 }
 
-/// Linux looks at files; Windows asks WSL, which takes the runtime.
+/// Linux and macOS look at files; Windows asks WSL, which takes the runtime.
 fn current(setup: &Setup, runtime: &Handle) -> Status {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let _ = runtime;
         setup.status()
@@ -140,6 +158,9 @@ fn unavailable(reason: Unavailable) -> String {
             "virtualization is not available on this Mac; it may itself be a VM without nested virtualization"
                 .to_owned()
         }
+        Unavailable::LauncherBlocked => {
+            "macOS did not let draggy-sandbox start; run draggy again to try once more".to_owned()
+        }
         Unavailable::NoLauncher => {
             "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
         }
@@ -176,7 +197,7 @@ pub fn open(
     if status != Status::Ready {
         return Err(reason(&status));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     setup.sweep_runs();
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
@@ -189,7 +210,7 @@ pub fn open(
     runtime.spawn(async move {
         #[cfg(windows)]
         setup.sweep_runs().await;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         drop(setup);
         let _ = booting.prepare(&folder, network).await;
     });
@@ -388,6 +409,34 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
         });
         url
+    }
+
+    /// The CLI inside Draggy.app, started through a link as from /usr/local/bin, finds the launcher in the bundle.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_linked_cli_in_the_app_finds_the_bundled_launcher() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let contents = dir.path().join("Draggy.app/Contents");
+        let program = contents.join("MacOS/draggy");
+        let bundled = contents.join("Resources/sandbox/draggy-sandbox");
+        for file in [&program, &bundled] {
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("mkdir");
+            std::fs::write(file, "").expect("writes");
+        }
+        let link = dir.path().join("draggy");
+        std::os::unix::fs::symlink(&program, &link).expect("link");
+        let found = launcher_for(&link).expect("found");
+        assert_eq!(
+            found.canonicalize().expect("exists"),
+            bundled.canonicalize().expect("exists")
+        );
+        // A launcher next to the program, as in a build folder, comes first.
+        let beside = contents.join("MacOS/draggy-sandbox");
+        std::fs::write(&beside, "").expect("writes");
+        assert_eq!(
+            launcher_for(&link).expect("found"),
+            beside.canonicalize().expect("exists")
+        );
     }
 
     #[test]

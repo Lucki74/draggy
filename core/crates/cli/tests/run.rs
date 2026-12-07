@@ -515,16 +515,38 @@ fn a_closed_stdout_stops_the_run_and_says_why() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("stdout was closed"));
 }
 
-#[cfg(target_os = "linux")]
+/// The variable that moves the app's data folder, which holds the sandbox.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DATA_HOME: &str = if cfg!(target_os = "macos") {
+    "APPDATA"
+} else {
+    "XDG_DATA_HOME"
+};
+
+/// The folder of sandbox files and the launcher, when the variables that boot a VM here are set.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn vm_files_and_launcher() -> Option<(String, String)> {
+    let var = |name| std::env::var(name).ok();
+    #[cfg(target_os = "linux")]
+    let launcher = var("DRAGGY_KRUN_LIB_DIR").and(var("DRAGGY_KRUN_LAUNCHER"));
+    #[cfg(target_os = "macos")]
+    let launcher = var("DRAGGY_VZ_LAUNCHER");
+    let found = var("DRAGGY_SANDBOX_FILES").zip(launcher);
+    if found.is_none() {
+        eprintln!(
+            "skipped: set DRAGGY_SANDBOX_FILES and DRAGGY_KRUN_LAUNCHER with DRAGGY_KRUN_LIB_DIR on Linux, or DRAGGY_VZ_LAUNCHER on macOS, to boot a VM"
+        );
+    }
+    found
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn without_the_sandbox_commands_run_here_and_say_why() {
     let project = Project::new();
     let data = tempfile::tempdir().expect("temp dir");
     let data = data.path().to_string_lossy().into_owned();
-    let env = [
-        ("XDG_DATA_HOME", data.as_str()),
-        ("DRAGGY_SANDBOX_LAUNCHER", ""),
-    ];
+    let env = [(DATA_HOME, data.as_str()), ("DRAGGY_SANDBOX_LAUNCHER", "")];
     let (finished, _provider) = run_with(
         &project,
         vec![Reply::text("Done.")],
@@ -563,6 +585,22 @@ fn without_the_sandbox_commands_run_here_and_say_why() {
 }
 
 /// The pids of VM launchers serving `project`, found by the project path in their arguments.
+#[cfg(target_os = "macos")]
+fn launchers(project: &Path) -> Vec<String> {
+    let needle = std::fs::canonicalize(project).expect("canonical");
+    let needle = needle.to_string_lossy();
+    let listing = std::process::Command::new("ps")
+        .args(["-axww", "-o", "pid=,command="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter(|line| line.contains("--vz") && line.contains(needle.as_ref()))
+        .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+        .collect()
+}
+
+/// The pids of VM launchers serving `project`, found by the project path in their arguments.
 #[cfg(target_os = "linux")]
 fn launchers(project: &Path) -> Vec<String> {
     let needle = std::fs::canonicalize(project).expect("canonical");
@@ -580,24 +618,17 @@ fn launchers(project: &Path) -> Vec<String> {
 }
 
 /// Ctrl-C, SIGTERM or SIGHUP while the VM is up stops it and deletes its root copy before the CLI exits.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_stop_signal_stops_the_vm() {
-    let (Ok(files), Ok(launcher), Ok(_)) = (
-        std::env::var("DRAGGY_SANDBOX_FILES"),
-        std::env::var("DRAGGY_KRUN_LAUNCHER"),
-        std::env::var("DRAGGY_KRUN_LIB_DIR"),
-    ) else {
-        eprintln!(
-            "skipped: set DRAGGY_SANDBOX_FILES, DRAGGY_KRUN_LAUNCHER and DRAGGY_KRUN_LIB_DIR to boot a VM"
-        );
+    let Some((files, launcher)) = vm_files_and_launcher() else {
         return;
     };
     let data = tempfile::tempdir().expect("temp dir");
     let runs = data.path().join("Draggy/sandbox/vm/run");
     let data = data.path().to_string_lossy().into_owned();
     let env = [
-        ("XDG_DATA_HOME", data.as_str()),
+        (DATA_HOME, data.as_str()),
         ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
     ];
     let install = spawn_task_blocking(

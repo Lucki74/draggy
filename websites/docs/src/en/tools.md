@@ -14,7 +14,7 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows and Linux they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop.
+The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows, Linux and Apple silicon Macs they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop.
 
 ## The chat folder
 
