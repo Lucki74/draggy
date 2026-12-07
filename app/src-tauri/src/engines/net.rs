@@ -31,7 +31,7 @@ fn transfer(error: impl std::fmt::Display) -> BinaryError {
 
 impl Downloader for NetDownloader {
     async fn get_text(&self, url: &str, accept: Option<&str>) -> Result<String, BinaryError> {
-        let mut request = self.client.get(url).timeout(Duration::from_secs(60));
+        let mut request = self.client.get(url);
         if let Some(accept) = accept {
             request = request.header(reqwest::header::ACCEPT, accept);
         }
@@ -68,5 +68,40 @@ impl Downloader for NetDownloader {
         }
         file.flush()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_but_steady_list_is_read_to_the_end() {
+        // Each byte comes within the read timeout, but the whole body takes longer than a minute.
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let bytes = 90;
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {bytes}\r\n\r\n");
+            stream.write_all(head.as_bytes()).await.unwrap();
+            for _ in 0..bytes {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                stream.write_all(b"x").await.unwrap();
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/releases");
+        let text = NetDownloader::new().unwrap().get_text(&url, None).await;
+        assert_eq!(text.unwrap().len(), bytes);
     }
 }

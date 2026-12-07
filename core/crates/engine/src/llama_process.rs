@@ -14,7 +14,7 @@ use draggy_models::draft_model::Drafts;
 use draggy_models::gguf::read_header;
 use draggy_models::mmproj::Projectors;
 use draggy_models::shards::{parse_shard, shard_names};
-use draggy_tools::spawn::{kill_tree, spawn_hidden};
+use draggy_tools::spawn::{kill_tree, spawn_hidden_server};
 use regex::Regex;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::watch;
@@ -32,6 +32,7 @@ use crate::llama_flags::{FlagCache, engine_flags};
 use crate::llama_health::{Clock, HealthProbe, same_model_file, wait_for_ready};
 use crate::llama_output::{Signal, failure_reason, read_line};
 use crate::platform::Os;
+use crate::server_record;
 
 /// The port a server listens on when the caller names none.
 pub const DEFAULT_PORT: u16 = 11435;
@@ -723,6 +724,10 @@ where
         tracing::info!(target: "engine.llama", "stopping previous instance before starting new model");
         stop_now(&inner).await;
     }
+    // A server an earlier run left behind would hold the port and its memory; it is not adopted.
+    if let Some(user_data) = &request.user_data {
+        server_record::reap(user_data).await;
+    }
     if let Some(result) = existing_on_port(&inner, port, &model).await {
         return result;
     }
@@ -849,7 +854,7 @@ where
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(Path::to_path_buf);
     let spawn_env = engine_env.clone();
-    let mut child = match spawn_hidden(&request.binary, plan.args.as_slice(), |command| {
+    let mut child = match spawn_hidden_server(&request.binary, plan.args.as_slice(), |command| {
         if let Some(dir) = &cwd {
             command.current_dir(dir);
         }
@@ -894,6 +899,9 @@ where
         state.speculation = plan.speculation;
         run
     };
+    if let (Some(user_data), Some(pid)) = (&request.user_data, run.pid) {
+        server_record::remember(user_data, pid).await;
+    }
     if let Some(pipe) = child.stdout.take() {
         tokio::spawn(read_output(
             Arc::clone(&inner),
@@ -1157,6 +1165,9 @@ async fn watch_exit<P, C, R>(
         }
         current
     };
+    if let (Some(user_data), Some(pid)) = (&run.watch.user_data, run.pid) {
+        server_record::forget(user_data, pid);
+    }
     *lock(&run.exit) = Some(exit.clone());
     tracing::info!(target: "engine.llama", code = ?exit.code, signal = ?exit.signal, "llama-server exited");
     if current && run.healthy.load(Ordering::SeqCst) {

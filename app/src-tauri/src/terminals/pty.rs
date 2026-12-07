@@ -388,7 +388,7 @@ mod tests {
             "/c".to_string(),
             "echo [%DG_TEST_TOKEN%] & exit 3".to_string(),
         ];
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::env_vars().collect();
         env.insert("DG_TEST_TOKEN".into(), "leak".into());
         let cwd = std::env::temp_dir();
         let launch = Launch {

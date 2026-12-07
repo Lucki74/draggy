@@ -45,6 +45,17 @@ pub struct AppState {
     pub mcp: Arc<mcp::Host>,
 }
 
+/// The process environment, skipping entries that are not UTF-8; `std::env::vars` panics on one.
+pub fn env_vars() -> impl Iterator<Item = (String, String)> {
+    utf8_only(std::env::vars_os())
+}
+
+fn utf8_only(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> impl Iterator<Item = (String, String)> {
+    vars.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+}
+
 /// `logs/app.log`, `debug.log` and `events.jsonl` under the data folder.
 fn open_log(data_dir: &Path) -> Diagnostics {
     let packaged = !cfg!(debug_assertions);
@@ -412,6 +423,8 @@ pub fn run() {
             ipc::providers::start_auto_refresh(app.handle());
             ipc::telegram::start_saved(app.handle());
             tray::install(app.handle());
+            #[cfg(unix)]
+            quit_on_signals(app.handle());
             // The update checks and the filter lists wait for a finished setup; onboarding:complete starts them.
             let show_setup = app.state::<AppState>().storage.show_setup();
             if !show_setup {
@@ -444,7 +457,7 @@ pub fn run() {
             }
         })
         .build(context)
-        .expect("error while building Draggy")
+        .unwrap_or_else(|error| startup_failed(&format!("Draggy could not start: {error}")))
         .run(|app, event| match event {
             // Cmd-Q and the Quit menu item: save first, then exit. A code means the app is already exiting.
             tauri::RunEvent::ExitRequested {
@@ -465,6 +478,34 @@ pub fn run() {
             tauri::RunEvent::Exit => shutdown(app),
             _ => {}
         });
+}
+
+/// SIGTERM (a logout or `kill`), SIGHUP and SIGINT quit the way the Quit menu does, so `shutdown` stops every engine.
+/// A second signal exits at once.
+#[cfg(unix)]
+fn quit_on_signals(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::signal::unix::{SignalKind, signal};
+    let asked = Arc::new(AtomicBool::new(false));
+    for kind in [
+        SignalKind::terminate(),
+        SignalKind::hangup(),
+        SignalKind::interrupt(),
+    ] {
+        let (app, asked) = (app.clone(), Arc::clone(&asked));
+        tauri::async_runtime::spawn(async move {
+            let Ok(mut received) = signal(kind) else {
+                return;
+            };
+            while received.recv().await.is_some() {
+                if asked.swap(true, Ordering::SeqCst) {
+                    app.exit(0);
+                } else {
+                    begin_quit(&app);
+                }
+            }
+        });
+    }
 }
 
 /// Holds the quit until the window has saved, or the timeout passes, then exits.
@@ -514,6 +555,45 @@ mod tests {
     fn webkit_uses_the_system_heap_unless_the_user_chose() {
         assert!(needs_system_heap(None));
         assert!(!needs_system_heap(Some("0".into())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_environment_entry_that_is_not_utf8_is_skipped() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("A"), OsString::from("1")),
+            (
+                OsString::from("PWD"),
+                OsString::from_vec(b"/home/Jos\xe9".to_vec()),
+            ),
+            (OsString::from_vec(b"\xff".to_vec()), OsString::from("x")),
+            (OsString::from("B"), OsString::from("2")),
+        ];
+        let kept: Vec<(String, String)> = utf8_only(vars.into_iter()).collect();
+        assert_eq!(kept, [("A".into(), "1".into()), ("B".into(), "2".into())]);
+    }
+
+    #[test]
+    fn no_source_file_reads_the_environment_with_the_panicking_call() {
+        let mut found = Vec::new();
+        let mut pending = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).expect("src").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let call = ["std::env::", "vars()"].concat();
+                    if text.contains(&call) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "use crate::env_vars instead in {found:?}");
     }
 
     #[test]

@@ -608,6 +608,128 @@ fn a_dropped_connection_is_resumed_from_the_bytes_kept() {
     assert_eq!(setup.env.pauses.lock().map(|p| p.len()).unwrap_or(0), 1);
 }
 
+/// One attempt that sends `body` from `start` of a `total`-byte file and then drops, tagged `etag`.
+fn dropped_after(status: u16, start: usize, total: usize, body: &[u8], etag: &str) -> Scripted {
+    let mut headers = vec![
+        ("content-length", (total - start).to_string()),
+        ("etag", etag.to_owned()),
+    ];
+    if status == 206 {
+        headers.push((
+            "content-range",
+            format!("bytes {start}-{}/{total}", total - 1),
+        ));
+    }
+    Scripted::ok(
+        status,
+        headers,
+        vec![
+            Chunk::Data(body.to_vec()),
+            Chunk::Fail(transport("connection reset")),
+        ],
+    )
+}
+
+fn tagged(mut reply: Scripted, etag: &str) -> Scripted {
+    reply.headers.push(("etag".to_owned(), etag.to_owned()));
+    reply
+}
+
+#[test]
+fn a_resume_asks_for_the_rest_only_if_the_file_is_still_the_same() {
+    let data = payload(10_000);
+    let setup = setup(vec![
+        dropped_after(200, 0, 10_000, &data[..4000], "\"v1\""),
+        tagged(range_reply(4000, 10_000, &data[4000..]), "\"v1\""),
+    ]);
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let done = block_on(downloader.download(request(setup.dir.path(), DATA), no_events));
+
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(
+        setup.hub.requests()[1].1,
+        vec![
+            ("Range".to_owned(), "bytes=4000-".to_owned()),
+            ("If-Range".to_owned(), "\"v1\"".to_owned()),
+        ]
+    );
+    assert_eq!(
+        fs::read(setup.dir.path().join("model.gguf")).unwrap_or_default(),
+        data
+    );
+    assert_eq!(names_of(setup.dir.path()), ["model.gguf"]);
+}
+
+#[test]
+fn a_file_changed_upstream_starts_over_even_when_the_server_ignores_if_range() {
+    let old = payload(10_000);
+    let new: Vec<u8> = old.iter().map(|byte| byte.wrapping_add(1)).collect();
+    let setup = setup(vec![
+        dropped_after(200, 0, 10_000, &old[..4000], "\"v1\""),
+        tagged(range_reply(4000, 10_000, &new[4000..]), "\"v2\""),
+        tagged(full_reply(&new), "\"v2\""),
+    ]);
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let done = block_on(downloader.download(request(setup.dir.path(), DATA), no_events));
+
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(
+        fs::read(setup.dir.path().join("model.gguf")).unwrap_or_default(),
+        new
+    );
+    assert!(
+        setup.hub.requests()[2].1.is_empty(),
+        "the restart asks for the whole file"
+    );
+}
+
+#[test]
+fn every_drop_that_made_progress_gets_its_own_retries() {
+    let data = payload(10_000);
+    let mut replies = vec![dropped_after(200, 0, 10_000, &data[..1000], "\"v1\"")];
+    for start in (1000..6000).step_by(1000) {
+        replies.push(dropped_after(
+            206,
+            start,
+            10_000,
+            &data[start..start + 1000],
+            "\"v1\"",
+        ));
+    }
+    replies.push(tagged(range_reply(6000, 10_000, &data[6000..]), "\"v1\""));
+    let setup = setup(replies);
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let done = block_on(downloader.download(request(setup.dir.path(), DATA), no_events));
+
+    assert!(
+        done.is_ok(),
+        "six drops, each after progress, failed the file: {done:?}"
+    );
+    assert_eq!(
+        fs::read(setup.dir.path().join("model.gguf")).unwrap_or_default(),
+        data
+    );
+}
+
+#[test]
+fn drops_without_progress_still_run_out_of_retries() {
+    let data = payload(10_000);
+    let mut replies = vec![dropped_after(200, 0, 10_000, &data[..1000], "\"v1\"")];
+    for _ in 0..3 {
+        replies.push(dropped_after(206, 1000, 10_000, &[], "\"v1\""));
+    }
+    let setup = setup(replies);
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let done = block_on(downloader.download(request(setup.dir.path(), DATA), no_events));
+
+    assert!(matches!(done, Err(DownloadError::Network(_))), "{done:?}");
+    assert_eq!(
+        setup.hub.requests().len(),
+        4,
+        "one try plus three retries after the last progress"
+    );
+}
+
 #[test]
 fn a_partial_from_an_earlier_run_is_continued() {
     let data = payload(10_000);
@@ -788,7 +910,7 @@ fn more_bytes_than_promised_are_not_this_file() {
 #[test]
 fn a_cancel_mid_download_removes_what_was_left_and_a_new_download_works() {
     let data = payload(4096);
-    let setup = setup(vec![full_reply(&data), full_reply(&data)]);
+    let setup = setup(vec![tagged(full_reply(&data), "\"v1\""), full_reply(&data)]);
     let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
     let dir = setup.dir.path();
     let outcome = block_on(downloader.download(request(dir, DATA), |progress| {

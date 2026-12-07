@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use draggy_tools::spawn::{kill_tree, spawn_hidden};
+use draggy_tools::spawn::{kill_tree, spawn_hidden_server};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::watch;
 
@@ -43,11 +43,11 @@ pub enum StartResult {
 
 #[derive(Default)]
 struct Inner {
-    pid: Option<u32>,
     port: Option<u16>,
     model: Option<String>,
     running: bool,
     kill: Option<watch::Sender<bool>>,
+    exited: Option<watch::Receiver<bool>>,
 }
 
 /// One engine process at a time.
@@ -90,7 +90,7 @@ impl Supervisor {
     pub async fn start(&self, plan: SpawnPlan) -> StartResult {
         self.stop().await;
         locked(&self.tail).clear();
-        let spawned = spawn_hidden(&plan.program, &plan.args, |command| {
+        let spawned = spawn_hidden_server(&plan.program, &plan.args, |command| {
             if let Some(cwd) = &plan.cwd {
                 command.current_dir(cwd);
             }
@@ -114,21 +114,26 @@ impl Supervisor {
         }
         let (kill_tx, mut kill_rx) = watch::channel(false);
         let (exit_tx, exit_rx) = watch::channel(false);
+        let pid = child.id();
         {
             let mut inner = locked(&self.inner);
             *inner = Inner {
-                pid: child.id(),
                 port: Some(plan.port),
                 model: Some(plan.model.clone()),
                 running: false,
                 kill: Some(kill_tx),
+                exited: Some(exit_rx.clone()),
             };
         }
         let shared = self.inner.clone();
+        // Only this task signals the pid, and only before it reaps the child, so a reused pid is never hit.
         tokio::spawn(async move {
             tokio::select! {
                 _ = child.wait() => {}
                 _ = kill_rx.changed() => {
+                    if let Some(pid) = pid {
+                        kill_tree(pid, false).await;
+                    }
                     let _ = child.start_kill();
                     let _ = child.wait().await;
                 }
@@ -161,35 +166,28 @@ impl Supervisor {
         }
     }
 
-    /// Stops the process and everything it started.
+    /// Stops the process and everything it started, and waits until it is gone.
     pub async fn stop(&self) {
-        let (pid, kill) = {
-            let mut inner = locked(&self.inner);
-            inner.running = false;
-            (inner.pid.take(), inner.kill.take())
-        };
-        if let Some(kill) = kill {
+        let exited = self.signal_stop();
+        if let Some(mut exited) = exited {
+            let _ = exited.wait_for(|gone| *gone).await;
+        }
+    }
+
+    /// Asks the waiter task to stop the process; returns what to wait on.
+    fn signal_stop(&self) -> Option<watch::Receiver<bool>> {
+        let mut inner = locked(&self.inner);
+        inner.running = false;
+        if let Some(kill) = inner.kill.take() {
             let _ = kill.send(true);
         }
-        if let Some(pid) = pid {
-            kill_tree(pid, false).await;
-        }
+        inner.exited.take()
     }
 }
 
 impl EngineControl for Supervisor {
     fn stop_sync(&self) {
-        let (pid, kill) = {
-            let mut inner = locked(&self.inner);
-            inner.running = false;
-            (inner.pid.take(), inner.kill.take())
-        };
-        if let Some(kill) = kill {
-            let _ = kill.send(true);
-        }
-        if let (Some(pid), Ok(handle)) = (pid, tokio::runtime::Handle::try_current()) {
-            handle.spawn(kill_tree(pid, false));
-        }
+        self.signal_stop();
     }
 
     fn status(&self) -> EngineStatus {
@@ -236,6 +234,42 @@ mod tests {
         let result = supervisor.start(plan("sleep 30", 9, 800)).await;
         assert!(matches!(result, StartResult::TimedOut { .. }));
         assert!(!supervisor.status().running);
+    }
+
+    #[tokio::test]
+    async fn a_stop_after_the_child_exited_signals_nothing() {
+        // The child's group outlives it here; it stands in for a process that took over the reaped pid.
+        let dir = tempfile::tempdir().unwrap();
+        let mark = dir.path().join("alive");
+        let script = format!("(sleep 1; echo yes > '{}') & exit 3", mark.display());
+        let supervisor = Supervisor::new();
+        assert!(matches!(
+            supervisor.start(plan(&script, 9, 5000)).await,
+            StartResult::Failed { .. }
+        ));
+        supervisor.stop().await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(
+            mark.exists(),
+            "stop signalled the pid of a child that had already exited"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_whole_tree_before_it_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = dir.path().join("alive");
+        let script = format!("(sleep 1; echo yes > '{}') & sleep 30", mark.display());
+        let supervisor = Supervisor::new();
+        assert!(matches!(
+            supervisor.start(plan(&script, 9, 300)).await,
+            StartResult::TimedOut { .. }
+        ));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(
+            !mark.exists(),
+            "a process the child started outlived the stop"
+        );
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,8 +32,19 @@ pub struct EmbedServer {
     served: Arc<Mutex<Option<(String, u16)>>>,
     /// Bumped on every use; an idle timer stops the server only when no later use came.
     generation: Arc<AtomicU64>,
+    /// Requests in flight; the idle timer never stops the server under one.
+    in_flight: Arc<AtomicUsize>,
     starting: AsyncMutex<()>,
     http: reqwest::Client,
+}
+
+/// Counts one request in flight until it is dropped, however the request ends.
+struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Default for EmbedServer {
@@ -169,6 +180,7 @@ impl EmbedServer {
             supervisor: Supervisor::new(),
             served: Arc::new(Mutex::new(None)),
             generation: Arc::new(AtomicU64::new(0)),
+            in_flight: Arc::new(AtomicUsize::new(0)),
             starting: AsyncMutex::new(()),
             http: reqwest::Client::builder()
                 .timeout(REQUEST_TIMEOUT)
@@ -194,6 +206,23 @@ impl EmbedServer {
 
     /// Like `embed`, for inputs that are strings or arrays of token ids.
     pub async fn embed_values(
+        &self,
+        binary: Option<PathBuf>,
+        models_dir: &Path,
+        cores: CpuTopology,
+        model: &str,
+        inputs: &[Value],
+        setup: &EngineSetup,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let _in_flight = self.begin();
+        let result = self
+            .request(binary, models_dir, cores, model, inputs, setup)
+            .await;
+        self.touch();
+        result
+    }
+
+    async fn request(
         &self,
         binary: Option<PathBuf>,
         models_dir: &Path,
@@ -308,17 +337,29 @@ impl EmbedServer {
         }
     }
 
-    /// Restarts the idle clock; the timer stops the server only if no later use reset it.
+    fn begin(&self) -> InFlight {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        InFlight(Arc::clone(&self.in_flight))
+    }
+
+    /// Restarts the idle clock; the timer stops the server only if no later use reset it and no request is running.
     fn touch(&self) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let latest = Arc::clone(&self.generation);
+        let in_flight = Arc::clone(&self.in_flight);
         let served = Arc::clone(&self.served);
         let supervisor = self.supervisor.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(IDLE).await;
-            if latest.load(Ordering::SeqCst) == generation {
-                *locked(&served) = None;
-                supervisor.stop().await;
+            loop {
+                tokio::time::sleep(IDLE).await;
+                if latest.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if in_flight.load(Ordering::SeqCst) == 0 {
+                    *locked(&served) = None;
+                    supervisor.stop().await;
+                    return;
+                }
             }
         });
     }
@@ -341,6 +382,23 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_timer_leaves_a_server_alone_while_a_request_runs() {
+        let server = EmbedServer::new();
+        *locked(&server.served) = Some(("m.gguf".to_owned(), 1));
+        let request = server.begin();
+        server.touch();
+        tokio::time::sleep(IDLE * 3).await;
+        assert!(
+            locked(&server.served).is_some(),
+            "stopped under a running request"
+        );
+
+        drop(request);
+        tokio::time::sleep(IDLE * 2).await;
+        assert!(locked(&server.served).is_none(), "never stopped once idle");
     }
 
     #[test]

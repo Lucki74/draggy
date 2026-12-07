@@ -116,7 +116,7 @@ pub fn host_platform() -> Platform {
     } else {
         Os::Linux
     };
-    Platform::new(os, arch, Env::new(std::env::vars()))
+    Platform::new(os, arch, Env::new(crate::env_vars()))
 }
 
 /// Milliseconds since the epoch, as the benchmark cache and engine metadata count them.
@@ -186,7 +186,7 @@ impl Engines {
                         os: host_platform().os,
                         topology,
                         total_ram_bytes: sysinfo::memory().total_bytes,
-                        inherited_env: std::env::vars().collect(),
+                        inherited_env: crate::env_vars().collect(),
                     };
                     Arc::new(LlamaSupervisor::new(
                         HttpProbe,

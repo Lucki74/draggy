@@ -21,5 +21,6 @@ pub mod llama_process;
 pub mod mlx_runtime;
 pub mod platform;
 pub mod sd_runner;
+pub mod server_record;
 pub mod supervisor;
 pub mod vram_probe;

@@ -333,7 +333,7 @@ fn text_field(value: &Value, key: &str) -> Option<String> {
 
 /// Makes the account's home with the catalog and config Codex reads at start, and returns its folder and environment.
 pub(super) fn setup(root: &str, id: &str) -> Result<(String, BTreeMap<String, String>), String> {
-    let parent: Vec<(String, String)> = std::env::vars().collect();
+    let parent: Vec<(String, String)> = crate::env_vars().collect();
     let account = account_env(CODEX, root, id, &parent, &[])
         .map_err(|_| "The account folder is not valid.".to_owned())?;
     let home = Path::new(&account.home);

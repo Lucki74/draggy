@@ -450,6 +450,36 @@ fn file_len(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |meta| meta.len())
 }
 
+/// Beside a partial: the ETag of the file it holds, so a resume can tell when the file changed upstream.
+fn validator_path(temp: &Path) -> PathBuf {
+    let mut name = temp.as_os_str().to_owned();
+    name.push(".etag");
+    PathBuf::from(name)
+}
+
+/// A strong ETag, the only kind `If-Range` may carry.
+fn strong_etag(value: Option<&str>) -> Option<&str> {
+    value
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty() && !tag.starts_with("W/"))
+}
+
+fn stored_validator(temp: &Path) -> Option<String> {
+    let text = fs::read_to_string(validator_path(temp)).ok()?;
+    strong_etag(Some(&text)).map(str::to_owned)
+}
+
+/// Removes a partial and the validator kept beside it.
+fn remove_partial(temp: &Path) -> io::Result<()> {
+    remove_if_present(temp)?;
+    remove_if_present(&validator_path(temp))
+}
+
+fn remove_partial_quietly(temp: &Path) {
+    remove_quietly(temp);
+    remove_quietly(&validator_path(temp));
+}
+
 fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -724,6 +754,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             cid: req.cid.as_deref(),
         };
         let mut retries_left = req.retries;
+        let mut most_kept = resume_from;
         on_progress(Progress {
             phase: Phase::Preparing,
             completed: 0,
@@ -750,12 +781,18 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                     if entry.cancel.is_cancelled() {
                         return Err(DownloadError::Cancelled);
                     }
+                    let kept = file_len(temp);
+                    // The budget is per drop: an attempt that kept more bytes than any before earns a fresh one.
+                    if kept > most_kept {
+                        most_kept = kept;
+                        retries_left = req.retries;
+                    }
                     if !err.is_transient() || retries_left == 0 {
                         error!(target: "engine.models", file = safe, resume_from, reason = %err, "download failed");
                         return Err(err);
                     }
                     retries_left -= 1;
-                    resume_from = file_len(temp);
+                    resume_from = kept;
                     warn!(
                         target: "engine.models",
                         file = safe,
@@ -789,11 +826,15 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 error!(target: "engine.models", host = %host_of(&req.url), "download failed: too many redirects");
                 return Err(DownloadError::TooManyRedirects);
             }
-            let headers = if *resume_from > 0 {
-                vec![("Range".to_owned(), format!("bytes={resume_from}-"))]
-            } else {
-                Vec::new()
-            };
+            let stored = stored_validator(temp).filter(|_| *resume_from > 0);
+            let mut headers = Vec::new();
+            if *resume_from > 0 {
+                headers.push(("Range".to_owned(), format!("bytes={resume_from}-")));
+            }
+            // A file that changed upstream then comes back whole (200) instead of as the rest of another file.
+            if let Some(tag) = &stored {
+                headers.push(("If-Range".to_owned(), tag.clone()));
+            }
             let reply = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(DownloadError::Cancelled),
@@ -823,9 +864,18 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 continue;
             }
 
+            // A server that ignores If-Range still sends the rest of a changed file; its new ETag gives it away.
+            let changed = reply.status == 206
+                && stored
+                    .as_deref()
+                    .zip(strong_etag(reply.header("etag")))
+                    .is_some_and(|(kept, sent)| kept != sent);
             // The partial is not one this server can continue: start the file over.
-            if reply.status == 416 && *resume_from > 0 {
-                remove_if_present(temp)?;
+            if (reply.status == 416 || changed) && *resume_from > 0 {
+                if changed {
+                    warn!(target: "engine.models", host = %host_of(&url), "file changed upstream, starting over");
+                }
+                remove_partial(temp)?;
                 *resume_from = 0;
                 url = req.url.clone();
                 redirects_left = i64::from(req.max_redirects);
@@ -867,12 +917,17 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
         let mut file = if resumed {
             OpenOptions::new().append(true).create(true).open(temp)?
         } else {
-            File::create(temp)?
+            let file = File::create(temp)?;
+            match strong_etag(reply.header("etag")) {
+                Some(tag) => fs::write(validator_path(temp), tag)?,
+                None => remove_if_present(&validator_path(temp))?,
+            }
+            file
         };
         // A cancel that landed while the file was being created found nothing to remove; the file is ours to remove.
         if cancel.is_cancelled() {
             drop(file);
-            remove_quietly(temp);
+            remove_partial_quietly(temp);
             return Err(DownloadError::Cancelled);
         }
         info!(
@@ -895,7 +950,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 () = cancel.cancelled() => {
                     // Closed before it is removed: a handle still open cannot be unlinked on every platform.
                     drop(file);
-                    remove_quietly(temp);
+                    remove_partial_quietly(temp);
                     return Err(DownloadError::Cancelled);
                 }
                 chunk = body.next_chunk() => chunk,
@@ -915,7 +970,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
         drop(file);
         // A cancel that lands on the last chunk still wins: the file must not take its final name.
         if cancel.is_cancelled() {
-            remove_quietly(temp);
+            remove_partial_quietly(temp);
             return Err(DownloadError::Cancelled);
         }
 
@@ -924,7 +979,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             if completed < total {
                 return Err(DownloadError::Short { completed, total });
             }
-            remove_if_present(temp)?;
+            remove_partial(temp)?;
             return Err(DownloadError::TooLarge);
         }
         Ok(Transferred { completed, total })
@@ -958,6 +1013,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             fs::remove_file(dest)?;
         }
         fs::rename(temp, dest)?;
+        remove_quietly(&validator_path(temp));
         info!(target: "engine.models", file = safe, "no published checksum");
         let duration = self.env.now_ms().saturating_sub(timing.started);
         let gained = done.completed.saturating_sub(timing.resumed_from);
@@ -1005,10 +1061,11 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             found
         };
         info!(target: "engine.models", file = %safe, active = active.is_some(), "download cancel requested");
+        let validator = validator_path(&temp);
         let files = if active.is_some() {
-            vec![temp, dest]
+            vec![temp, validator, dest]
         } else {
-            vec![temp]
+            vec![temp, validator]
         };
         for file in files {
             remove_quietly(&file);
@@ -1036,7 +1093,7 @@ fn partial_to_continue(temp: &Path, now: u64) -> io::Result<u64> {
     if age < i128::from(PARTIAL_MAX_AGE_MS) {
         Ok(size)
     } else {
-        remove_if_present(temp)?;
+        remove_partial(temp)?;
         Ok(0)
     }
 }

@@ -720,7 +720,8 @@ fn edit_now(
             },
         )
         .map_err(|r| r.0)?;
-    let current = fs_guard::read_text(&path, MAX_READ_BYTES, "edit").map_err(|e| e.to_string())?;
+    let current =
+        fs_guard::read_editable(&path, MAX_READ_BYTES, "edit").map_err(|e| e.to_string())?;
     if find.is_empty() {
         return Err("Nothing was given to replace.".to_owned());
     }
@@ -1502,6 +1503,28 @@ mod tests {
         assert_eq!(count_arg(Some(&json!(0))), 1);
         assert_eq!(count_arg(Some(&json!("3"))), 3);
         assert_eq!(count_arg(Some(&json!("nope"))), 1);
+    }
+
+    #[test]
+    fn an_edit_refuses_a_file_that_is_not_utf8_and_leaves_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = build(dir.path().to_path_buf()).unwrap();
+        s.guard = Guard::default();
+        let folder = dir.path().join("chats").join("c1");
+        fs::create_dir_all(&folder).unwrap();
+        let original = b"x = 1\r\nname = Gr\xf6\xdfe\r\n";
+        fs::write(folder.join("legacy.ini"), original).unwrap();
+
+        let refused = edit_now(&s, "chat:c1", "legacy.ini", "x = 1", "x = 2", 1, None);
+        assert!(refused.unwrap_err().contains("not UTF-8"));
+        assert_eq!(fs::read(folder.join("legacy.ini")).unwrap(), original);
+
+        fs::write(folder.join("plain.ini"), "x = 1\n").unwrap();
+        edit_now(&s, "chat:c1", "plain.ini", "x = 1", "x = 2", 1, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.join("plain.ini")).unwrap(),
+            "x = 2\n"
+        );
     }
 
     #[test]

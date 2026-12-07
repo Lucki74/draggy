@@ -888,7 +888,7 @@ where
         chat: Option<&str>,
     ) -> Result<Edited, FileError> {
         let resolved = self.resolve(workspace, requested, with_op(MUST_EXIST, "edit"))?;
-        let current = fs_guard::read_text(&resolved, MAX_READ_BYTES, "edit")?;
+        let current = fs_guard::read_editable(&resolved, MAX_READ_BYTES, "edit")?;
         let applied = apply_edit(&current.text, find, replace, expected)?;
 
         let before_hash = self.store.keep(current.text.as_bytes())?;
@@ -1370,6 +1370,22 @@ mod tests {
 
         ops.revert(edited.checkpoint_id).expect("undo");
         assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+    }
+
+    #[test]
+    fn an_edit_leaves_a_file_that_is_not_utf8_untouched() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let original = b"x = 1\r\nname = Gr\xf6\xdfe\r\n";
+        fs::write(fx.root.join("legacy.ini"), original).expect("latin-1 file");
+
+        let refused = ops.edit("w1", "legacy.ini", "x = 1", "x = 2", 0, Some("chat-1"));
+        assert!(refused.is_err());
+        assert_eq!(
+            fs::read(fx.root.join("legacy.ini")).expect("read"),
+            original
+        );
+        assert!(ops.store.rows.borrow().is_empty());
     }
 
     #[test]
