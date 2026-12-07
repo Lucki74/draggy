@@ -6,6 +6,42 @@ section: reference
 
 Every build of Draggy is a release on GitHub, with its notes and installers: [Draggy releases](https://github.com/Lucki74/draggy/releases).
 
+## Build 19
+
+- Commands the agent runs go to a sandbox that sees only the project folder, in every mode but YOLO. It has no network unless you turn on **Network in the sandbox**, and then reaches only the public internet, through a proxy Draggy runs on your computer.
+- On Windows the sandbox is a WSL container. A new install sets up WSL, so Windows asks for administrator rights and may need a restart. After an update from build 18, the line above the message box offers **Set up WSL**.
+- On Linux the sandbox is a small Debian virtual machine that needs `/dev/kvm`. Apple silicon Macs run the same virtual machine. On macOS, Draggy supports Apple silicon only.
+- Where the sandbox can't start, a line above the message box says why and every command asks you first. YOLO runs commands directly on your computer.
+- The `draggy` command line tool comes with Draggy. The Windows installer asks whether to add it, the .deb and .rpm packages put it in `/usr/bin`, and on macOS and with the AppImage, **Command line tool** in `Settings → General` adds it.
+- Hooks run your own commands before and after tool calls. The agent can hand a task to a subagent with its own context, shown as a card you can stop.
+- Routines run a saved prompt on a schedule. A Telegram bot can talk to Draggy, with approvals as buttons.
+- **Compare models** sends one prompt to two, three or four models and shows the answers side by side.
+- **Rewind** takes a chat and its files back to an earlier message. A session can be exported and any chat forked.
+- Draggy can remember short notes about you and your projects, and you can edit them in the memory editor.
+- `Settings → Extensions` has an **Import** tab that copies skills, instructions and MCP servers from Claude Code and Codex. Keys and tokens are never copied.
+- **Scan** in `Settings → Providers` finds local servers such as Ollama, LM Studio and colibri on common ports.
+- The local engine updates itself. With **Auto-update at startup** off in `Settings → Updates`, Draggy installs nothing at launch and shows a newer engine with an **Install** button.
+- The Statistics tab shows how much of a ChatGPT or Claude plan you have used, even before your first chat.
+- Long chats fold when a quarter of the model's window is left. Local models count it with the engine's own tokenizer.
+- Text size is set in pixels, from 7 to 16, and sizes all text in the app.
+- **Add files** takes videos. Answers can draw Mermaid diagrams.
+- Pictures in answers from Wikimedia, Pexels, Pixabay and Flickr load right away. Others load after a click.
+
+### Fixes
+
+- The engine downloaded on first use comes from a llama.cpp release at least three days old, and a file without a published checksum is refused.
+- Chats are saved in Draggy's database again, also while a reply streams, and deleted chats stay deleted.
+- Replies cut off before the end no longer show as complete.
+- Escape on an open image or on Settings no longer stops the agent. On a waiting question, it skips the question and the turn goes on.
+- A message you queue during a reply waits for the whole reply, and a follow-up waits until its own project is on screen.
+- Editing a file that is not UTF-8 text is refused instead of damaging the file. File tools can no longer change anything inside a .git folder.
+- Stop works while a local model is still reading a long prompt. On macOS and Linux, the local model server no longer keeps running after Draggy quits or crashes.
+- Claude models with thinking no longer fail on the second message or on **Regenerate**.
+- MCP tools get list and object arguments as they were written, and tools with long names work.
+- Cancelling Talk closes the microphone at once, and long replies in a cloud voice are no longer cut off.
+- A page the agent opened in the browser pane can no longer send it to an address on your computer or your local network.
+- On Windows, a command run as administrator stays in its folder and its output reads correctly, and Git Bash no longer leaves its PATH and TEMP behind for the next command.
+
 ## Build 18
 
 - API keys save on every Mac and Linux system. A key file tied to the machine encrypts them, so no system keychain is needed.

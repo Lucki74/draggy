@@ -6,6 +6,42 @@ section: reference
 
 Cada compilación de Draggy es una release en GitHub, con sus notas e instaladores: [versiones de Draggy](https://github.com/Lucki74/draggy/releases).
 
+## Compilación 19
+
+- Los comandos del agente van a un entorno aislado que solo ve la carpeta del proyecto, en todos los modos menos YOLO. No tiene red salvo que actives **Red en el entorno aislado**, y entonces solo llega a internet público, a través de un proxy que Draggy ejecuta en tu equipo.
+- En Windows el entorno aislado es un contenedor WSL. Una instalación nueva prepara WSL, así que Windows pide permisos de administrador y puede necesitar un reinicio. Tras actualizar desde la compilación 18, la línea sobre el cuadro de mensaje ofrece **Preparar WSL**.
+- En Linux el entorno aislado es una pequeña máquina virtual Debian que necesita `/dev/kvm`. Los Mac con Apple silicon ejecutan la misma máquina virtual. En macOS, Draggy solo es compatible con Apple silicon.
+- Donde el entorno aislado no puede arrancar, la línea sobre el cuadro de mensaje dice por qué y cada comando te pregunta antes. YOLO ejecuta los comandos directamente en tu equipo.
+- La herramienta de línea de comandos `draggy` viene con Draggy. El instalador de Windows te pregunta si quieres añadirla, los paquetes .deb y .rpm la ponen en `/usr/bin`, y en macOS y con el AppImage, **Herramienta de línea de comandos** en `Ajustes → General` la añade.
+- Los ganchos ejecutan tus propios comandos antes y después de las llamadas a herramientas. El agente puede pasar una tarea a un subagente con su propio contexto, que aparece como una tarjeta que puedes detener.
+- Las rutinas ejecutan un prompt guardado según un calendario. Un bot de Telegram puede hablar con Draggy, con las aprobaciones como botones.
+- **Comparar modelos** envía un mismo prompt a dos, tres o cuatro modelos y muestra las respuestas lado a lado.
+- **Volver atrás** lleva un chat y sus archivos a un mensaje anterior. Una sesión se puede exportar y cualquier chat se puede bifurcar.
+- Draggy puede recordar notas breves sobre ti y tus proyectos, y puedes editarlas en el editor de memoria.
+- `Ajustes → Extensiones` tiene una pestaña **Importar** que copia habilidades, instrucciones y servidores MCP de Claude Code y Codex. Las claves y los tokens nunca se copian.
+- **Buscar** en `Ajustes → Proveedores` encuentra servidores locales como Ollama, LM Studio y colibri en los puertos habituales.
+- El motor local se actualiza solo. Con **Actualizar automáticamente al iniciar** desactivado en `Ajustes → Actualizaciones`, Draggy no instala nada al arrancar y muestra un motor más nuevo con un botón **Instalar**.
+- La pestaña Estadísticas muestra cuánto has usado de un plan de ChatGPT o Claude, incluso antes de tu primer chat.
+- Los chats largos se resumen cuando queda una cuarta parte de la ventana del modelo. Los modelos locales la cuentan con el tokenizador del propio motor.
+- El tamaño del texto se fija en píxeles, de 7 a 16, y se aplica a todo el texto de la app.
+- **Añadir archivos** acepta vídeos. Las respuestas pueden dibujar diagramas Mermaid.
+- Las imágenes de las respuestas que vienen de Wikimedia, Pexels, Pixabay y Flickr se cargan enseguida. Las demás se cargan tras un clic.
+
+### Correcciones
+
+- El motor que se descarga en el primer uso viene de una versión de llama.cpp con al menos tres días, y se rechaza un archivo sin suma de verificación publicada.
+- Los chats vuelven a guardarse en la base de datos de Draggy, también mientras llega una respuesta, y los chats borrados siguen borrados.
+- Las respuestas cortadas antes del final ya no aparecen como completas.
+- Esc sobre una imagen abierta o en Ajustes ya no detiene al agente. Sobre una pregunta en espera, salta la pregunta y el turno sigue.
+- Un mensaje que pones en cola durante una respuesta espera a la respuesta completa, y un seguimiento espera a que su propio proyecto esté en pantalla.
+- Se rechaza editar un archivo que no es texto UTF-8 en lugar de estropearlo. Las herramientas de archivos ya no pueden cambiar nada dentro de una carpeta .git.
+- Detener funciona mientras un modelo local aún lee un prompt largo. En macOS y Linux, el servidor del modelo local ya no sigue en marcha después de que Draggy se cierre o falle.
+- Los modelos de Claude con razonamiento ya no fallan en el segundo mensaje ni al pulsar **Regenerar**.
+- Las herramientas MCP reciben los argumentos de lista y objeto tal como se escribieron, y las herramientas con nombres largos funcionan.
+- Cancelar Hablar cierra el micrófono al momento, y las respuestas largas con una voz en la nube ya no se cortan.
+- Una página que abrió el agente en el navegador ya no puede llevarlo a una dirección de tu equipo o de tu red local.
+- En Windows, un comando ejecutado como administrador se queda en su carpeta y su salida se lee bien, y Git Bash ya no deja su PATH y TEMP al siguiente comando.
+
 ## Compilación 18
 
 - Las claves de API se guardan en cualquier Mac y sistema Linux. Las cifra un archivo de clave ligado al equipo, sin llavero del sistema.
