@@ -246,6 +246,22 @@ pub async fn exec_hidden<S: AsRef<OsStr>>(
     hidden_command(program, args, setup).output().await
 }
 
+/// Replaces this process with `program`, on this terminal and with exactly `env`, for the Linux AppImage started as
+/// `draggy`. Returns only when the program could not start.
+#[cfg(unix)]
+pub fn exec_replacing<S: AsRef<OsStr>>(
+    program: &Path,
+    args: &[S],
+    env: &[(OsString, OsString)],
+) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(program)
+        .args(args)
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .exec()
+}
+
 /// Output limits in characters. Up to `limit`, a stream is kept whole; beyond it, only the first `head` and the last
 /// `tail` characters are kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -26,6 +26,7 @@ pub(crate) mod api_server;
 mod app;
 pub(crate) mod browser;
 mod call_log;
+mod cli_link;
 pub(crate) mod code_runner;
 mod colibri;
 mod commands;
@@ -98,6 +99,7 @@ impl Registry {
             warned: Mutex::new(HashSet::new()),
         };
         app::register_all(&mut registry);
+        cli_link::register_all(&mut registry);
         browser::register_all(&mut registry);
         api_server::register_all(&mut registry);
         mcp::register_all(&mut registry);

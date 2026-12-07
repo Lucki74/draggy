@@ -2,6 +2,10 @@
 ; Tauri's page offering to uninstall first and the folder page are skipped. Installing gives it back.
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DraggyInstallOver
 Var DraggyInstallOver
+; The welcome page also asks whether to install the draggy command, so a double-click update shows the choice too.
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DraggyCliShow
+!define MUI_CUSTOMFUNCTION_GUIINIT DraggyCliGuiInit
+Var DraggyCli
 Var DraggyDesktopLink
 Var DraggyStartLink
 
@@ -9,7 +13,9 @@ Var DraggyStartLink
 ; With _?= the Electron uninstaller leaves itself and its folder behind, and every later install would run it again.
 !macro NSIS_HOOK_PREINSTALL
   ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
+  ; /IM ignores case, so this also stops a running draggy command, which would keep bin\draggy.exe locked.
   nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
+  !insertmacro DRAGGY_CLI_CHOICE
   ; The Electron uninstaller deletes Draggy.lnk on the desktop and in the Start menu, and an update (/UPDATE) makes
   ; no shortcuts. POSTINSTALL makes the ones noted here again, once the new exe and its icon are in place.
   ${IfThen} ${FileExists} "$DESKTOP\Draggy.lnk" ${|} StrCpy $DraggyDesktopLink 1 ${|}
@@ -50,6 +56,52 @@ Var DraggyStartLink
       ${EndIf}
     ${EndIf}
   FunctionEnd
+
+  ; Before any page, so Tauri's reinstall page, which can uninstall first, cannot reset the choice.
+  Function DraggyCliGuiInit
+    !insertmacro DRAGGY_CLI_CHOICE
+  FunctionEnd
+
+  ; The welcome text ends at 175u, and the page at 193u.
+  Function DraggyCliShow
+    ${NSD_CreateCheckbox} 120u 177u 195u 10u "$(draggyCli)"
+    Pop $0
+    SetCtlColors $0 "" "${MUI_BGCOLOR}"
+    ${IfThen} $DraggyCli = 1 ${|} ${NSD_Check} $0 ${|}
+    ${NSD_OnClick} $0 DraggyCliClick
+  FunctionEnd
+
+  Function DraggyCliClick
+    Pop $0
+    ${NSD_GetState} $0 $DraggyCli
+  FunctionEnd
+!macroend
+
+; Sets $DraggyCli once: 0 with /NOCLI, else the choice the last install saved, else 1. Uses $0.
+!macro DRAGGY_CLI_CHOICE
+  ${If} $DraggyCli == ""
+    StrCpy $DraggyCli 1
+    ReadRegDWORD $0 HKCU "${MANUPRODUCTKEY}" "InstallCli"
+    ${IfThen} $0 == "0" ${|} StrCpy $DraggyCli 0 ${|}
+    ClearErrors
+    ${GetOptions} $CMDLINE "/NOCLI" $0
+    ${IfNotThen} ${Errors} ${|} StrCpy $DraggyCli 0 ${|}
+  ${EndIf}
+!macroend
+
+; Chosen: bin\draggy.exe stays and its folder goes at the end of the user's Path, so an earlier draggy still wins.
+; Not chosen: both go. draggy-win edits the Path, since NSIS strings stop at 1024 characters. Uses $0.
+!macro DRAGGY_CLI_APPLY
+  ${If} $DraggyCli = 1
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --cli-path add "$INSTDIR\bin"'
+  ${Else}
+    Delete "$INSTDIR\bin\draggy.exe"
+    RMDir "$INSTDIR\bin"
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --cli-path remove "$INSTDIR\bin"'
+  ${EndIf}
+  Pop $0
+  ${IfThen} $0 != 0 ${|} DetailPrint "$(draggyCliPathFailed)$0" ${|}
+  WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "InstallCli" $DraggyCli
 !macroend
 
 ; Tauri's "Delete the application data" box removes folders named after the bundle id, which Draggy never uses.
@@ -96,6 +148,7 @@ Var DraggyStartLink
   !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
   !insertmacro DRAGGY_RESTORE_LINK "$DESKTOP\Draggy.lnk" $DraggyDesktopLink
   !insertmacro DRAGGY_RESTORE_LINK "$SMPROGRAMS\Draggy.lnk" $DraggyStartLink
+  !insertmacro DRAGGY_CLI_APPLY
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
   ${AndIfNot} ${Silent}
@@ -113,8 +166,16 @@ Var DraggyStartLink
   ${EndIf}
 !macroend
 
+; A running draggy command keeps bin\draggy.exe locked. An update keeps the Path entry and the saved choice.
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
+  nsExec::Exec 'taskkill /F /IM draggy.exe /T'
+  Pop $0
+  ${If} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --cli-path remove "$INSTDIR\bin"'
+    Pop $0
+    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "InstallCli"
+  ${EndIf}
 !macroend
 
 ; Earlier builds installed the Windows sandbox launcher here; nothing runs it now and Tauri removes only its own files.
@@ -175,3 +236,11 @@ LangString draggyStaysChecking 1033 "Looking for the command sandbox image in WS
 LangString draggyStaysChecking 1036 "Recherche de l'image du bac à sable dans WSL"
 LangString draggyStaysChecking 1034 "Buscando la imagen del entorno aislado en WSL"
 LangString draggyStaysChecking 1049 "Поиск образа песочницы в WSL"
+LangString draggyCli 1033 "Install the draggy command line tool"
+LangString draggyCli 1036 "Installer l'outil en ligne de commande draggy"
+LangString draggyCli 1034 "Instalar la herramienta de línea de comandos draggy"
+LangString draggyCli 1049 "Установить инструмент командной строки draggy"
+LangString draggyCliPathFailed 1033 "Could not change the Path for the draggy command. Exit code: "
+LangString draggyCliPathFailed 1036 "Impossible de modifier le Path pour la commande draggy. Code de sortie : "
+LangString draggyCliPathFailed 1034 "No se pudo cambiar el Path para el comando draggy. Código de salida: "
+LangString draggyCliPathFailed 1049 "Не удалось изменить Path для команды draggy. Код выхода: "

@@ -51,6 +51,20 @@ for tool in ffmpeg ffprobe; do
   echo "staged $tool from $from"
 done
 
+# The draggy command line tool from core/ (cargo build --release -p draggy-cli), /usr/bin/draggy in the packages.
+# Only a release needs the real one; a debug build gets an empty stand-in until it is built.
+cli="$here/../../core/target/release/draggy"
+if [ -f "$cli" ]; then
+  cp -f "$cli" "$dir/draggy-$triple"
+  echo "staged draggy"
+elif [ "${TAURI_ENV_DEBUG:-}" = "true" ]; then
+  : > "$dir/draggy-$triple"
+  echo "draggy is not built; staged an empty stand-in"
+else
+  echo "draggy missing at $cli; run cargo build --release -p draggy-cli in core" >&2
+  exit 1
+fi
+
 # npm ships with node, so MCP servers install without a system npm. fetch-sidecars-unix.sh unpacks it into vendor/node/npm.
 rm -rf "$dir/npm"
 if [ -f "$vendor/node/npm/bin/npm-cli.js" ]; then

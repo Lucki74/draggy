@@ -435,6 +435,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       onProgress: (callback) => subscribe("sd:progress", callback),
     },
 
+    cli: {
+      status: () => ipc.invoke("cli:status"),
+      install: () => ipc.invoke("cli:install"),
+      remove: () => ipc.invoke("cli:remove"),
+    },
     onboarding: {
       state: () => ipc.invoke("onboarding:state"),
       start: () => ipc.invoke("onboarding:start"),

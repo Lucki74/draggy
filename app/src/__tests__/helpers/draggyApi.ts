@@ -48,6 +48,10 @@ export interface FakeApi {
   onboardingRecord: Record<string, unknown> | null;
   completed: string[];
   resets: number;
+  /** What cli.status answers (null hides the row), what install and remove answer, and the calls made. */
+  cliLink: Record<string, unknown> | null;
+  cliChange: { success: boolean; error?: string; command?: string };
+  cliCalls: string[];
 }
 
 /** Anything not spelled out below answers with an empty result rather than throwing, so a component
@@ -84,6 +88,9 @@ export function installFakeDraggyApi(): FakeApi {
     onboardingRecord: null,
     completed: [],
     resets: 0,
+    cliLink: null,
+    cliChange: { success: true },
+    cliCalls: [],
   };
 
   const api = {
@@ -237,6 +244,19 @@ export function installFakeDraggyApi(): FakeApi {
       answerConsent: async () => ({ success: true }),
       trustedSites: async () => [],
       revokeSite: async () => ({ success: true }),
+    },
+    cli: {
+      status: async () => fake.cliLink,
+      install: async () => {
+        fake.cliCalls.push("install");
+        if (fake.cliChange.success) fake.cliLink = { ...fake.cliLink, state: "linked" };
+        return fake.cliChange;
+      },
+      remove: async () => {
+        fake.cliCalls.push("remove");
+        if (fake.cliChange.success) fake.cliLink = { ...fake.cliLink, state: "free" };
+        return fake.cliChange;
+      },
     },
     onboarding: {
       state: async () => ({ plan: "done", record: fake.onboardingRecord }),
