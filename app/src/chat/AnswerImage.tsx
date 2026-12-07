@@ -36,6 +36,25 @@ export function withImageTokens(text: string, streaming = false): string {
 }
 
 const WEB = /^https?:\/\//i;
+// Public image hosts that fetch nothing else and whose access logs a page author cannot read.
+// Not images.unsplash.com: its mark= and blend= fetch any address.
+const TRUSTED_IMAGE_HOSTS: ReadonlySet<string> = new Set([
+  "upload.wikimedia.org",
+  "commons.wikimedia.org",
+  "images.pexels.com",
+  "cdn.pixabay.com",
+  "live.staticflickr.com",
+]);
+
+/** An https address on a trusted host itself, with no port or login: a suffix such as upload.wikimedia.org.evil.com is not one. */
+function isTrustedImageHost(src: string): boolean {
+  try {
+    const url = new URL(src);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && TRUSTED_IMAGE_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
 // A picture a cloud account drew and saved to the created files: {image}created/<file>{image}.
 const CREATED = /^created\/([^\\/]+)$/;
 
@@ -67,9 +86,10 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
   const images = useContext(ChatImagesContext);
   const [origin, setOrigin] = useState<HTMLElement | null>(null);
   const [broken, setBroken] = useState(false);
-  // A web picture loads only on a click: an answer steered by a page could otherwise send data out in its address.
-  const [allowed, setAllowed] = useState(false);
+  // Other web pictures load only on a click: an answer steered by a page could otherwise send data out in the address.
+  const [clicked, setClicked] = useState<string | null>(null);
   const wanted = String(src ?? "").trim();
+  const allowed = clicked === wanted || isTrustedImageHost(wanted);
   const web = WEB.test(wanted);
   const created = CREATED.exec(wanted)?.[1];
   const tracked = web || created ? undefined : images.find((image) => image.id === wanted.toLowerCase());
@@ -86,7 +106,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
     );
   if (web && !allowed)
     return (
-      <button type="button" className="img-missing" onClick={() => setAllowed(true)}>
+      <button type="button" className="img-missing" onClick={() => setClicked(wanted)}>
         <Icon name="image" size={14} />
         <span>{uiText("imageWebLoad")}</span>
         <span className="text-text-tertiary">{hostnameOf(wanted)}</span>
@@ -99,7 +119,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
   return (
     <>
       <button type="button" className="img-inline" aria-label={`${uiText("imageEnlarge")}: ${name}`} onClick={(event) => setOrigin(event.currentTarget)}>
-        <img src={shown} alt={name} onError={() => setBroken(true)} />
+        <img src={shown} alt={name} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
         {title && <span className="htitle">{title}</span>}
       </button>
       {origin && (
