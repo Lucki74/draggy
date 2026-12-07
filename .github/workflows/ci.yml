@@ -47,6 +47,12 @@ jobs:
         with:
           workspaces: app/src-tauri
 
+      # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
+      # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
+      - name: Rebuild the core crates
+        shell: bash
+        run: find ../core/crates -type f -exec touch {} +
+
       - run: npm ci
 
       # vendor/ is git-ignored, so the pinned node.exe sidecar is fetched and checked against app/scripts/node-pin.json.
@@ -140,6 +146,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+
+      # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
+      # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
+      - name: Rebuild the core crates
+        shell: bash
+        run: find ../core/crates -type f -exec touch {} +
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci

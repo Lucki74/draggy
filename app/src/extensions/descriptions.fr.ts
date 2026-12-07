@@ -9,7 +9,6 @@ export const FR: Record<string, string> = {
   "mcp:sentry": "Retrouve les erreurs, les traces d'appels et les versions dans Sentry.",
   "mcp:figma": "Lit les fichiers Figma et transforme les cadres en informations de mise en page et de style.",
   "mcp:postgres": "Exécute des requêtes en lecture seule sur une base Postgres et inspecte son schéma.",
-  "mcp:sqlite": "Interroge et inspecte des fichiers de base SQLite sur cet ordinateur.",
   "mcp:supabase": "Gère les projets Supabase, exécute des requêtes et inspecte les tables.",
   "mcp:stripe": "Retrouve les clients, paiements, abonnements et factures.",
   "mcp:google-drive": "Cherche dans Drive et lit le contenu des documents.",

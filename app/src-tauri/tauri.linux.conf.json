@@ -38,7 +38,8 @@
         "depends": [
           "zstd",
           "gstreamer1(element-appsink)()(64bit)",
-          "gstreamer1(element-autoaudiosink)()(64bit)"
+          "gstreamer1(element-autoaudiosink)()(64bit)",
+          "libayatana-appindicator3.so.1()(64bit)"
         ]
       }
     }

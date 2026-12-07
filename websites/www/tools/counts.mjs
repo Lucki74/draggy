@@ -1,7 +1,7 @@
 /**
  * The three numbers the site quotes, read from the Draggy app repo so none of them is typed by hand:
  *
- *   mcp       core/crates/mcp/data/catalogue.json, the number of entries (107)
+ *   mcp       core/crates/mcp/data/catalogue.json, the number of entries (106)
  *   skills    win/skills-library/<name>/SKILL.md, one per folder (572)
  *   skillsOn  win/skills-library/library.json, the skills with "on": true (50)
  *

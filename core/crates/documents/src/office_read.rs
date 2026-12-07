@@ -47,10 +47,17 @@ pub fn read_pptx(bytes: &[u8]) -> Result<String, OfficeError> {
     slides.sort_by_key(|(number, _)| *number);
 
     let mut sections = Vec::with_capacity(slides.len());
+    // Callers keep the first DOCUMENT_TEXT_LIMIT characters; reading much past that only spends memory.
+    let mut length = 0;
     for (index, (_, name)) in slides.iter().enumerate() {
+        if length >= DOCUMENT_TEXT_LIMIT * 2 {
+            break;
+        }
         let xml = package.text(name)?.unwrap_or_default();
         let text = xml_to_text(&xml, "a:t", "</a:p>")?;
-        sections.push(format!("--- Slide {} ---\n{}", index + 1, trim(&text)));
+        let section = format!("--- Slide {} ---\n{}", index + 1, trim(&text));
+        length += section.len();
+        sections.push(section);
     }
     Ok(sections.join("\n\n"))
 }
@@ -669,6 +676,36 @@ mod tests {
         std::io::Write::write_all(&mut zip, b"<x/>").expect("writes");
         let bytes = zip.finish().expect("finishes").into_inner();
         assert!(matches!(read_pptx(&bytes), Err(OfficeError::NoSlides)));
+    }
+
+    /// A deck of `count` slides, each `slide` bytes of XML, deflated.
+    fn deck(count: usize, slide: impl Fn(usize) -> String) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 1..=count {
+            zip.start_file(format!("ppt/slides/slide{index}.xml"), options)
+                .expect("starts");
+            std::io::Write::write_all(&mut zip, slide(index).as_bytes()).expect("writes");
+        }
+        zip.finish().expect("finishes").into_inner()
+    }
+
+    #[test]
+    fn slides_that_together_inflate_past_the_package_limit_are_refused() {
+        // Each slide is under the part limit; only their sum is too large.
+        let filler = " ".repeat(900 * 1024);
+        let bytes = deck(16, |_| format!("<p:sld>{filler}</p:sld>"));
+        assert!(bytes.len() < 256 * 1024, "the bomb is small on disk");
+        assert!(matches!(read_pptx(&bytes), Err(OfficeError::Corrupt(_))));
+    }
+
+    #[test]
+    fn a_deck_stops_once_its_text_passes_the_budget() {
+        let words = "word ".repeat(DOCUMENT_TEXT_LIMIT / 5 / 4);
+        let bytes = deck(12, |_| format!("<a:p><a:t>{words}</a:t></a:p>"));
+        let text = read_pptx(&bytes).expect("reads");
+        assert!(text.starts_with("--- Slide 1 ---\nword word"));
+        assert!(!text.contains("--- Slide 12 ---"));
     }
 
     #[test]

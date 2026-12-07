@@ -68,7 +68,6 @@ fn includes_verified_developer_and_database_servers() {
         "azure-devops",
         "netlify",
         "mysql",
-        "sqlite",
         "pinecone",
         "jira",
         "confluence",

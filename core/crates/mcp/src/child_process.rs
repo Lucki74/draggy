@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use draggy_tools::spawn::{Child, ChildStdin, spawn_hidden_with_input};
+use draggy_tools::spawn::{Child, ChildStdin, kill_tree, spawn_hidden_with_input};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
@@ -203,7 +203,7 @@ fn take_text(pending: &mut Vec<u8>) -> String {
     }
 }
 
-/// Waits for the child to end, or kills it when stop is called or the process handle is dropped.
+/// Waits for the child to end, or kills it and everything it started when stop is called or the handle is dropped.
 async fn wait_for_exit(
     mut child: Child,
     kill: oneshot::Receiver<()>,
@@ -213,6 +213,10 @@ async fn wait_for_exit(
     let code = tokio::select! {
         status = child.wait() => status.ok().and_then(|status| status.code()),
         _ = kill => {
+            // A launcher such as npx, uvx or docker leaves the real server running if only the launcher dies.
+            if let Some(pid) = child.id() {
+                kill_tree(pid, false).await;
+            }
             let _ = child.start_kill();
             child.wait().await.ok().and_then(|status| status.code())
         }
@@ -285,6 +289,35 @@ mod tests {
         process.stop();
         until_exit(&process).await;
         assert!(!process.write_line("late".to_owned()).await);
+    }
+
+    /// True while `pid` is a process that has not ended. A zombie waiting for its reaper has ended.
+    async fn running(pid: &str) -> bool {
+        let out = draggy_tools::spawn::exec_hidden("ps", &["-o", "stat=", "-p", pid], |_| {})
+            .await
+            .expect("ps runs");
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    #[tokio::test]
+    async fn stop_ends_what_the_child_started() {
+        let args = ["-c", "sleep 30 & echo $!; wait", "sh"].map(str::to_owned);
+        let process = sh().spawn(&args, &Map::new()).expect("spawn");
+        let Event::Stdout(pid) = process.next_event().await else {
+            panic!("the grandchild's pid comes first");
+        };
+        let pid = pid.trim().to_owned();
+        assert!(running(&pid).await);
+        process.stop();
+        until_exit(&process).await;
+        for _ in 0..50 {
+            if !running(&pid).await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the grandchild {pid} outlived the stop");
     }
 
     #[test]

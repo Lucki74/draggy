@@ -480,6 +480,7 @@ pub struct Servers<H: Http, L: Launcher> {
     ports: Ports,
     limits: Limits,
     live: Vec<Live<H, L::Process>>,
+    crashed: Arc<tokio::sync::Notify>,
 }
 
 impl<H: Http + Clone, L: Launcher> Servers<H, L> {
@@ -492,6 +493,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             ports,
             limits: Limits::default(),
             live: Vec::new(),
+            crashed: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -508,6 +510,11 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             .filter(|live| live.alive())
             .map(state_of)
             .collect()
+    }
+
+    /// Notified when a stdio server ends without a stop, so the owner can report the shorter list.
+    pub fn crashes(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.crashed)
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -771,6 +778,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
                 id,
                 process,
                 self.log.clone(),
+                Arc::clone(&self.crashed),
             )))),
             stopped: tokio::sync::watch::channel(false).0,
         });

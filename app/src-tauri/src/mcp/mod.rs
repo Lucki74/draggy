@@ -97,8 +97,8 @@ pub struct Host {
     http: ReqwestHttp,
     ports: Ports,
     log: Arc<dyn Log>,
-    servers: tokio::sync::Mutex<Servers<ReqwestHttp, StdioLauncher>>,
-    snapshot: Snapshot,
+    servers: Arc<tokio::sync::Mutex<Servers<ReqwestHttp, StdioLauncher>>>,
+    snapshot: Arc<Snapshot>,
 }
 
 impl Host {
@@ -128,14 +128,27 @@ impl Host {
             Arc::clone(&log),
             ports.clone(),
         );
+        let crashes = servers.crashes();
+        let servers = Arc::new(tokio::sync::Mutex::new(servers));
+        let snapshot = Arc::new(Snapshot::default());
+        // A server that dies on its own leaves the list, so its tools stop being offered.
+        let (table, shown, events) = (Arc::clone(&servers), Arc::clone(&snapshot), app.clone());
+        tauri::async_runtime::spawn(async move {
+            loop {
+                crashes.notified().await;
+                let states = table.lock().await.list();
+                shown.replace(states.clone());
+                crate::ipc::emit(&events, "mcp-state", json!({ "servers": states }));
+            }
+        });
         Ok(Self {
             app,
             user_data: user_data.to_path_buf(),
             http,
             ports,
             log,
-            servers: tokio::sync::Mutex::new(servers),
-            snapshot: Snapshot::default(),
+            servers,
+            snapshot,
         })
     }
 
@@ -156,6 +169,14 @@ impl Host {
         let stopped = servers.stop(id).await;
         self.snapshot.replace(servers.list());
         stopped
+    }
+
+    /// Stops a server and starts it again, so a new sign-in takes effect.
+    pub async fn restart(&self, id: &str, config: &ServerConfig) -> ServerState {
+        let mut servers = self.servers.lock().await;
+        let state = servers.restart(id, config).await;
+        self.snapshot.replace(servers.list());
+        state
     }
 
     /// Forgets the sign-in, stops the server, and reports whether it was running.
