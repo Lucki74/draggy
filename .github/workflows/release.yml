@@ -323,7 +323,7 @@ jobs:
           } finally {
             $uninstaller = Join-Path $env:LOCALAPPDATA 'Draggy\uninstall.exe'
             if (Test-Path -LiteralPath $uninstaller) {
-              Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait | Out-Null
+              Start-Process -FilePath $uninstaller -ArgumentList '/S', "_?=$env:LOCALAPPDATA\Draggy" -Wait | Out-Null
             }
           }
           # Round-trip: the user Path must now equal the seeded value byte-for-byte.
@@ -625,7 +625,9 @@ jobs:
             APPIMAGE="$image" \
             APPDIR="$scratch/squashfs-root" \
             ARGV0="draggy" \
-            PATH="/usr/bin:/bin" \
+            PATH="$scratch/squashfs-root/usr/bin:/usr/bin:/bin" \
+            LD_LIBRARY_PATH="$scratch/squashfs-root/usr/lib" \
+            HOME="$HOME" \
             "$tauri" --version)
           if [ "$dispatch_out" != "draggy build $N" ]; then
             echo "::error::AppImage dispatch printed '$dispatch_out', not 'draggy build $N'"
