@@ -44,6 +44,8 @@ pub fn stage(id: &str, index: usize, total: usize, chunk: String) -> Result<(), 
     }
     let previous = entry.chunks[index].as_ref().map_or(0, String::len);
     if entry.bytes - previous + chunk.len() > MAX_BYTES {
+        // The renderer stops at the first refused chunk, so the rest of the payload would never be taken.
+        map.remove(id);
         return Err("staged payload too large".to_owned());
     }
     entry.bytes = entry.bytes - previous + chunk.len();
@@ -102,7 +104,7 @@ mod tests {
 
     /// About 30 MB, as a chat with a few phone photos or a 3 MB PDF as a JSON byte array becomes.
     #[test]
-    fn a_payload_up_to_the_byte_cap_assembles() {
+    fn a_30_mb_payload_assembles() {
         let text = format!("[\"{}\"]", "x".repeat(30 * 1024 * 1024));
         let chunks: Vec<&str> = text
             .as_bytes()
@@ -122,6 +124,17 @@ mod tests {
         let error = stage("t-big", 0, 2, "x".repeat(MAX_BYTES + 1)).expect_err("too large");
         assert_eq!(error, "staged payload too large");
         let _ = take("t-big");
+    }
+
+    #[test]
+    fn a_payload_refused_partway_leaves_no_entry() {
+        stage("t-partway", 0, 2, "x".repeat(MAX_BYTES - 1)).expect("stage");
+        let error = stage("t-partway", 1, 2, "xx".to_owned()).expect_err("too large");
+        assert_eq!(error, "staged payload too large");
+        assert_eq!(
+            take("t-partway").expect_err("gone"),
+            "unknown staged payload"
+        );
     }
 
     #[test]

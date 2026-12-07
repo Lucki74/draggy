@@ -16,12 +16,12 @@ const SCOPE: &str = "proc.elevate";
 /// The exit code Windows gives when the UAC prompt is declined.
 pub const DECLINED: i64 = 1223;
 
-/// The file is UTF-8, so cmd switches to that code page before it reads the path. A failed `cd` ends the run, since
-/// an elevated cmd otherwise starts in System32.
+/// The file is UTF-8, so cmd switches to that code page before it reads the path. cmd expands `%` even inside quotes,
+/// so it is doubled. A failed `cd` ends the run, since an elevated cmd otherwise starts in System32.
 pub fn batch_text(command: &str, cwd: &Path) -> String {
     format!(
         "@echo off\r\nchcp 65001 >nul\r\ncd /d \"{}\" || exit /b 1\r\n{command}\r\n",
-        cwd.display()
+        cwd.display().to_string().replace('%', "%%")
     )
 }
 
@@ -280,6 +280,11 @@ mod tests {
             assert_eq!(lines[2], format!("cd /d \"{folder}\" || exit /b 1"));
             assert_eq!(lines[3], "del build.log");
         }
+        let text = batch_text("del build.log", Path::new("C:\\work\\100% done"));
+        assert!(
+            text.contains("cd /d \"C:\\work\\100%% done\" || exit /b 1"),
+            "{text}"
+        );
     }
 
     #[test]
