@@ -49,7 +49,7 @@ import {
 } from "../skills/skills";
 import type { LoadedSkill } from "../types";
 import { renderMemory } from "../project/memory";
-import { CHARS_PER_TOKEN, renderCompactionBlock } from "./compaction";
+import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
 import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
@@ -86,7 +86,7 @@ import {
   toolGroup,
   withoutTools,
 } from "../tools/registry";
-import type { SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
+import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
 import { trackSubagent } from "./subagentStop";
@@ -142,7 +142,8 @@ import {
   type ProjectLintConfig,
 } from "./lintLoop";
 import { toolGrammar } from "./toolGrammar";
-import { ContextOverflowError, charsPerToken, fitWire, keepToolResults, readOverflow } from "./contextFit";
+import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
+import { charsPerTokenOf } from "./tokenCount";
 import { loopLimitFor } from "../research/run";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type {
@@ -322,6 +323,12 @@ ${work}`;
   };
 }
 
+/** The texts of a wire the engine's tokenizer can count: the tool definitions, then each message's words,
+ * reasoning and tool calls. Images are not text, so they take the ratio these give. */
+export function wireTexts(messages: WireMessage[], toolsText: string): string[] {
+  return [toolsText, ...messages.flatMap((message) => [message.content, message.thinking ?? "", callsText(message)])];
+}
+
 /** `toolChars` is the tool definitions sent with every request: thousands of tokens the window needs
  * room for, and the reason a small chat could land just over a bucket and be refused. */
 export function estimateChars(messages: WireMessage[], toolChars = 0): number {
@@ -330,6 +337,7 @@ export function estimateChars(messages: WireMessage[], toolChars = 0): number {
       total +
       message.content.length +
       (message.thinking?.length || 0) +
+      callsText(message).length +
       (message.images?.length || 0) * 4000,
     0,
   );
@@ -421,6 +429,13 @@ export interface AgentHost {
   onLive?: (live: LiveTurn) => void;
   /** Notes the user typed while the turn ran, handed over once each before every model request. */
   takeSteering?: () => string[];
+  /** Where commands run now, read before each command so a setup that ends partway through the turn counts at once.
+   * Absent keeps the place the turn started with. */
+  commandPlace?: () => Promise<CommandSandbox | undefined>;
+  /** Resolves when the sandbox setup that is running ends. */
+  sandboxSettled?: () => Promise<void>;
+  /** Runs the sandbox setup the user chose on a command's card, and resolves when it ends. */
+  setUpSandbox?: () => Promise<void>;
   /** Runs the hooks for an event; only a deny result changes the turn. Absent means no hooks. */
   runHooks?: (event: "PreToolUse" | "PostToolUse", toolName: string, toolInput: unknown, toolResponse?: string) => Promise<HookDecision>;
   /** SessionStart runs before a chat's first model call; Stop runs at the final answer and may send the model back. */
@@ -847,9 +862,9 @@ export async function measureTurn(
 
   const turn = await prepareTurn(input);
   const definitions = turn.definitionsAfter([]);
-  const toolChars = turn.nativeTools ? JSON.stringify(definitions).length : 0;
-  const chars = estimateChars(turn.wire, toolChars);
-  const windowChars = chars;
+  const toolsText = turn.nativeTools ? JSON.stringify(definitions) : "";
+  const chars = estimateChars(turn.wire, toolsText.length);
+  const promptTokens = Math.ceil(chars / (await charsPerTokenOf(input.model, wireTexts(turn.wire, toolsText), options.signal)));
 
   // A user-fixed window overrides the automatic bucket; null means let Draggy choose.
   const maxContext = turn.info?.contextLength ?? null;
@@ -857,8 +872,8 @@ export async function measureTurn(
 
   // A look that may not load the model must not grow the window either, or a later turn reloads.
   const numCtx = options.allowLoad
-    ? contextSizeFor(input.model, windowChars, maxContext, fixedContext)
-    : peekContextSize(input.model, windowChars, maxContext, fixedContext);
+    ? contextSizeFor(input.model, promptTokens, maxContext, fixedContext)
+    : peekContextSize(input.model, promptTokens, maxContext, fixedContext);
 
   if (!options.allowLoad && (await isLoadedAt(input.model, numCtx)) !== true) return null;
   if (options.signal.aborted || llamaIsBusy()) return null;
@@ -1152,6 +1167,9 @@ async function runTurn(
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
       requestAnswer: host.requestAnswer,
+      commandPlace: host.commandPlace,
+      sandboxSettled: host.sandboxSettled,
+      setUpSandbox: host.setUpSandbox,
       // A grant the child gets is kept by the parent too, so the parent does not ask again for it.
       onGrant: (grant) => {
         grants = addGrant(grants, grant);
@@ -1226,10 +1244,26 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const place = environment.commandSandbox;
-    if (name === "run_command" && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
-    // With no sandbox, every command runs on the computer after the user approves it.
-    if (name === "run_command" && place === "none") {
+    const command = name === "run_command" || name === "request_outside_sandbox";
+    let place = command && host.commandPlace ? await host.commandPlace() : environment.commandSandbox;
+    if (command && place === "settingUp" && host.sandboxSettled) {
+      const waitId = generateId();
+      pushStep({ id: waitId, type: "command", content: `${host.t("sandboxWaiting")} \`${String(args.command)}\``, isComplete: false });
+      await raceAbort(signal, host.sandboxSettled(), undefined);
+      patchStep(waitId, { isComplete: true });
+      syncSteps();
+      if (signal.aborted) return CANCELLED_RESULT;
+      place = host.commandPlace ? await host.commandPlace() : place;
+    }
+    if (command && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
+    const placed = place === environment.commandSandbox ? environment : { ...environment, commandSandbox: place };
+    // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
+    const noSandbox = command && (place === "notSetUp" || place === "failed" || place === "unavailable") ? place : undefined;
+    const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
+    // A direct request to leave a sandbox that is not ready gets the same per-command card.
+    const hostFallback = hostPlace !== undefined || (mode !== "auto" && name === "request_outside_sandbox" && place !== "vm");
+    const asked = { name, args };
+    if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
@@ -1245,11 +1279,11 @@ async function runTurn(
     const verdict =
       typing && isHarmlessInput(args)
         ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
-        : decide({ mode, tool: name, annotations, target, grants, rules, shell });
+        : decide({ mode, tool: name, annotations, target, grants, rules, shell, hostFallback });
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.
-    const remembered = typing ? [] : grantsFor(name, target, annotations, shell);
+    const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
 
     if (verdict.decision === "allow") {
       const toolStart = performance.now();
@@ -1257,7 +1291,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          runTool(name, args, toolContext, environment),
+          runTool(name, args, toolContext, placed),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1306,6 +1340,7 @@ async function runTurn(
         reason: verdict.reason,
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+        ...(hostPlace ? { sandbox: hostPlace } : {}),
       },
     });
 
@@ -1326,6 +1361,15 @@ async function runTurn(
 
     if (answer === "no") return deniedByUser(name);
 
+    // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
+    if (answer === "sandbox") {
+      await raceAbort(signal, host.setUpSandbox?.() ?? Promise.resolve(), undefined);
+      if (signal.aborted) return CANCELLED_RESULT;
+      const ready = host.commandPlace ? await host.commandPlace() : place;
+      if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
+      return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT);
+    }
+
     // "once" leaves nothing behind: the next call of the same tool asks again.
     if (answer === "task" || answer === "workspace") {
       for (const grant of remembered) grants = addGrant(grants, grant);
@@ -1334,7 +1378,14 @@ async function runTurn(
       for (const grant of remembered) host.onGrant?.(grant);
     }
 
-    return raceAbort(signal, runTool(name, args, toolContext, environment), CANCELLED_RESULT);
+    if (hostFallback) {
+      // A command meant for the sandbox runs there if it became ready while the card waited.
+      const now = asked.name === "run_command" && host.commandPlace ? await host.commandPlace() : place;
+      if (now === "vm") return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT);
+      // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
+      if (name === "request_outside_sandbox") return raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT);
+    }
+    return raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT);
   }
 
   /** One repair per turn for a malformed call: asked again with a JSON schema, so the sampler
@@ -1415,7 +1466,8 @@ async function runTurn(
   const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
-  let toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
+  let toolsText = nativeTools ? JSON.stringify(definitions) : "";
+  let toolChars = toolsText.length;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
   const autoWindow = settings.fixedContextSize == null && !isRemote(model);
   // Wire entries from here on are this turn's own work; the one before is the user's request.
@@ -1447,6 +1499,9 @@ async function runTurn(
   // Stream chunks stand in for tokens until a pass ends and the engine gives the real counts. Chunks
   // run a little under tokens, so each pass corrects the ratio for the next.
   let contextCheckpoint = request.contextBase ?? null;
+  if (contextCheckpoint) learnRatio(model, contextCheckpoint);
+  // Characters per token: the engine's own count of the wire when it can give one, else the last real count.
+  let wireRatio = ratioFor(model);
   let finishedTokens = 0;
   let tokensPerChunk = 1;
   let liveRate = 0;
@@ -1467,8 +1522,8 @@ async function runTurn(
     // Nothing added since the model last counted: that count still stands exactly.
     const unchanged = contextCheckpoint !== null && passChunks === 0 && wireChars === contextCheckpoint.chars;
     const known = contextCheckpoint
-      ? contextCheckpoint.tokens + Math.max(0, wireChars - contextCheckpoint.chars) / CHARS_PER_TOKEN
-      : wireChars / CHARS_PER_TOKEN;
+      ? contextCheckpoint.tokens + Math.max(0, wireChars - contextCheckpoint.chars) / wireRatio
+      : wireChars / wireRatio;
 
     host.onLive({
       responseTokens: Math.round(finishedTokens + streamed),
@@ -1577,7 +1632,8 @@ ${report}` });
     loopCount++;
     // A tool_search earlier in this turn declares what it loaded from this request on.
     definitions = definitionsAfter(steps);
-    toolChars = nativeTools ? JSON.stringify(definitions).length : 0;
+    toolsText = nativeTools ? JSON.stringify(definitions) : "";
+    toolChars = toolsText.length;
 
     /** The plan, if any. First pass it catches the model up, which is also how a resumed task
      * restarts; after that only the user's edits are sent. */
@@ -1650,17 +1706,17 @@ ${report}` });
 
     // Recomputed each pass as tool results arrive, and asked of the shared
     // tally: a disagreement with the warm-up costs a full reload.
-    // Sized from the engine's last real count: four characters a token ran short and overflowed.
-    const ratio = charsPerToken(contextCheckpoint);
+    // Sized from a real count: four characters a token ran short and overflowed.
+    wireRatio = await charsPerTokenOf(model, wireTexts(wire, toolsText), signal);
     const priorCtx = autoWindow ? peekContextSize(model, 0, info?.contextLength ?? null, null) : 0;
     numCtx = contextSizeFor(
       model,
-      (estimateChars(wire, toolChars) * CHARS_PER_TOKEN) / ratio,
+      Math.ceil(estimateChars(wire, toolChars) / wireRatio),
       info?.contextLength ?? null,
       settings.fixedContextSize ?? null,
     );
     if (autoWindow) {
-      const budget = Math.floor((numCtx - REPLY_HEADROOM_TOKENS) * ratio * fitScale);
+      const budget = Math.floor((numCtx - REPLY_HEADROOM_TOKENS) * wireRatio * fitScale);
       const fitted = fitWire(wire, budget, toolChars, turnStart);
       turnStart -= fitted.dropped;
       if (fitted.changed) logAgentStep("context_fit", { numCtx, budget, dropped: fitted.dropped, fits: fitted.fits }, correlationId);
@@ -2106,6 +2162,7 @@ ${report}` });
             tokens: promptTokens + writtenTokens,
             chars: estimateChars(wire, toolChars) + rawChunk.length + thinkingText.length,
           };
+          learnRatio(model, contextCheckpoint);
         }
         emitLive(0, null, true);
       }
@@ -2125,7 +2182,7 @@ ${report}` });
           };
         } else {
           contextCheckpoint = {
-            tokens: Math.round(currentWireChars / CHARS_PER_TOKEN),
+            tokens: Math.round(currentWireChars / wireRatio),
             chars: currentWireChars,
           };
         }
@@ -2475,7 +2532,7 @@ ${report}` });
       ...metrics,
       gpuPercent: await gpuShareFor(model),
       contextTokens,
-      breakdown: measureBreakdown(promptParts, contextTokens),
+      breakdown: measureBreakdown(promptParts, contextTokens, 0, wireRatio),
     };
     host.onMetrics?.(metrics);
     // Counts and timings only: the speed this computer reached feeds the plan's estimate for the model.

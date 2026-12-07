@@ -162,10 +162,10 @@ describe("the task manager", () => {
     manager.send("chat-1", "question");
     await Promise.resolve();
     expect(pending).toHaveLength(0);
-    answer("none");
+    answer("notSetUp");
     await vi.waitFor(() => expect(pending).toHaveLength(1));
     expect(asked).toEqual([false]);
-    expect(pending[0].request.environment.commandSandbox).toBe("none");
+    expect(pending[0].request.environment.commandSandbox).toBe("notSetUp");
   });
 
   it("reads where commands run for an agent's narrowed mode, not the chat's", async () => {
@@ -635,6 +635,19 @@ describe("the task manager", () => {
     await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
     expect(pending).toHaveLength(1);
     expect(sessions.get("chat-1")?.isOutOfContext).toBe(true);
+  });
+
+  it("marks a reply the length limit cut until it is continued", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+
+    manager.send("chat-1", "long question");
+    pending[0].resolve({ ...finished(), outOfContext: true });
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+    expect(sessions.get("chat-1")?.messages.at(-1)?.cut).toBe(true);
+
+    manager.continueGeneration("chat-1");
+    expect(sessions.get("chat-1")?.messages.at(-1)?.cut).toBeUndefined();
   });
 
   it("preserves generated text, steps, and records error when turn fails mid-stream", async () => {

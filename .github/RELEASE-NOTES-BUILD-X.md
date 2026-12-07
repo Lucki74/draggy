@@ -27,5 +27,5 @@
 * Chats are saved in Draggy's database again, and a database that cannot be opened is left as it is instead of being set aside. Chats that build 18 kept in the window's own storage move into it on the first launch.
 * Escape on an open image or on Settings no longer stops the agent.
 * A message you queue during a reply now waits for the whole reply.
-* File tools can no longer change anything inside a .git folder, and pictures from the web in answers load only after a click.
+* File tools can no longer change anything inside a .git folder, and pictures from the web in answers load only after a click unless they come from Wikimedia, Pexels, Pixabay or Flickr.
 * On Windows, Git Bash no longer leaves its PATH and TEMP behind for the next command, and command output in your system's code page reads correctly.

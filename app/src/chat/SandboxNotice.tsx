@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { NO_SANDBOX, commandSandbox, installSandbox, installWsl, refreshSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import { NO_SANDBOX, commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -57,15 +57,29 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   );
 }
 
-/** When no sandbox can run the model's commands: says why, and offers the setup when that is what is missing: the
- * download, or on Windows first WSL, with the installer's step behind its administrator prompt. Until then every
- * command asks first, except in YOLO, which asks for none. Also says why a sandbox that is set up did not start or answer. */
+/** Says why no sandbox runs the model's commands and offers the setup where that is what is missing. Also says that a
+ * setup runs or why it failed, and why a sandbox that is set up did not start or answer. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
-  const { status, checking, installing, failure, wslOffline, bootFailure } = useSandbox();
+  const sandbox = useSandbox();
+  const { status, checking, failure, wslOffline, bootFailure } = sandbox;
   const [asking, setAsking] = useState(false);
-  const commands = commandSandbox(status, yolo);
+  const commands = commandSandbox(status, yolo, sandbox);
   if (commands === "vm" && bootFailure !== null) {
     return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
+  }
+  if (commands === "settingUp") {
+    return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">{t("sandboxSettingUp")}</div>;
+  }
+  if (commands === "failed" && failure !== null) {
+    return (
+      <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
+        <span className="text-danger">{`${t("sandboxSetupFailed")} ${failure}${wslOffline ? ` ${t("sandboxWslOffline")}` : ""}`}</span>
+        {` ${t("sandboxSetupFailedAsks")} `}
+        <button type="button" onClick={() => void setUpSandbox()} className={LINK_BUTTON}>
+          {t("sandboxTryAgain")}
+        </button>
+      </div>
+    );
   }
   if (status.state === "loading" || status.state === "macos" || status.state === "ready") return null;
 
@@ -96,11 +110,10 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           {" "}
           <button
             type="button"
-            disabled={installing}
             onClick={() => setAsking(true)}
             className={LINK_BUTTON}
           >
-            {installing ? t("sandboxInstalling") : t(status.state === "needsWsl" ? "sandboxWslSetUp" : "sandboxSetUp")}
+            {t(status.state === "needsWsl" ? "sandboxWslSetUp" : "sandboxSetUp")}
           </button>
         </>
       )}

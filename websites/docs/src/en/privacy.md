@@ -14,6 +14,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Web searches | The provider you pick. Automatic tries several in turn. |
 | Pages read or opened | That site |
 | Result icons | Each result's own site, not a favicon service |
+| Pictures in answers | That site, after you click. Pictures from upload.wikimedia.org, commons.wikimedia.org, images.pexels.com, cdn.pixabay.com and live.staticflickr.com load right away, with no referrer |
 | Ad blocker lists | GitHub (uBlock Origin, EasyList and AdGuard lists) and oisd.nl (OISD), in the background while ad blocking is on |
 | Cost display prices and exchange rates | GitHub (LiteLLM price list), OpenRouter (model list) and api.frankfurter.dev. GET requests only, with no chat data |
 | Speech models | Hugging Face, on first use, or during setup when Voice is ticked |

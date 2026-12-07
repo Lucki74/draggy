@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::compaction::{CHARS_PER_TOKEN, COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE};
+use crate::compaction::{COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, FALLBACK_CHARS_PER_TOKEN};
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space};
 
 /// Every token sent is billed on every turn, so a paid provider's huge window is folded long before it fills.
@@ -176,9 +176,9 @@ pub enum TokenCount {
     Invalid,
 }
 
-/// `tokensOf`: the tokens a number of characters is worth, never negative.
-pub fn tokens_of(chars: i64) -> i64 {
-    (chars.max(0) + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
+/// `tokensOf`: the tokens a number of characters is worth at `chars_per_token`, never negative.
+pub fn tokens_of(chars: i64, chars_per_token: f64) -> i64 {
+    (chars.max(0) as f64 / chars_per_token).ceil() as i64
 }
 
 /// `Math.round`: halves go up, toward positive infinity.
@@ -192,22 +192,24 @@ pub fn measure_breakdown(
     parts: &PromptParts,
     measured_tokens: i64,
     conversation_chars: i64,
+    chars_per_token: f64,
 ) -> ContextBreakdown {
+    let tokens = |chars: i64| tokens_of(chars, chars_per_token);
     let fixed = ContextBreakdown {
         messages: 0,
-        system: tokens_of(parts.system_chars),
-        tools: tokens_of(parts.tool_chars),
-        memory: tokens_of(parts.memory_chars),
-        skills: tokens_of(parts.skill_chars),
-        loaded_skills: tokens_of(parts.loaded_skill_chars.unwrap_or(0)),
-        summary: tokens_of(parts.summary_chars),
+        system: tokens(parts.system_chars),
+        tools: tokens(parts.tool_chars),
+        memory: tokens(parts.memory_chars),
+        skills: tokens(parts.skill_chars),
+        loaded_skills: tokens(parts.loaded_skill_chars.unwrap_or(0)),
+        summary: tokens(parts.summary_chars),
     };
     let fixed_total = fixed_sum(&fixed);
 
     // Nothing measured: an estimate of everything is the best there is.
     if measured_tokens <= 0 {
         return ContextBreakdown {
-            messages: tokens_of(conversation_chars),
+            messages: tokens(conversation_chars),
             ..fixed
         };
     }
@@ -285,9 +287,10 @@ pub fn compact_budget_chars(
     limit_tokens: Option<i64>,
     paid: bool,
     fixed_tokens: i64,
+    chars_per_token: f64,
 ) -> i64 {
     compact_threshold(window_tokens, limit_tokens, paid).map_or(0, |threshold| {
-        ((threshold.tokens - fixed_tokens) * CHARS_PER_TOKEN).max(1)
+        (((threshold.tokens - fixed_tokens) as f64 * chars_per_token).floor() as i64).max(1)
     })
 }
 
@@ -372,7 +375,7 @@ pub fn context_details(parts: Option<&PromptParts>, loaded: &[LoadedSkillName]) 
                 .map(|skill| LoadedSkillTokens {
                     id: skill.id.clone(),
                     name: skill.name.clone(),
-                    tokens: Some(tokens_of(skill.chars)),
+                    tokens: Some(tokens_of(skill.chars, FALLBACK_CHARS_PER_TOKEN)),
                 })
                 .collect(),
         },

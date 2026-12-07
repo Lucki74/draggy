@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef } from "react";
 import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
+import { useSandbox } from "../app/sandbox";
 
 interface ApprovalCardProps {
   step: SearchStep;
@@ -15,6 +16,37 @@ const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = 
   { answer: "workspace", label: "allowAlways" },
 ];
 
+const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
+
+/** A command that would run on this computer because no sandbox is ready: why, what setting it up downloads, and only
+ * the choices for this one command, the setup first where it is what is missing. */
+function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
+  const { status, failure } = useSandbox();
+  const place = approval?.sandbox;
+  if (!place) return null;
+  const setUp =
+    place !== "notSetUp"
+      ? null
+      : status.state === "needsWsl"
+        ? { label: t("sandboxWslSetUp"), body: t("sandboxWslConfirmBody").replace("{size}", megabytes(status.bytes)) }
+        : status.state === "missing"
+          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t("sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
+          : null;
+  const why =
+    place === "notSetUp"
+      ? t("sandboxCardNotSetUp")
+      : place === "failed"
+        ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`
+        : place === "unavailable"
+          ? t("sandboxCardUnavailable")
+          : null;
+  const choices: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
+    ...(setUp ? [{ answer: "sandbox" as const, label: setUp.label, primary: true }] : []),
+    { answer: "once", label: t("sandboxCardRunHere"), primary: !setUp },
+  ];
+  return { why, body: setUp?.body ?? null, choices };
+}
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
@@ -26,7 +58,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const command = approval?.kind === "command";
   // A command that cannot be read safely is never remembered, so only "once" is offered for it.
   const remembers = !command || Boolean(approval?.allows?.length);
-  const offered = CHOICES.filter((choice) => remembers || choice.answer === "once");
+  const fallback = useHostFallback(approval, t);
+  const offered = fallback?.choices ?? CHOICES.filter((choice) => remembers || choice.answer === "once");
   const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];
   const pending = Boolean(approval && !step.answer && onAnswer);
   // On a rail the node marks the answer, so the row drops its own icon.
@@ -73,9 +106,11 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   }
 
   const labelFor = (choice: (typeof CHOICES)[number]) =>
-    command && choice.answer === "workspace"
-      ? t("allowAlwaysCommand").replace("{command}", (approval.allows ?? []).join(", "))
-      : t(choice.label);
+    fallback
+      ? choice.label
+      : command && choice.answer === "workspace"
+        ? t("allowAlwaysCommand").replace("{command}", (approval.allows ?? []).join(", "))
+        : t(choice.label);
 
   const digit = (n: number) => (
     <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60">
@@ -93,6 +128,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
           <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
             {approval.target}
           </pre>
+          {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
+          {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
         </>
       ) : (
         <>

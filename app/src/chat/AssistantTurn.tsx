@@ -486,9 +486,9 @@ export function AssistantTurn({
 
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
 
-      {!isFailed && (displayMsg.stopped || msg.interrupted) && (
+      {!isFailed && (displayMsg.stopped || msg.interrupted || displayMsg.cut) && (
         <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-[0.75rem] text-text-secondary">
-          <span>{msg.interrupted ? t("replyInterrupted") : t("replyStopped")}</span>
+          <span>{msg.interrupted ? t("replyInterrupted") : displayMsg.cut ? t("replyCutOff") : t("replyStopped")}</span>
           {isLast && !isGenerating && onResume && (
             <Button variant="ghost" size="dense" onClick={onResume}>
               {msg.interrupted ? t("resumeReply") : t("continueGenerating")}

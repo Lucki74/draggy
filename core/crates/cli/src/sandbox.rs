@@ -475,6 +475,57 @@ mod tests {
         }
     }
 
+    /// `--from` with a locally built file, as testers use between a pin change and the next release.
+    #[test]
+    fn a_file_from_a_folder_is_checked_against_its_pin_and_left_in_place() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let local = folder.path().join("root.ext4.zst");
+        std::fs::write(&local, "disk").expect("writes");
+        let pinned = |sha256: &str| Download {
+            url: "https://example.invalid/b-1/root.ext4.zst".into(),
+            fallbacks: vec!["https://example.invalid/latest/root.ext4.zst".into()],
+            file: "root.ext4.zst".into(),
+            size: 4,
+            sha256: sha256.into(),
+        };
+        let fetch_from_folder = |download: Download, dest: PathBuf| {
+            let from = folder.path().to_path_buf();
+            async move { fetch(&download, &dest, Some(&from)) }
+        };
+        let check = |download| {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let result =
+                runtime()
+                    .expect("runtime")
+                    .block_on(draggy_tools::vm::setup::fetch_checked(
+                        dir.path(),
+                        &fetch_from_folder,
+                        &download,
+                    ));
+            (result.map(|part| std::fs::read(part).expect("read")), dir)
+        };
+
+        let (good, _dir) = check(pinned(
+            "1044dec7206e8d7c9fbb4ae8f766668406d2567fc7fc1a160a9d4700fcf8f8e9",
+        ));
+        assert_eq!(good, Ok(b"disk".to_vec()));
+
+        let (bad, dir) = check(pinned(
+            "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa",
+        ));
+        let error = bad.expect_err("refused");
+        assert!(
+            error.contains("does not match its pinned SHA-256"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path()).expect("list").count(),
+            0,
+            "no copy is kept"
+        );
+        assert_eq!(std::fs::read(&local).expect("still there"), b"disk");
+    }
+
     #[test]
     fn a_download_larger_than_its_pin_is_refused() {
         let dir = tempfile::tempdir().expect("temp dir");

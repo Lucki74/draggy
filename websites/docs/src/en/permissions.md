@@ -62,6 +62,8 @@ In any mode, plan mode included: reading and listing files, searching them, git 
 | Always allow here | Remembered for this project. For a command it covers the prefix, so allowing `npm run` covers every script. |
 | Don't | Refused. The model carries on without it. |
 
+When no sandbox is ready, macOS included, a command that would run on your computer asks you each time, in every mode but **YOLO**. The card then offers only **Run once on this computer** and **Don't**: an earlier **Always allow here** and an Always allow rule do not cover it, and a Never allow rule still blocks it. Where the sandbox is not set up, the card also offers **Set up the sandbox**, or **Set up WSL** on Windows without WSL, and the command then runs in the sandbox. While a setup runs, the line above the message box says so and commands wait for it. If it fails, that line shows the error and **Try again**.
+
 `Settings → Code → Projects` lists everything you have allowed, each with **Remove**.
 
 `Settings → Code → Permissions` holds rules that apply in every mode. Pick **Always allow** or **Never allow**, a kind (command, path, tool or website), the rule itself and where it holds: all projects or one. A Never allow rule wins over every mode and every Always allow, so a blocked command stays blocked even in auto.

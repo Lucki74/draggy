@@ -121,11 +121,17 @@ describe("where commands run", () => {
   });
   const PLACES: Array<[string, CommandSandbox | undefined]> = [
     ["vm", commandSandbox({ state: "ready" }, false)],
-    ["host", commandSandbox({ state: "ready" }, true)],
-    ["none", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
-    ["none", commandSandbox({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 }, false)],
+    ["vm", commandSandbox({ state: "ready" }, true)],
+    ["host", commandSandbox({ state: "failed", error: "E_UNEXPECTED" }, true)],
+    ["settingUp", commandSandbox({ state: "missing", bytes: 164_000_000 }, false, { installing: true, failure: null })],
+    ["notSetUp", commandSandbox({ state: "missing", bytes: 164_000_000 }, false)],
+    ["notSetUp", commandSandbox({ state: "needsWsl", reason: "noWsl", bytes: 154_000_000 }, false)],
+    ["failed", commandSandbox({ state: "missing", bytes: 164_000_000 }, false, { installing: false, failure: "the image hash did not match" })],
+    ["failed", commandSandbox({ state: "failed", error: "E_UNEXPECTED" }, false)],
+    ["unavailable", commandSandbox({ state: "unavailable", reason: "noKvm" }, false)],
     ["mac", commandSandbox({ state: "macos" }, false)],
   ];
+  const OTHERS = (name: string) => Object.entries(COMMAND_PLACE_PROMPTS).filter(([place]) => place !== name);
   // Everything the model reads about tools and commands, with the one tool name that holds the word left out.
   const told = (place: CommandSandbox | undefined, nativeTools: boolean) => {
     const environment: ToolEnvironment = { ...PROJECT, projectRoot: "/home/ana/app", canRunCommands: true, commandSandbox: place };
@@ -138,16 +144,20 @@ describe("where commands run", () => {
     expect(place).toBe(name);
     for (const native of [true, false]) {
       const text = told(place, native);
-      if (place === "vm") {
-        expect(text).toContain(COMMAND_PLACE_PROMPTS.vm);
-        expect(text).not.toContain(COMMAND_PLACE_PROMPTS.host);
-        expect(text).not.toContain(COMMAND_PLACE_PROMPTS.none);
-        expect(text).not.toContain("Environment: Windows");
-      } else {
-        expect(text).toContain(COMMAND_PLACE_PROMPTS[name as "host" | "none" | "mac"]);
-        expect(text).not.toMatch(/sandbox|\bVM\b|\/mnt\/project|Environment: Windows/i);
-      }
+      expect(text).toContain(COMMAND_PLACE_PROMPTS[name as keyof typeof COMMAND_PLACE_PROMPTS]);
+      for (const [, other] of OTHERS(name)) expect(text).not.toContain(other);
+      // Only the VM's own note names its mount; a setup error never reaches the prompt.
+      if (place !== "vm") expect(text).not.toMatch(/\/mnt\/project/);
+      expect(text).not.toMatch(/Environment: Windows|E_UNEXPECTED|hash did not match/);
     }
+  });
+
+  it.each(PLACES)("%s: says whether commands are sandboxed and how the sandbox comes on", (name) => {
+    const note: string = COMMAND_PLACE_PROMPTS[name as keyof typeof COMMAND_PLACE_PROMPTS];
+    expect(note).toMatch(/If the user asks whether commands are sandboxed, say (yes|no|the sandbox is being set up)/);
+    if (name === "notSetUp") expect(note).toMatch(/setup button above the message box or on a command's approval card/);
+    if (name === "failed") expect(note).toMatch(/shows the error and a button to try again/);
+    if (name === "unavailable") expect(note).toMatch(/names what to change/);
   });
 
   it.each(PLACES)("%s: only the VM is told what the sandbox network allows", (_name, place) => {

@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, count, function_tools, non_empty, output_limit,
-    text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, count, cut_off, function_tools, non_empty,
+    output_limit, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -247,7 +247,9 @@ impl Decoder for OllamaDecoder {
         if !rest.trim().is_empty() {
             self.line(rest, out)?;
         }
-        let last = self.last.clone().unwrap_or_else(|| json!({}));
+        let Some(last) = self.last.clone() else {
+            return Err(cut_off());
+        };
         let reason = if last.get("done_reason").and_then(Value::as_str) == Some("length") {
             FinishReason::Length
         } else if self.calls > 0 {

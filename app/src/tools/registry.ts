@@ -28,9 +28,9 @@ export interface ToolParameter {
   enum?: string[];
 }
 
-/** `vm` in the sandbox, `none` on this computer after a yes because no sandbox can start, `host` in YOLO, `mac` on
- * macOS, which has no sandbox: on this computer, after a yes except in YOLO. */
-export type CommandSandbox = "vm" | "none" | "host" | "mac";
+/** `vm` runs in the sandbox and `settingUp` waits for its setup. `notSetUp`, `failed` and `unavailable` ask for each
+ * command on this computer, `host` is YOLO without a ready sandbox, and `mac` is macOS, which has no sandbox. */
+export type CommandSandbox = "vm" | "settingUp" | "notSetUp" | "failed" | "unavailable" | "host" | "mac";
 
 export interface ToolEnvironment {
   webMode: AppSettings["webMode"];

@@ -26,7 +26,7 @@ const NOTES = `**Updates**
 
 const base: UpdaterState = { status: "current", version: null, percent: 0, notes: null, checkedAt: at(0, 14, 32) };
 
-/** The four states of the concept, on fake values, in the settings page's own content column. */
+/** The six states of the concept, on fake values, in the settings page's own content column. */
 const STATES: [string, UpdaterState][] = [
   ["current", base],
   ["checking", { ...base, status: "checking", checkedAt: at(0, 8, 32) }],
@@ -34,6 +34,8 @@ const STATES: [string, UpdaterState][] = [
     "available",
     { ...base, status: "available", version: "3.0.19", notes: NOTES, releasedAt: at(0, 9, 0), size: 190_000_000 },
   ],
+  ["engine", { ...base, engine: "b11203" }],
+  ["engine-failed", { ...base, engine: "b11203", engineFailed: true }],
   ["failed", { ...base, status: "error", failed: "check", reason: "timeout", checkedAt: at(0, 8, 32) }],
 ];
 
@@ -53,6 +55,7 @@ export function UpdatesPreview() {
               onAutoUpdate={noop}
               onCheck={noop}
               onInstall={noop}
+              onInstallEngine={noop}
             />
           </div>
         </div>

@@ -61,7 +61,8 @@
           "gpt4all",
           "llamafile",
           "colibri",
-          "lemonade"
+          "lemonade",
+          "openai-compatible"
         ],
         "entries": [
           {
@@ -199,6 +200,7 @@
           "llamafile",
           "colibri",
           "lemonade",
+          "openai-compatible",
           "newcloud"
         ],
         "entries": [
@@ -590,6 +592,7 @@
           "llamafile",
           "colibri",
           "lemonade",
+          "openai-compatible",
           "newcloud"
         ],
         "entries": [
@@ -665,7 +668,8 @@
           "gpt4all",
           "llamafile",
           "colibri",
-          "lemonade"
+          "lemonade",
+          "openai-compatible"
         ],
         "entries": [
           {

@@ -630,7 +630,7 @@ pub fn install_staged(
             safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        // The new engine is in place; a held file only delays this, and the next setup tries again.
+        // The new engine is in place; a held file only delays this, and the next check or setup tries again.
         if let Err(error) = remove_tree(&old) {
             tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
         }
@@ -664,6 +664,21 @@ fn recover_replaced(platform: &Platform, llama_dir: &Path) {
     {
         tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
     }
+}
+
+/// [`recover_replaced`] for callers outside setup, one install at a time.
+pub async fn recover_engine(platform: &Platform, user_data: &Path) {
+    let _one_install = INSTALL.lock().await;
+    recover_replaced(platform, &platform.engine_dir(user_data));
+}
+
+/// Swaps a finished build in for the engine the way setup does, one install at a time. The old engine is deleted once
+/// the new one is in place; a failed swap leaves the old one.
+pub async fn replace_engine(platform: &Platform, user_data: &Path, built: &Path) -> io::Result<()> {
+    let _one_install = INSTALL.lock().await;
+    let llama_dir = platform.engine_dir(user_data);
+    recover_replaced(platform, &llama_dir);
+    install_staged(platform, built, &llama_dir, true)
 }
 
 /// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
@@ -910,11 +925,13 @@ fn unwrap_dir(dir: &Path) -> io::Result<PathBuf> {
 
 /// Downloads the engine for this machine from `wanted`, or from the newest release that has one. Checks the published
 /// sha256, unpacks each archive and returns the folder with the release tag and build variant.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_engine<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     stage_dir: &Path,
     profile: GpuProfile,
+    options: RunnerOptions,
     wanted: Option<&Release>,
     server_in_place: bool,
     progress: &(dyn Fn(DownloadProgress) + Sync),
@@ -933,7 +950,13 @@ where
                 !entry.draft
                     && settled(entry.published_at.as_deref(), now)
                     && verifiable(
-                        &pick_release_assets(platform.os, platform.arch, &entry.assets, &profile),
+                        &pick_release_assets_with(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                            options,
+                        ),
                         now,
                     )
             })
@@ -941,7 +964,13 @@ where
             .ok_or(BinaryError::NoRelease)?
         }
     };
-    let picked = pick_release_assets(platform.os, platform.arch, &release.assets, &profile);
+    let picked = pick_release_assets_with(
+        platform.os,
+        platform.arch,
+        &release.assets,
+        &profile,
+        options,
+    );
     let (Some(main), variant) = (picked.main, picked.variant.clone().unwrap_or_default()) else {
         return Err(BinaryError::NoRelease);
     };
@@ -1152,6 +1181,7 @@ where
     R: CommandRunner,
     F: Future<Output = SetupOutcome>,
 {
+    // Not under `INSTALL`: an update's swap can land before the spawn; Windows refuses that rename, Linux runs the new build.
     let found = find_llama_binary(platform, user_data);
     let own = platform.engine_dir(user_data);
     let reason = match &found {
@@ -1177,6 +1207,7 @@ where
 }
 
 /// Why the build `engine.json` records in Draggy's own folder is replaced at a model start, or None to keep it.
+/// A "cpu" record over a GPU build is corrected to name that build, so the updater keeps it current.
 async fn repair_reason(
     runner: &impl CommandRunner,
     platform: &Platform,
@@ -1192,7 +1223,20 @@ async fn repair_reason(
     let meta = read_engine_meta(&llama_dir);
     let variant = meta.get("variant").and_then(Value::as_str).unwrap_or("");
     if variant == "cpu" {
-        return Some("replacing the CPU engine with a build for the graphics card");
+        // An update's swap replaces the folder and its record under INSTALL, so read and write the record under it too.
+        let _one_install = INSTALL.lock().await;
+        let mut meta = read_engine_meta(&llama_dir);
+        let state = engine_state(platform, &llama_dir, vram_gb, nvidia);
+        if meta.get("variant").and_then(Value::as_str) != Some("cpu") {
+            return None;
+        }
+        if !state.complete {
+            return Some("replacing the CPU engine with a build for the graphics card");
+        }
+        // Setup decides from the files and keeps this GPU build; the updater skips a "cpu" record on a PC with a card.
+        meta.insert("variant".to_owned(), Value::from(state.runner_type));
+        write_engine_meta(&llama_dir, &meta);
+        return None;
     }
     if !(variant.starts_with("rocm") || variant.starts_with("hip")) {
         return None;
@@ -1232,6 +1276,7 @@ where
         platform,
         stage_dir,
         profile,
+        RunnerOptions::current(),
         None,
         llama_dir.join(platform.server_name()).exists(),
         progress,
@@ -1464,5 +1509,49 @@ mod tests {
         assert_eq!(iso_from_ms(1_000), "1970-01-01T00:00:01.000Z");
         assert_eq!(ms_from_iso("1970-01-01T00:00:01.000Z"), Some(1_000));
         assert_eq!(ms_from_iso("not a date"), None);
+    }
+
+    #[tokio::test]
+    async fn a_model_start_rewrites_a_cpu_record_only_under_the_install_lock() {
+        // An update's swap replaces the folder and its record under INSTALL; a rewrite outside it could land in the new folder.
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let platform = Platform::new(
+            Os::Linux,
+            Arch::X64,
+            crate::platform::Env::new([("PATH", "")]),
+        );
+        let llama = platform.engine_dir(user_data.path());
+        fs::create_dir_all(&llama).expect("engine folder");
+        fs::write(llama.join("llama-server"), "x").expect("server");
+        fs::write(llama.join("libggml-vulkan.so"), "x").expect("backend");
+        fs::write(llama.join(META_FILE), r#"{"tag":"b100","variant":"cpu"}"#).expect("record");
+        let record = || {
+            let meta = read_engine_meta(&llama);
+            let field = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
+            (field("tag"), field("variant"))
+        };
+        let some = |text: &str| Some(text.to_owned());
+
+        let swap = INSTALL.lock().await;
+        let start = repair_reason(
+            &crate::command::ProcessRunner,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+        );
+        let mut start = std::pin::pin!(start);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(start.as_mut().poll(&mut context).is_pending());
+        assert_eq!(record(), (some("b100"), some("cpu")));
+        fs::write(
+            llama.join(META_FILE),
+            r#"{"tag":"b200","variant":"vulkan"}"#,
+        )
+        .expect("record");
+        drop(swap);
+
+        assert_eq!(start.await, None);
+        assert_eq!(record(), (some("b200"), some("vulkan")));
     }
 }

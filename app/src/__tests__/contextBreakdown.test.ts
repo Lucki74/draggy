@@ -20,10 +20,10 @@ import type { ChatSession, Message } from "../types";
  * something the user can act on without it lying. */
 
 const PARTS = {
-  systemChars: 4000, // 1000 tokens
-  toolChars: 2000, // 500
-  memoryChars: 800, // 200
-  skillChars: 400, // 100
+  systemChars: 3000, // 1000 tokens at the fallback of three characters a token
+  toolChars: 1500, // 500
+  memoryChars: 600, // 200
+  skillChars: 300, // 100
   summaryChars: 0,
 };
 
@@ -43,7 +43,7 @@ describe("splitting a measured prompt into its parts", () => {
   });
 
   it("keeps the instructions of loaded skills apart from the list of skills on offer", () => {
-    const breakdown = measureBreakdown({ ...PARTS, loadedSkillChars: 2400 }, 5600);
+    const breakdown = measureBreakdown({ ...PARTS, loadedSkillChars: 1800 }, 5600);
 
     expect(breakdown.skills).toBe(100);
     expect(breakdown.loadedSkills).toBe(600);
@@ -67,7 +67,7 @@ describe("splitting a measured prompt into its parts", () => {
   });
 
   it("estimates everything when nothing was measured", () => {
-    const breakdown = measureBreakdown(PARTS, 0, 4000);
+    const breakdown = measureBreakdown(PARTS, 0, 3000);
 
     expect(breakdown.messages).toBe(1000);
     expect(breakdown.system).toBe(1000);
@@ -277,7 +277,7 @@ describe("folding on request", () => {
   });
 
   it("says how many tokens went into the notes", () => {
-    expect(foldedTokens(conversation, { foldFrom: 0, foldThrough: 4 })).toBe(600);
+    expect(foldedTokens(conversation, { foldFrom: 0, foldThrough: 4 })).toBe(800);
   });
 });
 

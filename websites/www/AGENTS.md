@@ -15,7 +15,7 @@ This is the website for Draggy, a free, open source (Apache 2.0) desktop app tha
 | `npm run counts` | Writes the app's counts (MCP servers, skills, skills on) into `site.config.json` |
 | `npm run release` | Fetches the current release data into `release.json` |
 
-Run `npm run build` and `npm test` before you finish any task. To preview, serve `public/` on port 4173 (`scratch/serve.mjs`, or `python -m http.server 4173 -d public`). The workspace directory `temp` (at the root of `draggy`) is reserved for running tests and scratch outputs. Keep it clean after tests.
+Run `npm run build` and `npm test` before you finish any task. To preview, serve `public/` on port 4173 (`python -m http.server 4173 -d public`). The workspace directory `temp` (at the root of `draggy`) is reserved for running tests and scratch outputs. Keep it clean after tests.
 
 `npm test` runs `middleware.test.mjs` (language routing and headers), `site.test.mjs` (the built output), `frontend.test.mjs` (the client script), `css.test.mjs` (the stylesheets and markup), `release.test.mjs` (the release data), `counts.test.mjs` (the app counts), `content.test.mjs` (broken characters and redirects), `a11y.test.mjs` (axe-core, WCAG 2.2 AA, on key pages in en and ru, light and dark) and `layout.test.mjs` (no horizontal scroll at 320, 390 and 1440px, 24px targets, footer links nothing covers, heading order). The checks that read the app repo skip when it is not there. They use `DRAGGY_APP` when that is set, and `../..` otherwise. The browser tests use the global Playwright and skip when it cannot be loaded.
 
@@ -28,7 +28,7 @@ Run `npm run build` and `npm test` before you finish any task. To preview, serve
 - `assets/css/`: `site.css` (tokens, header, footer, shared parts) plus one file per page type, `home.css`, and `pages.css` (download, 404 and the text pages). `build.mjs` links `site.css` and the one that matches the page.
 - `assets/js/site.js`, `assets/fonts`, `assets/img`, `assets/clips`.
 - `site.config.json`: `starsMin`, and the counts shown on the site (`mcp`, `skills`, `skillsOn`). `tools/counts.mjs` reads the counts from the app repo when it is beside this one. The build fails if they differ from this file, and `npm run counts` writes the new numbers.
-- `release.json`: the release data. `.github/workflows/release-data.yml` refreshes it every hour, and again when a `repository_dispatch` of type `release` arrives. The app's release workflow does not send one yet, so the hourly run is what refreshes it. It commits the file only when it changed.
+- `release.json`: the release data. Nothing refreshes it on a schedule: after a release, run `npm run release` and commit the file in a pull request.
 - `/.well-known/security.txt` is written by the build. Its Expires date is the build day plus 364 days, so each deploy renews it.
 - `middleware.js` and `vercel.json`: language routing, redirects and security headers (CSP, HSTS, frame-ancestors). Do not loosen the CSP.
 - `docs/overhaul/`: the overhaul work. `PLAN.md` is the checklist: tick items with `[x]` as you finish them, and add `(dropped: reason)` when an item is cut. `facts.md` records what the app does, checked against its source, and copy must agree with it. `research/` holds the audits behind the plan.

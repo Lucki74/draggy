@@ -173,6 +173,18 @@ pub fn hosted(tool: &str) -> ProviderError {
     }
 }
 
+/// The failure of a stream that closed before the provider said the answer was over, as a dropped server leaves it.
+pub fn cut_off() -> ProviderError {
+    let message = "The stream closed before the reply finished.";
+    ProviderError {
+        kind: ErrorKind::Unreachable,
+        status: Some(0),
+        message: Some(message.to_owned()),
+        provider_message: Some(message.to_owned()),
+        retry_after: None,
+    }
+}
+
 /// The content of a message as the wire wants it: a string, or the text and image parts.
 pub fn content_value(content: Option<&Content>) -> Value {
     match content {

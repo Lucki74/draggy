@@ -86,8 +86,10 @@ Var DraggyStartLink
   ${EndIf}
 !macroend
 
-; The command sandbox needs WSL, which only an administrator can install. A first install asks once; updates (/UPDATE or
-; a double-click over an older version), silent and passive installs never ask. The app offers this step on a button.
+; The command sandbox needs WSL, which only an administrator can install. An install someone runs by hand, over an older
+; version too, asks once; updates (/UPDATE), silent and passive installs never ask. The app offers this step on a button.
+; Every install, those included, leaves the resume marker once WSL can run the sandbox, so the app imports the image on its
+; next start without asking.
 !macro NSIS_HOOK_POSTINSTALL
   ; The uninstaller asks for a language unless the installer saved one where MUI_UNGETLANGUAGE reads it.
   WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
@@ -97,8 +99,17 @@ Var DraggyStartLink
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
   ${AndIfNot} ${Silent}
-  ${AndIf} $DraggyInstallOver <> 1
     !insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy"
+  ${EndIf}
+  !insertmacro DRAGGY_RESUME_SANDBOX "$PROGRAMFILES64\WSL" "$APPDATA\Draggy"
+!macroend
+
+; The app reads the marker only while the image is missing, and removes it once the import is done.
+!macro DRAGGY_RESUME_SANDBOX WSL_DIR DATA_DIR
+  ${If} ${FileExists} "${WSL_DIR}\wslc.exe"
+    CreateDirectory "${DATA_DIR}\sandbox\wsl"
+    FileOpen $1 "${DATA_DIR}\sandbox\wsl\setup-requested" w
+    FileClose $1
   ${EndIf}
 !macroend
 

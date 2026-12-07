@@ -5,11 +5,10 @@ use std::sync::Arc;
 
 use draggy_engine::binary_manager::{
     DownloadProgress, ENGINE_LABEL, SetupFailure, SetupOutcome, TarExtractor, Toolkit,
-    engine_environment, ensure_engine_ready, find_llama_binary, has_nvidia_driver,
-    read_engine_meta, server_for_start,
+    engine_environment, ensure_engine_ready, has_nvidia_driver, read_engine_meta, server_for_start,
 };
 use draggy_engine::command::ProcessRunner;
-use draggy_engine::engine_updater::{confirm_engine, is_unconfirmed, rollback_engine};
+use draggy_engine::engine_updater::{UpdateStatus, check_for_update};
 use draggy_engine::llama_args::MoeStream;
 use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
@@ -257,6 +256,63 @@ async fn install_engine(app: &AppHandle) -> SetupOutcome {
     outcome
 }
 
+/// Whether a server runs from the engine folder: the chat server or the embedding server. Windows refuses to move
+/// the folder of a running server, so nothing replaces the engine then.
+async fn serving(engines: &crate::engines::Engines) -> bool {
+    engines.llama().await.status().running || engines.embed.running()
+}
+
+/// Runs the engine updater. It installs a newer llama.cpp build only with `auto` on and no server running from the
+/// engine folder, asked before the download and again before the swap, and otherwise only reports it. `force` skips the
+/// updater's three-day pause. None when it got no answer.
+pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Option<UpdateStatus> {
+    let state = app.state::<AppState>();
+    let engines = &state.engines;
+    let platform = host_platform();
+    let net = engines.net.as_ref()?;
+    let (_, vram) = engines.specs().await;
+    let runner = ProcessRunner;
+    let extractor = TarExtractor::for_platform(&runner, &platform);
+    let clock = now_ms;
+    let kit = Toolkit {
+        runner: &runner,
+        downloader: net,
+        extractor: &extractor,
+        policy: &engines.policy,
+        clock: &clock,
+    };
+    let engines: &crate::engines::Engines = engines;
+    let may_install = move || async move { auto && !serving(engines).await };
+    let user_data = &engines.user_data;
+    match check_for_update(
+        &kit,
+        &platform,
+        user_data,
+        vram,
+        nvidia(),
+        force,
+        may_install,
+        now_ms(),
+    )
+    .await
+    {
+        Ok(status) => {
+            state
+                .diag
+                .info("gguf", &format!("engine update check: {status:?}"), None);
+            Some(status)
+        }
+        Err(error) => {
+            state.diag.warn(
+                "gguf",
+                "engine update check failed",
+                Some(json!({ "reason": error.to_string() })),
+            );
+            None
+        }
+    }
+}
+
 async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let engines = Arc::clone(&state.engines);
@@ -300,7 +356,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let nvidia = nvidia();
     // A missing engine is fetched as on first run: the user started a local model, so this is not an update.
     // The chat and embedding servers both run from the engine folder.
-    let serving = engines.llama().await.status().running || engines.embed.running();
+    let serving = serving(&engines).await;
     let installed = server_for_start(
         &ProcessRunner,
         &platform,
@@ -372,29 +428,7 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         request.extra_args = super::api_server::extra_engine_args(&app);
         request
     };
-    let mut result = llama.start(build_request(binary)).await;
-    if result.is_ok() {
-        confirm_engine(&platform, &engines.user_data);
-    } else if let Err(failure) = &result
-        && failure.kind.as_str() == "stopped-loading"
-        && is_unconfirmed(&platform, &engines.user_data)
-    {
-        // A new engine that crashed on its first load goes back to the one that worked.
-        state.diag.warn(
-            "gguf",
-            "new engine crashed on first load; rolling back",
-            None,
-        );
-        let outcome = rollback_engine(&platform, &engines.user_data);
-        if outcome.rolled_back
-            && let Some(restored) = find_llama_binary(&platform, &engines.user_data)
-        {
-            result = llama.start(build_request(restored)).await;
-            if result.is_ok() {
-                confirm_engine(&platform, &engines.user_data);
-            }
-        }
-    }
+    let result = llama.start(build_request(binary)).await;
     let value = match &result {
         Ok(started) => started_value(started),
         Err(failure) => failure_value(failure),

@@ -62,6 +62,8 @@ Dans tous les modes, y compris le mode plan : lire et lister des fichiers, y ch
 | Toujours autoriser ici | Retenu pour ce projet. Pour une commande, il couvre le préfixe : autoriser `npm run` couvre tous les scripts. |
 | Non | Refusé. Le modèle continue sans. |
 
+Quand aucun bac à sable n'est prêt, macOS compris, une commande qui s'exécuterait sur votre ordinateur vous demande votre accord à chaque fois, dans tous les modes sauf **YOLO**. La carte ne propose alors que **Exécuter une fois sur cet ordinateur** et **Non** : un **Toujours autoriser ici** donné plus tôt et une règle Toujours autoriser ne la couvrent pas, et une règle Ne jamais autoriser la bloque toujours. Si le bac à sable n'est pas installé, la carte propose aussi **Installer le bac à sable**, ou **Configurer WSL** sous Windows sans WSL, et la commande s'exécute ensuite dans le bac à sable. Pendant l'installation, la ligne au-dessus de la zone de message l'indique et les commandes l'attendent. Si elle échoue, cette ligne affiche l'erreur et **Réessayer**.
+
 `Paramètres → Code → Projets` liste tout ce que vous avez autorisé, chaque entrée avec **Retirer**.
 
 `Paramètres → Code → Autorisations` contient des règles valables dans tous les modes. Choisissez **Toujours autoriser** ou **Ne jamais autoriser**, un type (commande, chemin, outil ou site web), la règle et où elle s'applique : tous les projets ou un seul. Une règle Ne jamais autoriser l'emporte sur tous les modes et sur toute règle Toujours autoriser, donc une commande bloquée le reste même en auto.

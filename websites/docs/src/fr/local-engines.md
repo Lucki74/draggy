@@ -11,7 +11,7 @@ Le moteur Draggy vient en premier, avec les modèles téléchargés dans `Param�
 > [!NOTE]
 > Le moteur colibri sert aux grands modèles à mélange d'experts qui ne tiennent pas en mémoire. Il lit des parties du modèle sur le disque au fur et à mesure, il est donc lent.
 
-Lancez le serveur, puis appuyez sur **Rechercher**. Draggy essaie le port habituel de chacun sur cet ordinateur et liste les modèles trouvés. Pour un serveur sur un autre port ou une autre machine, indiquez son **Adresse** sous **Avancé**. Certains serveurs partagent un port par défaut (colibri, vLLM et Lemonade sur 8000 ; llama.cpp, LocalAI et llamafile sur 8080), donc une recherche peut afficher le mauvais.
+Lancez le serveur, puis appuyez sur **Rechercher**. Draggy essaie le port habituel de chacun sur cet ordinateur ainsi que d'autres ports courants, et liste les serveurs qui répondent avec une liste de modèles. Un serveur qu'il ne sait pas nommer apparaît comme **OpenAI-compatible server**. Pour un serveur sur un autre port ou une autre machine, indiquez son **Adresse** sous **Avancé**. Certains serveurs partagent un port par défaut (colibri, vLLM et Lemonade sur 8000 ; llama.cpp, LocalAI et llamafile sur 8080), donc une recherche peut afficher le mauvais.
 
 ## API locale
 

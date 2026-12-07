@@ -65,6 +65,8 @@ export interface PermissionQuery {
   rules?: PermissionRule[];
   /** The shell a command runs in; a missing one reads as the strictest grammar. */
   shell?: string | null;
+  /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
+  hostFallback?: boolean;
 }
 
 const PLAN_REFUSAL =
@@ -275,6 +277,7 @@ export function decide(query: PermissionQuery): Verdict {
     grants = [],
     rules = [],
     shell = null,
+    hostFallback = false,
   } = query;
   const isReadOnly = annotations.readOnlyHint ?? annotations.readOnly;
   const isDestructive = annotations.destructiveHint ?? annotations.destructive;
@@ -301,11 +304,17 @@ export function decide(query: PermissionQuery): Verdict {
       : { decision: "deny", reason: PLAN_REFUSAL };
   }
 
+  // Neither an earlier Always nor an allow rule covers it: the user agrees to each command that leaves for the host.
+  if (hostFallback) {
+    return { decision: "ask", reason: "This runs a command on the user's computer, so the user is asked for this one command." };
+  }
+
   if (rules.some((rule) => rule.effect === "allow" && allows(rule, call))) {
     return { decision: "allow", reason: "The user allows this in the Permissions settings." };
   }
 
-  if (mode === "auto") {
+  // Leaving the sandbox still asks in Auto mode: the tool exists there only while the sandbox VM runs the commands.
+  if (mode === "auto" && tool !== "request_outside_sandbox") {
     return {
       decision: "allow",
       reason: "This workspace runs tools without asking.",

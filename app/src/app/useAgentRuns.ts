@@ -20,7 +20,7 @@ import { swallowed } from "../logger";
 import { listAllModels } from "../ai/providers";
 import { onProvidersChange } from "../providers/useProviders";
 import { turnPricer } from "../stats/pricing";
-import { commandPlace } from "./sandbox";
+import { commandPlace, setUpSandbox, whenSetUp } from "./sandbox";
 import { budgetStop } from "../stats/budgetGuard";
 import { recheckSandbox } from "./sandbox";
 
@@ -137,6 +137,8 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     priceTurn: (model, metrics) => turnPricer.price(model, metrics),
     checkBudget: (model) => budgetStop(model, input.settings.budgets),
     commandPlace,
+    sandboxSettled: whenSetUp,
+    setUpSandbox,
     t: input.t,
   };
 

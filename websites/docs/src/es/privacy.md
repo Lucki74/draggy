@@ -14,6 +14,7 @@ Draggy no tiene cuenta y no envía telemetría. Las solicitudes que hace, como l
 | Búsquedas web | El proveedor que elijas. En automático se prueban varios, uno tras otro. |
 | Páginas leídas o abiertas | Ese sitio |
 | Iconos de resultados | El sitio de cada resultado, no un servicio de favicons |
+| Imágenes en las respuestas | El sitio de la imagen, después de que hagas clic. Las imágenes de upload.wikimedia.org, commons.wikimedia.org, images.pexels.com, cdn.pixabay.com y live.staticflickr.com se cargan enseguida, sin cabecera Referer |
 | Listas del bloqueador de anuncios | GitHub (listas de uBlock Origin, EasyList y AdGuard) y oisd.nl (OISD), en segundo plano mientras el bloqueo está activado |
 | Precios para la visualización de costes y tipos de cambio | GitHub (lista de precios de LiteLLM), OpenRouter (lista de modelos) y api.frankfurter.dev. Solo solicitudes GET, sin datos del chat |
 | Modelos de voz | Hugging Face, en el primer uso, o durante la configuración si marcas Voz |

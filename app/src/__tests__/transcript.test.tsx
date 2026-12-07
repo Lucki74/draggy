@@ -54,6 +54,30 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
+describe("the end of a turn", () => {
+  const ended = (extra: object) =>
+    ({ ...chatWith([]), isGenerating: false, messages: [{ id: "u1", role: "user", content: "Hi" }, { id: "a1", role: "assistant", content: "Hel", ...extra }] }) as unknown as ChatSession;
+  const end = (extra: object) => {
+    const { rerender } = renderTranscript(chatWith([]));
+    rerender(
+      <Transcript chat={ended(extra)} copiedIndex={null} settings={defaultSettings} onRegenerate={vi.fn()} onSwitchVersion={vi.fn()} onEditMessage={vi.fn()} onApproval={vi.fn()} copyToClipboard={vi.fn()} t={t} />,
+    );
+  };
+
+  it("announces a finished reply as complete", () => {
+    end({});
+    expect(screen.queryByText(t("turnComplete"))).toBeTruthy();
+  });
+
+  it("does not announce a reply that was cut off or failed as complete", () => {
+    end({ cut: true });
+    expect(screen.queryByText(t("turnComplete"))).toBeNull();
+    cleanup();
+    end({ failed: true, error: "The connection failed." });
+    expect(screen.queryByText(t("turnComplete"))).toBeNull();
+  });
+});
+
 describe("scrolling away from the latest turn", () => {
   it("offers a way back to the latest message", () => {
     const { container } = renderTranscript(chatWith([]));

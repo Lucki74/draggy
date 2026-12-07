@@ -4,6 +4,7 @@ import { isRemote } from "../ai/providers";
 import { generateId, titleFromContent } from "../utils";
 import {
   compactionSurvives,
+  conversationTexts,
   foldedTokens,
   planCompaction,
   planManualCompaction,
@@ -11,6 +12,7 @@ import {
 } from "./compaction";
 import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
+import { charsPerTokenOf } from "./tokenCount";
 import { measureTurn, runAgentTurn } from "./agentLoop";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
@@ -97,6 +99,10 @@ export interface TaskHost {
   checkBudget?: (model: string) => Promise<string | null>;
   /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
   commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
+  /** Resolves when the sandbox setup that is running ends. */
+  sandboxSettled?: () => Promise<void>;
+  /** Runs the sandbox setup the user chose on a command's card. */
+  setUpSandbox?: () => Promise<void>;
   t: (key: string) => string;
 }
 
@@ -355,7 +361,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   /** Characters the conversation and its notes may take before an automatic fold, measured against the chat's
    * model and the prompt parts its last turn sent. */
-  async function budgetFor(session: ChatSession, model: string): Promise<number> {
+  async function budgetFor(session: ChatSession, model: string, charsPerToken: number): Promise<number> {
     const settings = host.getSettings();
     const info = await getModelInfo(model).catch(swallowed("chat", "model info is optional", null));
     const maxContext = info?.contextLength ?? null;
@@ -363,7 +369,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const window = foldWindow(model, maxContext, settings.fixedContextSize, loaded);
     const parts = session.messages.findLast((message) => message.role === "assistant" && message.metrics?.breakdown)?.metrics?.breakdown;
     const fixed = parts ? parts.system + parts.tools + parts.memory + parts.skills + parts.loadedSkills : 0;
-    return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed);
+    return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed, charsPerToken);
   }
 
   /** Folds older conversation into notes, in the idle gap after a turn or now when `manual`. A
@@ -399,17 +405,19 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         const existing = session.compaction ?? null;
         const fixed = host.getSettings().fixedContextSize;
         const maxContext = (await getModelInfo(model).catch(swallowed("chat", "model info is optional", null)))?.contextLength ?? null;
+        // The chat model's own count when its engine can give one, so a small window folds before it overflows.
+        const charsPerToken = await charsPerTokenOf(active, conversationTexts(session.messages, existing), signal);
 
         const plan = manual
           ? planManualCompaction(session.messages, existing)
           : planCompaction(session.messages, {
               existing,
-              budgetChars: await budgetFor(session, active),
+              budgetChars: await budgetFor(session, active, charsPerToken),
             });
 
         if (!plan || signal.aborted) return "nothing";
 
-        const tokens = foldedTokens(session.messages, plan);
+        const tokens = foldedTokens(session.messages, plan, charsPerToken);
 
         fold.started = true;
         marked = true;
@@ -436,7 +444,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         );
 
         // A fold that stopped partway counts only what it reached.
-        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex });
+        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex }, charsPerToken);
         markFold(chatId, replyId, { status: "done", tokens: folded, at: Date.now() });
         return "done";
       } catch (error) {
@@ -489,6 +497,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           error: _error,
           errorKind: _kind,
           stopped: _stopped,
+          cut: _cut,
           interrupted: _interrupted,
           ...resumed
         } = isContinuation ? promoteShown(msgs[lastIdx]) : msgs[lastIdx];
@@ -633,8 +642,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
       const base = context?.environment ?? host.getEnvironment();
       const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
-      const environment = host.commandPlace
-        ? { ...base, commandSandbox: await Promise.race([host.commandPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
+      const readPlace = host.commandPlace;
+      const environment = readPlace
+        ? { ...base, commandSandbox: await Promise.race([readPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
         : base;
       if (controller.signal.aborted) return;
 
@@ -698,6 +708,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const childCosts: Promise<TurnCost | undefined>[] = [];
       const callbacks: AgentHost = {
         t: host.t,
+        commandPlace: readPlace && (() => readPlace(yolo)),
+        sandboxSettled: host.sandboxSettled,
+        setUpSandbox: host.setUpSandbox,
         runHooks: hooks.runHooks,
         runLifecycleHook: hooks.runLifecycleHook,
         getPlan: () => host.getSession(chatId)?.plan ?? null,
@@ -874,6 +887,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           {
             steps: result.steps,
             textContent: result.textContent,
+            ...(result.outOfContext ? { cut: true } : {}),
             ...(result.providerState && !result.aborted ? { provider_state: result.providerState } : {}),
             // A continuation adds to the tool output the reply already carried.
             ...(result.toolResults?.length

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button, Group, Page } from "./Controls";
-import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow } from "../providers/ProviderRows";
+import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow, ScanStatus } from "../providers/ProviderRows";
 import { useProviders } from "../providers/useProviders";
 
 type Translate = (key: string) => string;
@@ -20,7 +20,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: numbe
   const [justAdded, setJustAdded] = useState<string | null>(null);
   const plans = useRef(new Map<string, () => void>());
   const register = (id: string, begin: (() => void) | null) => (begin ? plans.current.set(id, begin) : plans.current.delete(id));
-  const { instances, catalog, servers, scanning } = providers;
+  const { instances, catalog, servers, scanning, scanState } = providers;
   const entryOf = (type: string) => catalog.find((entry) => entry.id === type);
 
   const local = instances.filter((instance) => instance.kind === "local");
@@ -46,15 +46,16 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: numbe
           />
         ))}
         {found.map((server) => (
-          <DiscoveredRow key={server.baseUrl} server={server} providers={providers} />
+          <DiscoveredRow key={server.baseUrl} server={server} providers={providers} t={t} />
         ))}
-        <div className="px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <Button onClick={() => void providers.scan()} disabled={scanning}>
             <span className="inline-flex items-center gap-1.5">
               {scanning ? <Icon name="circle-notch" size={14} className="animate-spin" /> : <Icon name="arrow-clockwise" size={14} />}
               {t("scanServers")}
             </span>
           </Button>
+          <ScanStatus state={scanState} t={t} />
         </div>
       </Group>
 
@@ -73,10 +74,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: numbe
         </Group>
       )}
 
-      <Group
-        title={t("apiKeysGroup")}
-        description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}
-      >
+      <Group description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
         {keyed.map((instance) => (
           <InstanceRow
             key={instance.id}

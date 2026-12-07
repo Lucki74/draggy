@@ -357,6 +357,7 @@ mod host {
             });
             Download {
                 url,
+                fallbacks: Vec::new(),
                 file: "disk".into(),
                 size: 100,
                 sha256: String::new(),

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/icons/Icon";
+import Logo from "../Logo";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { logSwallow, swallowed } from "../logger";
@@ -142,9 +143,13 @@ function ProviderCell({ line, instances, look }: { line: ModelLine; instances: P
   if (line.local) {
     return (
       <span className="inline-flex items-center gap-1.5 text-text-secondary">
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule-strong)]">
-          <Icon name="cpu" size={11} />
-        </span>
+        {line.providerId ? (
+          <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-surface-raised shadow-[inset_0_0_0_1px_var(--rule-strong)]">
+            <Icon name="cpu" size={11} />
+          </span>
+        ) : (
+          <Logo className="h-4 w-4 text-text-primary" />
+        )}
         {look.t("statsLocal")}
       </span>
     );
@@ -400,25 +405,27 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
 
       {!loaded ? (
         <Icon name="circle-notch" size={20} className="animate-spin text-text-secondary" />
-      ) : empty ? (
-        <div className={`${CARD} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
-          <span className="pb-1.5 text-text-tertiary">
-            <Icon name="chart-bar" size={32} />
-          </span>
-          <div className="pb-2.5 text-[0.9375rem] font-medium">{t("statsNoRepliesYet")}</div>
-          {onNewChat && (
-            <Button size="dense" icon={<Icon name="plus" size={14} />} onClick={onNewChat}>
-              {t("newDiscussion")}
-            </Button>
-          )}
-        </div>
       ) : (
         <>
-          <div className={`${CARD} grid grid-cols-3`}>
-            {tiles(loaded, line, period, look).map((tile) => (
-              <TileView key={tile.label} tile={tile} look={look} />
-            ))}
-          </div>
+          {empty ? (
+            <div className={`${CARD} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
+              <span className="pb-1.5 text-text-tertiary">
+                <Icon name="chart-bar" size={32} />
+              </span>
+              <div className="pb-2.5 text-[0.9375rem] font-medium">{t("statsNoRepliesYet")}</div>
+              {onNewChat && (
+                <Button size="dense" icon={<Icon name="plus" size={14} />} onClick={onNewChat}>
+                  {t("newDiscussion")}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className={`${CARD} grid grid-cols-3`}>
+              {tiles(loaded, line, period, look).map((tile) => (
+                <TileView key={tile.label} tile={tile} look={look} />
+              ))}
+            </div>
+          )}
 
           {shownPlans.length > 0 && (
             <Section title={t("statsPlans")}>

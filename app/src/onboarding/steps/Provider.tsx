@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Select } from "../../settings/Controls";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/icons/Icon";
-import { AccountRow, AddProvider, DiscoveredRow, InstanceRow } from "../../providers/ProviderRows";
+import { AccountRow, AddProvider, DiscoveredRow, InstanceRow, ScanStatus } from "../../providers/ProviderRows";
 import { VENDOR_NAMES } from "../../providers/vendors";
 import { useProviderGroups } from "../../providers/modelOptions";
 import type { Providers } from "../../providers/useProviders";
@@ -33,7 +33,7 @@ export default function Provider({
   const [justAdded, setJustAdded] = useState<string | null>(null);
   const plans = useRef(new Map<string, () => void>());
   const register = (id: string, begin: (() => void) | null) => (begin ? plans.current.set(id, begin) : plans.current.delete(id));
-  const { instances, catalog, servers, scanning } = providers;
+  const { instances, catalog, servers, scanning, scanState } = providers;
   const entryOf = (type: string) => catalog.find((entry) => entry.id === type);
   const local = instances.filter((instance) => instance.kind === "local");
   const keyed = instances.filter((instance) => instance.kind === "cloud");
@@ -81,9 +81,9 @@ export default function Provider({
           />
         ))}
         {found.map((server) => (
-          <DiscoveredRow key={server.baseUrl} server={server} providers={providers} />
+          <DiscoveredRow key={server.baseUrl} server={server} providers={providers} t={t} />
         ))}
-        <div className="px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <Button
             variant="secondary"
             size="dense"
@@ -94,6 +94,7 @@ export default function Provider({
           >
             {t("scanServers")}
           </Button>
+          <ScanStatus state={scanState} t={t} />
         </div>
       </Group>
 
@@ -113,10 +114,7 @@ export default function Provider({
         </Group>
       )}
 
-      <Group
-        title={t("apiKeysGroup")}
-        description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}
-      >
+      <Group description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
         {keyed.map((instance) => (
           <InstanceRow
             key={instance.id}

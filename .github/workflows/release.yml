@@ -2,7 +2,7 @@ name: Release
 
 # Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
 # than the highest b-N tag, then publishes a release named build-N with the installers, the signed
-# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs and SHA256SUMS.txt.
+# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the sandbox files and SHA256SUMS.txt.
 on:
   workflow_dispatch:
     inputs:
@@ -23,12 +23,13 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       n: ${{ steps.next.outputs.n }}
+      last: ${{ steps.next.outputs.last }}
     steps:
       - id: next
         env:
@@ -37,6 +38,111 @@ jobs:
           last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/b-" --jq '.[].ref' \
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
           echo "n=$(( ${last:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+
+  # Each pipeline's files are copied from the previous build release when they match the pins, and built otherwise.
+  # A copy is uploaded under the artifact name its build would use.
+  sandbox-plan:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.plan.outputs.image }}
+      krun: ${{ steps.plan.outputs.krun }}
+      vz: ${{ steps.plan.outputs.vz }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take the pinned files from the previous build release
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST: ${{ needs.prepare.outputs.last }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/previous"
+          if [ -n "$LAST" ]; then
+            for file in $(node app/scripts/sandbox-files.mjs --names); do
+              gh release download "b-$LAST" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$RUNNER_TEMP/previous" \
+                || echo "::warning::$file could not be downloaded from b-$LAST, so it will be built instead"
+            done
+          fi
+          node app/scripts/sandbox-files.mjs --plan "$RUNNER_TEMP/previous" "$RUNNER_TEMP/copied" | tee -a "$GITHUB_OUTPUT"
+
+      - if: steps.plan.outputs.image == 'copy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-image
+          path: ${{ runner.temp }}/copied/image/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - if: steps.plan.outputs.krun == 'copy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-krun
+          path: ${{ runner.temp }}/copied/krun/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - if: steps.plan.outputs.vz == 'copy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-vz
+          path: ${{ runner.temp }}/copied/vz/*
+          if-no-files-found: error
+          compression-level: 0
+
+  sandbox-image:
+    needs: sandbox-plan
+    if: needs.sandbox-plan.outputs.image == 'build'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/sandbox-image.yml
+
+  sandbox-krun:
+    needs: sandbox-plan
+    if: needs.sandbox-plan.outputs.krun == 'build'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/sandbox-krun.yml
+
+  sandbox-vz:
+    needs: sandbox-plan
+    if: needs.sandbox-plan.outputs.vz == 'build'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/sandbox-vz.yml
+
+  # A skipped build skips every later job unless its condition says otherwise.
+  sandbox-pins:
+    needs: [sandbox-plan, sandbox-image, sandbox-krun, sandbox-vz]
+    if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandbox-*
+          path: ${{ runner.temp }}/sandbox
+
+      - name: Check the sandbox files against their pins
+        run: node app/scripts/sandbox-files.mjs "$RUNNER_TEMP/sandbox" "$RUNNER_TEMP/dist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-sandbox
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          compression-level: 0
 
   windows:
     needs: prepare
@@ -270,7 +376,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: prepare
+    needs: [prepare, sandbox-plan, sandbox-krun]
+    if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -303,6 +410,12 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+
+      - name: Take the libkrun this run built or copied
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-krun
+          path: app/vendor/krun
 
       # vendor/ is git-ignored, so the pinned node, ffmpeg and ffprobe are fetched and checked against
       # node-pin-linux.json and ffmpeg-pin-linux.json. stage-sidecars-linux.sh copies them during the build.
@@ -376,14 +489,19 @@ jobs:
   # Drafting first and publishing last means a failed upload never leaves a half-empty Latest
   # release that installed apps would pick up.
   publish:
-    needs: [prepare, windows, macos, linux]
-    if: ${{ !inputs.dry_run }}
+    needs: [prepare, windows, macos, linux, sandbox-pins]
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: dist-*
           path: out
           merge-multiple: true
 
@@ -399,6 +517,7 @@ jobs:
           done
           ls -1 | grep -qE '^Draggy-[0-9.]+-macos-universal\.zip$' || { echo "::error::macOS zip is missing"; exit 1; }
           grep -q '^version: ' latest.yml || { echo "::error::latest.yml has no version line"; exit 1; }
+          node ../app/scripts/sandbox-files.mjs .
 
       - name: Generate SHA256SUMS.txt
         shell: bash

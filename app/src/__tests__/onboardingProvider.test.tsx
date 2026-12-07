@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import Onboarding, { type SetupOutcome } from "../onboarding/Onboarding";
 import { useFirstDownload } from "../onboarding/useFirstDownload";
@@ -75,7 +75,7 @@ function machine({ instances = [] as ProviderInstance[], catalog = [entry()], in
     providers: {
       list: vi.fn(async () => instances),
       catalog: vi.fn(async () => catalog),
-      scan: vi.fn(async () => ({ success: true, servers: [] })),
+      scan: vi.fn(async () => ({ success: true, servers: [], checked: 37 })),
       models: vi.fn(async (id: string) => ({
         success: true,
         models: [{ id: "gpt-x", ref: `@${id}/gpt-x`, contextLength: null, maxOutputTokens: null, capabilities: ["completion"], cloud: true, pinned: true, override: null }],
@@ -152,6 +152,17 @@ describe("the provider step", () => {
     expect(api.gguf.downloadModel).not.toHaveBeenCalled();
   });
 
+  it("says what the scan found on the step, and when a scan again fails", async () => {
+    const api = machine({ instances: [openai()] });
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+
+    expect(await screen.findByText("Checked 37 ports · No local servers found")).toBeTruthy();
+    api.providers.scan.mockRejectedValueOnce(new Error("ipc down"));
+    fireEvent.click(screen.getByRole("button", { name: en("scanServers") }));
+    expect(await screen.findByText(en("scanFailed"))).toBeTruthy();
+  });
+
   it("holds Continue until a provider is on with a model ticked", async () => {
     machine({ instances: [openai({ enabled: false })] });
     render(<Harness onFinish={() => {}} />);
@@ -170,6 +181,18 @@ describe("the provider step", () => {
     expect(await screen.findByText(en("noKeystoreProviders"))).toBeTruthy();
     const toggle = (await screen.findByRole("switch", { name: "OpenAI" })) as HTMLButtonElement;
     expect(toggle.disabled).toBe(true);
+  });
+
+  it("lists the keyed providers with no heading, and offers a custom provider first", async () => {
+    const custom = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: null, needsKey: false, editableBaseUrl: true };
+    machine({ catalog: [entry(), custom] });
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    const list = (await screen.findByRole("button", { name: "OpenAI" })).closest("ul")!;
+    expect(screen.queryByText(/api keys/i)).toBeNull();
+    expect(within(list).getAllByRole("button").map((item) => item.textContent)).toEqual(["Custom (OpenAI-compatible)", "OpenAI"]);
   });
 
   it("keeps Draggy's own model as the default on both, and leaves the record to the app", async () => {

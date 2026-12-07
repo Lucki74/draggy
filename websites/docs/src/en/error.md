@@ -363,11 +363,13 @@ Draggy checks each downloaded image model against a checksum. This one did not m
 
 ### The provider could not be reached {#provider-unreachable}
 
-Why Draggy got no answer from a cloud provider or a local server, and what to check.
+Why Draggy got no answer, or only part of one, from a cloud provider or a local server, and what to check.
 
 #### What it means
 
 Draggy sent the message to the provider and got nothing back: no connection, a name that did not resolve, or a server that was not listening. For a cloud provider, that is usually the network. For a local server such as Ollama or LM Studio, it is usually the server not running.
+
+The connection can also drop while the reply is being written. The text that already arrived stays in the chat, and the reply shows that the connection failed.
 
 #### What to do
 

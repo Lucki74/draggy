@@ -13,7 +13,7 @@ const chars = (wire: Entry[]) => wire.reduce((sum, entry) => sum + entry.content
 
 describe("charsPerToken", () => {
   it("uses the engine's count and keeps it in range", () => {
-    expect(charsPerToken(null)).toBe(4);
+    expect(charsPerToken(null)).toBe(3);
     expect(charsPerToken({ tokens: 1000, chars: 2500 })).toBe(2.5);
     expect(charsPerToken({ tokens: 1000, chars: 500 })).toBe(1.5);
     expect(charsPerToken({ tokens: 1000, chars: 9000 })).toBe(4);
