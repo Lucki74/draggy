@@ -573,6 +573,7 @@ dependencies = [
  "draggy-agent",
  "draggy-diagnostics",
  "draggy-providers",
+ "draggy-storage",
  "draggy-testkit",
  "draggy-tools",
  "draggy-web",

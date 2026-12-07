@@ -7,6 +7,7 @@ mod checkpoints;
 mod export;
 mod js;
 mod kv;
+pub use kv::read_value;
 mod metrics;
 mod migrate;
 pub mod onboarding;

@@ -292,6 +292,11 @@ function summaryLine(description: string): string {
   return first.length > SUMMARY_CHARS ? `${first.slice(0, SUMMARY_CHARS - 1).trimEnd()}…` : first;
 }
 
+/** The parameters a tool declares, or undefined for a tool nobody registered. */
+export function parametersFor(name: string): Record<string, ToolParameter> | undefined {
+  return registry.get(name)?.parameters;
+}
+
 export function annotationsFor(name: string): ToolAnnotations {
   return registry.get(name)?.annotations ?? {};
 }

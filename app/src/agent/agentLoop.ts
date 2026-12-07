@@ -78,6 +78,7 @@ import type { GatewayError, GatewayRetry } from "../ai/llamaStream";
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
+  parametersFor,
   availableTools,
   describeDeferredTools,
   describeToolsForPrompt,
@@ -105,6 +106,8 @@ import {
   refusalFor,
   grantsFor,
   targetFromArgs,
+  declaredArgs,
+  pathsFromArgs,
   modeChangeNote,
 } from "./permissions";
 import type { Grant } from "./permissions";
@@ -1283,14 +1286,16 @@ async function runTurn(
     // Typing into a task is a command in all but name: the user is asked about the text itself, and
     // a plain y/n or a key press is let through.
     const typing = name === "task_input";
-    const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(args);
     // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
     const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
+    const declared = declaredArgs(args, parametersFor(name));
+    const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
+    const paths = annotations.executes ? [] : pathsFromArgs(declared);
     const shell = typeof args.shell === "string" ? args.shell : null;
     const verdict =
       typing && isHarmlessInput(args)
         ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
-        : decide({ mode, tool: name, annotations, target, grants, rules, shell, hostFallback });
+        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback });
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.

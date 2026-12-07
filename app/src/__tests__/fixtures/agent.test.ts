@@ -41,7 +41,7 @@ import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { toWireMessage } from "../../agent/agentLoop";
-import type { Message } from "../../types";
+import type { Message, PermissionRule } from "../../types";
 import type { TrackedImage } from "../../images/imageTracker";
 import {
   allowedEfforts,
@@ -174,6 +174,8 @@ function runPermissions(input: Fixture): unknown {
         target: (input.target ?? null) as string | null,
         grants: (input.grants ?? []) as Grant[],
         shell: (input.shell as string | undefined) ?? "bash",
+        rules: (input.rules ?? []) as PermissionRule[],
+        paths: (input.paths ?? []) as string[],
       });
       return { decision: verdict.decision, reason: verdict.reason };
     }

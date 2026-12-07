@@ -5,20 +5,23 @@ use std::sync::OnceLock;
 
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space, trim_js};
 
-/// The three grammars a command can be written in. Each reads quoting, grouping and redirects its own way.
+/// The grammars a command can be written in. Each reads quoting, grouping and redirects its own way. `Any` is a shell
+/// the runner may swap for another, so a line must read the same in all three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     Bash,
     Pwsh,
     Cmd,
+    Any,
 }
 
-/// The grammar for a shell name; an unknown or missing name reads as the strictest one.
+/// The grammar for a shell name. Any other name, or none, may run in any of the three.
 pub fn dialect_for(shell: Option<&str>) -> Dialect {
     match shell.unwrap_or("").to_lowercase().as_str() {
         "bash" | "sh" | "zsh" => Dialect::Bash,
+        "pwsh" | "powershell" => Dialect::Pwsh,
         "cmd" => Dialect::Cmd,
-        _ => Dialect::Pwsh,
+        _ => Dialect::Any,
     }
 }
 
@@ -30,14 +33,19 @@ const LONG_PREFIX: &[&str] = &["gh"];
 static BASH_REDIRECTS: OnceLock<Option<JsRegex>> = OnceLock::new();
 static PWSH_REDIRECTS: OnceLock<Option<JsRegex>> = OnceLock::new();
 static CMD_REDIRECTS: OnceLock<Option<JsRegex>> = OnceLock::new();
-static UNQUOTED: OnceLock<Option<JsRegex>> = OnceLock::new();
+static BASH_QUOTED: OnceLock<Option<JsRegex>> = OnceLock::new();
+static PWSH_QUOTED: OnceLock<Option<JsRegex>> = OnceLock::new();
+static CMD_QUOTED: OnceLock<Option<JsRegex>> = OnceLock::new();
 
 // Writing output to nowhere, or folding errors into output, changes nothing on disk. In PowerShell "/dev/null" is a
 // real path on the current drive, and in bash "$null" is an empty variable.
 const BASH_REDIRECTS_SOURCE: &str = r"\s*(?:\d|&)?>\s*(?:&\d|\/dev\/null)(?=\s|$)";
 const PWSH_REDIRECTS_SOURCE: &str = r"\s*(?:\d|\*)?>\s*(?:&\d|\$null|nul)(?=\s|$)";
 const CMD_REDIRECTS_SOURCE: &str = r"\s*\d?>\s*(?:&\d|nul)(?=\s|$)";
-const UNQUOTED_SOURCE: &str = r#""(?:\\.|[^"\\])*"|'[^']*'"#;
+// Quoted text in each grammar: only bash lets a backslash protect a quote, and cmd has no single quotes.
+const BASH_QUOTED_SOURCE: &str = r#""(?:\\.|[^"\\])*"|'[^']*'"#;
+const PWSH_QUOTED_SOURCE: &str = r#""[^"]*"|'[^']*'"#;
+const CMD_QUOTED_SOURCE: &str = r#""[^"]*""#;
 
 /// Programs whose first word says nothing about what they will do: a grant for "python" would allow any script, so
 /// a grant for one of these names the whole command instead.
@@ -81,6 +89,86 @@ const INTERPRETERS: &[&str] = &[
     "sajb",
 ];
 
+/// Programs that run the command after them, other shells and script hosts, and shell keywords. Their first two words
+/// say nothing about what runs, so a grant for one names the whole command too.
+const WRAPPERS: &[&str] = &[
+    "time",
+    "nice",
+    "ionice",
+    "command",
+    "builtin",
+    "doas",
+    "stdbuf",
+    "ssh",
+    "watch",
+    "chroot",
+    "unbuffer",
+    "taskset",
+    "setsid",
+    "nsenter",
+    "runuser",
+    "su",
+    "strace",
+    "flock",
+    "chrt",
+    "busybox",
+    "call",
+    "coproc",
+    "find",
+    "dash",
+    "ksh",
+    "fish",
+    "tcsh",
+    "csh",
+    "pythonw",
+    "nodejs",
+    "pypy",
+    "ipython",
+    "osascript",
+    "cscript",
+    "wscript",
+    "mshta",
+    "rscript",
+    "lua",
+    "java",
+    "tclsh",
+    "if",
+    "then",
+    "else",
+    "elif",
+    "fi",
+    "do",
+    "done",
+    "while",
+    "until",
+    "for",
+    "case",
+    "esac",
+    "select",
+    "function",
+];
+
+/// Two-word runners whose rest is a command of its own. These keep the whole line.
+const WHOLE_RUNNERS: &[&str] = &["docker exec", "kubectl exec", "go run"];
+/// These keep the runner and what "always allow" would keep of the command it runs.
+const RUNNERS: &[&str] = &[
+    "uv run",
+    "npm exec",
+    "npm x",
+    "pnpm exec",
+    "pnpm dlx",
+    "yarn dlx",
+    "yarn exec",
+    "poetry run",
+    "pipenv run",
+    "conda run",
+    "pdm run",
+    "hatch run",
+    "pixi run",
+    "mise exec",
+    "bundle exec",
+];
+
 /// Global git options that take a value before the subcommand, as in "git -C dir push".
 const GIT_VALUE_OPTIONS: &[&str] = &[
     "-c",
@@ -98,6 +186,14 @@ const GIT_FLAG_OPTIONS: &[&str] = &[
     "--bare",
     "--no-optional-locks",
 ];
+/// Global git options that change which program or repository runs, so the subcommand no longer says what happens.
+const GIT_HIDING_OPTIONS: &[&str] = &[
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--exec-path",
+    "--namespace",
+];
 
 /// Collapses whitespace runs to one space and trims both ends, as `trim().replace(/\s+/g, " ")` does.
 fn normalise(text: &str) -> String {
@@ -108,10 +204,15 @@ fn normalise(text: &str) -> String {
 }
 
 /// The text with the inside of quotes blanked, for checks on syntax that quoting makes plain text.
-fn unquoted(text: &str) -> Option<String> {
+fn unquoted(text: &str, dialect: Dialect) -> Option<String> {
+    let (cell, source) = match dialect {
+        Dialect::Bash | Dialect::Any => (&BASH_QUOTED, BASH_QUOTED_SOURCE),
+        Dialect::Pwsh => (&PWSH_QUOTED, PWSH_QUOTED_SOURCE),
+        Dialect::Cmd => (&CMD_QUOTED, CMD_QUOTED_SOURCE),
+    };
     let regex = cached(
-        &UNQUOTED,
-        UNQUOTED_SOURCE,
+        cell,
+        source,
         Flags {
             case: CaseFold::Off,
             dot_all: false,
@@ -126,7 +227,7 @@ fn opaque(text: &str, dialect: Dialect) -> bool {
     if text.contains("$(") || text.contains('`') || text.contains("<(") || text.contains(">(") {
         return true;
     }
-    let Some(bare) = unquoted(text) else {
+    let Some(bare) = unquoted(text, dialect) else {
         return true;
     };
     let grouping = bare.contains(['(', ')', '{', '}']);
@@ -136,22 +237,43 @@ fn opaque(text: &str, dialect: Dialect) -> bool {
             grouping || bare.contains("<<") || bare.contains("${") || text.contains("${")
         }
         // Script blocks, sub-expressions, array and hash literals, block comments, the call operator, dot sourcing and
-        // the stop-parsing token all run text the splitter cannot see.
+        // the stop-parsing token all run text the splitter cannot see. PowerShell also reads typographic quotes as
+        // quotes, and a here-string spans lines the splitter would cut.
         Dialect::Pwsh => {
-            grouping || bare.contains("<#") || bare.contains("#>") || bare.contains("--%")
+            grouping
+                || bare.contains("<#")
+                || bare.contains("#>")
+                || bare.contains("--%")
+                || text.contains(|c: char| ('\u{2018}'..='\u{201E}').contains(&c))
+                || text.contains("@\"")
+                || text.contains("@'")
         }
         // cmd expands %VAR% and ^ escapes before it parses, so neither can be read from the text.
         Dialect::Cmd => text.contains(['%', '^']) || grouping,
+        Dialect::Any => true,
     }
 }
 
 /// The separate commands in a command line, or `None` when it runs something no reader can see: a substitution, a
 /// quote left open, a redirect that writes a file or a construct of the dialect.
 pub fn command_segments(command: Option<&str>, dialect: Dialect) -> Option<Vec<String>> {
+    if dialect != Dialect::Any {
+        return segments_in(command, dialect);
+    }
+    // The line runs in one of three shells, so it is read only when all three read it the same way.
+    let first = segments_in(command, Dialect::Bash)?;
+    let same = [Dialect::Pwsh, Dialect::Cmd]
+        .into_iter()
+        .all(|grammar| segments_in(command, grammar).as_ref() == Some(&first));
+    same.then_some(first)
+}
+
+fn segments_in(command: Option<&str>, dialect: Dialect) -> Option<Vec<String>> {
     let (cell, source, case) = match dialect {
         Dialect::Bash => (&BASH_REDIRECTS, BASH_REDIRECTS_SOURCE, CaseFold::Off),
         Dialect::Pwsh => (&PWSH_REDIRECTS, PWSH_REDIRECTS_SOURCE, CaseFold::AsciiOnly),
         Dialect::Cmd => (&CMD_REDIRECTS, CMD_REDIRECTS_SOURCE, CaseFold::AsciiOnly),
+        Dialect::Any => return None,
     };
     let redirects = cached(
         cell,
@@ -198,8 +320,24 @@ pub fn command_segments(command: Option<&str>, dialect: Dialect) -> Option<Vec<S
             index += 1;
             continue;
         }
+        // A comment hides the rest of the line: in bash from a "#" that starts a word, in PowerShell from any.
+        if c == '#'
+            && (dialect == Dialect::Pwsh
+                || (dialect == Dialect::Bash
+                    && (current.is_empty() || current.ends_with(is_js_space))))
+        {
+            return None;
+        }
+        // Bash reads $'...' with its own escapes.
+        if dialect == Dialect::Bash && c == '$' && chars.get(index) == Some(&'\'') {
+            return None;
+        }
         match c {
-            '"' | '\'' => {
+            '"' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '\'' if dialect != Dialect::Cmd => {
                 quote = Some(c);
                 current.push(c);
             }
@@ -238,6 +376,10 @@ pub fn command_segments(command: Option<&str>, dialect: Dialect) -> Option<Vec<S
         if dialect == Dialect::Bash && first == "!" {
             return None;
         }
+        // cmd's "if" runs the command after its condition.
+        if dialect == Dialect::Cmd && first.eq_ignore_ascii_case("if") {
+            return None;
+        }
     }
     Some(segments)
 }
@@ -269,10 +411,18 @@ fn git_subcommand_start(words: &[&str]) -> usize {
     start
 }
 
+/// Whether git's global options include one that changes which program or repository runs.
+fn git_hides_command(words: &[&str]) -> bool {
+    let end = git_subcommand_start(words).min(words.len());
+    words[1.min(end)..end]
+        .iter()
+        .any(|word| GIT_HIDING_OPTIONS.contains(&word.split('=').next().unwrap_or("")))
+}
+
 /// A command with git's global options removed, so a grant for "git push" covers "git -C dir push".
-fn canonical(segment: &str) -> String {
+pub fn canonical(segment: &str) -> String {
     let words: Vec<&str> = segment.split(' ').collect();
-    if words[0].to_lowercase() != "git" {
+    if words[0].to_lowercase() != "git" || git_hides_command(&words) {
         return segment.to_string();
     }
     let start = git_subcommand_start(&words);
@@ -284,25 +434,81 @@ fn canonical(segment: &str) -> String {
     kept.join(" ")
 }
 
-/// What "always allow" keeps of one command: its leading words up to the first flag, or the whole command when it
-/// starts with an interpreter.
+/// A program's bare name: no folder, no Windows extension and no version number, so "python3.12" is "python".
+fn program_name(word: &str) -> String {
+    let name = word.to_lowercase();
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let base = [".exe", ".cmd", ".bat", ".ps1", ".com"]
+        .iter()
+        .find_map(|ext| base.strip_suffix(ext))
+        .unwrap_or(base);
+    base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
+        .to_string()
+}
+
+/// Whether a first word says too little about what runs: a path, a quoted or escaped name, a variable assignment, an
+/// interpreter or a program that runs the command after it.
+fn names_whole_line(first: &str) -> bool {
+    if first.contains(['"', '\'', '\\', '/']) {
+        return true;
+    }
+    let name_end = first
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(first.len());
+    let starts_ok = first
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let rest = &first[name_end..];
+    if starts_ok && name_end > 0 && (rest.starts_with('=') || rest.starts_with("+=")) {
+        return true;
+    }
+    let name = program_name(first);
+    INTERPRETERS.contains(&name.as_str()) || WRAPPERS.contains(&name.as_str())
+}
+
+/// What "always allow" keeps of one command: its leading words up to the first flag, or the whole command when its
+/// first words do not say what runs.
 pub fn command_prefix(segment: &str) -> String {
-    let normalised = normalise(segment);
-    let words: Vec<&str> = normalised.split(' ').collect();
-    if INTERPRETERS.contains(&words[0].to_lowercase().as_str()) {
-        return normalised;
+    let line = normalise(segment);
+    let words: Vec<&str> = line.split(' ').collect();
+    if names_whole_line(words[0]) {
+        return line;
     }
 
-    let mut start = 0;
-    if words[0].to_lowercase() == "git" {
-        // "git -C dir push --force" is a push; a grant must not become one for every git command.
-        start = git_subcommand_start(&words);
-        if start >= words.len() {
-            return normalised;
+    let head = words[0].to_lowercase();
+    if words.len() > 1 {
+        let runner = format!("{head} {}", words[1].to_lowercase());
+        if WHOLE_RUNNERS.contains(&runner.as_str()) {
+            return line;
+        }
+        if RUNNERS.contains(&runner.as_str()) {
+            let rest = &words[2..];
+            if rest.first().is_none_or(|word| word.starts_with('-')) {
+                return line;
+            }
+            return format!(
+                "{} {} {}",
+                words[0],
+                words[1],
+                command_prefix(&rest.join(" "))
+            );
         }
     }
 
-    let limit = if LONG_PREFIX.contains(&words[0].to_lowercase().as_str()) {
+    let mut start = 0;
+    if head == "git" {
+        // "git -C dir push --force" is a push; a grant must not become one for every git command.
+        if git_hides_command(&words) {
+            return line;
+        }
+        start = git_subcommand_start(&words);
+        if start >= words.len() {
+            return line;
+        }
+    }
+
+    let limit = if LONG_PREFIX.contains(&head.as_str()) {
         3
     } else {
         PREFIX_WORDS
@@ -318,6 +524,17 @@ pub fn command_prefix(segment: &str) -> String {
         }
     }
     kept.join(" ")
+}
+
+/// Whether a saved grant was cut at a width the current rules no longer allow: a short grant whose command must now be
+/// named whole. Older builds cut "time npm" or "uv run" this way.
+pub fn outdated_command_grant(target: &str) -> bool {
+    let normalised = normalise(target);
+    let words: Vec<&str> = normalised.split(' ').collect();
+    if words.len() > PREFIX_WORDS || INTERPRETERS.contains(&words[0].to_lowercase().as_str()) {
+        return false;
+    }
+    command_prefix(&format!("{normalised} --")) == format!("{normalised} --")
 }
 
 /// The prefixes "always allow" would store for a command line, one per command, each once. Empty when the line

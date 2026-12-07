@@ -3,7 +3,10 @@
 
 use serde_json::Value;
 
-use crate::command_rules::{command_covered, command_grant_targets, command_prefix, dialect_for};
+use crate::command_rules::{
+    canonical, command_covered, command_grant_targets, command_prefix, command_segments,
+    dialect_for, outdated_command_grant,
+};
 use crate::js::trim_js;
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
@@ -56,6 +59,20 @@ pub struct Verdict {
     pub reason: String,
 }
 
+/// A rule from the Permissions page, as the settings store it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionRule {
+    pub id: String,
+    /// "allow" or "deny".
+    pub effect: String,
+    /// "command", "path", "tool" or "site".
+    pub kind: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+}
+
 /// One call to decide: the mode, the tool, what it can do, what it is about, and what is already allowed.
 #[derive(Debug, Clone, Copy)]
 pub struct PermissionQuery<'a> {
@@ -66,7 +83,14 @@ pub struct PermissionQuery<'a> {
     pub grants: &'a [Grant],
     /// The shell a command runs in; a missing one reads as the strictest grammar.
     pub shell: Option<&'a str>,
+    /// The "Never allow" rules that hold here. Other rules are ignored.
+    pub rules: &'a [PermissionRule],
+    /// Every path the call names, each checked against path rules.
+    pub paths: &'a [String],
 }
+
+const RULE_REFUSAL: &str =
+    "The user has blocked this in the Permissions settings. Do not try it another way.";
 
 /// Whether a tool call may run.
 pub fn decide(query: &PermissionQuery<'_>) -> Verdict {
@@ -80,6 +104,23 @@ pub fn decide(query: &PermissionQuery<'_>) -> Verdict {
 
 fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     let annotations = query.annotations;
+
+    // A "Never allow" rule wins over every mode and every earlier "Always".
+    let blocked = query
+        .rules
+        .iter()
+        .filter(|rule| rule.effect == "deny")
+        .any(|rule| {
+            denies(rule, query, query.target)
+                || (rule.kind == "path"
+                    && query
+                        .paths
+                        .iter()
+                        .any(|path| denies(rule, query, Some(path))))
+        });
+    if blocked {
+        return verdict(Decision::Deny, RULE_REFUSAL);
+    }
 
     // Reading is allowed everywhere, plan mode included: looking at the project is exactly what plan mode is for.
     if annotations.read_only {
@@ -100,6 +141,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
             .iter()
             .filter(|grant| grant.tool == query.tool)
             .filter_map(|grant| grant.target.as_deref().filter(|target| !target.is_empty()))
+            .filter(|target| !outdated_command_grant(target))
             .map(command_prefix)
             .collect();
         if command_covered(&allowed, query.target, dialect_for(query.shell)) {
@@ -147,6 +189,162 @@ fn verdict(decision: Decision, reason: &str) -> Verdict {
         decision,
         reason: reason.to_string(),
     }
+}
+
+fn rule_path(value: &str) -> String {
+    let trimmed = value.trim();
+    let trimmed = ["/**", "\\**", "/*", "\\*"]
+        .iter()
+        .find_map(|tail| trimmed.strip_suffix(tail))
+        .unwrap_or(trimmed);
+    trimmed
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn path_covers(rule: &str, target: &str) -> bool {
+    let ruled = rule_path(rule);
+    let asked = rule_path(target);
+    !ruled.is_empty() && (asked == ruled || asked.starts_with(&format!("{ruled}/")))
+}
+
+fn host_of(target: &str) -> Option<String> {
+    let rest = match target.find("://") {
+        Some(index)
+            if index > 0
+                && target[..index]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) =>
+        {
+            &target[index + 3..]
+        }
+        _ => target,
+    };
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
+    let host = host.trim_end_matches('.').to_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+fn site_covers(rule: &str, target: &str) -> bool {
+    match (host_of(rule.trim()), host_of(target.trim())) {
+        (Some(ruled), Some(asked)) => asked == ruled || asked.ends_with(&format!(".{ruled}")),
+        _ => false,
+    }
+}
+
+/// A word as bash runs it: quotes and escapes removed, folders dropped.
+fn bash_word(word: &str) -> String {
+    let bare: String = word
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\\'))
+        .collect();
+    bare.rsplit('/').next().unwrap_or("").to_string()
+}
+
+/// A word as Windows runs it: quotes and cmd's leading "@", "," and "=" removed, folders and extension dropped.
+fn windows_word(word: &str) -> String {
+    let bare: String = word.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+    let bare = bare.trim_start_matches(['@', ',', '=']);
+    let base = bare.rsplit(['/', '\\']).next().unwrap_or("");
+    [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .find_map(|ext| base.strip_suffix(ext))
+        .unwrap_or(base)
+        .to_string()
+}
+
+/// Whether the rule's words appear in a row anywhere in the command, read as bash or as Windows would run it.
+fn command_mentions(segment: &str, rule: &str) -> bool {
+    let rule = rule.trim().to_lowercase();
+    let wanted: Vec<&str> = rule.split_whitespace().collect();
+    if wanted.is_empty() {
+        return false;
+    }
+    let lower = segment.trim().to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let in_row = |reading: &[String]| {
+        (0..reading.len()).any(|start| {
+            wanted
+                .iter()
+                .enumerate()
+                .all(|(offset, word)| reading.get(start + offset).is_some_and(|got| got == word))
+        })
+    };
+    let bash: Vec<String> = words.iter().map(|word| bash_word(word)).collect();
+    let windows: Vec<String> = words.iter().map(|word| windows_word(word)).collect();
+    let canon: Vec<String> = canonical(segment)
+        .to_lowercase()
+        .split(' ')
+        .map(str::to_string)
+        .collect();
+    in_row(&bash) || in_row(&windows) || in_row(&canon)
+}
+
+/// Whether a "Never allow" rule stops this call about `target`. A line no reader can split is refused when the rule
+/// appears anywhere in it.
+fn denies(rule: &PermissionRule, query: &PermissionQuery<'_>, target: Option<&str>) -> bool {
+    let target = target.unwrap_or("");
+    let value = rule.value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    match rule.kind.as_str() {
+        "tool" => query.tool == value,
+        "command" => {
+            if !query.annotations.executes || target.is_empty() {
+                return false;
+            }
+            match command_segments(Some(target), dialect_for(query.shell)) {
+                Some(segments) => segments
+                    .iter()
+                    .any(|segment| command_mentions(segment, value)),
+                None => target.to_lowercase().contains(&value.to_lowercase()),
+            }
+        }
+        "path" => !target.is_empty() && !query.annotations.executes && path_covers(value, target),
+        "site" => !target.is_empty() && site_covers(value, target),
+        _ => false,
+    }
+}
+
+const PATH_KEYS: [&str; 11] = [
+    "path",
+    "filepath",
+    "file_path",
+    "filename",
+    "file",
+    "directory",
+    "folder",
+    "source",
+    "video",
+    "reference_image",
+    "paths",
+];
+
+/// Every path a call names, for "Never allow" path rules. A list of paths may come one per line.
+pub fn paths_from_args(args: &Value) -> Vec<String> {
+    PATH_KEYS
+        .iter()
+        .filter_map(|key| args.get(*key).and_then(Value::as_str))
+        .flat_map(|value| {
+            value
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// Compares paths and addresses the way the file system does on this platform: separators unified, trailing

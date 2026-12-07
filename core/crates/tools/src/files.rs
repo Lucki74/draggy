@@ -1012,7 +1012,7 @@ where
             .unwrap_or(MAX_SEARCH_HITS as f64)
             .min(MAX_SEARCH_HITS as f64);
         let mut walk = Walk {
-            guard: &self.guard,
+            scope: None,
             name_part,
             text_part: &query.text,
             limit,
@@ -1020,6 +1020,7 @@ where
             visited: 0,
         };
         for folder in &folders {
+            walk.scope = Some(self.guard.scope(folder));
             walk.walk(folder);
         }
         Ok(Search {
@@ -1080,7 +1081,7 @@ where
 
 /// The state of one search walk.
 struct Walk<'a> {
-    guard: &'a Guard,
+    scope: Option<fs_guard::Scope>,
     name_part: String,
     text_part: &'a str,
     limit: f64,
@@ -1125,7 +1126,7 @@ impl Walk<'_> {
             }
 
             // The rule a named path gets: a search must not be a way to read what the guard would refuse.
-            if !self.guard.is_readable(&full) {
+            if !self.scope.as_ref().is_some_and(|scope| scope.allows(&full)) {
                 continue;
             }
             self.visited += 1;

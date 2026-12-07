@@ -247,6 +247,10 @@ fn permissions(input: &Value) -> Value {
     match op(input) {
         "decide" => {
             let grants = grants(&input["grants"]);
+            let rules: Vec<draggy_agent::permissions::PermissionRule> =
+                serde_json::from_value(input["rules"].clone()).unwrap_or_default();
+            let paths: Vec<String> =
+                serde_json::from_value(input["paths"].clone()).unwrap_or_default();
             let verdict = decide(&PermissionQuery {
                 mode: mode(&input["mode"]),
                 tool,
@@ -254,6 +258,8 @@ fn permissions(input: &Value) -> Value {
                 target: optional(&input["target"]),
                 grants: &grants,
                 shell: Some(input["shell"].as_str().unwrap_or("bash")),
+                rules: &rules,
+                paths: &paths,
             });
             json!({ "decision": decision_name(verdict.decision), "reason": verdict.reason })
         }

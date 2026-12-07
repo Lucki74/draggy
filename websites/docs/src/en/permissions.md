@@ -19,7 +19,7 @@ Every tool call goes through one check before it runs, built-in tools and extens
 > [!WARNING]
 > **YOLO** has no sandbox and reaches the whole computer. Use it for machines you can restore.
 
-**Accept edits** is the default. Every edit shows as a diff and can be undone. Chat, which has no project folder, runs without prompts. In Code, `Settings → Code → Preferences → New projects start in` sets the mode a new project begins with.
+**Accept edits** is the default. Every edit shows as a diff and can be undone. Chat, which has no project folder, runs in **Turbo** without prompts, so its commands stay in the sandbox and ask first where there is none. In Code, `Settings → Code → Preferences → New projects start in` sets the mode a new project begins with.
 
 The browser pane asks before the agent acts on a site: **Allow once** or **Allow for this session**.
 

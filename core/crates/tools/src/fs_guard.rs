@@ -188,13 +188,102 @@ pub fn is_inside(folder: &Path, target: &Path) -> bool {
     relative.is_empty() || !relative.starts_with("..")
 }
 
-/// The rule every request passes through. Protected paths are Draggy's own storage; they are compared as written.
+/// The real path of `path`, or of its deepest existing folder with the rest added, so a folder made later still matches.
+fn real_form(path: &Path) -> Option<PathBuf> {
+    if let Ok(real) = fs::canonicalize(path) {
+        return Some(real);
+    }
+    let base = nearest_existing(path)?;
+    let real = fs::canonicalize(&base).ok()?;
+    Some(real.join(path.strip_prefix(&base).ok()?))
+}
+
+/// Inside a protected folder and not inside the conversation's own chat folder.
+fn is_protected(target: &Path, forms: &[PathBuf], own: &[PathBuf]) -> bool {
+    forms.iter().any(|form| is_inside(form, target))
+        && !own.iter().any(|one| is_inside(one, target))
+}
+
+/// The rule every request passes through. Protected paths are Draggy's own storage, compared both as written and as
+/// their real path, since a request is compared after `canonicalize` (the `\?\` prefix on Windows, links elsewhere).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Guard {
     protected: Vec<PathBuf>,
 }
 
+/// What the guard needs to judge many paths under one folder, looked up once.
+pub struct Scope {
+    forms: Vec<PathBuf>,
+    own: Vec<PathBuf>,
+    root: PathBuf,
+    real_root: Option<PathBuf>,
+}
+
+impl Scope {
+    /// Whether a path found by walking the folder may be opened, judged by its path and by its real path.
+    pub fn allows(&self, target: &Path) -> bool {
+        let resolved = resolve_path(target);
+        if is_protected(&resolved, &self.forms, &self.own) {
+            return false;
+        }
+        if let (Some(real_root), Ok(rest)) = (&self.real_root, resolved.strip_prefix(&self.root))
+            && is_protected(&real_root.join(rest), &self.forms, &self.own)
+        {
+            return false;
+        }
+        !has_denied_part(&resolved.to_string_lossy())
+    }
+}
+
 impl Guard {
+    /// Each protected folder as written and as its real path, looked up now.
+    fn forms(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for one in &self.protected {
+            out.push(one.clone());
+            if let Some(real) = real_form(one).filter(|real| real != one) {
+                out.push(real);
+            }
+        }
+        out
+    }
+
+    /// A chat without a project works in `<data>/chats/<id>`. That folder, written and real, when `root` is one and is
+    /// not itself a link.
+    fn own_chat_folder(root: &Path, forms: &[PathBuf]) -> Vec<PathBuf> {
+        let written = resolve_path(root);
+        if fs::symlink_metadata(&written).map_or(true, |meta| meta.file_type().is_symlink()) {
+            return Vec::new();
+        }
+        let Ok(real) = fs::canonicalize(&written) else {
+            return Vec::new();
+        };
+        let chats: Vec<PathBuf> = forms.iter().map(|form| form.join("chats")).collect();
+        let under = |path: &Path| {
+            path.parent()
+                .is_some_and(|parent| chats.iter().any(|one| one == parent))
+        };
+        if under(&written) && under(&real) {
+            vec![written, real]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The rule for walking `root`, as a search does.
+    pub fn scope(&self, root: &Path) -> Scope {
+        let forms = self.forms();
+        let own = Self::own_chat_folder(root, &forms);
+        let root = resolve_path(root);
+        let real_root = fs::canonicalize(&root).ok();
+        Scope {
+            forms,
+            own,
+            root,
+            real_root,
+        }
+    }
+
     pub fn new(protected: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             protected: protected
@@ -301,7 +390,12 @@ impl Guard {
             ));
         }
 
-        if self.protected.iter().any(|one| is_inside(one, &resolved)) {
+        let forms = self.forms();
+        let own: Vec<PathBuf> = folders
+            .iter()
+            .flat_map(|folder| Self::own_chat_folder(folder, &forms))
+            .collect();
+        if is_protected(&resolved, &forms, &own) {
             return Err(refuse_at(
                 op,
                 "protected-storage",
@@ -337,7 +431,7 @@ impl Guard {
     /// Whether a path found by walking a folder may be opened: not Draggy's storage, and no denied part.
     pub fn is_readable(&self, target: &Path) -> bool {
         let resolved = resolve_path(target);
-        if self.protected.iter().any(|one| is_inside(one, &resolved)) {
+        if is_protected(&resolved, &self.forms(), &[]) {
             return false;
         }
         !has_denied_part(&resolved.to_string_lossy())
@@ -499,5 +593,81 @@ mod tests {
             Path::new("/work/project"),
             Path::new("/work/project/src")
         ));
+    }
+
+    fn may(guard: &Guard, root: &Path, path: &str) -> bool {
+        let options = ResolveOptions {
+            must_exist: false,
+            create_parents: true,
+            op: "write",
+        };
+        guard
+            .resolve_within(&[root.to_path_buf()], path, options)
+            .is_ok()
+    }
+
+    #[test]
+    fn storage_is_refused_however_its_path_is_written() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("real").join("Draggy");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings.json"), "{}").unwrap();
+        let guard = Guard::new([data.clone()]);
+        let root = base.path().join("real");
+        assert!(!may(&guard, &root, "Draggy/settings.json"));
+        assert!(!may(&guard, &root, "Draggy/new.txt"));
+        assert!(may(&guard, &root, "other.txt"));
+        let scope = guard.scope(&root);
+        assert!(!scope.allows(&data.join("settings.json")));
+    }
+
+    #[test]
+    fn storage_made_after_the_guard_is_refused() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("Draggy");
+        let guard = Guard::new([data.clone()]);
+        fs::create_dir_all(&data).unwrap();
+        assert!(!may(&guard, base.path(), "Draggy/settings.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_reached_through_a_link_is_refused() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        fs::create_dir_all(real.join("Draggy")).unwrap();
+        fs::write(real.join("Draggy").join("settings.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&real, base.path().join("link")).unwrap();
+        let guard = Guard::new([base.path().join("link").join("Draggy")]);
+        assert!(!may(&guard, &real, "Draggy/settings.json"));
+        let linked = Guard::new([real.join("Draggy")]);
+        let scope = linked.scope(&base.path().join("link"));
+        assert!(
+            !scope.allows(
+                &base
+                    .path()
+                    .join("link")
+                    .join("Draggy")
+                    .join("settings.json")
+            )
+        );
+    }
+
+    #[test]
+    fn a_chat_may_use_its_own_folder_and_nothing_else_in_storage() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("Draggy");
+        let own = data.join("chats").join("one");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(data.join("chats").join("two")).unwrap();
+        fs::write(data.join("settings.json"), "{}").unwrap();
+        let guard = Guard::new([data.clone()]);
+        assert!(may(&guard, &own, "hello.txt"));
+        assert!(!may(&guard, &own, "../two/hello.txt"));
+        assert!(!may(&guard, &own, "../../settings.json"));
+        assert!(!may(&guard, &data, "chats/one/hello.txt"));
+        assert!(!may(&guard, &data.join("chats"), "one/hello.txt"));
+        assert!(guard.scope(&own).allows(&own.join("hello.txt")));
+        assert!(!guard.scope(&data).allows(&own.join("hello.txt")));
     }
 }

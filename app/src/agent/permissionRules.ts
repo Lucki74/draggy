@@ -1,5 +1,5 @@
 import type { PermissionRule, PermissionRuleKind, Workspace } from "../types";
-import { commandSegments, dialectFor } from "./commandRules";
+import { canonical, commandSegments, dialectFor } from "./commandRules";
 import type { ToolAnnotations } from "./permissions";
 
 /** The rules from the Permissions page that hold in one project: its own and the ones for every
@@ -55,10 +55,28 @@ function siteCovers(rule: string, target: string): boolean {
   return !!ruled && !!asked && (asked === ruled || asked.endsWith(`.${ruled}`));
 }
 
-function commandStarts(segment: string, prefix: string): boolean {
-  const text = segment.trim().replace(/\s+/g, " ").toLowerCase();
-  const start = prefix.trim().replace(/\s+/g, " ").toLowerCase();
-  return !!start && (text === start || text.startsWith(`${start} `));
+/** A word as bash runs it: quotes and escapes removed, folders dropped. */
+function bashWord(word: string): string {
+  const bare = word.replace(/["'\\]/g, "");
+  return bare.slice(bare.lastIndexOf("/") + 1);
+}
+
+/** A word as Windows runs it: quotes and cmd's leading "@", "," and "=" removed, folders and extension dropped. */
+function windowsWord(word: string): string {
+  const bare = word.replace(/["']/g, "").replace(/^[@,=]+/, "");
+  return bare.slice(Math.max(bare.lastIndexOf("\\"), bare.lastIndexOf("/")) + 1).replace(/\.(exe|cmd|bat|ps1)$/, "");
+}
+
+/** Whether the rule's words appear in a row anywhere in the command, read as bash or as Windows would run it.
+ * Matching any word, not only the first, catches the program behind a wrapper such as "env" or "time", at the
+ * cost of also refusing a line that only mentions it. */
+function commandMentions(segment: string, rule: string): boolean {
+  const wanted = rule.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (wanted.length === 0) return false;
+  const words = segment.trim().toLowerCase().split(/\s+/);
+  const inRow = (reading: string[]) =>
+    reading.some((_, start) => wanted.every((word, offset) => reading[start + offset] === word));
+  return [words.map(bashWord), words.map(windowsWord), canonical(segment).toLowerCase().split(" ")].some(inRow);
 }
 
 export interface RuleCall {
@@ -68,8 +86,8 @@ export interface RuleCall {
   shell?: string | null;
 }
 
-/** Whether a deny rule stops this call. A command is refused when any command in its line matches,
- * and a line no reader can split is refused when the rule appears anywhere in it. */
+/** Whether a deny rule stops this call. A command is refused when any command in its line names the
+ * rule's words, and a line no reader can split is refused when the rule appears anywhere in it. */
 export function denies(rule: PermissionRule, call: RuleCall): boolean {
   const target = call.target ?? "";
   switch (rule.kind) {
@@ -79,7 +97,7 @@ export function denies(rule: PermissionRule, call: RuleCall): boolean {
       if (!call.annotations?.executes || !target) return false;
       const segments = commandSegments(target, dialectFor(call.shell ?? null));
       if (!segments) return target.toLowerCase().includes(rule.value.trim().toLowerCase());
-      return segments.some((segment) => commandStarts(segment, rule.value));
+      return segments.some((segment) => commandMentions(segment, rule.value));
     }
     case "path":
       return !!target && !call.annotations?.executes && pathCovers(rule.value, target);

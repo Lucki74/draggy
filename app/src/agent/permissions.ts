@@ -6,6 +6,7 @@ import {
   commandPrefix,
   commandSegments,
   dialectFor,
+  outdatedCommandGrant,
 } from "./commandRules";
 
 /** Whether a tool call may run. One pure function for built-in and MCP tools, with flags mirroring
@@ -63,6 +64,8 @@ export interface PermissionQuery {
   grants?: Grant[];
   /** The allow and deny rules from the Permissions page that hold in this project. */
   rules?: PermissionRule[];
+  /** Every path the call names, each checked against "Never allow" path rules. */
+  paths?: string[];
   /** The shell a command runs in; a missing one reads as the strictest grammar. */
   shell?: string | null;
   /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
@@ -125,9 +128,12 @@ export function addGrant<T extends Grant>(grants: T[], grant: T): T[] {
   return [...kept, grant];
 }
 
-/** Saved commands cut to the prefix "always allow" keeps now, so an old "npm run build" covers every script. */
+/** Saved commands cut to the prefix "always allow" keeps now, so an old "npm run build" covers every script.
+ * A grant cut shorter than the rules now allow, such as "time npm", is dropped and asked again. */
 export function widenCommandGrants<T extends Grant>(grants: T[]): T[] {
-  return grants.reduce<T[]>(
+  return grants
+    .filter((grant) => !(grant.tool === "run_command" && grant.target && outdatedCommandGrant(grant.target)))
+    .reduce<T[]>(
     (all, grant) =>
       addGrant(
         all,
@@ -276,6 +282,7 @@ export function decide(query: PermissionQuery): Verdict {
     target = null,
     grants = [],
     rules = [],
+    paths = [],
     shell = null,
     hostFallback = false,
   } = query;
@@ -284,7 +291,9 @@ export function decide(query: PermissionQuery): Verdict {
 
   // A "Never allow" rule wins over every mode and every earlier "Always".
   const call = { tool, annotations, target, shell };
-  if (rules.some((rule) => rule.effect === "deny" && denies(rule, call))) {
+  const deniedPath = (rule: PermissionRule) =>
+    rule.kind === "path" && paths.some((path) => denies(rule, { ...call, target: path }));
+  if (rules.some((rule) => rule.effect === "deny" && (denies(rule, call) || deniedPath(rule)))) {
     return { decision: "deny", reason: "The user has blocked this in the Permissions settings. Do not try it another way." };
   }
 
@@ -422,7 +431,44 @@ const TARGET_KEYS = [
   "command",
 ];
 
-export function targetFromArgs(args: Record<string, unknown>): string | null {
+/** The arguments a tool declared. A key the model added on its own is ignored, so it cannot stand in for the target. */
+export function declaredArgs(
+  args: Record<string, unknown>,
+  parameters: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!parameters) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => Object.hasOwn(parameters, key)));
+}
+
+/** Arguments that name a file or folder. "paths" holds one per line. */
+const PATH_KEYS = [
+  "path",
+  "filepath",
+  "file_path",
+  "filename",
+  "file",
+  "directory",
+  "folder",
+  "source",
+  "video",
+  "reference_image",
+  "paths",
+];
+
+/** Every path a call names, for "Never allow" path rules; "Always" still remembers only the first. */
+export function pathsFromArgs(args: Record<string, unknown>): string[] {
+  return PATH_KEYS.flatMap((key) => {
+    const value = args[key];
+    return typeof value === "string" ? value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean) : [];
+  });
+}
+
+/** What the call is about. A command is judged by its command alone, whatever else the call carries. */
+export function targetFromArgs(args: Record<string, unknown>, executes = false): string | null {
+  if (executes) {
+    const command = args.command;
+    return typeof command === "string" && command.trim() ? command.trim() : null;
+  }
   for (const key of TARGET_KEYS) {
     const value = args[key];
     if (typeof value === "string" && value.trim()) return value.trim();

@@ -1826,7 +1826,11 @@ fn a_conversation_with_nothing_folded_is_sent_whole() {
 
 fn guarded_request(mode: PermissionMode, grants: Vec<Grant>) -> TurnRequest {
     let mut turn = native_request(vec![user("where is Paris")]);
-    turn.permission = Some(Permission { mode, grants });
+    turn.permission = Some(Permission {
+        mode,
+        grants,
+        rules: Vec::new(),
+    });
     turn
 }
 

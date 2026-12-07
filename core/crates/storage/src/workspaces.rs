@@ -213,9 +213,14 @@ pub(crate) fn ensure_default(conn: &Connection) -> Result<(), StorageError> {
     let now = now_millis();
     conn.execute(
         "INSERT INTO workspaces (id, name, kind, root_path, permission_mode, settings, grants, created_at, updated_at)
-         VALUES (?1, '', 'chat', NULL, 'auto', NULL, NULL, ?2, ?2)
+         VALUES (?1, '', 'chat', NULL, 'turbo', NULL, NULL, ?2, ?2)
          ON CONFLICT(id) DO NOTHING",
         params![DEFAULT_WORKSPACE_ID, now],
+    )?;
+    // Older builds made the chat workspace YOLO, which Chat has no control to leave.
+    conn.execute(
+        "UPDATE workspaces SET permission_mode = 'turbo' WHERE id = ?1 AND permission_mode = 'auto'",
+        [DEFAULT_WORKSPACE_ID],
     )?;
     let adopted = conn.execute(
         "UPDATE chats SET workspace_id = ?1 WHERE workspace_id IS NULL",

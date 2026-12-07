@@ -20,8 +20,8 @@ use crate::parsing::{
 };
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
-    Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant, decide,
-    denied_by_user, grants_for, refusal_for, target_from_args,
+    Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
+    add_grant, decide, denied_by_user, grants_for, paths_from_args, refusal_for, target_from_args,
 };
 use crate::prompts::{
     ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
@@ -877,6 +877,8 @@ impl Batcher {
 pub struct Permission {
     pub mode: PermissionMode,
     pub grants: Vec<Grant>,
+    /// The "Never allow" rules from the Permissions page that hold for this turn.
+    pub rules: Vec<PermissionRule>,
 }
 
 /// The context the last pass ended at, as the model counted it. The meter starts from it.
@@ -1458,6 +1460,7 @@ struct Turn<'a> {
     prepared: PreparedTurn,
     mode: PermissionMode,
     grants: Vec<Grant>,
+    rules: Vec<PermissionRule>,
     wire: Vec<WireMessage>,
     steps: Vec<SearchStep>,
     events: Batcher,
@@ -1498,9 +1501,13 @@ impl<'a> Turn<'a> {
         parser: ToolParser,
         ports: Ports<'a>,
     ) -> Self {
-        let (mode, grants) = match &request.permission {
-            Some(permission) => (permission.mode, permission.grants.clone()),
-            None => (PermissionMode::Auto, Vec::new()),
+        let (mode, grants, rules) = match &request.permission {
+            Some(permission) => (
+                permission.mode,
+                permission.grants.clone(),
+                permission.rules.clone(),
+            ),
+            None => (PermissionMode::Auto, Vec::new(), Vec::new()),
         };
         let steps = request
             .seed
@@ -1527,6 +1534,7 @@ impl<'a> Turn<'a> {
             parser,
             mode,
             grants,
+            rules,
             steps,
             events: Batcher::new(BATCH_INTERVAL_MS),
             is_continuation: request.is_continuation,
@@ -2308,6 +2316,11 @@ impl<'a> Turn<'a> {
             target_from_args(args)
         };
         let shell = args.get("shell").and_then(|value| value.as_str());
+        let paths = if annotations.executes {
+            Vec::new()
+        } else {
+            paths_from_args(args)
+        };
         let verdict = decide(&PermissionQuery {
             mode: self.mode,
             tool: name,
@@ -2315,6 +2328,8 @@ impl<'a> Turn<'a> {
             target: target.as_deref(),
             grants: &self.grants,
             shell,
+            rules: &self.rules,
+            paths: &paths,
         });
         let kind = annotations.executes.then_some("command");
         let remembered = grants_for(name, target.as_deref(), annotations, shell);

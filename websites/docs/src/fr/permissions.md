@@ -19,7 +19,7 @@ Chaque appel d'outil passe par une vérification avant de s'exécuter, qu'il s'a
 > [!WARNING]
 > **YOLO** n'a pas de bac à sable et atteint tout l'ordinateur. À réserver aux machines que vous pouvez restaurer.
 
-**Accepter les modifications** est le mode par défaut. Chaque modification s'affiche en diff et peut être annulée. Chat, qui n'a pas de dossier de projet, fonctionne sans invite. Dans Code, `Paramètres → Code → Préférences → Les nouveaux projets démarrent en` fixe le mode dans lequel démarre un nouveau projet.
+**Accepter les modifications** est le mode par défaut. Chaque modification s'affiche en diff et peut être annulée. Chat, qui n'a pas de dossier de projet, fonctionne en **Turbo** sans invite : ses commandes restent dans le bac à sable et demandent d'abord là où il n'y en a pas. Dans Code, `Paramètres → Code → Préférences → Les nouveaux projets démarrent en` fixe le mode dans lequel démarre un nouveau projet.
 
 Le volet du navigateur demande avant que l'agent n'agisse sur un site : **Autoriser une fois** ou **Autoriser pour cette session**.
 
