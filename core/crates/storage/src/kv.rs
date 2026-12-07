@@ -24,3 +24,17 @@ impl Storage {
         })
     }
 }
+
+/// Reads one value from `draggy.db` under `user_data` without creating, migrating or locking anything for writing.
+/// `None` when the file, the table or the key is missing.
+pub fn read_value(user_data: &std::path::Path, key: &str) -> Option<String> {
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = rusqlite::Connection::open_with_flags(user_data.join("draggy.db"), flags).ok()?;
+    conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |row| {
+        row.get(0)
+    })
+    .optional()
+    .ok()
+    .flatten()
+}

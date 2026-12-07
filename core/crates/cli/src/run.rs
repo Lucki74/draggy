@@ -13,7 +13,7 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::{Grant, PermissionMode};
+use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
@@ -158,6 +158,8 @@ pub struct Session {
     /// Where commands run, when the sandbox VM is set up.
     vm: Option<sandbox::Vm>,
     pub notices: Notices,
+    /// The app's "Never allow" rules, which hold here too.
+    rules: Vec<PermissionRule>,
 }
 
 /// Repositories named one by one in a notice; past this, a count stands for the rest.
@@ -304,6 +306,7 @@ impl Session {
         } else {
             offered
         };
+        let rules = never_allow_rules(&cwd);
         Ok(Self {
             options: options.clone(),
             target,
@@ -313,6 +316,7 @@ impl Session {
             runtime,
             vm,
             notices,
+            rules,
         })
     }
 
@@ -348,6 +352,7 @@ impl Session {
             history,
             prompt,
             grants,
+            self.rules.clone(),
             self.vm.is_some(),
         );
         let mut client = HttpModel {
@@ -448,7 +453,44 @@ fn command_place(in_vm: bool, macos: bool) -> CommandSandbox {
     }
 }
 
+/// The "Never allow" rules saved in the app that hold outside any project, with a relative path read from `cwd`.
+/// Missing or unreadable settings give none.
+fn never_allow_rules(cwd: &Path) -> Vec<PermissionRule> {
+    let Ok(data) = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")) else {
+        return Vec::new();
+    };
+    let Some(settings) = draggy_storage::read_value(&data, "draggy_settings") else {
+        return Vec::new();
+    };
+    rules_from_settings(&settings, cwd)
+}
+
+fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
+    let rules = serde_json::from_str::<serde_json::Value>(settings)
+        .ok()
+        .and_then(|value| value.get("permissionRules").cloned())
+        .and_then(|value| serde_json::from_value::<Vec<serde_json::Value>>(value).ok())
+        .unwrap_or_default();
+    rules
+        .into_iter()
+        .filter_map(|rule| serde_json::from_value::<PermissionRule>(rule).ok())
+        .filter(|rule| rule.effect == "deny" && !rule.value.trim().is_empty())
+        .filter(|rule| rule.workspace_id.as_deref().is_none_or(str::is_empty))
+        .map(|mut rule| {
+            let value = rule.value.trim();
+            let absolute =
+                value.starts_with(['/', '\\', '~']) || value.as_bytes().get(1) == Some(&b':');
+            if rule.kind == "path" && !absolute {
+                let relative = value.trim_start_matches("./").trim_start_matches(".\\");
+                rule.value = cwd.join(relative).display().to_string();
+            }
+            rule
+        })
+        .collect()
+}
+
 /// The turn as the app would start it for a provider's model in a project folder.
+#[allow(clippy::too_many_arguments)]
 fn turn_request(
     options: &RunOptions,
     offered: &[Tool],
@@ -456,6 +498,7 @@ fn turn_request(
     history: &[Message],
     prompt: &str,
     grants: Vec<Grant>,
+    rules: Vec<PermissionRule>,
     in_vm: bool,
 ) -> TurnRequest {
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
@@ -516,6 +559,7 @@ fn turn_request(
         permission: Some(Permission {
             mode: options.mode,
             grants,
+            rules,
         }),
         context_base: None,
     }
@@ -687,6 +731,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_cli_keeps_the_never_allow_rules_for_every_project() {
+        let settings = r#"{"permissionRules":[
+            {"id":"a","effect":"deny","kind":"command","value":"curl"},
+            {"id":"b","effect":"allow","kind":"command","value":"npm"},
+            {"id":"c","effect":"deny","kind":"command","value":"wget","workspaceId":"w1"},
+            {"id":"d","effect":"deny","kind":"path","value":"secret"},
+            {"id":"e","effect":"deny","kind":"path","value":"/etc"}
+        ]}"#;
+        let rules = rules_from_settings(settings, Path::new("/p"));
+        let kept: Vec<(&str, String)> = rules
+            .iter()
+            .map(|rule| (rule.id.as_str(), rule.value.clone()))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![
+                ("a", "curl".to_owned()),
+                ("d", Path::new("/p").join("secret").display().to_string()),
+                ("e", "/etc".to_owned()),
+            ]
+        );
+        assert!(rules_from_settings("not json", Path::new("/p")).is_empty());
+    }
+
+    #[test]
     fn in_yolo_a_command_goes_to_the_host_not_the_vm_and_in_ask_mode_with_a_vm_available_it_goes_to_the_vm()
      {
         let tools = tools::catalog();
@@ -717,6 +786,7 @@ mod tests {
                 Path::new("/p"),
                 &[],
                 "hi",
+                Vec::new(),
                 Vec::new(),
                 in_vm,
             );
@@ -760,6 +830,7 @@ mod tests {
             Path::new("/p"),
             &[],
             "hi",
+            Vec::new(),
             Vec::new(),
             false,
         );

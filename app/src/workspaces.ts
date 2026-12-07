@@ -15,8 +15,8 @@ export function fallbackWorkspace(): Workspace {
     name: "",
     kind: "chat",
     rootPath: null,
-    // What 1.x did, and a plain chat has nothing of the user's to reach for.
-    permissionMode: "auto",
+    // Turbo keeps a chat's commands in the sandbox, and asks first where there is none.
+    permissionMode: "turbo",
     settings: {},
     grants: [],
     createdAt: 0,

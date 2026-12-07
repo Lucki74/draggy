@@ -19,7 +19,7 @@ Cada llamada a una herramienta pasa por una comprobación antes de ejecutarse, t
 > [!WARNING]
 > **YOLO** no tiene entorno aislado y alcanza todo el equipo. Úsalo en equipos que puedas restaurar.
 
-**Aceptar cambios** es el valor por defecto. Cada edición se muestra como una diferencia y se puede deshacer. Chat, que no tiene carpeta de proyecto, funciona sin avisos. En Code, `Ajustes → Code → Preferencias → Los proyectos nuevos empiezan en` fija el modo con el que empieza un proyecto nuevo.
+**Aceptar cambios** es el valor por defecto. Cada edición se muestra como una diferencia y se puede deshacer. Chat, que no tiene carpeta de proyecto, funciona en **Turbo** sin avisos, así que sus comandos se quedan en el entorno aislado y piden permiso donde no lo hay. En Code, `Ajustes → Code → Preferencias → Los proyectos nuevos empiezan en` fija el modo con el que empieza un proyecto nuevo.
 
 El panel del navegador pide permiso antes de que el agente actúe en un sitio: **Permitir una vez** o **Permitir durante esta sesión**.
 

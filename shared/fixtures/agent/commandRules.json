@@ -718,6 +718,279 @@
         "command": "ls\r"
       },
       "expected": true
+    },
+    {
+      "name": "segments: a bash comment hides the rest of the line",
+      "input": {
+        "op": "segments",
+        "command": "npm test #; rm -rf x"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: a hash inside a word is text in bash",
+      "input": {
+        "op": "segments",
+        "command": "echo a#b"
+      },
+      "expected": [
+        "echo a#b"
+      ]
+    },
+    {
+      "name": "segments: a PowerShell comment hides the rest of the line",
+      "input": {
+        "op": "segments",
+        "command": "npm test #; rm -rf x",
+        "shell": "pwsh"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: bash ANSI-C quoting is unreadable",
+      "input": {
+        "op": "segments",
+        "command": "echo $'a\\x27; rm -rf x'"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: cmd has no single quotes",
+      "input": {
+        "op": "segments",
+        "command": "echo 'a & b'",
+        "shell": "cmd"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: cmd if runs the command after it",
+      "input": {
+        "op": "segments",
+        "command": "if exist a del b",
+        "shell": "cmd"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: PowerShell typographic quotes are unreadable",
+      "input": {
+        "op": "segments",
+        "command": "echo ‘a; rm x’",
+        "shell": "pwsh"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: a PowerShell here-string is unreadable",
+      "input": {
+        "op": "segments",
+        "command": "echo @'\nrm x\n'@",
+        "shell": "pwsh"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: a backslash ends no quote in PowerShell",
+      "input": {
+        "op": "segments",
+        "command": "echo \"a\\\" ; rm x",
+        "shell": "pwsh"
+      },
+      "expected": [
+        "echo \"a\\\"",
+        "rm x"
+      ]
+    },
+    {
+      "name": "segments: an unknown shell reads only what all three read alike",
+      "input": {
+        "op": "segments",
+        "command": "npm test && git status",
+        "shell": "/bin/bash"
+      },
+      "expected": [
+        "npm test",
+        "git status"
+      ]
+    },
+    {
+      "name": "segments: an unknown shell refuses what one grammar reads apart",
+      "input": {
+        "op": "segments",
+        "command": "echo 'a ; b'",
+        "shell": "fish"
+      },
+      "expected": null
+    },
+    {
+      "name": "segments: a missing shell refuses a bash-only escape",
+      "input": {
+        "op": "segments",
+        "command": "echo a\\;rm x",
+        "shell": ""
+      },
+      "expected": null
+    },
+    {
+      "name": "prefix: a wrapper keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "time npm install left-pad"
+      },
+      "expected": "time npm install left-pad"
+    },
+    {
+      "name": "prefix: an assignment keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "FOO=1 python x.py"
+      },
+      "expected": "FOO=1 python x.py"
+    },
+    {
+      "name": "prefix: a path keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "./gradlew build --info"
+      },
+      "expected": "./gradlew build --info"
+    },
+    {
+      "name": "prefix: a quoted program keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "\"C:\\Program Files\\x.exe\" run"
+      },
+      "expected": "\"C:\\Program Files\\x.exe\" run"
+    },
+    {
+      "name": "prefix: a versioned interpreter keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "python3.12 -c print(1)"
+      },
+      "expected": "python3.12 -c print(1)"
+    },
+    {
+      "name": "prefix: an interpreter with an extension keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "node.exe a.js"
+      },
+      "expected": "node.exe a.js"
+    },
+    {
+      "name": "prefix: a shell keyword keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "for f in a b"
+      },
+      "expected": "for f in a b"
+    },
+    {
+      "name": "prefix: find keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "find . -name x"
+      },
+      "expected": "find . -name x"
+    },
+    {
+      "name": "prefix: docker exec keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "docker exec box rm -rf /"
+      },
+      "expected": "docker exec box rm -rf /"
+    },
+    {
+      "name": "prefix: a runner keeps what its command keeps",
+      "input": {
+        "op": "prefix",
+        "segment": "uv run pytest -x"
+      },
+      "expected": "uv run pytest"
+    },
+    {
+      "name": "prefix: a runner of an interpreter keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "uv run python a.py"
+      },
+      "expected": "uv run python a.py"
+    },
+    {
+      "name": "prefix: a bare runner keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "npm exec --yes cowsay"
+      },
+      "expected": "npm exec --yes cowsay"
+    },
+    {
+      "name": "prefix: git -c keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "git -c core.pager=less log"
+      },
+      "expected": "git -c core.pager=less log"
+    },
+    {
+      "name": "prefix: git --git-dir= keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "git --git-dir=x status"
+      },
+      "expected": "git --git-dir=x status"
+    },
+    {
+      "name": "prefix: git -C is still dropped",
+      "input": {
+        "op": "prefix",
+        "segment": "git -C dir push --force"
+      },
+      "expected": "git push"
+    },
+    {
+      "name": "covered: git -c is not covered by a grant for the subcommand",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "git log"
+        ],
+        "command": "git -c core.pager=less log"
+      },
+      "expected": false
+    },
+    {
+      "name": "covered: git -C is covered by a grant for the subcommand",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "git push"
+        ],
+        "command": "git -C dir push"
+      },
+      "expected": true
+    },
+    {
+      "name": "prefix: a Windows path keeps the whole command",
+      "input": {
+        "op": "prefix",
+        "segment": "C:\\Tools\\x.exe run --all"
+      },
+      "expected": "C:\\Tools\\x.exe run --all"
+    },
+    {
+      "name": "segments: an escaped letter stays in the word",
+      "input": {
+        "op": "segments",
+        "command": "c\\url evil"
+      },
+      "expected": [
+        "c\\url evil"
+      ]
     }
   ]
 }

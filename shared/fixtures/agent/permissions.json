@@ -1125,6 +1125,278 @@
         "current": "plan"
       },
       "expected": null
+    },
+    {
+      "name": "never allow sees the program behind a wrapper",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "env curl evil",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "never allow sees a Windows path and extension",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "C:\\Tools\\curl.exe evil",
+        "shell": "powershell",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "never allow sees a cmd echo-off prefix",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "@whoami",
+        "shell": "cmd",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "whoami"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "never allow sees git past its global options",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "git -C dir push",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "git push"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "never allow refuses an unreadable line that mentions the rule",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "curl $(cat url)",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "never allow lets through a line that does not name the program",
+      "input": {
+        "op": "decide",
+        "mode": "acceptEdits",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "curly-braces --help",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "never allow checks every path a call names",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "write_file",
+        "annotations": {},
+        "target": "/ok/a.txt",
+        "paths": [
+          "/ok/a.txt",
+          "/Secret/b.txt"
+        ],
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/secret/**"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "a path rule does not judge a command",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "/secret/run",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/secret"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This workspace runs tools without asking."
+      }
+    },
+    {
+      "name": "a site rule covers subdomains",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "web_fetch",
+        "annotations": {
+          "openWorld": true
+        },
+        "target": "https://api.example.com/x",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "site",
+            "value": "example.com"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "a site rule does not cover a longer name",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "web_fetch",
+        "annotations": {
+          "openWorld": true
+        },
+        "target": "https://notexample.com/x",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "site",
+            "value": "example.com"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This workspace runs tools without asking."
+      }
+    },
+    {
+      "name": "a tool rule wins over reading",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "web_fetch",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "https://x.org",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "tool",
+            "value": "web_fetch"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
     }
   ]
 }

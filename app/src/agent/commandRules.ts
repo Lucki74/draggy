@@ -1,20 +1,24 @@
 /** How a shell command is read for permissions: where one command ends and the next begins, and what
  * "always allow" remembers of it. A command that cannot be read safely is never covered by a grant. */
 
-/** The three grammars a command can be written in. Each reads quoting, grouping and redirects its own way. */
-export type ShellDialect = "bash" | "pwsh" | "cmd";
+/** The grammars a command can be written in. Each reads quoting, grouping and redirects its own way.
+ * "any" is a shell the runner may swap for another, so a line must read the same in all three. */
+export type ShellDialect = "bash" | "pwsh" | "cmd" | "any";
+type Grammar = Exclude<ShellDialect, "any">;
+const GRAMMARS: Grammar[] = ["bash", "pwsh", "cmd"];
 
-/** The grammar for a shell name; an unknown or missing name reads as the strictest one. */
+/** The grammar for a shell name. Any other name, or none, may run in any of the three. */
 export function dialectFor(shell: string | null | undefined): ShellDialect {
   const name = String(shell ?? "").toLowerCase();
   if (name === "bash" || name === "sh" || name === "zsh") return "bash";
+  if (name === "pwsh" || name === "powershell") return "pwsh";
   if (name === "cmd") return "cmd";
-  return "pwsh";
+  return "any";
 }
 
 // Writing output to nowhere, or folding errors into output, changes nothing on disk. In PowerShell
 // "/dev/null" is a real path on the current drive, and in bash "$null" is an empty variable.
-const HARMLESS_REDIRECTS: Record<ShellDialect, RegExp> = {
+const HARMLESS_REDIRECTS: Record<Grammar, RegExp> = {
   bash: /\s*(?:\d|&)?>\s*(?:&\d|\/dev\/null)(?=\s|$)/g,
   pwsh: /\s*(?:\d|\*)?>\s*(?:&\d|\$null|nul)(?=\s|$)/gi,
   cmd: /\s*\d?>\s*(?:&\d|nul)(?=\s|$)/gi,
@@ -62,9 +66,91 @@ const INTERPRETERS = new Set([
   "sajb",
 ]);
 
+/** Programs that run the command after them, other shells and script hosts, and shell keywords. Their
+ * first two words say nothing about what runs, so a grant for one names the whole command too. */
+const WRAPPERS = new Set([
+  "time",
+  "nice",
+  "ionice",
+  "command",
+  "builtin",
+  "doas",
+  "stdbuf",
+  "ssh",
+  "watch",
+  "chroot",
+  "unbuffer",
+  "taskset",
+  "setsid",
+  "nsenter",
+  "runuser",
+  "su",
+  "strace",
+  "flock",
+  "chrt",
+  "busybox",
+  "call",
+  "coproc",
+  "find",
+  "dash",
+  "ksh",
+  "fish",
+  "tcsh",
+  "csh",
+  "pythonw",
+  "nodejs",
+  "pypy",
+  "ipython",
+  "osascript",
+  "cscript",
+  "wscript",
+  "mshta",
+  "rscript",
+  "lua",
+  "java",
+  "tclsh",
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "do",
+  "done",
+  "while",
+  "until",
+  "for",
+  "case",
+  "esac",
+  "select",
+  "function",
+]);
+
+/** Two-word runners whose rest is a command of its own. These keep the whole line. */
+const WHOLE_RUNNERS = new Set(["docker exec", "kubectl exec", "go run"]);
+/** These keep the runner and what "always allow" would keep of the command it runs. */
+const RUNNERS = new Set([
+  "uv run",
+  "npm exec",
+  "npm x",
+  "pnpm exec",
+  "pnpm dlx",
+  "yarn dlx",
+  "yarn exec",
+  "poetry run",
+  "pipenv run",
+  "conda run",
+  "pdm run",
+  "hatch run",
+  "pixi run",
+  "mise exec",
+  "bundle exec",
+]);
+
 /** Global git options that take a value before the subcommand, as in "git -C dir push". */
 const GIT_VALUE_OPTIONS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
 const GIT_FLAG_OPTIONS = new Set(["--no-pager", "-P", "--paginate", "-p", "--bare", "--no-optional-locks"]);
+/** Global git options that change which program or repository runs, so the subcommand no longer says what happens. */
+const GIT_HIDING_OPTIONS = new Set(["-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"]);
 
 /** The longest prefix kept, in words: "npm run" covers every script. gh keeps three, "gh pr list" rather than "gh pr",
  * which would allow merging. */
@@ -73,29 +159,37 @@ const LONG_PREFIX = new Set(["gh"]);
 
 const normalise = (text: string) => text.trim().replace(/\s+/g, " ");
 
+/** Quoted text in each grammar: only bash lets a backslash protect a quote, and cmd has no single quotes. */
+const QUOTED: Record<Grammar, RegExp> = {
+  bash: /"(?:\\.|[^"\\])*"|'[^']*'/g,
+  pwsh: /"[^"]*"|'[^']*'/g,
+  cmd: /"[^"]*"/g,
+};
+
 /** The text with the inside of quotes blanked, for checks on syntax that quoting makes plain text. */
-function unquoted(text: string): string {
-  return text.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, '""');
+function unquoted(text: string, dialect: Grammar): string {
+  return text.replace(QUOTED[dialect], '""');
 }
 
 /** Whether the line holds something no reader of the text can follow in this grammar. */
-function opaque(text: string, dialect: ShellDialect): boolean {
+function opaque(text: string, dialect: Grammar): boolean {
   // Substitutions and process substitutions run a command the text never shows.
   if (/\$\(|`|<\(|>\(/.test(text)) return true;
 
   if (dialect === "bash") {
     // Subshells, groups and here documents hide or defer commands; "${" and "$((" expand arbitrarily.
-    return /[(){}]|<<|\$\{/.test(unquoted(text)) || /\$\{/.test(text);
+    return /[(){}]|<<|\$\{/.test(unquoted(text, dialect)) || /\$\{/.test(text);
   }
 
   if (dialect === "pwsh") {
     // Script blocks, sub-expressions, array and hash literals, block comments, the call operator,
-    // dot sourcing and the stop-parsing token all run text the splitter cannot see.
-    return /[(){}]|<#|#>|--%/.test(unquoted(text));
+    // dot sourcing and the stop-parsing token all run text the splitter cannot see. PowerShell also
+    // reads typographic quotes as quotes, and a here-string spans lines the splitter would cut.
+    return /[(){}]|<#|#>|--%/.test(unquoted(text, dialect)) || /[\u2018-\u201E]|@["']/.test(text);
   }
 
   // cmd expands %VAR% and ^ escapes before it parses, so neither can be read from the text.
-  return /[%^]/.test(text) || /[(){}]/.test(unquoted(text));
+  return /[%^]/.test(text) || /[(){}]/.test(unquoted(text, dialect));
 }
 
 /** The separate commands in a command line, or null when it runs something no reader can see: a
@@ -104,6 +198,17 @@ export function commandSegments(
   command: string | null | undefined,
   dialect: ShellDialect = "bash",
 ): string[] | null {
+  if (dialect !== "any") return segmentsIn(command, dialect);
+  // The line runs in one of three shells, so it is read only when all three read it the same way.
+  const readings = GRAMMARS.map((grammar) => segmentsIn(command, grammar));
+  const [first] = readings;
+  if (!first) return null;
+  const same = (other: string[] | null) =>
+    !!other && other.length === first.length && other.every((segment, i) => segment === first[i]);
+  return readings.every(same) ? first : null;
+}
+
+function segmentsIn(command: string | null | undefined, dialect: Grammar): string[] | null {
   const text = String(command ?? "").replace(HARMLESS_REDIRECTS[dialect], " ").trim();
   if (!text) return null;
   if (opaque(text, dialect)) return null;
@@ -142,7 +247,16 @@ export function commandSegments(
       continue;
     }
 
-    if (character === '"' || character === "'") {
+    // A comment hides the rest of the line: in bash from a "#" that starts a word, in PowerShell from any.
+    if (character === "#") {
+      if (dialect === "pwsh") return null;
+      if (dialect === "bash" && (current === "" || /\s$/.test(current))) return null;
+    }
+
+    // Bash reads $'...' with its own escapes.
+    if (dialect === "bash" && character === "$" && text[index + 1] === "'") return null;
+
+    if (character === '"' || (character === "'" && dialect !== "cmd")) {
       quote = character;
       current += character;
       continue;
@@ -182,6 +296,8 @@ export function commandSegments(
     if (first.startsWith("$") || first.startsWith("\\$")) return null;
     if (dialect !== "cmd" && first === ".") return null;
     if (dialect === "bash" && first === "!") return null;
+    // cmd's "if" runs the command after its condition.
+    if (dialect === "cmd" && first.toLowerCase() === "if") return null;
   }
 
   return segments;
@@ -200,34 +316,76 @@ function gitSubcommandStart(words: string[]): number {
   return start;
 }
 
+/** Whether git's global options include one that changes which program or repository runs. */
+function gitHidesCommand(words: string[]): boolean {
+  return words.slice(1, gitSubcommandStart(words)).some((word) => GIT_HIDING_OPTIONS.has(word.split("=")[0]));
+}
+
 /** A command with git's global options removed, so a grant for "git push" covers "git -C dir push". */
-function canonical(segment: string): string {
+export function canonical(segment: string): string {
   const words = segment.split(" ");
-  if (words[0].toLowerCase() !== "git") return segment;
+  if (words[0].toLowerCase() !== "git" || gitHidesCommand(words)) return segment;
   const start = gitSubcommandStart(words);
   return start >= words.length ? segment : ["git", ...words.slice(start)].join(" ");
 }
 
+/** A program's bare name: no folder, no Windows extension and no version number, so "python3.12" is "python". */
+function programName(word: string): string {
+  const name = word.toLowerCase();
+  const base = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
+  return base.replace(/\.(exe|cmd|bat|ps1|com)$/, "").replace(/[\d.]+$/, "");
+}
+
+/** Whether a first word says too little about what runs: a path, a quoted or escaped name, a variable
+ * assignment, an interpreter or a program that runs the command after it. */
+function namesWholeLine(first: string): boolean {
+  if (/["'\\/]/.test(first)) return true;
+  if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(first)) return true;
+  const name = programName(first);
+  return INTERPRETERS.has(name) || WRAPPERS.has(name);
+}
+
 /** What "always allow" keeps of one command: its leading words up to the first flag, or the whole
- * command when it starts with an interpreter. */
+ * command when its first words do not say what runs. */
 export function commandPrefix(segment: string): string {
-  const words = normalise(segment).split(" ");
-  if (INTERPRETERS.has(words[0].toLowerCase())) return normalise(segment);
+  const line = normalise(segment);
+  const words = line.split(" ");
+  if (namesWholeLine(words[0])) return line;
+
+  const head = words[0].toLowerCase();
+  if (words.length > 1) {
+    const runner = `${head} ${words[1].toLowerCase()}`;
+    if (WHOLE_RUNNERS.has(runner)) return line;
+    if (RUNNERS.has(runner)) {
+      const rest = words.slice(2);
+      if (rest.length === 0 || rest[0].startsWith("-")) return line;
+      return `${words[0]} ${words[1]} ${commandPrefix(rest.join(" "))}`;
+    }
+  }
 
   let start = 0;
-  if (words[0].toLowerCase() === "git") {
+  if (head === "git") {
     // "git -C dir push --force" is a push; a grant must not become one for every git command.
+    if (gitHidesCommand(words)) return line;
     start = gitSubcommandStart(words);
-    if (start >= words.length) return normalise(segment);
+    if (start >= words.length) return line;
   }
 
   const kept: string[] = [words[0]];
   for (const word of words.slice(start === 0 ? 1 : start)) {
     if (word.startsWith("-") || (word.startsWith("/") && kept.length > 0)) break;
     kept.push(word);
-    if (kept.length === (LONG_PREFIX.has(words[0].toLowerCase()) ? 3 : PREFIX_WORDS)) break;
+    if (kept.length === (LONG_PREFIX.has(head) ? 3 : PREFIX_WORDS)) break;
   }
   return kept.join(" ");
+}
+
+/** Whether a saved grant was cut at a width the current rules no longer allow: a short grant whose
+ * command must now be named whole. Older builds cut "time npm" or "uv run" this way. */
+export function outdatedCommandGrant(target: string): boolean {
+  const words = normalise(target).split(" ");
+  if (words.length > PREFIX_WORDS || INTERPRETERS.has(words[0].toLowerCase())) return false;
+  return commandPrefix(`${target} --`) === `${normalise(target)} --`;
 }
 
 /** The prefixes "always allow" would store for a command line, one per command in it. Empty when

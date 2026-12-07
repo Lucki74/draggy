@@ -108,9 +108,9 @@ describe("command rules: lines that stay allowed", () => {
 describe("command rules: prefixes", () => {
   it("skips global git options before the subcommand", () => {
     expect(commandPrefix("git -C dir push --force")).toBe("git push");
-    expect(commandPrefix("git -c user.name=x commit -m hi")).toBe("git commit");
+    expect(commandPrefix("git -c user.name=x commit -m hi")).toBe("git -c user.name=x commit -m hi");
     expect(commandPrefix("git --no-pager log")).toBe("git log");
-    expect(commandPrefix("git --git-dir=.git status")).toBe("git status");
+    expect(commandPrefix("git --git-dir=.git status")).toBe("git --git-dir=.git status");
   });
 
   it("never turns a bare git into a grant for every subcommand", () => {
@@ -133,7 +133,7 @@ describe("command rules: dialects", () => {
     expect(dialectFor("pwsh")).toBe("pwsh");
     expect(dialectFor("powershell")).toBe("pwsh");
     expect(dialectFor("cmd")).toBe("cmd");
-    expect(dialectFor(undefined)).toBe("pwsh");
+    expect(dialectFor(undefined)).toBe("any");
   });
 
   it("treats /dev/null as a sink only in bash and $null only in PowerShell", () => {

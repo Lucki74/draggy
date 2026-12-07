@@ -18,7 +18,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
@@ -334,7 +334,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
@@ -455,7 +455,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
@@ -515,7 +515,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
@@ -556,7 +556,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
@@ -999,7 +999,7 @@
             "name": "",
             "kind": "chat",
             "rootPath": null,
-            "permissionMode": "auto",
+            "permissionMode": "turbo",
             "settings": {},
             "grants": [],
             "createdAt": {
