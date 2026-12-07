@@ -132,6 +132,98 @@ describe("the settings menu", () => {
   });
 });
 
+describe("the macOS command line tool row", () => {
+  type State = import("../types").CliLinkState;
+  const at = (link: State["link"], more: Partial<State> = {}): State => ({
+    link,
+    target: null,
+    blocked: null,
+    error: null,
+    ...more,
+  });
+
+  /** Main on a Mac: `now` is what is on disk, and each button press leaves the next of `after` there. */
+  function onMac(now: State, ...after: State[]) {
+    const calls: string[] = [];
+    const press = (call: string) => {
+      calls.push(call);
+      now = after.shift() ?? now;
+      return now;
+    };
+    (window as unknown as { draggy: Record<string, unknown> }).draggy.cliLink = {
+      state: async () => now,
+      install: async (prompt: string) => press(`install: ${prompt}`),
+      remove: async (prompt: string) => press(`remove: ${prompt}`),
+    };
+    return calls;
+  }
+
+  const buttons = () =>
+    screen
+      .getByText("Command line tool")
+      .closest("div.flex-col")!
+      .querySelectorAll("button");
+
+  it("is not there on Windows and Linux", async () => {
+    renderSettings("general");
+    await screen.findByText("Run setup again");
+    expect(screen.queryByText("Command line tool")).toBeNull();
+  });
+
+  it("installs through the prompt, then offers Remove from what main read again", async () => {
+    const calls = onMac(at("missing"), at("linked"), at("missing"));
+    renderSettings("general");
+
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(calls).toEqual(["install: Draggy wants to add the draggy command to /usr/local/bin."]);
+    expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+
+    await act(async () => screen.getByRole("button", { name: "Remove" }).click());
+    expect(calls[1]).toBe("remove: Draggy wants to remove the draggy command from /usr/local/bin.");
+    expect(await screen.findByRole("button", { name: "Install" })).toBeTruthy();
+  });
+
+  it("stays as it was when the prompt is cancelled", async () => {
+    onMac(at("missing"), at("missing"));
+    renderSettings("general");
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(screen.getByRole("button", { name: "Install" })).toBeTruthy();
+    expect(buttons()).toHaveLength(1);
+  });
+
+  it("offers repair and Remove for a link to another Draggy", async () => {
+    onMac(at("stale", { target: "/Users/me/Downloads/Draggy.app/Contents/MacOS/draggy" }));
+    renderSettings("general");
+    expect(await screen.findByRole("button", { name: "Install" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(screen.getByText(/leads to another copy of Draggy: \/Users\/me\/Downloads/)).toBeTruthy();
+  });
+
+  it("leaves a file that is not Draggy's alone and says what is there", async () => {
+    onMac(at("taken", { target: "/opt/homebrew/bin/draggy" }));
+    renderSettings("general");
+    expect(await screen.findByText(/already links to \/opt\/homebrew\/bin\/draggy/)).toBeTruthy();
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("refuses to link a translocated app and says how to fix it", async () => {
+    onMac(at("missing", { blocked: "translocated" }));
+    renderSettings("general");
+    expect(await screen.findByText(/Move Draggy to Applications/)).toBeTruthy();
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("shows why a change failed", async () => {
+    onMac(at("missing"), at("missing", { error: "The command exited with a non-zero status. (1)" }));
+    renderSettings("general");
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(screen.getByText(/The link was not changed: The command exited/)).toBeTruthy();
+  });
+});
+
 describe("Chat's preferences", () => {
   it("defaults browser actions to on, without an off-by-default hint", async () => {
     const { onUpdate } = renderSettings("chat");

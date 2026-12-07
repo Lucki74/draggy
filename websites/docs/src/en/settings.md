@@ -10,7 +10,7 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 
 | Page | Holds |
 | --- | --- |
-| General | Theme, text size, interface language (English, French, Spanish or Russian), and the speed and memory line under each reply |
+| General | Theme, text size, interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS the [command line tool](doc:cli) |
 | Models | Every installed model, the Hugging Face browser to add more, [context window](doc:glossary#context-window), [compaction limit](doc:glossary#compaction), and an Unload button, plus the image model (local or cloud) and image size |
 | Providers | Servers on this computer, API keys, and plan sign-ins |
 | Web search | Automatic, DuckDuckGo, Startpage, Brave Search, Brave Search API or SearXNG |

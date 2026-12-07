@@ -395,6 +395,15 @@ export interface AppInfo {
   packaged: boolean;
 }
 
+/** What is at `/usr/local/bin/draggy`, read from disk on every call. `stale`: a link to `draggy` in a Draggy app
+ * other than this one, or one that is gone. `taken`: anything else, which Draggy never replaces. */
+export interface CliLinkState {
+  link: "missing" | "linked" | "stale" | "taken";
+  target: string | null;
+  blocked: "translocated" | "noProgram" | null;
+  error: string | null;
+}
+
 export interface StorageStats {
   chats: number;
   messages: number;
@@ -2564,6 +2573,13 @@ declare global {
       };
 
       appInfo: () => Promise<AppInfo>;
+      /** macOS: the `/usr/local/bin/draggy` link to the program inside the app. Null on Windows and Linux. The
+       * argument is the text of the administrator prompt; each call answers with the state read again. */
+      cliLink: {
+        state: () => Promise<CliLinkState | null>;
+        install: (prompt: string) => Promise<CliLinkState | null>;
+        remove: (prompt: string) => Promise<CliLinkState | null>;
+      };
       openLogs: () => Promise<string>;
       readLogs: (target: "debug" | "app" | "events", bytes?: number) => Promise<string>;
       getLogLevel: () => Promise<LogLevelState>;

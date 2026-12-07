@@ -4,9 +4,6 @@ description: "Running the agent from a terminal or a script with draggy run: fla
 section: reference
 ---
 
-> [!NOTE]
-> The `draggy` command-line program is not in the installers yet. It comes with a later build, so the commands on this page do not work with an installed Draggy until then.
-
 `draggy run` runs the agent on one prompt in a project folder, with the file tools, commands and read-only git, and prints the answer. It talks to a provider from the bundled catalog with a key from the environment. It does not read the keys saved in the app, and it writes nothing to the app's data folder.
 
 ```bash
@@ -15,6 +12,15 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 ```
 
 Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`, or from the provider's own variable such as `OPENAI_API_KEY`. A local provider such as Ollama needs none.
+
+## Getting `draggy`
+
+The installers put `draggy` on your computer with the app, and updating Draggy updates it too. `draggy --version` prints the same build number as the app, for example `draggy build 19`. A build from source prints `draggy dev build`.
+
+> [!PLATFORMS]
+> - Windows: The installer puts `draggy.exe` in `%LOCALAPPDATA%\Draggy\bin` and adds that folder to your user PATH. Open a new terminal, then run `draggy --version`. Uninstalling Draggy takes the folder off your PATH again.
+> - macOS: In **Settings > General**, select **Install** next to **Command line tool**. macOS asks for your password, then `draggy` works in any new terminal. This puts a link to the program inside the app in `/usr/local/bin`, so it keeps working after updates. Move Draggy to Applications before you install it, and select **Remove** there before you delete Draggy. The link can also be made by hand: `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`, and removed with `sudo rm /usr/local/bin/draggy`. If macOS blocks `draggy` the first time, run the `xattr` command from [Installation](doc:installation).
+> - Linux: The .deb and .rpm install `draggy` in `/usr/bin`, so it works in any terminal. The AppImage cannot add programs to your PATH: install the .deb or .rpm to use `draggy`.
 
 ## Flags
 
@@ -53,11 +59,11 @@ Draggy asks on the terminal. `y` allows the call once, `a` allows the same path 
 
 ## Sandbox
 
-`draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's disk (about 155 MB) from Draggy's releases, checks its SHA-256 against the hash pinned in Draggy, and unpacks it with `zstd`. It needs access to `/dev/kvm`, and libkrun in a `krun` folder next to `draggy` or in the folder `DRAGGY_KRUN_LIB_DIR` names. `--from <dir>` takes the same file from a folder instead of downloading it. The VM keeps its files in Draggy's data folder.
+`draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's disk (about 155 MB) from Draggy's releases, checks its SHA-256 against the hash pinned in Draggy, and unpacks it with `zstd`. It needs access to `/dev/kvm`, and libkrun: in the folder `DRAGGY_KRUN_LIB_DIR` names, in a `krun` folder next to `draggy`, or in `/usr/lib/Draggy/sandbox/krun`, where the .deb and .rpm put it. `--from <dir>` takes the same file from a folder instead of downloading it. The VM keeps its files in Draggy's data folder.
 
 On Windows, `draggy sandbox install` first installs WSL when it is missing or too old for containers. It asks before it does: Windows then asks for administrator rights, and WSL works only after Windows restarts. After the restart, run `draggy sandbox install` again. It downloads the image (about 155 MB), checks its SHA-256 and imports it into your own WSL session, so run it as yourself, not from a terminal opened as administrator. `draggy sandbox` says when virtualization is off or Virtual Machine Platform is not enabled, since WSL cannot start then.
 
-Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. With it, commands reach the public internet only through a proxy that Draggy runs on your computer, so only tools that use the `HTTP_PROXY` and `HTTPS_PROXY` variables get out, and nothing on your local network or on this computer can be reached. The proxy connects only to ports 80 and 443, so a git remote over SSH does not work; use its https address. If a command in the VM creates a git repository, or changes the config, hooks or attributes of one, `draggy run` names its path on stderr and leaves it in place: an editor or a terminal that runs git there could run what is in it. When the VM created the repository, Draggy's own git stays off for that project until you remove it. The CLI looks for the `draggy-sandbox` launcher next to `draggy`, or where `DRAGGY_SANDBOX_LAUNCHER` points.
+Each project gets one VM. It starts with the run, stops after five idle minutes, and starts from a clean disk every time: only changes in the project folder last. The VM has no network unless you pass `--network`. With it, commands reach the public internet only through a proxy that Draggy runs on your computer, so only tools that use the `HTTP_PROXY` and `HTTPS_PROXY` variables get out, and nothing on your local network or on this computer can be reached. The proxy connects only to ports 80 and 443, so a git remote over SSH does not work; use its https address. If a command in the VM creates a git repository, or changes the config, hooks or attributes of one, `draggy run` names its path on stderr and leaves it in place: an editor or a terminal that runs git there could run what is in it. When the VM created the repository, Draggy's own git stays off for that project until you remove it. The CLI looks for the `draggy-sandbox` launcher where `DRAGGY_SANDBOX_LAUNCHER` points, then next to `draggy`, then in `/usr/lib/Draggy/sandbox`, where the .deb and .rpm put it.
 
 ## Exit codes
 

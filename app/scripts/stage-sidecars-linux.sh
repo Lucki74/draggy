@@ -65,6 +65,13 @@ else
   exit 1
 fi
 
+# The draggy command-line program, with the app's version so `draggy --version` matches the app.
+core="$here/../../core"
+DRAGGY_VERSION="$(node -p "require(process.argv[1]).version" "$here/../package.json")" \
+  cargo build --release --quiet --manifest-path "$core/Cargo.toml" -p draggy-cli --target-dir "$core/target"
+cp -f "$core/target/release/draggy" "$dir/draggy-$triple"
+echo "built draggy"
+
 # libkrun for the VM sandbox. fetch-sidecars-unix.sh linux puts the pinned tarball in vendor/krun.
 krun_pin="$here/sandbox-krun-pin.json"
 krun="$vendor/krun/$(node -p "require(process.argv[1]).amd64.file" "$krun_pin")"

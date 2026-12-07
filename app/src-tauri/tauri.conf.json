@@ -40,6 +40,7 @@
       "../../shared/fixtures/web/config.json": "search-config.json",
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
+      "binaries/draggy.exe": "bin/draggy.exe",
       "../skills-library/": "skills-library/"
     },
     "publisher": "The Draggy authors",

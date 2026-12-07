@@ -102,6 +102,9 @@ Var DraggyStartLink
     !insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy"
   ${EndIf}
   !insertmacro DRAGGY_RESUME_SANDBOX "$PROGRAMFILES64\WSL" "$APPDATA\Draggy"
+  ; Puts bin\draggy.exe on the user's PATH on every install. The app edits PATH, since NSIS strings stop at 1024 characters.
+  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --add-cli-to-path'
+  Pop $0
 !macroend
 
 ; The app reads the marker only while the image is missing, and removes it once the import is done.
@@ -114,6 +117,9 @@ Var DraggyStartLink
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Takes bin off the user's PATH while the app that does it is still there.
+  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-cli-from-path'
+  Pop $0
   !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
 !macroend
 

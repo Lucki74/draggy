@@ -29,3 +29,10 @@ foreach ($tool in 'ffmpeg', 'ffprobe') {
   Copy-Item -LiteralPath $src -Destination (Join-Path $dir "$tool-x86_64-pc-windows-msvc.exe") -Force
 }
 Write-Output "staged ffmpeg $($ffpin.version)"
+# The draggy command-line program, with the app's version so `draggy --version` matches the app.
+$core = Join-Path $PSScriptRoot '..\..\core'
+$env:DRAGGY_VERSION = (Get-Content -Raw (Join-Path $PSScriptRoot '..\package.json') | ConvertFrom-Json).version
+cargo build --release --quiet --manifest-path (Join-Path $core 'Cargo.toml') -p draggy-cli --target-dir (Join-Path $core 'target')
+if ($LASTEXITCODE -ne 0) { throw "draggy build failed ($LASTEXITCODE)" }
+Copy-Item -LiteralPath (Join-Path $core 'target\release\draggy.exe') -Destination (Join-Path $dir 'draggy.exe') -Force
+Write-Output 'built draggy.exe'

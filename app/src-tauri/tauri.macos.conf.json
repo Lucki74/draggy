@@ -13,9 +13,11 @@
     ],
     "externalBin": [
       "binaries/ffmpeg",
-      "binaries/ffprobe"
+      "binaries/ffprobe",
+      "binaries/draggy"
     ],
     "resources": {
+      "binaries/draggy.exe": null,
       "binaries/node-res/node": "node/node",
       "binaries/npm/": "npm/"
     },

@@ -132,6 +132,8 @@ export function installFakeDraggyApi(): FakeApi {
     onDownloadProgress: () => () => {},
     onBeforeQuit: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),
+    // Windows and Linux answer null, so the macOS command line tool row is not there.
+    cliLink: { state: async () => null, install: async () => null, remove: async () => null },
     apiServer: {
       status: async () => ({
         success: true,

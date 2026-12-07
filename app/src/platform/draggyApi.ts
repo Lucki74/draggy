@@ -478,6 +478,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     appInfo: () => ipc.invoke("app:version"),
+    cliLink: {
+      state: () => ipc.invoke("cli-link:state"),
+      install: (prompt) => ipc.invoke("cli-link:install", prompt),
+      remove: (prompt) => ipc.invoke("cli-link:remove", prompt),
+    },
     openLogs: () => ipc.invoke("logs:open"),
     readLogs: (target, bytes) => ipc.invoke("logs:tail", target, bytes),
     getLogLevel: () => ipc.invoke("logs:get-level"),

@@ -263,6 +263,42 @@ jobs:
           $json = $feed | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path $out 'latest-windows.json'), $json + "`n", (New-Object System.Text.UTF8Encoding $false))
 
+      # Installs the renamed setup silently, reads the fresh user environment from the registry, and checks the
+      # installed draggy prints `draggy build N` and lands in LOCALAPPDATA\Draggy\bin. The installer never adds
+      # the entry to the Path the runner's own process already has; this reads what new terminals would see.
+      - name: Check the installed draggy
+        shell: pwsh
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "3.0.$env:N"
+          $installer = Join-Path $PWD "dist-tauri/draggy_${version}_setup.exe"
+          $savedPath = [Environment]::GetEnvironmentVariable('Path','User')
+          try {
+            $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "Installer exit $($proc.ExitCode)" }
+            $userPath = [Environment]::GetEnvironmentVariable('Path','User')
+            $machinePath = [Environment]::GetEnvironmentVariable('Path','Machine')
+            $freshPath = "$userPath;$machinePath"
+            $expected = Join-Path $env:LOCALAPPDATA 'Draggy\bin'
+            if (-not ($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expected.TrimEnd('\') })) {
+              throw "User Path has no entry for $expected; got $userPath"
+            }
+            $draggy = Join-Path $expected 'draggy.exe'
+            if (-not (Test-Path -LiteralPath $draggy)) { throw "draggy.exe missing at $draggy" }
+            $env:Path = $freshPath
+            $out = & draggy --version
+            if ($LASTEXITCODE -ne 0) { throw "draggy --version exit $LASTEXITCODE" }
+            if ($out -ne "draggy build $env:N") { throw "draggy --version printed '$out', not 'draggy build $env:N'" }
+            Write-Output "draggy --version = $out"
+          } finally {
+            $uninstaller = Join-Path $env:LOCALAPPDATA 'Draggy\uninstall.exe'
+            if (Test-Path -LiteralPath $uninstaller) {
+              Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait | Out-Null
+            }
+          }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
@@ -356,6 +392,21 @@ jobs:
           tarball="dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
           node scripts/release-feeds.mjs tauri dist-tauri/latest-macos.json "$version" "$base" \
             "darwin-x86_64=$tarball" "darwin-aarch64=$tarball"
+
+      # The runner is arm64; the packaged draggy's version matches the app and the other MacOS/* files are already
+      # checked universal above.
+      - name: Check the packaged draggy
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          app="$bundle/Draggy.app"
+          out="$($app/Contents/MacOS/draggy --version)"
+          if [ "$out" != "draggy build $N" ]; then
+            echo "::error::draggy --version printed '$out', not 'draggy build $N'"
+            exit 1
+          fi
+          echo "draggy --version = $out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -467,6 +518,42 @@ jobs:
             "dist-tauri/draggy_${version}_amd64.AppImage" \
             "dist-tauri/draggy_${version}_amd64.deb" \
             "dist-tauri/draggy-${version}-1.x86_64.rpm"
+
+      # Installs the renamed .deb, then reads /usr/bin/draggy and checks `draggy --version` prints
+      # `draggy build $N`. Also checks the .rpm lists /usr/bin/draggy and the AppImage carries it.
+      - name: Check the packaged draggy
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          version="3.0.$N"
+          sudo apt-get install -y "./dist-tauri/draggy_${version}_amd64.deb"
+          path=$(command -v draggy)
+          if [ "$path" != "/usr/bin/draggy" ]; then
+            echo "::error::draggy is at $path, not /usr/bin/draggy"
+            exit 1
+          fi
+          out=$(draggy --version)
+          if [ "$out" != "draggy build $N" ]; then
+            echo "::error::draggy --version printed '$out', not 'draggy build $N'"
+            exit 1
+          fi
+          echo "deb: $out"
+          sudo apt-get remove -y draggy
+          if command -v draggy > /dev/null; then
+            echo "::error::draggy still on PATH after remove"
+            exit 1
+          fi
+          # rpm and AppImage contents: list the file is there without installing them.
+          rpm -qlp "dist-tauri/draggy-${version}-1.x86_64.rpm" | grep -Fx /usr/bin/draggy > /dev/null \
+            || { echo "::error::rpm does not list /usr/bin/draggy"; exit 1; }
+          image="$(pwd)/dist-tauri/draggy_${version}_amd64.AppImage"
+          chmod +x "$image"
+          scratch=$(mktemp -d)
+          (cd "$scratch" && "$image" --appimage-extract 'usr/bin/draggy' > /dev/null)
+          test -x "$scratch/squashfs-root/usr/bin/draggy" \
+            || { echo "::error::AppImage has no usr/bin/draggy"; exit 1; }
+          rm -rf "$scratch"
+          echo "rpm and AppImage carry /usr/bin/draggy"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

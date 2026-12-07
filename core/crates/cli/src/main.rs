@@ -71,6 +71,28 @@ Exit codes:
   5    reached --max-turns
   130  cancelled (Ctrl-C)";
 
+/// The app's version (`3.0.N`) when the stage-sidecars scripts build this for the installers; ACP's `agentInfo` sends it.
+const VERSION: &str = match option_env!("DRAGGY_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// The build as the app's Updates tab names it: `3.0.N` is build N, `3.0.0` or no version is a build from source.
+fn version_label(version: Option<&str>) -> String {
+    let Some(version) = version else {
+        return "dev build".to_owned();
+    };
+    let build = version
+        .strip_prefix("3.0.")
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.parse::<u64>().ok());
+    match build {
+        Some(0) => "dev build".to_owned(),
+        Some(build) => format!("build {build}"),
+        None => format!("v{version}"),
+    }
+}
+
 const DEFAULT_PROVIDER: &str = "ollama";
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
 const USAGE_EXIT: u8 = 2;
@@ -394,7 +416,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("draggy {}", env!("CARGO_PKG_VERSION"));
+            println!("draggy {}", version_label(option_env!("DRAGGY_VERSION")));
             ExitCode::SUCCESS
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
@@ -601,5 +623,15 @@ mod tests {
         assert_eq!(parse(&["run", "--version"]), Ok(Command::Version));
         assert!(usage().contains("read_file, write_file"));
         assert!(usage().contains("130"));
+    }
+
+    #[test]
+    fn version_names_the_build_as_the_app_does() {
+        assert_eq!(version_label(Some("3.0.19")), "build 19");
+        assert_eq!(version_label(Some("3.0.0")), "dev build");
+        assert_eq!(version_label(None), "dev build");
+        assert_eq!(version_label(Some("3.1.0")), "v3.1.0");
+        assert_eq!(version_label(Some("3.0.+5")), "v3.0.+5");
+        assert_eq!(version_label(Some("3.0.1-rc1")), "v3.0.1-rc1");
     }
 }

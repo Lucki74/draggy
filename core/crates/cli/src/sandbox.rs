@@ -61,7 +61,24 @@ impl Vm {
     }
 }
 
-/// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
+/// The folder with `draggy-sandbox` and `krun`: next to this program, or where the Linux packages put them
+/// when this is `/usr/bin/draggy`.
+#[cfg(target_os = "linux")]
+fn bundled_dir() -> Option<PathBuf> {
+    Some(sandbox_dir(std::env::current_exe().ok()?.parent()?))
+}
+
+#[cfg(target_os = "linux")]
+fn sandbox_dir(here: &Path) -> PathBuf {
+    let packaged = here.join("../lib/Draggy/sandbox");
+    if here.join("draggy-sandbox").exists() || !packaged.is_dir() {
+        here.to_path_buf()
+    } else {
+        packaged
+    }
+}
+
+/// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` in [`bundled_dir`].
 #[cfg(target_os = "linux")]
 fn launcher() -> Option<PathBuf> {
     if let Some(path) =
@@ -69,21 +86,16 @@ fn launcher() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(path));
     }
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join("draggy-sandbox"),
-    )
+    Some(bundled_dir()?.join("draggy-sandbox"))
 }
 
-/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
+/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder in [`bundled_dir`].
 #[cfg(target_os = "linux")]
 fn lib_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    Some(std::env::current_exe().ok()?.parent()?.join("krun"))
+    Some(bundled_dir()?.join("krun"))
 }
 
 fn setup() -> Result<Setup, String> {
@@ -368,6 +380,20 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
     use std::time::Instant;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finds_the_launcher_next_to_draggy_or_where_the_packages_put_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let bin = root.path().join("usr/bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        assert_eq!(sandbox_dir(&bin), bin);
+        let packaged = root.path().join("usr/lib/Draggy/sandbox");
+        std::fs::create_dir_all(&packaged).expect("packaged");
+        assert_eq!(sandbox_dir(&bin), bin.join("../lib/Draggy/sandbox"));
+        std::fs::write(bin.join("draggy-sandbox"), "").expect("launcher");
+        assert_eq!(sandbox_dir(&bin), bin);
+    }
 
     /// Answers one request with `length` as Content-Length, then `pieces` of `body` with `pause` after each, then
     /// holds the connection open for a while.

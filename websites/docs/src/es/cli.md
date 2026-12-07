@@ -4,9 +4,6 @@ description: "Ejecutar el agente desde una terminal o un script con draggy run: 
 section: reference
 ---
 
-> [!NOTE]
-> El programa de línea de comandos `draggy` todavía no viene en los instaladores. Llegará en una versión posterior; hasta entonces, los comandos de esta página no funcionan con Draggy instalado.
-
 `draggy run` ejecuta el agente con una sola petición en una carpeta de proyecto, con las herramientas de archivos, los comandos y git de solo lectura, y muestra la respuesta. Habla con un proveedor del catálogo incluido usando una clave del entorno. No lee las claves guardadas en la aplicación ni escribe nada en su carpeta de datos.
 
 ```bash
@@ -15,6 +12,15 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 ```
 
 Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DRAGGY_API_KEY`, o de la variable propia del proveedor, como `OPENAI_API_KEY`. Un proveedor local como Ollama no necesita ninguna.
+
+## Cómo conseguir `draggy`
+
+Los instaladores ponen `draggy` en tu equipo junto con la aplicación, y al actualizar Draggy se actualiza también. `draggy --version` muestra el mismo número de compilación que la aplicación, por ejemplo `draggy build 19`. Una compilación hecha desde el código fuente muestra `draggy dev build`.
+
+> [!PLATFORMS]
+> - Windows: El instalador pone `draggy.exe` en `%LOCALAPPDATA%\Draggy\bin` y añade esa carpeta a tu PATH de usuario. Abre una terminal nueva y ejecuta `draggy --version`. Si desinstalas Draggy, la carpeta sale de tu PATH.
+> - macOS: En **Ajustes > General**, elige **Instalar** junto a **Herramienta de línea de comandos**. macOS te pide la contraseña y después `draggy` funciona en cualquier terminal nueva. Esto pone en `/usr/local/bin` un enlace al programa que está dentro de la aplicación, así que sigue funcionando después de las actualizaciones. Mueve Draggy a Aplicaciones antes de instalarlo, y elige **Quitar** en el mismo sitio antes de borrar Draggy. También puedes crear el enlace a mano con `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy` y quitarlo con `sudo rm /usr/local/bin/draggy`. Si macOS bloquea `draggy` la primera vez, ejecuta el comando `xattr` de [Instalación](doc:installation).
+> - Linux: Los paquetes .deb y .rpm instalan `draggy` en `/usr/bin`, así que funciona en cualquier terminal. La AppImage no puede añadir programas a tu PATH: instala el .deb o el .rpm para usar `draggy`.
 
 ## Opciones
 
@@ -53,11 +59,11 @@ Draggy pregunta en la terminal. `y` permite la llamada una vez, `a` permite la m
 
 ## Entorno aislado
 
-`draggy sandbox` te dice dónde se ejecutan los comandos. `draggy sandbox install` descarga el disco del invitado (unos 155 MB) de las versiones publicadas de Draggy, compara su SHA-256 con el que Draggy tiene fijado y lo descomprime con `zstd`. Necesita acceso a `/dev/kvm` y libkrun en una carpeta `krun` junto a `draggy` o en la carpeta que indique `DRAGGY_KRUN_LIB_DIR`. Con `--from <dir>` toma el mismo archivo de una carpeta en lugar de descargarlo. La VM guarda sus archivos en la carpeta de datos de Draggy.
+`draggy sandbox` te dice dónde se ejecutan los comandos. `draggy sandbox install` descarga el disco del invitado (unos 155 MB) de las versiones publicadas de Draggy, compara su SHA-256 con el que Draggy tiene fijado y lo descomprime con `zstd`. Necesita acceso a `/dev/kvm` y libkrun: en la carpeta que indique `DRAGGY_KRUN_LIB_DIR`, en una carpeta `krun` junto a `draggy` o en `/usr/lib/Draggy/sandbox/krun`, donde lo ponen los paquetes .deb y .rpm. Con `--from <dir>` toma el mismo archivo de una carpeta en lugar de descargarlo. La VM guarda sus archivos en la carpeta de datos de Draggy.
 
 En Windows, `draggy sandbox install` primero instala WSL si falta o si es demasiado antiguo para los contenedores. Te pregunta antes: después Windows pide permisos de administrador, y WSL solo funciona cuando Windows se reinicia. Tras reiniciar, vuelve a ejecutar `draggy sandbox install`. Descarga la imagen (unos 155 MB), comprueba su SHA-256 y la importa en tu propia sesión de WSL, así que ejecútalo con tu usuario, no desde una terminal abierta como administrador. `draggy sandbox` te avisa cuando la virtualización está desactivada o la Plataforma de máquina virtual no está activada, porque entonces WSL no puede arrancar.
 
-Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. El proxy solo se conecta a los puertos 80 y 443, así que un remoto de git por SSH no funciona; usa su dirección https. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` junto a `draggy`, o donde indique `DRAGGY_SANDBOX_LAUNCHER`.
+Cada proyecto tiene su propia VM. Arranca con la ejecución, se detiene tras cinco minutos sin uso y siempre empieza desde un disco limpio: solo duran los cambios en la carpeta del proyecto. La VM no tiene red salvo que pases `--network`. Con esa opción, los comandos solo llegan a internet a través de un proxy que Draggy ejecuta en tu ordenador: solo salen las herramientas que usan las variables `HTTP_PROXY` y `HTTPS_PROXY`, y no se puede llegar a nada de tu red local ni de este ordenador. El proxy solo se conecta a los puertos 80 y 443, así que un remoto de git por SSH no funciona; usa su dirección https. Si un comando de la VM crea un repositorio git, o cambia la configuración, los hooks o los atributos de uno, `draggy run` muestra su ruta en stderr y lo deja donde está: un editor o una terminal que ejecute git ahí podría ejecutar lo que contiene. Si fue la VM la que creó el repositorio, el git de Draggy queda desactivado para ese proyecto hasta que lo borres. La CLI busca el lanzador `draggy-sandbox` donde indique `DRAGGY_SANDBOX_LAUNCHER`, luego junto a `draggy` y luego en `/usr/lib/Draggy/sandbox`, donde lo ponen los paquetes .deb y .rpm.
 
 ## Códigos de salida
 

@@ -4,7 +4,14 @@ import { AccentPicker } from "./AccentPicker";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
-import type { AppSettings, Language, SearchProvider, StorageStats, Workspace } from "../types";
+import type {
+  AppSettings,
+  CliLinkState,
+  Language,
+  SearchProvider,
+  StorageStats,
+  Workspace,
+} from "../types";
 import { swallowed } from "../logger";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
@@ -91,6 +98,8 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
         </Group>
       )}
 
+      <CliLinkGroup t={t} />
+
       <Group>
         <Row label={t("onbRunAgain")} description={t("onbRunAgainHint")}>
           <Button onClick={() => setConfirmSetup(true)}>{t("onbRunAgainButton")}</Button>
@@ -113,6 +122,67 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
       )}
     </Page>
   );
+}
+
+/** macOS only: Install and Remove for the `/usr/local/bin/draggy` link. Main answers null elsewhere, so the row is
+ * not there. The state is read from disk each time the page opens and after each button. */
+function CliLinkGroup({ t }: { t: Translate }) {
+  const [state, setState] = useState<CliLinkState | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    window.draggy?.cliLink
+      ?.state?.()
+      .then(setState)
+      .catch(swallowed("settings", "the main process already logged this call"));
+  }, []);
+
+  if (!state) return null;
+
+  const change = (install: boolean) => {
+    const cliLink = window.draggy?.cliLink;
+    if (!cliLink) return;
+    setBusy(true);
+    (install ? cliLink.install(t("cliLinkPromptInstall")) : cliLink.remove(t("cliLinkPromptRemove")))
+      .then((next) => next && setState(next))
+      .catch(swallowed("settings", "the main process already logged this call"))
+      .finally(() => setBusy(false));
+  };
+
+  const ours = state.link === "linked" || state.link === "stale";
+  const canInstall = !state.blocked && (state.link === "missing" || state.link === "stale");
+  return (
+    <Group>
+      <Row label={t("cliLink")} description={cliLinkLine(state, t)}>
+        {(canInstall || ours) && (
+          <div className="flex gap-2">
+            {canInstall && (
+              <Button onClick={() => change(true)} disabled={busy}>
+                {t("cliLinkInstall")}
+              </Button>
+            )}
+            {ours && (
+              <Button onClick={() => change(false)} disabled={busy}>
+                {t("cliLinkRemove")}
+              </Button>
+            )}
+          </div>
+        )}
+      </Row>
+    </Group>
+  );
+}
+
+/** Only what the user cannot see elsewhere: why a button is missing, what is in the way, or what went wrong. */
+function cliLinkLine(state: CliLinkState, t: Translate): string | undefined {
+  const target = state.target ?? "";
+  if (state.error) return t("cliLinkFailed").replace("{error}", state.error);
+  if (state.link === "taken") return target ? t("cliLinkTakenLink").replace("{target}", target) : t("cliLinkTaken");
+  if (state.link === "linked") return undefined;
+  if (state.blocked === "translocated") return t("cliLinkTranslocated");
+  if (state.blocked === "noProgram") return t("cliLinkNoProgram");
+  if (state.link === "stale") return t("cliLinkStale").replace("{target}", target);
+  return undefined;
 }
 
 /** The running version and the update check. */

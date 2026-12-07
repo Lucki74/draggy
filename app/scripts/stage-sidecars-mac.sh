@@ -18,6 +18,8 @@ version="$(plutil -extract version raw -o - "$pin")"
 vendor="$here/../vendor"
 dir="$here/../src-tauri/binaries"
 mkdir -p "$dir"
+core="$here/../../core"
+version_app="$(plutil -extract version raw -o - "$here/../package.json")"
 suffix() { if [ "$1" = x86_64 ]; then echo "-x64"; fi; }
 
 for arch in $arches; do
@@ -60,10 +62,16 @@ for arch in $arches; do
     chmod u+w "$dir/$tool-$arch-apple-darwin"
     echo "staged $tool from $from ($arch)"
   done
+
+  # The draggy command-line program, with the app's version so `draggy --version` matches the app.
+  DRAGGY_VERSION="$version_app" cargo build --release --quiet --manifest-path "$core/Cargo.toml" -p draggy-cli \
+    --target "$arch-apple-darwin" --target-dir "$core/target"
+  cp -f "$core/target/$arch-apple-darwin/release/draggy" "$dir/draggy-$arch-apple-darwin"
+  echo "built draggy ($arch)"
 done
 
 if [ "$triple" = universal-apple-darwin ]; then
-  for tool in node ffmpeg ffprobe; do
+  for tool in node ffmpeg ffprobe draggy; do
     lipo -create -output "$dir/$tool-universal-apple-darwin" \
       "$dir/$tool-aarch64-apple-darwin" "$dir/$tool-x86_64-apple-darwin"
   done
