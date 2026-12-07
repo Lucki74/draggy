@@ -162,6 +162,7 @@ async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": SAVE_FAILED }));
     }
     mcp::forget_owner(&app, &id);
+    mcp::forget_owner(&app, &draggy_mcp::signin::vault_key(&id));
     host(&app).stop(&id).await;
     Ok(json!({ "success": true }))
 }
@@ -205,12 +206,10 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     let stored = read_object(&app, CONFIG_KEY).await;
     let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
     if on {
-        // A remote server waits to be asked: switching it on must not reach the network yet.
-        if !config::truthy(entry.get("url")) {
-            host(&app)
-                .start(&id, &server_config(&app, &id, &entry))
-                .await;
-        }
+        // Switching a server on is the user asking for it, remote ones included.
+        host(&app)
+            .start(&id, &server_config(&app, &id, &entry))
+            .await;
     } else {
         host(&app).stop(&id).await;
     }
@@ -221,12 +220,9 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 async fn start_enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let stored = read_object(&app, CONFIG_KEY).await;
     let host = host(&app);
+    // A server the user switched on stays on across launches, remote ones included.
     for id in enabled_ids(&app).await {
         let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
-        // A remote server reaches the network, so it waits to be asked.
-        if config::truthy(entry.get("url")) {
-            continue;
-        }
         host.start(&id, &server_config(&app, &id, &entry)).await;
     }
     let servers = host.list().await;
@@ -243,10 +239,18 @@ async fn sign_in(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             return Ok(json!({ "success": false, "error": "That server is not a remote one." }));
         }
     };
-    Ok(match host(&app).sign_in(&id, &url).await {
-        Ok(()) => json!({ "success": true }),
-        Err(error) => json!({ "success": false, "error": error }),
-    })
+    if let Err(error) = host(&app).sign_in(&id, &url).await {
+        return Ok(json!({ "success": false, "error": error }));
+    }
+    // A server switched on before its sign-in could not start yet; it starts now with the new token.
+    if enabled_ids(&app).await.contains(&id) {
+        let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
+        let config = server_config(&app, &id, &entry);
+        let state = host(&app).restart(&id, &config).await;
+        broadcast(&app).await;
+        return Ok(json!({ "success": true, "state": to_value(&state)? }));
+    }
+    Ok(json!({ "success": true }))
 }
 
 async fn sign_out(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

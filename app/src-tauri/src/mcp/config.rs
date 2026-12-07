@@ -121,6 +121,25 @@ pub fn plan_save(
         (Some(Value::String(cmd)), _) | (_, Some(Value::String(cmd))) => cmd.trim().to_owned(),
         _ => String::new(),
     };
+    // A new server under an id in use would replace that server, and deleting it would erase that server's key.
+    let own = |value: Option<&Value>, field: &str| {
+        value
+            .and_then(|value| value.get(field))
+            .and_then(Value::as_str)
+            .map_or("", str::trim)
+            .to_owned()
+    };
+    let taken = known || existing.is_some();
+    if taken
+        && ["url", "package", "command"].into_iter().any(|field| {
+            let new = own(Some(entry), field);
+            !new.is_empty() && new != own(existing, field)
+        })
+    {
+        return Err(format!(
+            "A server called \"{id}\" already exists. Choose another name."
+        ));
+    }
     if !known && url.is_empty() && package.is_empty() && command.is_empty() {
         return Err(format!("There is no server called \"{id}\"."));
     }
@@ -375,6 +394,35 @@ mod tests {
             error.as_deref(),
             Some("There is no server called \"nope\".")
         );
+    }
+
+    #[test]
+    fn a_new_server_cannot_take_an_id_in_use() {
+        let remote = json!({"url": "https://mcp.example.com/mcp"});
+        let catalogue = json!({"enabled": true, "env": {}});
+        assert!(plan_save("notion", &remote, Some(&catalogue), true, |_| false).is_err());
+        assert!(plan_save("notion", &remote, None, true, |_| false).is_err());
+        let other = json!({"url": "https://other.example.com/mcp"});
+        assert!(plan_save("mine", &remote, Some(&other), false, |_| false).is_err());
+        let local = json!({"command": "uvx", "args": ["a"]});
+        let npx = json!({"command": "npx"});
+        assert!(plan_save("local-a", &npx, Some(&local), false, |_| false).is_err());
+        let package = json!({"package": "pkg-b"});
+        let stored = json!({"package": "pkg-a"});
+        assert!(plan_save("mine", &package, Some(&stored), false, |_| false).is_err());
+    }
+
+    #[test]
+    fn an_edit_keeps_its_id() {
+        let stored = json!({"url": "https://mcp.example.com/mcp", "enabled": false});
+        let edit = json!({"url": "https://mcp.example.com/mcp", "enabled": true});
+        assert!(plan_save("mine", &edit, Some(&stored), false, |_| false).is_ok());
+        let local = json!({"command": "uvx", "args": ["a"]});
+        let edit = json!({"command": "uvx", "args": ["b"], "env": {"K": "v"}});
+        assert!(plan_save("local-a", &edit, Some(&local), false, |_| false).is_ok());
+        let edit = json!({"enabled": true});
+        let stored = json!({"enabled": false});
+        assert!(plan_save("github", &edit, Some(&stored), true, |_| false).is_ok());
     }
 
     #[test]

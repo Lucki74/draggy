@@ -288,21 +288,64 @@ async fn index_folder(
     let files: Vec<FileInfo> = blocking(move || scan::walk(&walk_root))
         .await
         .map_err(text)?;
+    let total = files.len();
+    let outcome = index_files(
+        dir,
+        embedder,
+        source_id,
+        &files,
+        model,
+        MAX_INDEXED_CHUNKS,
+        |position, path| emit_progress(app, "indexing", position, total, path),
+    )
+    .await?;
+    if outcome["success"] != json!(true) {
+        return Ok(outcome);
+    }
+    emit_progress(app, "done", total, total, &root);
+    app.state::<AppState>()
+        .diag
+        .info("library", "index run finished", Some(outcome.clone()));
+    Ok(outcome)
+}
+
+/// Indexes a source's files: unchanged ones keep their rows, and once the library holds `ceiling` passages no new
+/// ones are embedded. Only files gone from disk lose their rows. Stops early only when embedding keeps failing.
+async fn index_files<E: Embedder>(
+    dir: &Path,
+    embedder: &E,
+    source_id: i64,
+    files: &[FileInfo],
+    model: &str,
+    ceiling: i64,
+    progress: impl Fn(usize, &Path),
+) -> Result<Value, String> {
     let mut existing: HashMap<String, FileRow> =
         db(dir, move |s| s.existing_files(source_id)).await?;
+    let on_disk: HashSet<String> = files
+        .iter()
+        .map(|file| file.path.to_string_lossy().into_owned())
+        .collect();
+    let gone: Vec<i64> = existing
+        .iter()
+        .filter(|(path, _)| !on_disk.contains(*path))
+        .map(|(_, row)| row.id)
+        .collect();
+    for id in gone {
+        db(dir, move |s| s.drop_file(id)).await?;
+    }
 
     let (mut indexed, mut skipped, mut failed, mut chunks) = (0_u64, 0_u64, 0_u64, 0_i64);
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut full = false;
     for (position, file) in files.iter().enumerate() {
-        let path_key = file.path.to_string_lossy().into_owned();
-        // The file is marked seen before the ceiling check, so the file that hits the ceiling keeps its rows.
-        seen.insert(path_key.clone());
-        if db(dir, |s| s.total_chunks()).await? >= MAX_INDEXED_CHUNKS {
-            break;
+        progress(position + 1, &file.path);
+        let previous = existing.remove(&*file.path.to_string_lossy());
+        if !unchanged(previous.as_ref(), file, model)
+            && db(dir, |s| s.total_chunks()).await? >= ceiling
+        {
+            full = true;
+            continue;
         }
-        emit_progress(app, "indexing", position + 1, files.len(), &file.path);
-
-        let previous = existing.remove(&path_key);
         match index_file(dir, embedder, source_id, file, model, previous).await {
             Ok((true, count)) => {
                 skipped += 1;
@@ -326,22 +369,19 @@ async fn index_folder(
         }
     }
 
-    // Files that left the folder lose their rows; files past the chunk ceiling are not seen, so their rows go.
-    for (path, row) in existing {
-        if !seen.contains(&path) {
-            db(dir, move |s| s.drop_file(row.id)).await?;
-        }
-    }
-    emit_progress(app, "done", files.len(), files.len(), &root);
-    app.state::<AppState>().diag.info(
-        "library",
-        "index run finished",
-        Some(json!({ "indexed": indexed, "skipped": skipped, "failed": failed, "chunks": chunks, "files": files.len() })),
-    );
     Ok(json!({
         "success": true, "indexed": indexed, "skipped": skipped, "failed": failed,
-        "chunks": chunks, "files": files.len(),
+        "chunks": chunks, "files": files.len(), "ceiling": full,
     }))
+}
+
+/// True when the stored rows still match the file on disk and the model that would embed it now.
+fn unchanged(previous: Option<&FileRow>, file: &FileInfo, model: &str) -> bool {
+    previous.is_some_and(|row| {
+        row.mtime == file.mtime
+            && row.size == file.size as i64
+            && row.model.as_deref() == Some(model)
+    })
 }
 
 fn emit_progress(app: &AppHandle, phase: &str, current: usize, total: usize, file: &Path) {
@@ -370,7 +410,7 @@ async fn index_file<E: Embedder>(
 ) -> Result<(bool, i64), Failure> {
     if let Some(row) = previous
         .as_ref()
-        .filter(|row| row.mtime == file.mtime && row.size == file.size as i64)
+        .filter(|row| unchanged(Some(*row), file, model))
     {
         return Ok((true, row.chunks));
     }
@@ -406,9 +446,10 @@ async fn index_file<E: Embedder>(
     let count = passages.len() as i64;
     let path_text = file.path.to_string_lossy().into_owned();
     let (mtime, size) = (file.mtime, file.size as i64);
+    let model = model.to_owned();
     db(dir, move |s| {
         s.write_file(
-            source_id, &path_text, mtime, size, &passages, &vectors, old_id,
+            source_id, &path_text, mtime, size, &passages, &vectors, &model, old_id,
         )
     })
     .await
@@ -445,7 +486,7 @@ async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
     let dir = data_dir(&app);
     let prepared = db(&dir, move |s| {
-        if s.matrix()?.ids.is_empty() {
+        if s.total_chunks()? == 0 {
             return Ok(Prepared::Empty);
         }
         let source_id = match source.as_deref() {
@@ -486,7 +527,7 @@ async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let scaled = if limit == 0 { 6 } else { limit.clamp(1, 20) };
     let wanted = usize::try_from(scaled).unwrap_or(6);
     let results = db(&dir, move |s| {
-        let vector_hits = rank_chunks(&vector, s.matrix()?, CANDIDATE_DEPTH, source_id);
+        let vector_hits = rank_chunks(&vector, s.matrix(&model)?, CANDIDATE_DEPTH, source_id);
         let keyword = s.keyword_candidates(&query, source_id, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
@@ -608,6 +649,102 @@ mod tests {
         let outcome = index_file(dir.path(), &fake, source_id, &info, "nomic", None).await;
         assert!(matches!(outcome, Ok((false, count)) if count > 0));
         assert!(fake.calls.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// Writes `names` as notes in `dir` and returns them as the walk would.
+    fn notes(dir: &Path, names: &[&str]) -> Vec<FileInfo> {
+        let body = "Payment is due within thirty days of the invoice date. ".repeat(4);
+        names
+            .iter()
+            .map(|name| {
+                let path = dir.join(name);
+                std::fs::write(&path, &body).expect("write note");
+                FileInfo {
+                    path,
+                    mtime: 1,
+                    size: body.len() as u64,
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_full_library_keeps_the_rows_of_unchanged_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let mut files = notes(dir.path(), &["a.md", "b.md", "c.md"]);
+        let stored = || db(dir.path(), move |s| s.existing_files(source_id));
+        index_files(
+            dir.path(),
+            &fake,
+            source_id,
+            &files,
+            "nomic",
+            i64::MAX,
+            |_, _| {},
+        )
+        .await
+        .expect("first run");
+        assert_eq!(stored().await.expect("rows").len(), 3);
+
+        // A ceiling of nothing: the library is full before the run starts.
+        files.extend(notes(dir.path(), &["d.md"]));
+        let outcome = index_files(dir.path(), &fake, source_id, &files, "nomic", 0, |_, _| {})
+            .await
+            .expect("full run");
+        assert_eq!(outcome["skipped"], json!(3));
+        assert_eq!(outcome["indexed"], json!(0));
+        assert_eq!(outcome["ceiling"], json!(true));
+        assert_eq!(stored().await.expect("rows").len(), 3);
+
+        files.remove(0);
+        index_files(dir.path(), &fake, source_id, &files, "nomic", 0, |_, _| {})
+            .await
+            .expect("run after a delete");
+        assert_eq!(stored().await.expect("rows").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_new_embedding_model_embeds_unchanged_files_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let files = notes(dir.path(), &["a.md"]);
+        let run = |model: &'static str| {
+            index_files(
+                dir.path(),
+                &fake,
+                source_id,
+                &files,
+                model,
+                i64::MAX,
+                |_, _| {},
+            )
+        };
+        run("nomic").await.expect("first model");
+        assert_eq!(run("nomic").await.expect("same model")["skipped"], json!(1));
+        let outcome = run("mxbai").await.expect("new model");
+        assert_eq!(outcome["indexed"], json!(1));
+        let rows = db(dir.path(), move |s| s.existing_files(source_id))
+            .await
+            .expect("rows");
+        assert_eq!(
+            rows.values().next().and_then(|row| row.model.as_deref()),
+            Some("mxbai")
+        );
     }
 
     #[tokio::test]

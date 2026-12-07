@@ -168,24 +168,6 @@
           "docs": "https://www.npmjs.com/package/@modelcontextprotocol/server-postgres"
         },
         {
-          "id": "sqlite",
-          "name": "SQLite",
-          "description": "Query and inspect SQLite database files on this machine.",
-          "package": "mcp-server-sqlite-npx",
-          "site": "https://www.sqlite.org",
-          "args": [],
-          "arguments": [
-            {
-              "key": "database",
-              "label": "Path to SQLite file",
-              "placeholder": "C:\\Users\\you\\data.db",
-              "required": true
-            }
-          ],
-          "env": [],
-          "docs": "https://www.npmjs.com/package/mcp-server-sqlite-npx"
-        },
-        {
           "id": "supabase",
           "name": "Supabase",
           "description": "Manage Supabase projects, run queries and inspect tables.",

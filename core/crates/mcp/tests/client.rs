@@ -97,6 +97,52 @@ fn a_crash_nobody_asked_about_is_logged_and_the_server_leaves_the_list() {
 }
 
 #[test]
+fn a_crash_nobody_asked_about_is_announced() {
+    run(async {
+        let fake = Fake::new(Vec::new());
+        let mut servers = Servers::new(
+            FakeHttp { fake },
+            DyingLauncher,
+            Arc::new(Recorder::default()),
+            installed_ports(),
+        );
+        let crashes = servers.crashes();
+
+        let state = servers.start("memory", &memory_config()).await;
+        assert_eq!(state.status, "ready", "{state:?}");
+
+        tokio::time::timeout(Duration::from_secs(5), crashes.notified())
+            .await
+            .expect("the crash is announced");
+        assert!(servers.list().is_empty());
+    });
+}
+
+#[test]
+fn a_stop_is_not_announced_as_a_crash() {
+    run(async {
+        let fake = Fake::new(vec![session(json!({"replies": [init(), list(&["note"])]}))]);
+        let mut servers = Servers::new(
+            FakeHttp { fake: fake.clone() },
+            FakeLauncher { fake: fake.clone() },
+            Arc::new(Recorder::default()),
+            installed_ports(),
+        );
+        let crashes = servers.crashes();
+        fake.begin_session();
+        let state = servers.start("memory", &memory_config()).await;
+        assert_eq!(state.status, "ready", "{state:?}");
+
+        servers.stop("memory").await;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), crashes.notified())
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn an_interface_past_the_size_limit_is_not_handed_over() {
     run(async {
         let markup = "x".repeat(256 * 1024 + 1);

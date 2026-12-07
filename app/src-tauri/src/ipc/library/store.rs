@@ -60,6 +60,8 @@ pub struct FileRow {
     pub mtime: i64,
     pub size: i64,
     pub chunks: i64,
+    /// The embedding model that made the file's vectors. None for rows an older build wrote.
+    pub model: Option<String>,
 }
 
 /// A passage found by search, with the cosine score when the vector arm found it.
@@ -74,7 +76,8 @@ pub struct Hit {
 
 pub struct Store {
     conn: Connection,
-    matrix: Option<Matrix>,
+    /// The vectors of one embedding model, built on first search and dropped on every write.
+    matrix: Option<(String, Matrix)>,
 }
 
 fn now_ms() -> i64 {
@@ -125,6 +128,18 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        // Vectors from two embedding models cannot be compared, so each file records the model that made its vectors.
+        if conn
+            .prepare("SELECT embed_model FROM library_files LIMIT 0")
+            .is_err()
+        {
+            conn.execute_batch("ALTER TABLE library_files ADD COLUMN embed_model TEXT")?;
+            conn.execute(
+                "UPDATE library_files SET embed_model =
+                   COALESCE((SELECT value FROM library_meta WHERE key = 'embed_model'), ?1)",
+                params![DEFAULT_EMBED_MODEL],
+            )?;
+        }
         let started = std::time::Instant::now();
         if let Err(error) = super::research::init(&conn) {
             tracing::error!(target: super::research::SCOPE, error = %error, "schema setup failed");
@@ -190,7 +205,7 @@ impl Store {
 
     pub fn existing_files(&self, source_id: i64) -> Result<HashMap<String, FileRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, path, mtime, size, chunks FROM library_files WHERE source_id = ?1",
+            "SELECT id, path, mtime, size, chunks, embed_model FROM library_files WHERE source_id = ?1",
         )?;
         let rows = stmt.query_map(params![source_id], |row| {
             Ok((
@@ -200,6 +215,7 @@ impl Store {
                     mtime: row.get(2)?,
                     size: row.get(3)?,
                     chunks: row.get(4)?,
+                    model: row.get(5)?,
                 },
             ))
         })?;
@@ -221,6 +237,7 @@ impl Store {
         size: i64,
         chunks: &[Chunk],
         vectors: &[Vec<f32>],
+        model: &str,
         existing: Option<i64>,
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -228,9 +245,9 @@ impl Store {
             remove_file_rows(&tx, old)?;
         }
         tx.execute(
-            "INSERT INTO library_files (source_id, path, mtime, size, chunks, indexed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![source_id, path, mtime, size, chunks.len() as i64, now_ms()],
+            "INSERT INTO library_files (source_id, path, mtime, size, chunks, indexed_at, embed_model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![source_id, path, mtime, size, chunks.len() as i64, now_ms(), model],
         )?;
         let file_id = tx.last_insert_rowid();
         for (position, (chunk, vector)) in chunks.iter().zip(vectors).enumerate() {
@@ -372,24 +389,26 @@ impl Store {
     }
 
     /// The matrix of every vector, built on first use after a write. Rows of another width are skipped.
-    pub fn matrix(&mut self) -> Result<&Matrix> {
-        if self.matrix.is_none() {
-            let built = self.build_matrix()?;
-            self.matrix = Some(built);
+    /// The vectors `model` made. A query embedded by one model is compared only with passages that model embedded.
+    pub fn matrix(&mut self, model: &str) -> Result<&Matrix> {
+        if self.matrix.as_ref().is_none_or(|(built, _)| built != model) {
+            let built = self.build_matrix(model)?;
+            self.matrix = Some((model.to_owned(), built));
         }
         match &self.matrix {
-            Some(matrix) => Ok(matrix),
+            Some((_, matrix)) => Ok(matrix),
             None => unreachable!("matrix was just built"),
         }
     }
 
-    fn build_matrix(&self) -> Result<Matrix> {
+    fn build_matrix(&self, model: &str) -> Result<Matrix> {
         let mut stmt = self.conn.prepare(
             "SELECT c.id, c.embedding, f.source_id
              FROM library_chunks c JOIN library_files f ON f.id = c.file_id
+             WHERE f.embed_model = ?1
              ORDER BY c.id",
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![model], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, Vec<u8>>(1)?,
@@ -499,6 +518,7 @@ mod tests {
                 10,
                 &chunks,
                 &[vec![1.0, 0.0]],
+                "nomic",
                 None,
             )
             .expect("write");
@@ -507,10 +527,48 @@ mod tests {
             store.keyword_candidates("payment", Some(source), 5).len(),
             1
         );
-        assert_eq!(store.matrix().expect("matrix").dim, 2);
+        assert_eq!(store.matrix("nomic").expect("matrix").dim, 2);
         store.remove_source(source).expect("remove");
         assert_eq!(store.total_chunks().expect("count"), 0);
         assert!(store.list_sources(None).expect("list").is_empty());
+    }
+
+    #[test]
+    fn search_vectors_come_only_from_the_query_model() {
+        let mut store = Store::open_memory().expect("open");
+        let source = store
+            .ensure_source("C:/docs", DEFAULT_WORKSPACE)
+            .expect("source");
+        let chunk = |text: &str| Chunk {
+            heading: String::new(),
+            text: text.to_owned(),
+        };
+        let mut write = |path: &str, vector: Vec<f32>, model: &str| {
+            store
+                .write_file(source, path, 1, 1, &[chunk(path)], &[vector], model, None)
+                .expect("write");
+        };
+        write("C:/docs/old.md", vec![1.0, 0.0], "nomic");
+        write("C:/docs/new.md", vec![0.0, 1.0], "mxbai");
+        let ids = |store: &mut Store, model: &str| store.matrix(model).expect("matrix").ids.len();
+        assert_eq!(ids(&mut store, "mxbai"), 1);
+        assert_eq!(ids(&mut store, "nomic"), 1);
+        assert_eq!(ids(&mut store, "other"), 0);
+    }
+
+    #[test]
+    fn rows_from_before_the_model_column_take_the_stored_model() {
+        let conn = Connection::open_in_memory().expect("open");
+        conn.execute_batch(SCHEMA).expect("old schema");
+        conn.execute_batch(
+            "INSERT INTO library_sources (path, added_at) VALUES ('C:/docs', 0);
+             INSERT INTO library_files (source_id, path, mtime, size, indexed_at) VALUES (1, 'C:/docs/a.md', 1, 1, 0);
+             INSERT INTO library_meta (key, value) VALUES ('embed_model', 'mxbai');",
+        )
+        .expect("old rows");
+        let store = Store::init(conn).expect("migrates");
+        let files = store.existing_files(1).expect("files");
+        assert_eq!(files["C:/docs/a.md"].model.as_deref(), Some("mxbai"));
     }
 
     #[test]

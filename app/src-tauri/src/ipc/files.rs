@@ -1050,15 +1050,7 @@ fn file_target(
     filename: &str,
     chat: Option<&str>,
 ) -> Result<(String, PathBuf), String> {
-    let safe = base_name(filename);
-    if safe.is_empty() || safe == "." || safe == ".." {
-        return Err("That file name is not usable.".to_owned());
-    }
-    if is_executable(&safe) {
-        return Err(format!(
-            "Refused to write {safe}: Draggy does not create executable or script files that Windows would run on a double-click. Use a .txt or .md extension instead."
-        ));
-    }
+    let safe = generated_name(filename)?;
     let dir = match chat {
         Some(id) => chat_dir(&s.chats, id).ok_or_else(|| "That chat has no folder.".to_owned())?,
         None => created_dir(&s.data),
@@ -1066,6 +1058,21 @@ fn file_target(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let filepath = dir.join(&safe);
     Ok((safe, filepath))
+}
+
+/// The bare name a generated file is saved under, or why the name is refused.
+fn generated_name(filename: &str) -> Result<String, String> {
+    let safe = base_name(filename);
+    // On Windows a colon names a drive (`D:x.md` joins to that drive's current folder) or an NTFS stream.
+    if safe.is_empty() || safe == "." || safe == ".." || safe.contains(':') {
+        return Err("That file name is not usable.".to_owned());
+    }
+    if is_executable(&safe) {
+        return Err(format!(
+            "Refused to write {safe}: Draggy does not create executable or script files that Windows would run on a double-click. Use a .txt or .md extension instead."
+        ));
+    }
+    Ok(safe)
 }
 
 /// A PDF is printed by WebView2, so the target is resolved first and the print window opens after.
@@ -1424,6 +1431,16 @@ mod tests {
         assert_eq!(base_name(r"a\b\c.txt"), "c.txt");
         assert_eq!(base_name("a/b/"), "b");
         assert_eq!(base_name(""), "");
+    }
+
+    #[test]
+    fn generated_names_with_a_drive_or_stream_are_refused() {
+        assert_eq!(generated_name(r"sub\notes.md").as_deref(), Ok("notes.md"));
+        assert!(generated_name("D:x.md").is_err());
+        assert!(generated_name(r"sub\C:x.md").is_err());
+        assert!(generated_name("notes.txt:hidden").is_err());
+        assert!(generated_name("..").is_err());
+        assert!(generated_name("run.ps1").is_err());
     }
 
     #[test]

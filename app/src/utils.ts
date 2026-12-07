@@ -33,6 +33,14 @@ export const isBinary = (str: string): boolean => {
   return CONTROL_CHARS_RE.test(str);
 };
 
+/** The text of a file's bytes. Windows saves "Unicode" text as UTF-16, which its byte order mark gives away. */
+export const decodeText = (bytes: Uint8Array): string => {
+  let encoding = "utf-8";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = "utf-16be";
+  return new TextDecoder(encoding).decode(bytes);
+};
+
 export function sanitizeContent(content: string): string {
   if (isBinary(content)) {
     return "[File content or binary data detected and hidden for clarity]";

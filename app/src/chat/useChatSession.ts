@@ -47,7 +47,7 @@ import {
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
-import { isBinary, writeLocalStorage } from "../utils";
+import { decodeText, isBinary, writeLocalStorage } from "../utils";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
 import type {
     AppSettings,
@@ -460,7 +460,7 @@ export function useChatSession({
                     continue;
                 }
 
-                const content = await file.text();
+                const content = decodeText(new Uint8Array(await file.arrayBuffer()));
                 if (isBinary(content)) {
                     rejected.push(`${file.name} - ${t("unsupportedFile")}`);
                     continue;
