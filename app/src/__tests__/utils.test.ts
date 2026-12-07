@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyText, createFileProgressTracker, isBinary, plainPreview } from "../utils";
+import { copyText, createFileProgressTracker, decodeText, isBinary, plainPreview } from "../utils";
 
 describe("tracking a multi-file download", () => {
   it("reports a simple single-file download plainly", () => {
@@ -130,5 +130,29 @@ describe("telling binary data from text", () => {
   it("flags control characters and replacement characters", () => {
     expect(isBinary("PK archive")).toBe(true);
     expect(isBinary("broken � bytes")).toBe(true);
+  });
+});
+
+describe("reading an attached text file", () => {
+  const text = "Quarter,Total\nQ1,Ünïcode";
+  const utf16 = (bigEndian: boolean) => {
+    const bytes = bigEndian ? [0xfe, 0xff] : [0xff, 0xfe];
+    for (let i = 0; i < text.length; i += 1) {
+      const unit = text.charCodeAt(i);
+      bytes.push(...(bigEndian ? [unit >> 8, unit & 0xff] : [unit & 0xff, unit >> 8]));
+    }
+    return new Uint8Array(bytes);
+  };
+
+  it("reads UTF-16 with a byte order mark as text", () => {
+    expect(decodeText(utf16(false))).toBe(text);
+    expect(decodeText(utf16(true))).toBe(text);
+    expect(isBinary(decodeText(utf16(false)))).toBe(false);
+  });
+
+  it("reads UTF-8 with or without its mark", () => {
+    const plain = new TextEncoder().encode(text);
+    expect(decodeText(plain)).toBe(text);
+    expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, ...plain]))).toBe(text);
   });
 });

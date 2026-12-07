@@ -1230,6 +1230,23 @@ fn attachments_recognise_an_image_by_extension_when_the_type_is_missing() {
     assert_eq!(wire.images, vec!["CCC".to_string()]);
 }
 
+#[test]
+fn a_past_turns_signed_thinking_is_left_out_and_a_thread_id_kept() {
+    let mut message = assistant("hello");
+    message.provider_state = Some(serde_json::json!({
+        "instanceId": "anthropic",
+        "state": {"blocks": [{"type": "thinking", "thinking": "t", "signature": "sig-past"}]},
+    }));
+    assert_eq!(to_wire_message(&message, true, false).provider_state, None);
+
+    let thread = serde_json::json!({"instanceId": "codex", "state": {"threadId": "th-1"}});
+    message.provider_state = Some(thread.clone());
+    assert_eq!(
+        to_wire_message(&message, true, false).provider_state,
+        Some(thread)
+    );
+}
+
 fn attachment(name: &str, kind: &str, content: &str) -> draggy_agent::task_manager::Attachment {
     draggy_agent::task_manager::Attachment {
         name: name.to_string(),

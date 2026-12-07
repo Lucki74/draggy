@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -44,6 +44,8 @@ struct Shared {
     exited: AtomicBool,
     exit_logged: AtomicBool,
     failure: Mutex<Option<String>>,
+    /// Told when the process ends without a stop, so the owner can drop it from what it reports.
+    crashed: Arc<Notify>,
 }
 
 impl Shared {
@@ -83,7 +85,7 @@ pub struct Conn<P: Process> {
 
 impl<P: Process> Conn<P> {
     /// Takes over a started process and begins reading its output. Needs a running tokio runtime.
-    pub fn spawn(id: &str, process: P, log: Arc<dyn Log>) -> Self {
+    pub fn spawn(id: &str, process: P, log: Arc<dyn Log>, crashed: Arc<Notify>) -> Self {
         let shared = Arc::new(Shared {
             id: id.to_owned(),
             scope: scope_for(id),
@@ -94,6 +96,7 @@ impl<P: Process> Conn<P> {
             exited: AtomicBool::new(false),
             exit_logged: AtomicBool::new(false),
             failure: Mutex::new(None),
+            crashed,
         });
         let process = Arc::new(process);
         let reader = tokio::spawn(pump(shared.clone(), process.clone()));
@@ -377,6 +380,7 @@ fn finish(shared: &Shared, code: Option<i32>) {
                 "stderr": shared.stderr_dump(),
             }),
         );
+        shared.crashed.notify_one();
     }
 
     let code_text = code.map_or_else(|| "null".to_owned(), |code| code.to_string());

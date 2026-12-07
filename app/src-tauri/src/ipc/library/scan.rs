@@ -168,14 +168,52 @@ pub fn read_text(path: &Path) -> Result<String, String> {
             .unwrap_or_default();
         extract_text(&name, &bytes).map_err(|error| error.to_string())?
     } else {
-        String::from_utf8_lossy(&bytes).into_owned()
+        decode_text(&bytes)
     };
     Ok(text.chars().take(DOCUMENT_TEXT_LIMIT).collect())
+}
+
+/// Text bytes as a string. Windows saves "Unicode" text as UTF-16, which its byte order mark gives away.
+fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| unit(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_text_with_a_byte_order_mark_is_read_as_text() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let text = "Quarter,Total\nQ1,Ünïcode";
+        let le: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let be: Vec<u8> = [0xFE, 0xFF]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect();
+        for (name, bytes) in [("le.csv", le), ("be.csv", be)] {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).expect("write");
+            assert_eq!(read_text(&path).expect("read"), text, "{name}");
+        }
+    }
 
     #[test]
     fn only_listed_extensions_are_eligible() {

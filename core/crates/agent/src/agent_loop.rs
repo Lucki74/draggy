@@ -493,9 +493,21 @@ pub fn to_wire_message_with_videos(
         },
         thinking: (!thinking.is_empty()).then_some(thinking),
         images,
-        provider_state: message.provider_state.clone().filter(is_truthy),
+        provider_state: message
+            .provider_state
+            .clone()
+            .filter(|state| is_truthy(state) && !signs_thinking(state)),
         ..WireMessage::default()
     }
+}
+
+/// Signed thinking binds the exact request it answered, which later turns rewrite, so the API refuses it there.
+/// Only the turn under way replays it; an account's thread id stays.
+fn signs_thinking(tagged: &Value) -> bool {
+    tagged
+        .get("state")
+        .and_then(|state| state.get("blocks"))
+        .is_some_and(Value::is_array)
 }
 
 /// `toWireMessage` keeps a provider state whenever it is truthy, of whatever shape the provider wrote.
