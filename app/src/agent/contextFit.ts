@@ -6,13 +6,34 @@ interface FitMessage {
   content: string;
   thinking?: string;
   images?: string[];
+  tool_calls?: unknown[];
 }
 
-/** The ratio the engine's last real count gives, held between 1.5 and 4. Four is the old guess, and
- * code, JSON and non-English text run well under it. */
+/** A native tool call as the request carries it: JSON with its arguments, a whole file for `create_file`. */
+export function callsText(message: { tool_calls?: unknown[] }): string {
+  return message.tool_calls?.length ? JSON.stringify(message.tool_calls) : "";
+}
+
+/** Characters a token is worth before anything was counted. Code, JSON and non-English text run well
+ * under four, and guessing high lets a small window overflow before it folds. */
+export const FALLBACK_CHARS_PER_TOKEN = 3;
+
+/** The ratio the engine's last real count gives, held between 1.5 and 4. */
 export function charsPerToken(checkpoint: { tokens: number; chars: number } | null | undefined): number {
-  if (!checkpoint || checkpoint.tokens <= 0 || checkpoint.chars <= 0) return 4;
+  if (!checkpoint || checkpoint.tokens <= 0 || checkpoint.chars <= 0) return FALLBACK_CHARS_PER_TOKEN;
   return Math.min(4, Math.max(1.5, checkpoint.chars / checkpoint.tokens));
+}
+
+/** The last real count per model, so the next turn and the fold after it start from it. */
+const learnedRatios = new Map<string, number>();
+
+export function learnRatio(model: string, checkpoint: { tokens: number; chars: number }): void {
+  if (checkpoint.tokens > 0 && checkpoint.chars > 0) learnedRatios.set(model, charsPerToken(checkpoint));
+}
+
+/** Characters per token for `model`: its last real count, else the cautious fallback. */
+export function ratioFor(model: string): number {
+  return learnedRatios.get(model) ?? FALLBACK_CHARS_PER_TOKEN;
 }
 
 /** A llama-server refusal of a prompt longer than the loaded window. */
@@ -40,7 +61,11 @@ export function readOverflow(text: string): number | null {
 }
 
 const size = (message: FitMessage, toolChars = 0) =>
-  toolChars + message.content.length + (message.thinking?.length ?? 0) + (message.images?.length ?? 0) * 4000;
+  toolChars +
+  message.content.length +
+  (message.thinking?.length ?? 0) +
+  callsText(message).length +
+  (message.images?.length ?? 0) * 4000;
 
 const total = (wire: FitMessage[], toolChars: number) =>
   wire.reduce((sum, message) => sum + size(message), toolChars);

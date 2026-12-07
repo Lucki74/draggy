@@ -73,6 +73,36 @@
         ]
       },
       "expected": 2
+    },
+    {
+      "name": "native tool calls count as the JSON the request carries",
+      "input": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "say",
+            "tool_calls": [
+              {
+                "id": "call_0",
+                "function": {
+                  "name": "create_file",
+                  "arguments": {
+                    "path": "a.txt",
+                    "content": "line one\n\"two\" 😀"
+                  }
+                }
+              },
+              {
+                "function": {
+                  "name": "list_files",
+                  "arguments": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": 166
     }
   ]
 }

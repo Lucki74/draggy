@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentHost, AgentRequest, AgentResult } from "../agent/agentLoop";
 import type { AppSettings, ChatSession, CompactionState, Message, MessageVersion } from "../types";
 
@@ -67,7 +67,8 @@ vi.mock("../llama", async (importOriginal) => {
 });
 
 const { createTaskManager } = await import("../agent/taskManager");
-const { CHARS_PER_TOKEN, COMPACT_RESERVE_SHARE, conversationChars } = await import("../agent/compaction");
+const { COMPACT_RESERVE_SHARE, conversationChars } = await import("../agent/compaction");
+const { FALLBACK_CHARS_PER_TOKEN } = await import("../agent/contextFit");
 const { contextSizeFor, forgetContextSize } = await import("../llama");
 const { engineFailure } = await import("../ai/engineErrors");
 import type { TaskHost } from "../agent/taskManager";
@@ -160,7 +161,7 @@ describe("a fold the user asks for", () => {
 
   it("shows a running marker under the last reply, then how much it folded", async () => {
     const { sessions, host } = createHost();
-    seed(sessions, longChat(3, 400));
+    seed(sessions, longChat(3, 300));
 
     const manager = createTaskManager(host);
     const outcome = manager.compact("chat");
@@ -177,7 +178,7 @@ describe("a fold the user asks for", () => {
 
   it("counts only what a fold that stopped partway reached", async () => {
     const { sessions, host } = createHost();
-    seed(sessions, longChat(3, 400));
+    seed(sessions, longChat(3, 300));
 
     const manager = createTaskManager(host);
     const outcome = manager.compact("chat");
@@ -403,8 +404,8 @@ describe("a conversation that keeps growing", () => {
       // Sized the way a real pass sizes its window, from everything the turn sends.
       const { request, host: agent, resolve } = turns[turns.length - 1];
       const wireChars = FIXED_CHARS + conversationChars(request.messages, request.compaction);
-      loaded = contextSizeFor(request.model, wireChars, MAX_CONTEXT);
-      expect(wireChars / CHARS_PER_TOKEN).toBeLessThan(loaded);
+      loaded = contextSizeFor(request.model, wireChars / FALLBACK_CHARS_PER_TOKEN, MAX_CONTEXT);
+      expect(wireChars / FALLBACK_CHARS_PER_TOKEN).toBeLessThan(loaded);
 
       agent.onPatch({ content: "a".repeat(12_000), textContent: "", steps: [] });
       resolve(finished());
@@ -412,7 +413,7 @@ describe("a conversation that keeps growing", () => {
       await settle();
 
       if (folding.length > 0) {
-        foldedAtTokens = conversationChars(sessions.get("chat")!.messages) / CHARS_PER_TOKEN;
+        foldedAtTokens = conversationChars(sessions.get("chat")!.messages) / FALLBACK_CHARS_PER_TOKEN;
       }
     }
 
@@ -421,6 +422,70 @@ describe("a conversation that keeps growing", () => {
     expect(foldedAtTokens!).toBeGreaterThan(MAX_CONTEXT * (1 - COMPACT_RESERVE_SHARE) * 0.95);
     expect(foldedAtTokens!).toBeLessThan(MAX_CONTEXT);
   }, 30_000);
+});
+
+describe("a small window whose tokenizer runs under four characters a token", () => {
+  const WINDOW = 4096;
+  let charsPerToken = 2.5;
+  const realTokens = (chars: number) => Math.ceil(chars / charsPerToken);
+
+  /** The built-in engine running the chat model, with a tokenizer that gives `ratio` characters a token. */
+  function installEngine(counts: boolean, ratio: number) {
+    charsPerToken = ratio;
+    const asked: string[] = [];
+    vi.stubGlobal("window", {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      draggy: { gguf: { status: async () => ({ running: true, model: "qwen3:8b", contextSize: WINDOW }) } },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        asked.push(url);
+        if (!counts) return new Response("", { status: 500 });
+        const { content } = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ tokens: new Array(realTokens(content.length)).fill(1) }), { status: 200 });
+      }),
+    );
+    return asked;
+  }
+
+  /** Turns of 1400 characters until the first fold; every request sent before it has to fit the window. */
+  async function tokensAtFold(): Promise<number> {
+    const { sessions, host } = createHost({ fixedContextSize: WINDOW });
+    const manager = createTaskManager(host);
+
+    for (let turn = 0; turn < 40; turn++) {
+      manager.send("chat", "q".repeat(400));
+      await settle();
+      const { request, host: agent, resolve } = turns[turns.length - 1];
+      expect(realTokens(conversationChars(request.messages, request.compaction))).toBeLessThanOrEqual(WINDOW);
+
+      agent.onPatch({ content: "a".repeat(1000), textContent: "", steps: [] });
+      resolve(finished());
+      for (let tick = 0; tick < 4; tick++) await settle();
+      if (folding.length > 0) return realTokens(conversationChars(sessions.get("chat")!.messages));
+    }
+    throw new Error("never folded");
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("folds at the engine's own count, once the conversation passes the fold point", async () => {
+    // At two a token, folding at the fallback's three would send 4608 tokens into the 4096 window.
+    const asked = installEngine(true, 2);
+    const tokens = await tokensAtFold();
+
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((url) => url === "draggy-ai://tokenize")).toBe(true);
+    expect(tokens).toBeGreaterThan(WINDOW * (1 - COMPACT_RESERVE_SHARE));
+    expect(tokens).toBeLessThan(WINDOW);
+  });
+
+  it("still folds before it overflows when the engine cannot count", async () => {
+    installEngine(false, 2.5);
+    expect(await tokensAtFold()).toBeLessThan(WINDOW);
+  });
 });
 
 describe("sending while a fold is running", () => {

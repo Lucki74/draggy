@@ -8,7 +8,7 @@
         "op": "constants"
       },
       "expected": {
-        "CHARS_PER_TOKEN": 4,
+        "FALLBACK_CHARS_PER_TOKEN": 3,
         "COMPACT_RESERVE_SHARE": 0.25,
         "COMPACT_RESERVE_MAX": 50000,
         "KEEP_RECENT_MESSAGES": 6,
@@ -1920,7 +1920,7 @@
           "foldThrough": 4
         }
       },
-      "expected": 600
+      "expected": 800
     },
     {
       "name": "transcript labels who said what",

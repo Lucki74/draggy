@@ -160,21 +160,24 @@ export interface GatewayInfo {
   token: string;
 }
 
-/** Points a chat-gateway request at the gateway with its bearer token. Other URLs pass through untouched. */
+/** Every `draggy-ai://` route: chat, and the engine-only completions, tokenize and apply-template. */
+const GATEWAY_SCHEME = "draggy-ai://";
+
+/** Points a gateway request at the gateway with its bearer token. Other URLs pass through untouched. */
 export function gatewayRequest(
   input: string,
   init: RequestInit | undefined,
   info: GatewayInfo,
 ): [string, RequestInit] {
-  if (!input.startsWith(CHAT_ENDPOINT)) return [input, init ?? {}];
+  if (!input.startsWith(GATEWAY_SCHEME)) return [input, init ?? {}];
   const headers = new Headers(init?.headers);
   headers.set("Authorization", `Bearer ${info.token}`);
-  return [`${info.url}/chat${input.slice(CHAT_ENDPOINT.length)}`, { ...init, headers }];
+  return [`${info.url}/${input.slice(GATEWAY_SCHEME.length)}`, { ...init, headers }];
 }
 
 let gatewayInstalled = false;
 
-/** In the Tauri shell, fetches the gateway's address once and routes chat requests through it. */
+/** In the Tauri shell, fetches the gateway's address once and routes gateway requests through it. */
 export function installChatGateway(): void {
   if (gatewayInstalled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
   gatewayInstalled = true;
@@ -183,7 +186,7 @@ export function installChatGateway(): void {
   info.catch(swallowed("gateway", "chat gateway address unavailable", null));
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const text = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!text.startsWith(CHAT_ENDPOINT)) return original(input, init);
+    if (!text.startsWith(GATEWAY_SCHEME)) return original(input, init);
     const [url, rest] = gatewayRequest(text, init, await info);
     return original(url, rest);
   };

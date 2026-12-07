@@ -1195,6 +1195,45 @@ describe("keeping the model loaded", () => {
     expect((requests[1] as ChatBody).options.num_ctx).toBe(grown);
   });
 
+  it("sizes the window from the engine's own count of the prompt", async () => {
+    const { requests } = installFetch([{ content: ["ok"] }], []);
+    const chat = globalThis.fetch;
+    const counted: string[] = [];
+    // A tokenizer at two characters a token: 36k characters need 18k tokens, where four a token said 9k.
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://tokenize") return chat(url, init);
+      const { content } = JSON.parse(String(init?.body));
+      counted.push(content);
+      return new Response(JSON.stringify({ tokens: new Array(Math.ceil(content.length / 2)).fill(0) }));
+    });
+    forgetContextSize(MODEL);
+
+    await run([userMessage("x".repeat(30000))]).promise;
+
+    expect(counted.some((text) => text.includes("x".repeat(30000)))).toBe(true);
+    expect((requests[0] as ChatBody).options.num_ctx).toBe(32768);
+  });
+
+  it("counts a native tool call's arguments in the next pass's window", async () => {
+    const query = "q".repeat(24000);
+    const { requests } = installFetch(
+      [{ toolCalls: [{ function: { name: "search_web", arguments: { query } } }] }, { content: ["ok"] }],
+      ["tools"],
+    );
+    const chat = globalThis.fetch;
+    // At three characters a token the 24k-character call alone is 8k tokens, which a 4096 window cannot hold.
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://tokenize") return chat(url, init);
+      const { content } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ tokens: new Array(Math.ceil(content.length / 3)).fill(0) }));
+    });
+
+    await run([userMessage("look it up")]).promise;
+
+    expect(requests).toHaveLength(2);
+    expect((requests[1] as ChatBody).options.num_ctx).toBe(16384);
+  });
+
   it("locks the context size to fixedContextSize when set to a number", async () => {
     const { requests, starts } = installFetch([{ content: ["ok"] }], []);
 
@@ -1662,7 +1701,8 @@ describe("keeping prose where the model wrote it", () => {
     const encoder = new TextEncoder();
 
     // Counts until stopped, as the Qwen run did: the stream is still open when Stop lands.
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://chat") return new Response("{}", { status: 404 });
       let count = 0;
       let timer: ReturnType<typeof setInterval> | undefined;
       const body = new ReadableStream<Uint8Array>({

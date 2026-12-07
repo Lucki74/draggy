@@ -4,12 +4,10 @@ import { safeJsonParse } from "../utils";
 import type { CompactionState, Message } from "../types";
 import { chatEndpoint } from "../ai/providers";
 import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
+import { FALLBACK_CHARS_PER_TOKEN } from "./contextFit";
 
 /** Folds the older part of a chat into notes, so it never hits the context wall. Appends rather
  * than rewrites, triggers off the model's maximum, and runs after a turn. */
-
-/** Roughly how many characters a token is worth, for budget arithmetic. */
-export const CHARS_PER_TOKEN = 4;
 
 /** Folding starts once the free space falls to this share of the window: room for the next question and reply. */
 export const COMPACT_RESERVE_SHARE = 0.25;
@@ -50,33 +48,41 @@ export interface PlanOptions {
   minFold?: number;
 }
 
-/** What one message costs on the wire, near enough for a budget. */
-export function messageChars(message: Message): number {
-  let total = (message.content || "").length;
+/** What one message puts on the wire, near enough for a budget, as the pieces the engine can count. */
+export function messageTexts(message: Message): string[] {
+  const texts = [message.content || ""];
 
   for (const attachment of message.attachments || []) {
-    total += attachment.name.length + (attachment.content?.length || 0);
+    texts.push(attachment.name, attachment.content || "");
   }
 
   // A reply goes back with its reasoning and a recap of its tool work, which the fold has to count.
   if (message.role === "assistant") {
-    let work = 0;
+    let work = "";
     for (const step of message.steps || []) {
-      if (step.type === "thinking") total += step.content?.length || 0;
-      else work += step.content?.length || 0;
+      if (step.type === "thinking") texts.push(step.content || "");
+      else if (work.length < WORK_RECAP_CHARS) work += step.content || "";
     }
-    total += Math.min(work, WORK_RECAP_CHARS);
-    for (const result of message.toolResults || []) total += result.length;
+    texts.push(work.slice(0, WORK_RECAP_CHARS), ...(message.toolResults || []));
   }
 
-  return total;
+  return texts;
+}
+
+/** What one message costs on the wire, near enough for a budget. */
+export function messageChars(message: Message): number {
+  return messageTexts(message).reduce((total, text) => total + text.length, 0);
 }
 
 /** The most a reply's work recap adds on the wire, as agentLoop's HISTORY_WORK_BUDGET. */
 const WORK_RECAP_CHARS = 800;
 
 /** Tokens of conversation a fold puts into the notes, near enough to show. */
-export function foldedTokens(messages: Message[], plan: CompactionPlan): number {
+export function foldedTokens(
+  messages: Message[],
+  plan: CompactionPlan,
+  charsPerToken = FALLBACK_CHARS_PER_TOKEN,
+): number {
   let chars = 0;
 
   for (let index = plan.foldFrom; index < plan.foldThrough; index++) {
@@ -84,7 +90,7 @@ export function foldedTokens(messages: Message[], plan: CompactionPlan): number 
     if (message) chars += messageChars(message);
   }
 
-  return Math.ceil(chars / CHARS_PER_TOKEN);
+  return Math.ceil(chars / charsPerToken);
 }
 
 /** The fold the user asked for. Everything but the last exchange goes into the notes, however far
@@ -101,19 +107,22 @@ export function planManualCompaction(
   });
 }
 
+/** The texts the whole conversation sends, counting a summary already in place. */
+export function conversationTexts(
+  messages: Message[],
+  existing?: CompactionState | null,
+): string[] {
+  const texts = existing ? [existing.summary] : [];
+  for (const message of messages.slice(existing?.throughIndex ?? 0)) texts.push(...messageTexts(message));
+  return texts;
+}
+
 /** What the whole conversation costs, counting a summary already in place. */
 export function conversationChars(
   messages: Message[],
   existing?: CompactionState | null,
 ): number {
-  const from = existing?.throughIndex ?? 0;
-  let total = existing ? existing.summary.length : 0;
-
-  for (let index = from; index < messages.length; index++) {
-    total += messageChars(messages[index]);
-  }
-
-  return total;
+  return conversationTexts(messages, existing).reduce((total, text) => total + text.length, 0);
 }
 
 /** Decides whether to fold, and where. Null when it still fits, when there is too little new

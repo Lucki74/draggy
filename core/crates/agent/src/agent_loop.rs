@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
-use crate::compaction::{CHARS_PER_TOKEN, CompactionState, render_compaction_block};
+use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
@@ -527,6 +527,21 @@ pub fn is_binary(text: &str) -> bool {
     false
 }
 
+/// `callsText`: native tool calls as the request carries them, JSON with their arguments.
+fn calls_text(calls: &[ToolCall]) -> String {
+    if calls.is_empty() {
+        return String::new();
+    }
+    let wire = calls.iter().map(|call| {
+        let mut out = json!({"function": {"name": call.name, "arguments": call.arguments}});
+        if let Some(id) = &call.id {
+            out["id"] = json!(id);
+        }
+        out
+    });
+    Value::Array(wire.collect()).to_string()
+}
+
 /// `estimateChars`: what a request weighs on the wire, in UTF-16 units. Each image counts as a fixed allowance.
 pub fn estimate_chars(messages: &[WireMessage], tool_chars: i64) -> i64 {
     tool_chars
@@ -538,6 +553,7 @@ pub fn estimate_chars(messages: &[WireMessage], tool_chars: i64) -> i64 {
                         .thinking
                         .as_deref()
                         .map_or(0, |t| utf16_len(t) as i64)
+                    + utf16_len(&calls_text(&message.tool_calls)) as i64
                     + message.images.len() as i64 * MAX_IMAGE_CHARS
             })
             .sum::<i64>()
@@ -868,6 +884,16 @@ pub struct Permission {
 pub struct ContextBase {
     pub tokens: f64,
     pub chars: i64,
+}
+
+/// `charsPerToken`: the ratio the engine's last real count gives, held between 1.5 and 4, else the fallback.
+pub fn chars_per_token(checkpoint: Option<ContextBase>) -> f64 {
+    match checkpoint {
+        Some(known) if known.tokens > 0.0 && known.chars > 0 => {
+            (known.chars as f64 / known.tokens).clamp(1.5, 4.0)
+        }
+        _ => FALLBACK_CHARS_PER_TOKEN,
+    }
 }
 
 /// How the model is reached and what it can do. The shell works this out from the model's probe.
@@ -1593,6 +1619,7 @@ impl<'a> Turn<'a> {
                 &self.prepared.prompt_parts,
                 (metrics.prompt_tokens + metrics.response_tokens) as i64,
                 0,
+                chars_per_token(self.checkpoint),
             );
             let metrics = GenerationMetrics {
                 gpu_percent: gpu,
@@ -2069,7 +2096,7 @@ impl<'a> Turn<'a> {
                     chars: wire_chars,
                 },
                 None => ContextBase {
-                    tokens: (wire_chars as f64 / CHARS_PER_TOKEN as f64).round(),
+                    tokens: (wire_chars as f64 / FALLBACK_CHARS_PER_TOKEN).round(),
                     chars: wire_chars,
                 },
             };
@@ -2638,11 +2665,10 @@ impl<'a> Turn<'a> {
         let wire_chars = estimate_chars(&self.wire, self.prepared.tool_chars);
         let unchanged =
             matches!(self.checkpoint, Some(known) if pass_chunks == 0 && wire_chars == known.chars);
+        let ratio = chars_per_token(self.checkpoint);
         let known_tokens = match self.checkpoint {
-            Some(known) => {
-                known.tokens + (wire_chars - known.chars).max(0) as f64 / CHARS_PER_TOKEN as f64
-            }
-            None => wire_chars as f64 / CHARS_PER_TOKEN as f64,
+            Some(known) => known.tokens + (wire_chars - known.chars).max(0) as f64 / ratio,
+            None => wire_chars as f64 / ratio,
         };
         let has_checkpoint = self.checkpoint.is_some();
         let from_model = (exact || unchanged) && has_checkpoint;

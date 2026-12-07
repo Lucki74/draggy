@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js, utf16_len, utf16_suffix};
 use crate::task_manager::{Attachment, Message};
 
-/// Roughly how many characters a token is worth, for budget arithmetic.
-pub const CHARS_PER_TOKEN: i64 = 4;
+/// Characters a token is worth before anything was counted. Code, JSON and non-English text run well under four,
+/// and guessing high lets a small window overflow before it folds.
+pub const FALLBACK_CHARS_PER_TOKEN: f64 = 3.0;
 
 /// Folding starts once the free space falls to this share of the window: room for the next question and reply.
 pub const COMPACT_RESERVE_SHARE: f64 = 0.25;
@@ -113,14 +114,14 @@ fn attachment_chars(attachment: &Attachment) -> i64 {
 }
 
 /// Tokens of conversation a fold puts into the notes, near enough to show.
-pub fn folded_tokens(messages: &[Message], plan: CompactionPlan) -> i64 {
+pub fn folded_tokens(messages: &[Message], plan: CompactionPlan, chars_per_token: f64) -> i64 {
     let mut chars = 0;
     for index in plan.fold_from..plan.fold_through {
         if let Some(message) = messages.get(index) {
             chars += message_chars(message);
         }
     }
-    (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
+    (chars as f64 / chars_per_token).ceil() as i64
 }
 
 /// The fold the user asked for: everything but the last exchange, however far under the limit the chat is.
