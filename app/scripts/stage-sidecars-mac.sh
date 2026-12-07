@@ -60,10 +60,24 @@ for arch in $arches; do
     chmod u+w "$dir/$tool-$arch-apple-darwin"
     echo "staged $tool from $from ($arch)"
   done
+
+  # The draggy command line tool from core/ (cargo build --release -p draggy-cli --target <arch>-apple-darwin).
+  # Only a release needs the real one; a debug build gets an empty stand-in until it is built.
+  cli="$here/../../core/target/$arch-apple-darwin/release/draggy"
+  if [ -f "$cli" ]; then
+    cp -f "$cli" "$dir/draggy-$arch-apple-darwin"
+    echo "staged draggy ($arch)"
+  elif [ "${TAURI_ENV_DEBUG:-}" = "true" ]; then
+    : > "$dir/draggy-$arch-apple-darwin"
+    echo "draggy is not built; staged an empty stand-in ($arch)"
+  else
+    echo "draggy missing at $cli; run cargo build --release -p draggy-cli --target $arch-apple-darwin in core" >&2
+    exit 1
+  fi
 done
 
 if [ "$triple" = universal-apple-darwin ]; then
-  for tool in node ffmpeg ffprobe; do
+  for tool in node ffmpeg ffprobe draggy; do
     lipo -create -output "$dir/$tool-universal-apple-darwin" \
       "$dir/$tool-aarch64-apple-darwin" "$dir/$tool-x86_64-apple-darwin"
   done

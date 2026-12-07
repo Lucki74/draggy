@@ -1425,6 +1425,13 @@ export type SearchProvider =
 /** How the first-run setup ended. "adopted" is an existing install that never saw it. */
 export type OnboardingPath = "local" | "provider" | "both" | "skipped";
 
+/** The `draggy` link Settings makes on macOS and in the Linux AppImage. `moveApp`: macOS runs a copy from Downloads. */
+export interface CliLinkStatus {
+  state: "linked" | "free" | "taken" | "moveApp";
+  link: string;
+  onPath: boolean;
+}
+
 export interface OnboardingRecord {
   version: number;
   status: "in-progress" | "done";
@@ -2500,6 +2507,14 @@ declare global {
           url?: string;
         }>;
         release: (token: string) => Promise<{ success: boolean }>;
+      };
+
+      cli: {
+        /** Null where the installer puts `draggy` on PATH: Windows and the Linux packages. */
+        status: () => Promise<CliLinkStatus | null>;
+        /** On failure, `command` does the same by hand; no `error` means the password prompt was closed. */
+        install: () => Promise<{ success: boolean; error?: string; command?: string }>;
+        remove: () => Promise<{ success: boolean; error?: string; command?: string }>;
       };
 
       onboarding: {

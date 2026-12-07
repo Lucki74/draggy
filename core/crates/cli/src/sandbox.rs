@@ -74,32 +74,30 @@ fn launcher() -> Option<PathBuf> {
     launcher_for(&std::env::current_exe().ok()?)
 }
 
-/// From the program's real path, so a link to it in /usr/local/bin finds the same launcher.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher_for(program: &Path) -> Option<PathBuf> {
-    let program = program.canonicalize().ok()?;
-    Some(sandbox_dir(program.parent()?).join("draggy-sandbox"))
+    Some(sandbox_dir(program)?.join("draggy-sandbox"))
 }
 
-/// Next to the program, or in Draggy.app, which has the program in Contents/MacOS and the launcher in
-/// Contents/Resources/sandbox.
+/// The launcher's folder, found from the program's real path so a link in /usr/local/bin works too: next to the
+/// program, else Draggy.app's Contents/Resources/sandbox, else lib/Draggy/sandbox beside the packages' /usr/bin.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn sandbox_dir(here: &Path) -> PathBuf {
-    let packaged = here.join("../Resources/sandbox");
-    if here.join("draggy-sandbox").exists() || !packaged.is_dir() {
-        here.to_path_buf()
-    } else {
-        packaged
-    }
+fn sandbox_dir(program: &Path) -> Option<PathBuf> {
+    let here = program.canonicalize().ok()?.parent()?.to_path_buf();
+    let packaged = ["../Resources/sandbox", "../lib/Draggy/sandbox"].map(|dir| here.join(dir));
+    let found = std::iter::once(here.clone())
+        .chain(packaged)
+        .find(|dir| dir.join("draggy-sandbox").exists());
+    Some(found.unwrap_or(here))
 }
 
-/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder next to this program.
+/// `DRAGGY_KRUN_LIB_DIR`, else the `krun` folder beside the launcher.
 #[cfg(target_os = "linux")]
 fn lib_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    Some(std::env::current_exe().ok()?.parent()?.join("krun"))
+    Some(sandbox_dir(&std::env::current_exe().ok()?)?.join("krun"))
 }
 
 fn setup() -> Result<Setup, String> {
@@ -436,6 +434,36 @@ mod tests {
         assert_eq!(
             launcher_for(&link).expect("found"),
             beside.canonicalize().expect("exists")
+        );
+    }
+
+    /// /usr/bin/draggy from the .deb and .rpm, and usr/bin/draggy in the AppImage, keep the launcher and libkrun in
+    /// lib/Draggy/sandbox, where the app's resources go. A link to the program finds the same folder.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_packaged_cli_finds_the_launcher_in_the_apps_lib_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let usr = dir.path().join("usr");
+        let program = usr.join("bin/draggy");
+        let sandbox = usr.join("lib/Draggy/sandbox");
+        for file in [&program, &sandbox.join("draggy-sandbox")] {
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("mkdir");
+            std::fs::write(file, "").expect("writes");
+        }
+        let link = dir.path().join("draggy");
+        std::os::unix::fs::symlink(&program, &link).expect("link");
+        for started in [&program, &link] {
+            let found = sandbox_dir(started).expect("found");
+            assert_eq!(
+                found.canonicalize().expect("exists"),
+                sandbox.canonicalize().expect("exists")
+            );
+        }
+        // Without a launcher anywhere, the error names the program's own folder.
+        std::fs::remove_file(sandbox.join("draggy-sandbox")).expect("rm");
+        assert_eq!(
+            sandbox_dir(&link).expect("found"),
+            usr.join("bin").canonicalize().expect("exists")
         );
     }
 

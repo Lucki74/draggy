@@ -261,6 +261,10 @@ fn a_write_asks_the_editor_then_runs_and_the_prompt_ends() {
     let init = editor.init(false);
     assert_eq!(init["result"]["protocolVersion"], 1, "{init}");
     assert_eq!(init["result"]["agentCapabilities"]["loadSession"], false);
+    // The same build number as `draggy --version`, which the release job sets.
+    let version = option_env!("DRAGGY_BUILD")
+        .map_or("dev build".to_owned(), |build| format!("build {build}"));
+    assert_eq!(init["result"]["agentInfo"]["version"], version.as_str());
     let session = editor.session(dir.path());
     let prompt = editor.prompt(&session, "Write out.txt");
 

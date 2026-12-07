@@ -4,7 +4,7 @@ import { AccentPicker } from "./AccentPicker";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
-import type { AppSettings, Language, SearchProvider, StorageStats, Workspace } from "../types";
+import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats, Workspace } from "../types";
 import { swallowed } from "../logger";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
@@ -91,6 +91,8 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
         </Group>
       )}
 
+      <CommandLineToolRow t={t} />
+
       <Group>
         <Row label={t("onbRunAgain")} description={t("onbRunAgainHint")}>
           <Button onClick={() => setConfirmSetup(true)}>{t("onbRunAgainButton")}</Button>
@@ -112,6 +114,84 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
         />
       )}
     </Page>
+  );
+}
+
+type CliChange = Awaited<ReturnType<NonNullable<Window["draggy"]>["cli"]["install"]>>;
+
+function loadCliStatus(set: (status: CliLinkStatus | null) => void) {
+  return window.draggy?.cli
+    ?.status()
+    .then(set)
+    .catch(swallowed("settings", "the main process already logged this call"));
+}
+
+/** The `draggy` link, on macOS and in the Linux AppImage. Elsewhere the installer puts it on PATH and the row is gone. */
+function CommandLineToolRow({ t }: { t: Translate }) {
+  const [status, setStatus] = useState<CliLinkStatus | null>(null);
+  const [failed, setFailed] = useState<CliChange | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = () => loadCliStatus(setStatus);
+  useEffect(() => void loadCliStatus(setStatus), []);
+
+  if (!status?.state) return null;
+
+  const change = async (link: boolean) => {
+    const api = window.draggy?.cli;
+    if (!api) return;
+    setBusy(true);
+    const result = await (link ? api.install() : api.remove()).catch(
+      swallowed("settings", "the main process already logged this call", null),
+    );
+    setFailed(result && !result.success && result.command ? result : null);
+    await refresh();
+    setBusy(false);
+  };
+
+  const folder = status.link.slice(0, status.link.lastIndexOf("/"));
+  const fact =
+    status.state === "taken"
+      ? t("cliTaken").replace("{path}", status.link)
+      : status.state === "moveApp"
+        ? t("cliMoveApp")
+        : status.state === "linked" && !status.onPath
+          ? t("cliNotOnPath").replace("{path}", folder)
+          : undefined;
+  const byHand = failed && (
+    <>
+      {failed.error || t("cliByHand")}
+      <code className="mt-1 block select-all break-all font-mono text-[0.75rem] text-text-primary">{failed.command}</code>
+    </>
+  );
+
+  return (
+    <Group>
+      <Row label={t("cliTool")} description={byHand || fact}>
+        <div className="flex items-center gap-2">
+          {failed?.command && (
+            <Button
+              onClick={() =>
+                void navigator.clipboard
+                  ?.writeText(failed.command ?? "")
+                  .catch(swallowed("settings", "the clipboard can be blocked; the command stays selectable"))
+              }
+            >
+              {t("copy")}
+            </Button>
+          )}
+          {status.state === "linked" ? (
+            <Button onClick={() => void change(false)} disabled={busy}>
+              {t("remove")}
+            </Button>
+          ) : (
+            <Button onClick={() => void change(true)} disabled={busy || status.state !== "free"}>
+              {t("cliInstall")}
+            </Button>
+          )}
+        </div>
+      </Row>
+    </Group>
   );
 }
 

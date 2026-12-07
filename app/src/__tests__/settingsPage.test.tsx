@@ -51,8 +51,10 @@ function renderSettings(tab: SettingsTab, overrides: Record<string, unknown> = {
   return handlers;
 }
 
+let fake: ReturnType<typeof installFakeDraggyApi>;
+
 beforeEach(() => {
-  installFakeDraggyApi();
+  fake = installFakeDraggyApi();
 });
 
 afterEach(() => {
@@ -129,6 +131,62 @@ describe("the settings menu", () => {
 
     expect(screen.getByText("Versions")).toBeTruthy();
     expect((await screen.findAllByText("v1.2.4")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the command line tool row", () => {
+  const mac = { state: "free", link: "/usr/local/bin/draggy", onPath: true };
+
+  it("is not there where the installer puts draggy on PATH", async () => {
+    renderSettings("general");
+
+    await screen.findByText("Run setup again");
+    expect(screen.queryByText("Command line tool")).toBeNull();
+  });
+
+  it("links draggy, then offers to remove the link, with no hint under the row", async () => {
+    fake.cliLink = mac;
+    renderSettings("general");
+
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(fake.cliCalls).toEqual(["install"]);
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    const row = screen.getByText("Command line tool").closest("div")!;
+    expect(row.textContent).toBe("Command line tool");
+    await act(async () => remove.click());
+    expect(fake.cliCalls).toEqual(["install", "remove"]);
+    await screen.findByRole("button", { name: "Install" });
+    expect(row.textContent).toBe("Command line tool");
+  });
+
+  it("shows the command to run by hand when the password prompt is closed", async () => {
+    fake.cliLink = mac;
+    fake.cliChange = { success: false, command: "sudo ln -sf '/Applications/Draggy.app/Contents/MacOS/draggy' /usr/local/bin/draggy" };
+    renderSettings("general");
+
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(await screen.findByText("Run this in a terminal instead:")).toBeTruthy();
+    expect(screen.getByText(fake.cliChange.command!)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+  });
+
+  it("leaves another program's draggy alone and says where it is", async () => {
+    fake.cliLink = { ...mac, state: "taken" };
+    renderSettings("general");
+
+    const install = await screen.findByRole("button", { name: "Install" });
+    expect((install as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Another program is already at /usr/local/bin/draggy, so Draggy leaves it alone.")).toBeTruthy();
+  });
+
+  it("says when the AppImage's link folder is not on PATH", async () => {
+    fake.cliLink = { state: "linked", link: "/home/ann/.local/bin/draggy", onPath: false };
+    renderSettings("general");
+
+    expect(await screen.findByText("/home/ann/.local/bin is not on your PATH.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
   });
 });
 

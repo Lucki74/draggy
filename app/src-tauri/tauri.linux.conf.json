@@ -12,8 +12,11 @@
     "icon": [
       "icons/icon.png"
     ],
-    "externalBin": [],
+    "externalBin": [
+      "binaries/draggy"
+    ],
     "resources": {
+      "binaries/draggy.exe": null,
       "binaries/node-x86_64-unknown-linux-gnu": "bin/node",
       "binaries/ffmpeg-x86_64-unknown-linux-gnu": "bin/ffmpeg",
       "binaries/ffprobe-x86_64-unknown-linux-gnu": "bin/ffprobe",

@@ -285,7 +285,7 @@ impl Server<'_> {
                 "mcpCapabilities": {"http": false, "sse": false},
             },
             "authMethods": [],
-            "agentInfo": {"name": "draggy", "title": "Draggy", "version": env!("CARGO_PKG_VERSION")},
+            "agentInfo": {"name": "draggy", "title": "Draggy", "version": crate::version()},
         })
     }
 

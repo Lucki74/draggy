@@ -167,7 +167,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            core
 
       - run: npm ci
 
@@ -203,6 +205,13 @@ jobs:
           }
 
       - run: npm run fetch:python
+
+      # The draggy command line tool, which the installer puts in bin\ and adds to the user's Path.
+      - name: Build the command line tool
+        working-directory: core
+        env:
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+        run: cargo build --release -p draggy-cli
 
       - run: npm run stage:sidecars
 
@@ -263,6 +272,59 @@ jobs:
           $json = $feed | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path $out 'latest-windows.json'), $json + "`n", (New-Object System.Text.UTF8Encoding $false))
 
+      # The installer's choice to install draggy, against a user Path longer than NSIS's 1024-character strings:
+      # left out with /NOCLI and through an update, then the default, an update and an uninstall that restores the Path.
+      - name: Install, update and uninstall the command line tool
+        shell: pwsh
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path "dist-tauri/draggy_3.0.$($env:N)_setup.exe").Path
+          $dir = Join-Path $env:LOCALAPPDATA 'Draggy'
+          $bin = Join-Path $dir 'bin'
+          $choice = 'HKCU:\Software\The Draggy authors\Draggy'
+          $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+          function Run([string]$file, [string[]]$arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$file $arguments exited with $($process.ExitCode)" }
+          }
+          function Check([string]$expected, [string]$step) {
+            $path = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+            if ($path -cne $expected) { throw "after $step the user Path is`n$path`ninstead of`n$expected" }
+            if ($key.GetValueKind('Path') -ne 'ExpandString') { throw "after $step the user Path is not REG_EXPAND_SZ" }
+          }
+          function Saved { (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).InstallCli }
+          $seed = (1..60 | ForEach-Object { "%USERPROFILE%\draggy-seed-$_" }) -join ';'
+          if ($seed.Length -le 1024) { throw 'the seeded Path is not longer than 1024 characters' }
+          $key.SetValue('Path', $seed, 'ExpandString')
+
+          Run $setup '/S', '/NOCLI'
+          if (Test-Path "$bin\draggy.exe") { throw '/NOCLI installed draggy.exe' }
+          if ((Saved) -ne 0) { throw '/NOCLI did not save the choice' }
+          Check $seed '/S /NOCLI'
+          Run $setup '/S', '/UPDATE'
+          if (Test-Path "$bin\draggy.exe") { throw 'an update installed draggy.exe after /NOCLI' }
+          Check $seed '/S /UPDATE after /NOCLI'
+          Run "$dir\uninstall.exe" '/S', "_?=$dir"
+          Check $seed 'the uninstall after /NOCLI'
+          if ($null -ne (Saved)) { throw 'the uninstall kept the saved choice' }
+
+          Run $setup '/S'
+          $with = "$seed;$bin"
+          Check $with '/S'
+          # A new terminal reads the Path from the registry, not from this step's environment.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $found = (Get-Command draggy -CommandType Application | Select-Object -First 1).Source
+          if ($found -ne "$bin\draggy.exe") { throw "draggy resolves to $found" }
+          $version = (& draggy --version | Out-String).Trim()
+          if ($version -cne "draggy build $env:N") { throw "draggy --version printed '$version'" }
+          Run $setup '/S', '/UPDATE'
+          Check $with '/S /UPDATE'
+          Run "$dir\uninstall.exe" '/S', "_?=$dir"
+          Check $seed 'the uninstall'
+          if (Test-Path "$bin\draggy.exe") { throw 'the uninstall left draggy.exe' }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
@@ -292,7 +354,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            core
 
       - run: npm ci
 
@@ -318,6 +382,13 @@ jobs:
         env:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
+
+      # stage-sidecars-mac.sh joins the two into the universal Contents/MacOS/draggy.
+      - name: Build the command line tool
+        working-directory: core
+        env:
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+        run: cargo build --release -p draggy-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
 
       # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
       - name: Build the sandbox launcher
@@ -369,6 +440,14 @@ jobs:
           node scripts/release-feeds.mjs tauri dist-tauri/latest-macos.json "$version" "$base" \
             "darwin-x86_64=$tarball" "darwin-aarch64=$tarball"
 
+      - name: Check the command line tool in the download
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          ditto -x -k "dist-tauri/Draggy-3.0.$N-macos-universal.zip" "$RUNNER_TEMP/unzipped"
+          version="$("$RUNNER_TEMP/unzipped/Draggy.app/Contents/MacOS/draggy" --version)"
+          [ "$version" = "draggy build $N" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos
@@ -398,13 +477,15 @@ jobs:
       - name: Install the Tauri system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file rpm
 
       - run: rustup toolchain install stable --profile minimal
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            core
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
@@ -426,6 +507,13 @@ jobs:
         env:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
+
+      # /usr/bin/draggy in the packages, and in the AppImage.
+      - name: Build the command line tool
+        working-directory: core
+        env:
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+        run: cargo build --release -p draggy-cli
 
       # The packages carry the VM sandbox launcher and libkrun; the app downloads the guest's disk itself.
       - name: Build the sandbox launcher
@@ -479,6 +567,30 @@ jobs:
             "dist-tauri/draggy_${version}_amd64.AppImage" \
             "dist-tauri/draggy_${version}_amd64.deb" \
             "dist-tauri/draggy-${version}-1.x86_64.rpm"
+
+      # The runners have no FUSE, so the AppImage is unpacked. Started as draggy, AppRun runs the tool, not the app,
+      # with the environment the AppImage runtime and AppRun set when ~/.local/bin/draggy starts it.
+      - name: Check the command line tool in each package
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+        run: |
+          version="3.0.$N"
+          expect() { [ "$2" = "draggy build $N" ] || { echo "::error::$1 printed '$2'"; exit 1; }; }
+          deb="$PWD/dist-tauri/draggy_${version}_amd64.deb"
+          sudo apt-get install -y "$deb"
+          expect /usr/bin/draggy "$(/usr/bin/draggy --version)"
+          sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
+          [ ! -e /usr/bin/draggy ] || { echo "::error::removing the .deb left /usr/bin/draggy"; exit 1; }
+          rpm -qlp "dist-tauri/draggy-${version}-1.x86_64.rpm" | grep -qx /usr/bin/draggy \
+            || { echo "::error::the .rpm has no /usr/bin/draggy"; exit 1; }
+          appimage="$PWD/dist-tauri/draggy_${version}_amd64.AppImage"
+          cd "$RUNNER_TEMP"
+          "$appimage" --appimage-extract > /dev/null
+          root="$PWD/squashfs-root"
+          expect "the AppImage's usr/bin/draggy" "$("$root/usr/bin/draggy" --version)"
+          started="$(APPIMAGE="$appimage" APPDIR="$root" ARGV0=draggy PATH="$root/usr/bin:/usr/bin:/bin" \
+            LD_LIBRARY_PATH="$root/usr/lib" "$root/AppRun" --version)"
+          expect "the AppImage started as draggy" "$started"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
