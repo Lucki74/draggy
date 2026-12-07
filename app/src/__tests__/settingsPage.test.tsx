@@ -132,18 +132,25 @@ describe("the settings menu", () => {
   });
 });
 
-describe("the macOS command line tool row", () => {
+describe("the command line tool row", () => {
   type State = import("../types").CliLinkState;
-  const at = (link: State["link"], more: Partial<State> = {}): State => ({
+  const at = (
+    link: State["link"],
+    more: Partial<State> = {},
+    linkPath = "/usr/local/bin/draggy",
+  ): State => ({
     link,
     target: null,
     blocked: null,
     error: null,
+    notOnPath: false,
+    linkPath,
     ...more,
   });
 
-  /** Main on a Mac: `now` is what is on disk, and each button press leaves the next of `after` there. */
-  function onMac(now: State, ...after: State[]) {
+  /** Main is answering (macOS or AppImage): `now` is what is on disk, and each button press
+   * leaves the next of `after` there. */
+  function serve(now: State, ...after: State[]) {
     const calls: string[] = [];
     const press = (call: string) => {
       calls.push(call);
@@ -164,14 +171,14 @@ describe("the macOS command line tool row", () => {
       .closest("div.flex-col")!
       .querySelectorAll("button");
 
-  it("is not there on Windows and Linux", async () => {
+  it("is not there on Windows and Linux .deb/.rpm", async () => {
     renderSettings("general");
     await screen.findByText("Run setup again");
     expect(screen.queryByText("Command line tool")).toBeNull();
   });
 
   it("installs through the prompt, then offers Remove from what main read again", async () => {
-    const calls = onMac(at("missing"), at("linked"), at("missing"));
+    const calls = serve(at("missing"), at("linked"), at("missing"));
     renderSettings("general");
 
     const install = await screen.findByRole("button", { name: "Install" });
@@ -185,7 +192,7 @@ describe("the macOS command line tool row", () => {
   });
 
   it("stays as it was when the prompt is cancelled", async () => {
-    onMac(at("missing"), at("missing"));
+    serve(at("missing"), at("missing"));
     renderSettings("general");
     const install = await screen.findByRole("button", { name: "Install" });
     await act(async () => install.click());
@@ -194,33 +201,73 @@ describe("the macOS command line tool row", () => {
   });
 
   it("offers repair and Remove for a link to another Draggy", async () => {
-    onMac(at("stale", { target: "/Users/me/Downloads/Draggy.app/Contents/MacOS/draggy" }));
+    serve(at("stale", { target: "/Users/me/Downloads/Draggy.app/Contents/MacOS/draggy" }));
     renderSettings("general");
     expect(await screen.findByRole("button", { name: "Install" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
-    expect(screen.getByText(/leads to another copy of Draggy: \/Users\/me\/Downloads/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "/usr/local/bin/draggy leads to another copy of Draggy: /Users/me/Downloads/Draggy.app/Contents/MacOS/draggy",
+      ),
+    ).toBeTruthy();
   });
 
   it("leaves a file that is not Draggy's alone and says what is there", async () => {
-    onMac(at("taken", { target: "/opt/homebrew/bin/draggy" }));
+    serve(at("taken", { target: "/opt/homebrew/bin/draggy" }));
     renderSettings("general");
-    expect(await screen.findByText(/already links to \/opt\/homebrew\/bin\/draggy/)).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "/usr/local/bin/draggy already links to /opt/homebrew/bin/draggy.",
+      ),
+    ).toBeTruthy();
     expect(buttons()).toHaveLength(0);
   });
 
   it("refuses to link a translocated app and says how to fix it", async () => {
-    onMac(at("missing", { blocked: "translocated" }));
+    serve(at("missing", { blocked: "translocated" }));
     renderSettings("general");
     expect(await screen.findByText(/Move Draggy to Applications/)).toBeTruthy();
     expect(buttons()).toHaveLength(0);
   });
 
   it("shows why a change failed", async () => {
-    onMac(at("missing"), at("missing", { error: "The command exited with a non-zero status. (1)" }));
+    serve(at("missing"), at("missing", { error: "The command exited with a non-zero status. (1)" }));
     renderSettings("general");
     const install = await screen.findByRole("button", { name: "Install" });
     await act(async () => install.click());
     expect(screen.getByText(/The link was not changed: The command exited/)).toBeTruthy();
+  });
+
+  it("labels the row with the AppImage's link path and asks for a fresh login when needed", async () => {
+    serve(
+      at("missing", {}, "/home/me/.local/bin/draggy"),
+      at("linked", { notOnPath: true }, "/home/me/.local/bin/draggy"),
+    );
+    renderSettings("general");
+    const install = await screen.findByRole("button", { name: "Install" });
+    await act(async () => install.click());
+    expect(
+      await screen.findByText(
+        "The link is in place, but its folder is not on your PATH yet. Sign out and back in, then open a new terminal.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("names the AppImage link path when another file is in the way", async () => {
+    serve(
+      at(
+        "taken",
+        { target: "/opt/other/bin/draggy" },
+        "/home/me/.local/bin/draggy",
+      ),
+    );
+    renderSettings("general");
+    expect(
+      await screen.findByText(
+        "/home/me/.local/bin/draggy already links to /opt/other/bin/draggy.",
+      ),
+    ).toBeTruthy();
+    expect(buttons()).toHaveLength(0);
   });
 });
 

@@ -47,11 +47,14 @@ async fn saves_flushed(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
     Ok(Value::Null)
 }
 
-/// The macOS command line tool row's state; null elsewhere, where the row does not exist.
+/// The "Command line tool" row's state. Non-null on macOS and in Linux AppImage builds (where
+/// `APPIMAGE` is set); null on Windows and Linux .deb/.rpm, where the row does not exist.
+/// `cli_link::report` reads the gate from its own `current_mode`, so the row appears everywhere
+/// the module knows how to serve.
 async fn cli_link_state(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     #[cfg(unix)]
-    if cfg!(target_os = "macos") {
-        return Ok(json!(crate::cli_link::report()));
+    if let Some(report) = crate::cli_link::report() {
+        return Ok(json!(report));
     }
     Ok(Value::Null)
 }
@@ -64,10 +67,11 @@ async fn cli_link_remove(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     cli_link_change(args, false).await
 }
 
-/// The argument is the text macOS shows in its administrator prompt.
+/// The argument is the text macOS shows in its administrator prompt (AppImage ignores it; the
+/// AppImage install is user-space and never asks).
 async fn cli_link_change(args: Vec<Value>, install: bool) -> Result<Value, IpcError> {
     #[cfg(unix)]
-    if cfg!(target_os = "macos") {
+    {
         use crate::cli_link::{Change, apply};
         let prompt = args.first().and_then(Value::as_str).unwrap_or_default();
         let change = if install {
@@ -75,7 +79,9 @@ async fn cli_link_change(args: Vec<Value>, install: bool) -> Result<Value, IpcEr
         } else {
             Change::Remove
         };
-        return Ok(json!(apply(change, prompt).await));
+        if let Some(report) = apply(change, prompt).await {
+            return Ok(json!(report));
+        }
     }
     let _ = (args, install);
     Ok(Value::Null)

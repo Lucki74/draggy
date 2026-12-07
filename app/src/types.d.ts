@@ -395,13 +395,18 @@ export interface AppInfo {
   packaged: boolean;
 }
 
-/** What is at `/usr/local/bin/draggy`, read from disk on every call. `stale`: a link to `draggy` in a Draggy app
- * other than this one, or one that is gone. `taken`: anything else, which Draggy never replaces. */
+/** What is at the "Command line tool" link, read from disk on every call. On macOS the link is
+ * `/usr/local/bin/draggy`; in a Linux AppImage build it is `~/.local/bin/draggy`. `stale`: a link
+ * to `draggy` in another Draggy, or one that is gone. `taken`: anything else, which Draggy never
+ * replaces. `notOnPath`: AppImage only, set when the link was installed but its folder is not on
+ * the app's own PATH, so a fresh login is needed. */
 export interface CliLinkState {
   link: "missing" | "linked" | "stale" | "taken";
   target: string | null;
   blocked: "translocated" | "noProgram" | null;
   error: string | null;
+  notOnPath: boolean;
+  linkPath: string;
 }
 
 export interface StorageStats {

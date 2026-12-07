@@ -1,6 +1,8 @@
 //! Draggy for Windows: a Tauri shell around the React renderer. The renderer keeps the Electron API
 //! shape; `ipc` serves its channels.
 
+#[cfg(unix)]
+pub mod appimage;
 pub mod browser;
 pub mod chat_gateway;
 pub mod child_job;

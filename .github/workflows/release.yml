@@ -263,9 +263,11 @@ jobs:
           $json = $feed | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path $out 'latest-windows.json'), $json + "`n", (New-Object System.Text.UTF8Encoding $false))
 
-      # Installs the renamed setup silently, reads the fresh user environment from the registry, and checks the
-      # installed draggy prints `draggy build N` and lands in LOCALAPPDATA\Draggy\bin. The installer never adds
-      # the entry to the Path the runner's own process already has; this reads what new terminals would see.
+      # Installs the renamed setup silently over a >1024-character REG_EXPAND_SZ user Path,
+      # reads the fresh user environment from the registry, and checks the installed draggy
+      # prints `draggy build N` and lands in LOCALAPPDATA\Draggy\bin. Then runs the installer
+      # a second time with `/S /UPDATE` to confirm the entry stays there once, and finally
+      # uninstalls silently and asserts the user Path is restored byte-for-byte.
       - name: Check the installed draggy
         shell: pwsh
         env:
@@ -275,6 +277,15 @@ jobs:
           $version = "3.0.$env:N"
           $installer = Join-Path $PWD "dist-tauri/draggy_${version}_setup.exe"
           $savedPath = [Environment]::GetEnvironmentVariable('Path','User')
+          $savedKind = (Get-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' -ErrorAction SilentlyContinue).Path
+          # Build a long, varied REG_EXPAND_SZ user Path with %USERPROFILE%, trailing `;`, and an
+          # empty entry, then write it back as REG_EXPAND_SZ. 40+ entries put it over 1024 chars.
+          $padding = (1..40 | ForEach-Object { "%USERPROFILE%\long path entry $_\sub" }) -join ';'
+          $seededPath = ";$padding;C:\PreExisting;"
+          $regKey = Get-Item -LiteralPath 'HKCU:\Environment'
+          [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true).SetValue('Path', $seededPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+          $seeded = [Environment]::GetEnvironmentVariable('Path','User')
+          if ($seeded.Length -lt 1024) { throw "Seeded user Path is $($seeded.Length) chars; expected >1024" }
           try {
             $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
             if ($proc.ExitCode -ne 0) { throw "Installer exit $($proc.ExitCode)" }
@@ -282,9 +293,17 @@ jobs:
             $machinePath = [Environment]::GetEnvironmentVariable('Path','Machine')
             $freshPath = "$userPath;$machinePath"
             $expected = Join-Path $env:LOCALAPPDATA 'Draggy\bin'
-            if (-not ($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expected.TrimEnd('\') })) {
-              throw "User Path has no entry for $expected; got $userPath"
+            # The seeded Path must survive whole, with the install folder appended once.
+            $matches = @($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expected.TrimEnd('\') })
+            if ($matches.Count -ne 1) {
+              throw "User Path has $($matches.Count) entries for $expected; expected 1. Path was: $userPath"
             }
+            if (-not $userPath.StartsWith($seeded)) {
+              throw "User Path lost its seeded prefix. Got: $userPath"
+            }
+            # REG_EXPAND_SZ must be preserved.
+            $kind = (Get-Item -LiteralPath 'HKCU:\Environment').GetValueKind('Path')
+            if ($kind -ne 'ExpandString') { throw "User Path kind is $kind; expected ExpandString" }
             $draggy = Join-Path $expected 'draggy.exe'
             if (-not (Test-Path -LiteralPath $draggy)) { throw "draggy.exe missing at $draggy" }
             $env:Path = $freshPath
@@ -292,12 +311,34 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "draggy --version exit $LASTEXITCODE" }
             if ($out -ne "draggy build $env:N") { throw "draggy --version printed '$out', not 'draggy build $env:N'" }
             Write-Output "draggy --version = $out"
+            # Rerun the installer with /S /UPDATE: the add-to-PATH step runs every time, and the
+            # entry must still be there exactly once. (Tauri's own updater uses `/UPDATE`.)
+            $update = Start-Process -FilePath $installer -ArgumentList '/S','/UPDATE' -Wait -PassThru
+            if ($update.ExitCode -ne 0) { throw "Installer /S /UPDATE exit $($update.ExitCode)" }
+            $afterUpdate = [Environment]::GetEnvironmentVariable('Path','User')
+            $afterMatches = @($afterUpdate -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expected.TrimEnd('\') })
+            if ($afterMatches.Count -ne 1) {
+              throw "/S /UPDATE left $($afterMatches.Count) entries for $expected; expected 1"
+            }
           } finally {
             $uninstaller = Join-Path $env:LOCALAPPDATA 'Draggy\uninstall.exe'
             if (Test-Path -LiteralPath $uninstaller) {
               Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait | Out-Null
             }
           }
+          # Round-trip: the user Path must now equal the seeded value byte-for-byte.
+          $finalPath = [Environment]::GetEnvironmentVariable('Path','User')
+          if ($finalPath -cne $seeded) {
+            throw "User Path after uninstall differs from seeded value. Got: $finalPath"
+          }
+          # Restore what was there before the job.
+          $sub = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+          if ($null -ne $savedKind) {
+            $sub.SetValue('Path', $savedKind, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+          } else {
+            $sub.DeleteValue('Path', $false)
+          }
+          Write-Output "Path round-trip byte-for-byte: ok"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -532,7 +573,10 @@ jobs:
             "dist-tauri/draggy-${version}-1.x86_64.rpm"
 
       # Installs the renamed .deb, then reads /usr/bin/draggy and checks `draggy --version` prints
-      # `draggy build $N`. Also checks the .rpm lists /usr/bin/draggy and the AppImage carries it.
+      # `draggy build $N`. Also checks the .rpm lists /usr/bin/draggy, the AppImage carries it,
+      # and that the AppImage Tauri binary's CLI dispatch (ARGV0=draggy under $APPIMAGE) execs
+      # the sibling CLI without opening the GUI. No FUSE on the runner, so the check works from
+      # an extracted squashfs-root.
       - name: Check the packaged draggy
         env:
           N: ${{ needs.prepare.outputs.n }}
@@ -555,17 +599,40 @@ jobs:
             echo "::error::draggy still on PATH after remove"
             exit 1
           fi
-          # rpm and AppImage contents: list the file is there without installing them.
+          # rpm contents: list the file is there without installing.
           rpm -qlp "dist-tauri/draggy-${version}-1.x86_64.rpm" | grep -Fx /usr/bin/draggy > /dev/null \
             || { echo "::error::rpm does not list /usr/bin/draggy"; exit 1; }
+          # AppImage: extract, verify both binaries, then run the Tauri binary with ARGV0=draggy
+          # so the AppImage dispatch in main.rs execs the sibling CLI and prints the build
+          # number. No GUI window: the AppImage's draggy-win must exit via the CLI it execs.
           image="$(pwd)/dist-tauri/draggy_${version}_amd64.AppImage"
           chmod +x "$image"
           scratch=$(mktemp -d)
           (cd "$scratch" && "$image" --appimage-extract 'usr/bin/draggy' > /dev/null)
-          test -x "$scratch/squashfs-root/usr/bin/draggy" \
-            || { echo "::error::AppImage has no usr/bin/draggy"; exit 1; }
+          (cd "$scratch" && "$image" --appimage-extract 'usr/bin/draggy-win' > /dev/null)
+          cli="$scratch/squashfs-root/usr/bin/draggy"
+          tauri="$scratch/squashfs-root/usr/bin/draggy-win"
+          test -x "$cli" || { echo "::error::AppImage has no usr/bin/draggy"; exit 1; }
+          test -x "$tauri" || { echo "::error::AppImage has no usr/bin/draggy-win"; exit 1; }
+          cli_out=$("$cli" --version)
+          if [ "$cli_out" != "draggy build $N" ]; then
+            echo "::error::extracted AppImage CLI printed '$cli_out', not 'draggy build $N'"
+            exit 1
+          fi
+          # Fake the AppImage runtime env (APPIMAGE, APPDIR, ARGV0) so the Tauri binary takes the
+          # dispatch path. `env -i` ensures no inherited DISPLAY starts a GUI by accident.
+          dispatch_out=$(env -i \
+            APPIMAGE="$image" \
+            APPDIR="$scratch/squashfs-root" \
+            ARGV0="draggy" \
+            PATH="/usr/bin:/bin" \
+            "$tauri" --version)
+          if [ "$dispatch_out" != "draggy build $N" ]; then
+            echo "::error::AppImage dispatch printed '$dispatch_out', not 'draggy build $N'"
+            exit 1
+          fi
           rm -rf "$scratch"
-          echo "rpm and AppImage carry /usr/bin/draggy"
+          echo "rpm and AppImage carry /usr/bin/draggy; AppImage dispatch works: $dispatch_out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

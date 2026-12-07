@@ -20,7 +20,7 @@
 * Add files takes videos, which play in the same square tile as images. Cmd or Ctrl with plus and minus zooms the window.
 * Your messages show exactly as you typed them. Answers can draw Mermaid diagrams.
 * The Research tab is gone from Settings. Its options are on the Web page.
-* The `draggy` command line program now comes with the app: on PATH from the Windows installer and the .deb and .rpm, and through Settings, General on macOS.
+* The `draggy` command line program now comes with the app: on PATH from the Windows installer and the Linux .deb and .rpm, and through Settings, General on macOS and in the Linux AppImage.
 
 **Fixes**
 

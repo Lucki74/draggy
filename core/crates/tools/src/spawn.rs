@@ -687,6 +687,25 @@ pub fn spawn_task_blocking(
     spawn_std(command)
 }
 
+/// Replaces this process with `program`, so no shell wrapper survives the call. When `env` is
+/// `Some`, that list is exactly what the new program sees, with no caller variable inherited;
+/// when `None`, the caller's own environment goes through. Returns only when `exec` failed; on
+/// success the current process is already the new program.
+#[cfg(unix)]
+pub fn exec_replacing<S: AsRef<OsStr>>(
+    program: &Path,
+    args: &[S],
+    env: Option<Vec<(OsString, OsString)>>,
+) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    if let Some(env) = env {
+        command.env_clear().envs(env);
+    }
+    command.exec()
+}
+
 /// Runs a short command to the end on the calling thread and returns its output. Stderr is discarded, so a
 /// background process the command leaves holding it cannot keep the call waiting.
 pub fn output_blocking(program: &str, args: &[String]) -> io::Result<std::process::Output> {

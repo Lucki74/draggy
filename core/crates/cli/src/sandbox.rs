@@ -429,6 +429,41 @@ mod tests {
         url
     }
 
+    /// A `/usr/local/bin/draggy` link that points at `/usr/bin/draggy` finds the packaged
+    /// launcher in `/usr/lib/Draggy/sandbox`. Mirrors the macOS test below; the Linux layout
+    /// uses `../lib/Draggy/sandbox` and that chain needs canonicalisation to resolve.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linked_cli_in_usr_local_bin_finds_the_packaged_launcher() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let usr_bin = root.path().join("usr/bin");
+        let local_bin = root.path().join("usr/local/bin");
+        let packaged = root.path().join("usr/lib/Draggy/sandbox");
+        std::fs::create_dir_all(&usr_bin).expect("usr/bin");
+        std::fs::create_dir_all(&local_bin).expect("usr/local/bin");
+        std::fs::create_dir_all(&packaged).expect("packaged");
+        let program = usr_bin.join("draggy");
+        let launcher = packaged.join("draggy-sandbox");
+        std::fs::write(&program, "").expect("writes draggy");
+        std::fs::write(&launcher, "").expect("writes launcher");
+        let link = local_bin.join("draggy");
+        std::os::unix::fs::symlink(&program, &link).expect("link");
+
+        let found = launcher_for(&link).expect("found");
+        assert_eq!(
+            found.canonicalize().expect("exists"),
+            launcher.canonicalize().expect("exists")
+        );
+
+        // A launcher next to the resolved program still wins, as in a build folder.
+        let beside = usr_bin.join("draggy-sandbox");
+        std::fs::write(&beside, "").expect("writes beside");
+        assert_eq!(
+            launcher_for(&link).expect("found"),
+            beside.canonicalize().expect("exists")
+        );
+    }
+
     /// The CLI inside Draggy.app, started through a link as from /usr/local/bin, finds the launcher in the bundle.
     /// macOS-only because Draggy.app's `Contents/Resources` layout is the macOS packaged folder; the Linux
     /// `../lib/Draggy/sandbox` layout is covered above.

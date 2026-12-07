@@ -124,8 +124,10 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
   );
 }
 
-/** macOS only: Install and Remove for the `/usr/local/bin/draggy` link. Main answers null elsewhere, so the row is
- * not there. The state is read from disk each time the page opens and after each button. */
+/** Install and Remove for the `draggy` command line link. Main answers for macOS (link in
+ * `/usr/local/bin`) and for Linux AppImage builds (link in `~/.local/bin`), and null elsewhere,
+ * where the row is not there. The state is read from disk each time the page opens and after
+ * each button. */
 function CliLinkGroup({ t }: { t: Translate }) {
   const [state, setState] = useState<CliLinkState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -173,15 +175,19 @@ function CliLinkGroup({ t }: { t: Translate }) {
   );
 }
 
-/** Only what the user cannot see elsewhere: why a button is missing, what is in the way, or what went wrong. */
+/** Only what the user cannot see elsewhere: why a button is missing, what is in the way, what
+ * went wrong, or (AppImage) that a fresh login is needed to put the link's folder on PATH. */
 function cliLinkLine(state: CliLinkState, t: Translate): string | undefined {
   const target = state.target ?? "";
+  const link = state.linkPath;
+  const sub = (key: string) =>
+    t(key).replace("{link}", link).replace("{target}", target);
   if (state.error) return t("cliLinkFailed").replace("{error}", state.error);
-  if (state.link === "taken") return target ? t("cliLinkTakenLink").replace("{target}", target) : t("cliLinkTaken");
-  if (state.link === "linked") return undefined;
+  if (state.link === "taken") return target ? sub("cliLinkTakenLink") : sub("cliLinkTaken");
+  if (state.link === "linked") return state.notOnPath ? sub("cliLinkNotOnPath") : undefined;
   if (state.blocked === "translocated") return t("cliLinkTranslocated");
   if (state.blocked === "noProgram") return t("cliLinkNoProgram");
-  if (state.link === "stale") return t("cliLinkStale").replace("{target}", target);
+  if (state.link === "stale") return sub("cliLinkStale");
   return undefined;
 }
 
