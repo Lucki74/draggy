@@ -130,7 +130,7 @@ Draggy uses the [Apache License 2.0](LICENSE). You can use it, change it, share 
 
 The license covers the code, not the Draggy name and logo. Provider logos in the app belong to their owners.
 
-## AI Disclamer
+## AI Disclaimer
 
 This app was coded almost entirely with the use of powerful AI models (Claude 5.5/Gemini 4), as well as it's documentation. 
 Even if this is the case, beware not to say that it is "ai slop".
