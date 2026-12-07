@@ -313,8 +313,7 @@ export function decide(query: PermissionQuery): Verdict {
     return { decision: "allow", reason: "The user allows this in the Permissions settings." };
   }
 
-  // Leaving the sandbox still asks in Auto mode: the tool exists there only while the sandbox VM runs the commands.
-  if (mode === "auto" && tool !== "request_outside_sandbox") {
+  if (mode === "auto") {
     return {
       decision: "allow",
       reason: "This workspace runs tools without asking.",

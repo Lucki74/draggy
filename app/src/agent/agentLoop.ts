@@ -1340,7 +1340,7 @@ async function runTurn(
         reason: verdict.reason,
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
-        ...(hostPlace ? { sandbox: hostPlace } : {}),
+        ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
       },
     });
 

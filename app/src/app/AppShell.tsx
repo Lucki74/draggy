@@ -483,6 +483,7 @@ export default function AppShell({
         label: t("projectMemory"),
         path,
         initial: existing?.text ? (drafted ? `${existing.text}\n\n${drafted}` : existing.text) : drafted,
+        unsaved: Boolean(drafted),
         onSave: async (text) => {
           const result = await window.draggy?.files?.write(workspace.id, path, text);
           if (result?.success) return null;

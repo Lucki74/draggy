@@ -191,6 +191,21 @@ describe("when the engine cannot count", () => {
     installEngine({ model, charsPerToken: 2.5 });
     expect(await charsPerTokenOf(model, ["x".repeat(250), "y".repeat(500)])).toBe(2.5);
   });
+
+  it("caps the exact count at 4 characters a token for a run the tokenizer packs tight", async () => {
+    const model = freshModel();
+    installEngine({ model, charsPerToken: 40 });
+    expect(await charsPerTokenOf(model, ["x".repeat(400)])).toBe(4);
+  });
+
+  it.each([
+    ["Chinese", "漢字", 1.25],
+    ["emoji", "🙂", 0.5],
+  ])("keeps a low exact count for %s, so the prompt is never estimated short", async (_text, unit, engineRatio) => {
+    const model = freshModel();
+    installEngine({ model, charsPerToken: engineRatio });
+    expect(await charsPerTokenOf(model, [unit.repeat(200)])).toBe(engineRatio);
+  });
 });
 
 describe("sizing a local window", () => {

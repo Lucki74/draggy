@@ -21,6 +21,13 @@ import type { InstalledModel } from "./llama";
 import type { Activity, Conversation, ConversationView, StartupStep, Utterance } from "./voice/conversation";
 import type { AppSettings } from "./types";
 
+/** Where this system lets an app use the microphone. */
+function micBlockedKey(): string {
+  const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  if (/Windows/i.test(agent)) return "micBlockedWindows";
+  return /Macintosh|Mac OS X/i.test(agent) ? "micBlockedMac" : "micBlockedLinux";
+}
+
 /** Talk: a spoken view of the current chat. It starts on arrival, files every finished turn into
  * the chat, and ending it goes back to that chat's transcript. */
 
@@ -306,7 +313,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
 
         {failure?.kind === "mic" && (
           <p className="max-w-md text-center text-[0.875rem] leading-6 text-text-secondary">
-            {t("micBlockedWindows")}
+            {t(micBlockedKey())}
           </p>
         )}
 

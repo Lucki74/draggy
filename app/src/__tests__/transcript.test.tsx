@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Transcript } from "../chat/Transcript";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
 import { defaultSettings } from "../app/settings";
@@ -273,6 +273,22 @@ describe("opening a saved chat", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
     grow(4500);
+    expect(gap()).toBeLessThanOrEqual(1);
+  });
+
+  it("drops Jump to latest when a rewind cuts the transcript back to where the user is", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    grow(2600);
+    fireEvent.wheel(container.querySelector(".overflow-y-auto")!, { deltaY: -100 });
+    top = 900;
+    grow(3000);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    // The later turns are gone and the list now ends at the view, with no scroll event.
+    act(() => grow(top + 400));
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+    grow(1800);
     expect(gap()).toBeLessThanOrEqual(1);
   });
 

@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef } from "react";
 import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
-import { useSandbox } from "../app/sandbox";
+import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 
 interface ApprovalCardProps {
   step: SearchStep;
@@ -24,16 +24,22 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
   const { status, failure } = useSandbox();
   const place = approval?.sandbox;
   if (!place) return null;
+  // A sandbox that became ready while the card waited takes a rerouted run_command, so the card asks plainly.
+  // A direct request to leave the sandbox still runs on this computer, so its card keeps saying so.
+  if (status.state === "ready" && approval?.rerouted) return null;
   const setUp =
     place !== "notSetUp"
       ? null
       : status.state === "needsWsl"
         ? { label: t("sandboxWslSetUp"), body: t("sandboxWslConfirmBody").replace("{size}", megabytes(status.bytes)) }
         : status.state === "missing"
-          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t("sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
+          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
           : null;
+  // Once ready, the reason the card first gave no longer holds; the button still says where it runs.
   const why =
-    place === "notSetUp"
+    status.state === "ready"
+      ? null
+      : place === "notSetUp"
       ? t("sandboxCardNotSetUp")
       : place === "failed"
         ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`
