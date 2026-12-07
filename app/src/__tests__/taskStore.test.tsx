@@ -83,6 +83,13 @@ describe("task store", () => {
     await vi.waitFor(() => expect(calls).toEqual(["stop t1", "forget"]));
   });
 
+  it("keeps a deleted chat's killed task out of the list when its exit arrives", () => {
+    applyTaskEvent({ type: "started", chatId: "chat", task: task() });
+    forgetChatTasks("chat");
+    applyTaskEvent({ type: "ended", chatId: "chat", task: task({ status: "exited", endedAt: 5_000 }), wake: false });
+    expect(taskSnapshot().tasks).toHaveLength(0);
+  });
+
   it("keeps only the end of a long output", () => {
     applyTaskEvent({ type: "started", chatId: "chat", task: task() });
     applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "x".repeat(9000) });

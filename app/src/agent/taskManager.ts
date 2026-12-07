@@ -1500,13 +1500,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     folds.get(chatId)?.controller.abort();
     folds.delete(chatId);
+    heldForProject.delete(chatId);
 
     host.updateSession(chatId, (s) => ({ ...s, isGenerating: false }));
   }
 
   function forget(chatId: string) {
     stop(chatId);
-    heldForProject.delete(chatId);
     const place = waitingTurn.indexOf(chatId);
     if (place !== -1) waitingTurn.splice(place, 1);
     setQueue(chatId, []);

@@ -9,6 +9,8 @@ let events: GateEvents;
 let speechReady: () => void = () => {};
 let speechProgress: (progress: { percent: number }) => void = () => {};
 let warmed: () => void = () => {};
+let detectorGate: Promise<void> = Promise.resolve();
+const warmTalkModel = vi.fn();
 const stopCapture = vi.fn();
 const transcribeSamples = vi.fn();
 const generateReply = vi.fn();
@@ -34,15 +36,20 @@ vi.mock("../voice/capture", () => ({
 }));
 
 vi.mock("../voice/vad", () => ({
-  createDetector: async () => ({ kind: "energy", push() {}, reset() {}, stop() {} }),
+  createDetector: async () => {
+    await detectorGate;
+    return { kind: "energy", push() {}, reset() {}, stop() {} };
+  },
 }));
 
 vi.mock("../voice/talkModel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/talkModel")>()),
-  warmTalkModel: () =>
-    new Promise<void>((resolve) => {
+  warmTalkModel: () => {
+    warmTalkModel();
+    return new Promise<void>((resolve) => {
       warmed = resolve;
-    }),
+    });
+  },
 }));
 
 vi.mock("../voice/systemVoice", () => ({
@@ -114,6 +121,8 @@ beforeEach(() => {
   stopCapture.mockReset();
   transcribeSamples.mockReset();
   generateReply.mockReset();
+  warmTalkModel.mockReset();
+  detectorGate = Promise.resolve();
   generateReply.mockImplementation(async (_request, handlers) => handlers.onSpeech("It is sunny."));
 });
 
@@ -128,6 +137,20 @@ describe("cancelling Talk while it prepares", () => {
 
     speechReady();
     await expect(opened).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("does not load the Talk model when cancelled while the detector loads", async () => {
+    let detectorReady: () => void = () => {};
+    detectorGate = new Promise<void>((resolve) => {
+      detectorReady = resolve;
+    });
+    const { controller, opened } = start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    controller.abort();
+    detectorReady();
+    await expect(opened).rejects.toMatchObject({ name: "AbortError" });
+    expect(warmTalkModel).not.toHaveBeenCalled();
   });
 
   it("files nothing said while the model was warming up", async () => {

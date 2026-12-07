@@ -637,6 +637,7 @@ export async function openConversation(
     detector = await createDetector((frame, probability) => {
       gate?.push(frame, probability, speaking);
     });
+    guard();
     publish({ detector: detector.kind });
 
     answering = model;

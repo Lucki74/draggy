@@ -25,7 +25,11 @@ const publish = (next: TaskState) => {
 const upsert = (tasks: BackgroundTask[], task: BackgroundTask) =>
   tasks.some((one) => one.uid === task.uid) ? tasks.map((one) => (one.uid === task.uid ? task : one)) : [...tasks, task];
 
+/** Chats deleted this session: a killed task still reports its exit, which must not bring the row back. */
+const forgotten = new Set<string>();
+
 export function applyTaskEvent(event: TaskEvent): void {
+  if (forgotten.has(event.chatId)) return;
   if (event.type === "output") {
     const tail = ((state.tails[event.uid] ?? "") + event.chunk).slice(-MAX_TAIL_CHARS);
     publish({ ...state, tails: { ...state.tails, [event.uid]: tail } });
@@ -82,6 +86,7 @@ export function acknowledgeFailed(chatId: string): void {
 
 /** Stops and drops a chat's tasks when the chat is deleted: the Tasks view could no longer stop them. */
 export function forgetChatTasks(chatId: string): void {
+  forgotten.add(chatId);
   publish({
     tasks: state.tasks.filter((task) => task.chatId !== chatId),
     tails: Object.fromEntries(
@@ -107,6 +112,7 @@ export function resetTaskStore(): void {
   stopWatchingTasks();
   state = { tasks: [], tails: {} };
   seen.clear();
+  forgotten.clear();
 }
 
 /** Commands running in the foreground right now, newest last, so a shortcut can send the latest away. */
