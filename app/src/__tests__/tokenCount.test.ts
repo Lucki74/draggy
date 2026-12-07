@@ -191,6 +191,15 @@ describe("when the engine cannot count", () => {
     installEngine({ model, charsPerToken: 2.5 });
     expect(await charsPerTokenOf(model, ["x".repeat(250), "y".repeat(500)])).toBe(2.5);
   });
+
+  it.each([
+    ["a run the tokenizer packs tight", 40, 4],
+    ["a few characters that each take a token and more", 0.25, 1.5],
+  ])("holds the exact count between 1.5 and 4 characters a token for %s", async (_text, engineRatio, held) => {
+    const model = freshModel();
+    installEngine({ model, charsPerToken: engineRatio });
+    expect(await charsPerTokenOf(model, ["x".repeat(400)])).toBe(held);
+  });
 });
 
 describe("sizing a local window", () => {

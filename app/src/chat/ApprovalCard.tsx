@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef } from "react";
 import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
-import { useSandbox } from "../app/sandbox";
+import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 
 interface ApprovalCardProps {
   step: SearchStep;
@@ -23,14 +23,15 @@ const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
   const { status, failure } = useSandbox();
   const place = approval?.sandbox;
-  if (!place) return null;
+  // A sandbox that became ready while the card waited takes the command, so the card asks plainly.
+  if (!place || status.state === "ready") return null;
   const setUp =
     place !== "notSetUp"
       ? null
       : status.state === "needsWsl"
         ? { label: t("sandboxWslSetUp"), body: t("sandboxWslConfirmBody").replace("{size}", megabytes(status.bytes)) }
         : status.state === "missing"
-          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t("sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
+          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
           : null;
   const why =
     place === "notSetUp"

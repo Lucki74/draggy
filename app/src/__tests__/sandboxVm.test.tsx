@@ -454,6 +454,15 @@ describe("the network setting", () => {
     await withStatus({ state: "macos" });
     expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
   });
+
+  it.each([
+    ["without /dev/kvm", "noKvm"],
+    ["without a hypervisor", "noHypervisor"],
+    ["on an old WSL", "wslOld"],
+  ] as const)("is not shown where the sandbox cannot run, as %s", async (_where, reason) => {
+    await withStatus({ state: "unavailable", reason });
+    expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
+  });
 });
 
 describe("what a sandbox did to git", () => {

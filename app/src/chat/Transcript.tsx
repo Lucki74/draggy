@@ -132,6 +132,11 @@ export function Transcript({
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
+      // A rewind can cut the transcript back to where the user is reading without any scroll event.
+      else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
+        isAtBottom.current = true;
+        setScrolledAway(false);
+      }
     });
     observer.observe(content);
     observer.observe(box);

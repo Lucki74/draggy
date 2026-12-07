@@ -1,4 +1,5 @@
 import { Checkbox } from "../ui/Checkbox";
+import { Dialog } from "../ui/Dialog";
 import { useState } from "react";
 
 export interface MemoryTab {
@@ -39,80 +40,38 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
     setError(null);
   };
 
+  // The open tab always saves, since its text may hold a draft; the others only when edited.
   const save = async () => {
     setSaving(true);
-    const failure = await tab.onSave(texts[active]);
+    for (const [index, item] of tabs.entries()) {
+      if (item.disabledReason || (index !== active && texts[index] === item.initial)) continue;
+      const failure = await item.onSave(texts[index]);
+      if (failure) {
+        setSaving(false);
+        setActive(index);
+        setError(failure);
+        return;
+      }
+    }
     setSaving(false);
-    if (failure) setError(failure);
-    else onClose();
+    onClose();
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[150] flex items-center justify-center bg-black/50 p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="memory-title"
-    >
-      <div className="flex w-full max-w-2xl flex-col rounded-2xl border border-rule bg-surface-raised p-5 shadow-xl">
-        <h2 id="memory-title" className="text-base font-semibold">
-          {t("projectMemory")}
-        </h2>
-
-        <div role="tablist" className="mt-3 flex flex-wrap gap-1">
-          {tabs.map((item, index) => (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={index === active}
-              disabled={Boolean(item.disabledReason)}
-              onClick={() => select(index)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                index === active ? "bg-[var(--bg-inverted)] text-action-fg" : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <p className="mt-2 text-xs text-[var(--text-muted)]">
-          {tab.path} · {t("memoryHint")}
-        </p>
-        {tab.note && <p className="mt-1 text-xs text-[var(--text-muted)]">{tab.note}</p>}
-        {tab.disabledReason && <p className="mt-1 text-xs text-[var(--text-muted)]">{tab.disabledReason}</p>}
-        {tab.toggle && (
-          <label className="mt-2 flex items-center gap-2 text-xs">
-            <Checkbox
-              checked={checks[active]}
-              onChange={(next) => {
-                if (tab.toggle?.onChange(next)) setChecks(checks.map((value, index) => (index === active ? next : value)));
-                else setError(t("memorySaveFailed"));
-              }}
-            />
-            {tab.toggle.label}
-          </label>
-        )}
-
-        <textarea
-          value={texts[active]}
-          onChange={(event) => setTexts(texts.map((value, index) => (index === active ? event.target.value : value)))}
-          placeholder={tab.placeholder}
-          spellCheck={false}
-          aria-label={tab.label}
-          className="mt-4 h-80 w-full resize-none rounded-xl border border-rule bg-[var(--bg-base)] p-3 font-mono text-xs leading-5 outline-none"
-        />
-
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-[var(--text-danger,#b91c1c)]">
-            {t("memorySaveFailed")} {error}
-          </p>
-        )}
-
-        <div className="mt-4 flex justify-end gap-2">
+    <Dialog
+      open
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      title={t("projectMemory")}
+      closeLabel={t("closeDialog")}
+      width={672}
+      actions={
+        <>
           <button
             onClick={onClose}
-            className="rounded-xl border border-rule px-4 py-2 text-xs font-medium text-text-secondary hover:text-text-primary"
+            disabled={saving}
+            className="rounded-xl border border-rule px-4 py-2 text-xs font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
           >
             {t("cancel")}
           </button>
@@ -124,8 +83,60 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
           >
             {t("save")}
           </button>
-        </div>
+        </>
+      }
+    >
+      <div role="tablist" className="flex flex-wrap gap-1">
+        {tabs.map((item, index) => (
+          <button
+            key={item.id}
+            role="tab"
+            aria-selected={index === active}
+            disabled={Boolean(item.disabledReason)}
+            onClick={() => select(index)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+              index === active ? "bg-[var(--bg-inverted)] text-action-fg" : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
-    </div>
+
+      <p className="mt-2 text-xs text-[var(--text-muted)]">
+        {tab.path} · {t("memoryHint")}
+      </p>
+      {tab.note && <p className="mt-1 text-xs text-[var(--text-muted)]">{tab.note}</p>}
+      {tab.disabledReason && <p className="mt-1 text-xs text-[var(--text-muted)]">{tab.disabledReason}</p>}
+      {tab.toggle && (
+        <label className="mt-2 flex items-center gap-2 text-xs">
+          <Checkbox
+            checked={checks[active]}
+            onChange={(next) => {
+              if (tab.toggle?.onChange(next)) setChecks(checks.map((value, index) => (index === active ? next : value)));
+              else setError(t("memorySaveFailed"));
+            }}
+          />
+          {tab.toggle.label}
+        </label>
+      )}
+
+      <textarea
+        data-autofocus
+        value={texts[active]}
+        onChange={(event) => setTexts(texts.map((value, index) => (index === active ? event.target.value : value)))}
+        placeholder={tab.placeholder}
+        spellCheck={false}
+        aria-label={tab.label}
+        className="mt-4 h-80 w-full resize-none rounded-xl border border-rule bg-[var(--bg-base)] p-3 font-mono text-xs leading-5 outline-none"
+      />
+
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-danger">
+          {t("memorySaveFailed")} {error}
+        </p>
+      )}
+
+    </Dialog>
   );
 }

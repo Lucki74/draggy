@@ -14,7 +14,7 @@ Chaque appel d'outil passe par une même vérification avant de s'exécuter. Le 
 - **Demander d'abord** demande avant chaque modification de vos fichiers et avant chaque commande qui n'est pas en lecture seule.
 - **Accepter les modifications**, le mode par défaut des nouveaux projets, modifie les fichiers sans demander. Il demande avant les suppressions et les commandes qui ne sont pas en lecture seule.
 - **Turbo** modifie, supprime et déplace des fichiers dans le dossier du projet et exécute des commandes dans un bac à sable, sans demander. Il demande avant tout ce qui sort du dossier.
-- **YOLO** modifie, supprime et exécute des commandes sur tout l'ordinateur, sans demander et sans bac à sable.
+- **YOLO** modifie, supprime et exécute des commandes sur tout l'ordinateur, sans demander. Les commandes s'exécutent dans le bac à sable quand il est prêt, et une commande en dehors demande toujours votre accord.
 
 La lecture ne demande jamais, dans aucun mode. Le tableau complet est sur la page [Autorisations](doc:permissions).
 
@@ -30,7 +30,7 @@ Les types de fichiers exécutables et de scripts sont refusés lors de la créat
 
 ## Exécuter du code
 
-Sous Windows, sous Linux et sur les Mac Apple silicon, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet. Le dossier est accessible en écriture dans tous les modes, et le bac à sable n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé, et alors seulement par le proxy de Draggy. Aucune de vos variables d'environnement n'y parvient. En **YOLO**, et partout où il n'y a pas de bac à sable, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
+Sous Windows, sous Linux et sur les Mac Apple silicon, les commandes s'exécutent dans un bac à sable qui ne voit que le dossier du projet. Le dossier est accessible en écriture dans tous les modes, et le bac à sable n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé, et alors seulement par le proxy de Draggy. Aucune de vos variables d'environnement n'y parvient. **YOLO** utilise aussi le bac à sable quand il est prêt, et vous demande avant d'exécuter une commande en dehors. Partout où aucun bac à sable n'est prêt, les commandes s'exécutent directement sur votre machine, avec votre compte utilisateur. Une sortie de plus de 30 000 caractères est tronquée au milieu. Les pages [Commandes](doc:commands#limites) et [Permissions](doc:permissions) détaillent les limites et les règles d'approbation.
 
 ## Serveurs distants et ce qu'ils atteignent
 

@@ -166,10 +166,10 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Whether commands in the sandbox reach the public internet, through Draggy's proxy. An Intel Mac has no sandbox. */
+/** Whether commands in the sandbox reach the public internet, through Draggy's proxy. Hidden where no sandbox can run. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status } = useSandbox();
-  if (status.state === "loading" || status.state === "macos") return null;
+  if (status.state === "loading" || status.state === "macos" || status.state === "unavailable") return null;
   return (
     <Group title={t("sandboxTitle")}>
       <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>

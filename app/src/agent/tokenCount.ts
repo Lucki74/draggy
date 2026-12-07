@@ -1,7 +1,7 @@
 import { isRemote } from "../ai/providers";
 import { isLoadedAt } from "../llama";
 import { logSwallow } from "../logger";
-import { ratioFor } from "./contextFit";
+import { charsPerToken, ratioFor } from "./contextFit";
 
 /** Token counts from the built-in engine's own tokenizer. A provider's model, or an engine not running
  * this model, gets the ratio its last real count gave instead. */
@@ -100,10 +100,11 @@ export async function countTokens(model: string, texts: string[], signal?: Abort
   return texts.map((text) => found.get(text) as number);
 }
 
-/** Characters per token of these texts: counted by the engine when it can, else `model`'s learned ratio. */
+/** Characters per token of these texts: counted by the engine when it can, else `model`'s learned ratio. A few short
+ * texts or one long run of a repeated character give odd ratios, so the count is held to the same bounds. */
 export async function charsPerTokenOf(model: string, texts: string[], signal?: AbortSignal): Promise<number> {
   const counts = await countTokens(model, texts, signal);
   const tokens = counts?.reduce((sum, count) => sum + count, 0) ?? 0;
   const chars = texts.reduce((sum, text) => sum + text.length, 0);
-  return tokens > 0 && chars > 0 ? chars / tokens : ratioFor(model);
+  return tokens > 0 && chars > 0 ? charsPerToken({ tokens, chars }) : ratioFor(model);
 }

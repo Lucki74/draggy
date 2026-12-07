@@ -9,10 +9,13 @@ import type { ApprovalAnswer, SandboxStatus, SearchStep } from "../types";
  * the permission goes, and once it is answered it stops being a question. */
 
 // The sandbox status the card reads, set by each test.
-const sandbox = vi.hoisted(() => ({ status: { state: "missing", bytes: 164_000_000 } as SandboxStatus, failure: null as string | null }));
+const sandbox = vi.hoisted(() => ({ status: { state: "missing", bytes: 164_000_000 } as SandboxStatus, failure: null as string | null, mac: false }));
 vi.mock("../app/sandbox", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../app/sandbox")>()),
   useSandbox: () => sandbox,
+  get NO_SANDBOX() {
+    return sandbox.mac;
+  },
 }));
 
 const t = (key: string) => translations.en[key] || key;
@@ -30,7 +33,10 @@ const waiting: SearchStep = {
   },
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sandbox.mac = false;
+});
 
 describe("a call waiting on the user", () => {
   it("says what is being asked for and where", () => {
@@ -222,5 +228,28 @@ describe("a command that would run on this computer because no sandbox is ready"
     sandbox.status = { state: "macos" };
     render(<ApprovalCard step={fallback("mac")} t={t} />);
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Run once on this computer1", "Don't2"]);
+  });
+
+  it("on an Apple silicon Mac names the kernel and the unpacked size it agrees to", () => {
+    sandbox.mac = true;
+    sandbox.status = { state: "missing", bytes: 188_000_000 };
+    render(<ApprovalCard step={fallback("notSetUp")} t={t} />);
+    expect(screen.getByText(/the Linux kernel that starts it, about 188 MB in all/)).toBeTruthy();
+    expect(screen.getByText(/about 4.3 GB on this Mac/)).toBeTruthy();
+  });
+
+  it("asks plainly once the sandbox becomes ready while it waits, since the command then runs there", () => {
+    sandbox.status = { state: "missing", bytes: 164_000_000 };
+    const onAnswer = vi.fn();
+    const { rerender } = render(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    expect(screen.getByText("The sandbox is not set up yet.")).toBeTruthy();
+
+    sandbox.status = { state: "ready" };
+    rerender(<ApprovalCard step={fallback("notSetUp")} t={t} onAnswer={onAnswer} />);
+    expect(screen.queryByText("The sandbox is not set up yet.")).toBeNull();
+    expect(screen.queryByText(/on this computer/)).toBeNull();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Allow once1", "Don't2"]);
+    screen.getByRole("button", { name: /Allow once/ }).click();
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
   });
 });

@@ -1,18 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
+import type { Window } from "@tauri-apps/api/window";
 import { useTranslator } from "../i18n";
-import { logSwallow, swallowed } from "../logger";
-import { NATIVE_CONTROLS } from "./windowChrome";
-
-/** The current window, or null outside Tauri (tests, plain browser preview). */
-function currentWindow(): Window | null {
-  try {
-    return getCurrentWindow();
-  } catch (error) {
-    logSwallow("window-controls", error, "not running in Tauri");
-    return null;
-  }
-}
+import { swallowed } from "../logger";
+import { NATIVE_CONTROLS, currentWindow } from "./windowChrome";
 
 function run(action: (win: Window) => Promise<void>) {
   const win = currentWindow();

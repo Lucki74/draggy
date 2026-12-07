@@ -37,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("TalkScreen", () => {
@@ -56,12 +57,17 @@ describe("TalkScreen", () => {
     expect(onTurn).toHaveBeenCalledWith({ id: 1, role: "assistant", text: "Hi" });
   });
 
-  it("names a blocked microphone and where to allow it", async () => {
+  it.each([
+    ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "micBlockedWindows", /Settings > Privacy & security/],
+    ["macOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "micBlockedMac", /System Settings > Privacy & Security/],
+    ["Linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", "micBlockedLinux", /sound settings/],
+  ])("names a blocked microphone and where %s allows it", async (_system, agent, key, place) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
     openResult = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
     render(<TalkScreen settings={settings} seed={[]} onTurn={() => {}} onLeave={() => {}} />);
     await act(async () => {});
     expect(screen.getByRole("status").textContent).toBe(t("micBlocked"));
-    expect(screen.getByText(t("micBlockedWindows"))).toBeTruthy();
+    expect(screen.getByText(place).textContent).toBe(t(key));
     expect(screen.getByText(t("retry"))).toBeTruthy();
   });
 

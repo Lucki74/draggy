@@ -56,7 +56,7 @@ Le mode de conversation vocale de Draggy, dans la barre latérale de Chat. Il é
 
 ### Bac à sable {#sandbox}
 
-Espace restreint dans lequel s'exécutent les commandes. Sous Windows, sous Linux et sur les Mac Apple silicon, il ne voit que le dossier du projet et n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé. **YOLO** n'en a pas. Voir [Autorisations](doc:permissions#sandbox).
+Espace restreint dans lequel s'exécutent les commandes. Sous Windows, sous Linux et sur les Mac Apple silicon, il ne voit que le dossier du projet et n'a pas de réseau, sauf si **Réseau dans le bac à sable** est activé. **YOLO** l'utilise aussi quand il est prêt. Voir [Autorisations](doc:permissions#sandbox).
 
 ### Turbo (mode d'autorisation) {#turbo}
 
@@ -64,4 +64,4 @@ Le mode d'autorisation qui modifie, supprime et déplace des fichiers dans le do
 
 ### YOLO (mode d'autorisation) {#auto}
 
-Le mode d'autorisation qui modifie les fichiers et exécute les commandes sur tout l'ordinateur, sans demander et sans bac à sable. À réserver aux machines que vous pouvez restaurer. La recherche web a aussi un réglage Automatique, qui ne change pas les autorisations. Voir [Autorisations](doc:permissions).
+Le mode d'autorisation qui modifie les fichiers et exécute les commandes sur tout l'ordinateur, sans demander. Les commandes s'exécutent dans le bac à sable quand il est prêt, et il vous demande toujours votre accord avant d'exécuter une commande en dehors. À réserver aux machines que vous pouvez restaurer. La recherche web a aussi un réglage Automatique, qui ne change pas les autorisations. Voir [Autorisations](doc:permissions).
