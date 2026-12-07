@@ -62,7 +62,7 @@ En cualquier modo, incluido el de planificar: leer y listar archivos, buscarlos,
 | Permitir siempre aquí | Recordado para este proyecto. En un comando abarca el prefijo, así que permitir `npm run` abarca todos los scripts. |
 | No | Rechazado. El modelo sigue sin ello. |
 
-Cuando ningún entorno aislado está listo, un comando que se ejecutaría en tu equipo te pregunta cada vez, en todos los modos salvo **YOLO**. La tarjeta ofrece entonces solo **Ejecutar una vez en este equipo** y **No**: un **Permitir siempre aquí** anterior y una regla Permitir siempre no lo cubren, y una regla No permitir nunca lo sigue bloqueando. Si el entorno aislado no está preparado, la tarjeta ofrece también **Preparar el entorno aislado**, o **Preparar WSL** en Windows sin WSL, y después el comando se ejecuta en el entorno aislado. Mientras se prepara, la línea encima del cuadro de mensaje lo dice y los comandos esperan. Si falla, esa línea muestra el error y **Reintentar**.
+Cuando ningún entorno aislado está listo, también en macOS, un comando que se ejecutaría en tu equipo te pregunta cada vez, en todos los modos salvo **YOLO**. La tarjeta ofrece entonces solo **Ejecutar una vez en este equipo** y **No**: un **Permitir siempre aquí** anterior y una regla Permitir siempre no lo cubren, y una regla No permitir nunca lo sigue bloqueando. Si el entorno aislado no está preparado, la tarjeta ofrece también **Preparar el entorno aislado**, o **Preparar WSL** en Windows sin WSL, y después el comando se ejecuta en el entorno aislado. Mientras se prepara, la línea encima del cuadro de mensaje lo dice y los comandos esperan. Si falla, esa línea muestra el error y **Reintentar**.
 
 `Ajustes → Code → Proyectos` enumera todo lo que has permitido, cada entrada con **Eliminar**.
 

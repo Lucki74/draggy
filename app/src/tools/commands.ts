@@ -78,9 +78,9 @@ const requestOutsideSandbox: ToolSpec = {
   required: ["command", "reason"],
   usage: '{"command": "npm install", "reason": "needs the network"} → asks, then runs it on this computer',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
-  // In Auto mode without a sandbox, and on a Mac, run_command already runs on this computer, so there is nothing to ask for.
+  // Only a ready sandbox, or a place not read yet, has an outside to ask for. Elsewhere run_command asks for each command.
   available: (environment) =>
-    canRunCommands(environment) && environment.commandSandbox !== "host" && environment.commandSandbox !== "mac",
+    canRunCommands(environment) && (environment.commandSandbox === "vm" || environment.commandSandbox === undefined),
   run: (args, ctx) => runInBox(args, ctx, true),
 };
 

@@ -1244,7 +1244,7 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const command = name === "run_command";
+    const command = name === "run_command" || name === "request_outside_sandbox";
     let place = command && host.commandPlace ? await host.commandPlace() : environment.commandSandbox;
     if (command && place === "settingUp" && host.sandboxSettled) {
       const waitId = generateId();
@@ -1260,9 +1260,10 @@ async function runTurn(
     // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
     const noSandbox = command && (place === "notSetUp" || place === "failed" || place === "unavailable") ? place : undefined;
     const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
-    const hostFallback = hostPlace !== undefined;
+    // A direct request to leave a sandbox that is not ready gets the same per-command card.
+    const hostFallback = hostPlace !== undefined || (mode !== "auto" && name === "request_outside_sandbox" && place !== "vm");
     const asked = { name, args };
-    if (noSandbox) {
+    if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";
       args = { ...args, reason: "The sandbox VM is not available on this computer." };
     }
@@ -1366,7 +1367,7 @@ async function runTurn(
       if (signal.aborted) return CANCELLED_RESULT;
       const ready = host.commandPlace ? await host.commandPlace() : place;
       if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
-      return raceAbort(signal, runTool(asked.name, asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT);
+      return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT);
     }
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
@@ -1377,6 +1378,13 @@ async function runTurn(
       for (const grant of remembered) host.onGrant?.(grant);
     }
 
+    if (hostFallback) {
+      // A command meant for the sandbox runs there if it became ready while the card waited.
+      const now = asked.name === "run_command" && host.commandPlace ? await host.commandPlace() : place;
+      if (now === "vm") return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT);
+      // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
+      if (name === "request_outside_sandbox") return raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT);
+    }
     return raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT);
   }
 

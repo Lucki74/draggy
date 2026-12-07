@@ -3349,12 +3349,14 @@ describe("commands with and without a sandbox", () => {
     command: string,
     mode: PermissionMode = "turbo",
     answer: ApprovalAnswer | (() => ApprovalAnswer) = "once",
-    extra: { permission?: { grants?: Grant[]; rules?: PermissionRule[] }; host?: Partial<AgentHost> } = {},
+    extra: { permission?: { grants?: Grant[]; rules?: PermissionRule[] }; host?: Partial<AgentHost>; tool?: string } = {},
   ) {
     registerCommandTools();
     const run = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    const tool = extra.tool ?? "run_command";
+    const toolArgs = tool === "run_command" ? { command } : { command, reason: "needs the network" };
     const { requests } = installFetch(
-      [{ toolCalls: [{ function: { name: "run_command", arguments: { command } } }] }, { content: ["Done."] }],
+      [{ toolCalls: [{ function: { name: tool, arguments: toolArgs } }] }, { content: ["Done."] }],
       ["tools"],
     );
     // installFetch stubs window, so the command bridge goes in after it.
@@ -3527,6 +3529,70 @@ describe("commands with and without a sandbox", () => {
     expect(setUpSandbox).toHaveBeenCalledTimes(1);
     expect(cards.map((card) => card?.sandbox)).toEqual(["notSetUp", "failed"]);
     expect(options).toEqual([]);
+  });
+
+  const DIRECT = { tool: "request_outside_sandbox" };
+  const NOT_VM = [...NOT_READY, "settingUp", undefined] as const;
+
+  it.each(MODES.flatMap((mode) => NOT_VM.map((place) => [mode, place] as const)))(
+    "in %s with the sandbox %s, a direct request to leave it asks for that one command despite an Always grant and an allow rule",
+    async (mode, place) => {
+      const { options, asked, ranBefore: ran, cards } = await commandTurn(place, "make test", mode, "once", { permission: GRANTED, ...DIRECT });
+      expect(asked).toHaveLength(1);
+      expect(ran).toEqual([0]);
+      expect(cards).toEqual([expect.objectContaining({ allows: [] })]);
+      expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+    },
+  );
+
+  it.each(["notSetUp", "failed", "unavailable", "settingUp"] as const)("a Settings allow rule alone does not let a direct request leave a %s sandbox", async (place) => {
+    const { asked, ranBefore: ran } = await commandTurn(place, "make test", "ask", "no", { permission: { rules: GRANTED.rules }, ...DIRECT });
+    expect(asked).toHaveLength(1);
+    expect(ran).toEqual([0]);
+  });
+
+  it.each(["notSetUp", "failed", "unavailable", "settingUp", "mac"] as const)("offers no request to leave a sandbox that is %s", async (place) => {
+    const { offered } = await commandTurn(place, "make test", "turbo");
+    expect(offered).toContain("run_command");
+    expect(offered).not.toContain("request_outside_sandbox");
+  });
+
+  it("asks for a direct request when the sandbox stops being ready partway through the turn", async () => {
+    const { options, ranBefore: ran, cards } = await commandTurn("vm", "make test", "turbo", "once", {
+      permission: GRANTED,
+      host: { commandPlace: async () => "failed" },
+      ...DIRECT,
+    });
+    expect(ran).toEqual([0]);
+    expect(cards).toEqual([expect.objectContaining({ allows: [], sandbox: "failed" })]);
+    expect(options).toEqual([expect.objectContaining({ outsideSandbox: true })]);
+  });
+
+  it("sets the sandbox up from a direct request's card and runs the command in it", async () => {
+    let place: CommandSandbox = "notSetUp";
+    const setUpSandbox = vi.fn(async () => {
+      place = "vm";
+    });
+    const { options, asked } = await commandTurn("notSetUp", "make test", "ask", "sandbox", {
+      host: { commandPlace: async () => place, setUpSandbox },
+      ...DIRECT,
+    });
+    expect(setUpSandbox).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(1);
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
+    expect(options[0]).not.toHaveProperty("outsideSandbox");
+  });
+
+  it("runs a command in the sandbox when it became ready while its card waited", async () => {
+    let place: CommandSandbox = "notSetUp";
+    const ready = () => {
+      place = "vm";
+      return "once" as const;
+    };
+    const { options, asked } = await commandTurn("notSetUp", "make test", "ask", ready, { host: { commandPlace: async () => place } });
+    expect(asked.map((request) => request.tool)).toEqual(["request_outside_sandbox"]);
+    expect(options).toEqual([expect.objectContaining({ sandbox: true })]);
+    expect(options[0]).not.toHaveProperty("outsideSandbox");
   });
 
   it.each(["ask", "acceptEdits", "turbo"] as const)("on macOS in %s, asks once and runs an approved command on the computer", async (mode) => {
