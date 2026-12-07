@@ -27,6 +27,9 @@ static ADOPTER: std::sync::OnceLock<Adopter> = std::sync::OnceLock::new();
 
 static WITHHELD_VAR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "linux")]
+static SERVER_ARMER: std::sync::OnceLock<fn(&mut Command)> = std::sync::OnceLock::new();
+
 /// What the app does with every child this module starts. Core cannot hold unsafe code, so the app brings the
 /// platform part, for example a Windows job per child inside one that ends when the app process ends.
 #[derive(Clone, Copy, Debug)]
@@ -207,6 +210,28 @@ pub fn spawn_hidden_with_input<S: AsRef<OsStr>>(
     let mut command = hidden_command(program, args, setup);
     command.stdin(Stdio::piped());
     spawn_command(command)
+}
+
+/// `spawn_hidden` for a server that must not outlive Draggy. On Linux the kernel sends it SIGTERM when Draggy dies,
+/// however it dies; on Windows the job object ends it.
+pub fn spawn_hidden_server<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    setup: impl FnOnce(&mut Command),
+) -> io::Result<Child> {
+    let command = hidden_command(program, args, setup);
+    #[cfg(target_os = "linux")]
+    if let Some(arm) = SERVER_ARMER.get() {
+        return tied::spawn(command, *arm);
+    }
+    spawn_command(command)
+}
+
+/// Set once by the app on Linux: makes a server's command call `die_with_parent` between fork and exec. Core holds no
+/// unsafe code, and that hook needs it.
+#[cfg(target_os = "linux")]
+pub fn set_server_armer(arm: fn(&mut Command)) {
+    let _ = SERVER_ARMER.set(arm);
 }
 
 /// What `exec_hidden` returns, so callers can name it without naming the process APIs.
@@ -701,9 +726,79 @@ pub fn output_blocking(program: &str, args: &[String]) -> io::Result<std::proces
     command.output()
 }
 
+/// The parent-death signal belongs to the thread that forked, not the process, so armed servers are forked from one
+/// thread that lives as long as Draggy does.
+#[cfg(target_os = "linux")]
+mod tied {
+    use std::io;
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{Sender, channel};
+
+    use tokio::process::{Child, Command};
+    use tokio::runtime::Handle;
+
+    type Job = (Command, Handle, Sender<io::Result<Child>>);
+
+    static FORKER: OnceLock<Option<Sender<Job>>> = OnceLock::new();
+
+    fn forker() -> Option<&'static Sender<Job>> {
+        FORKER
+            .get_or_init(|| {
+                let (jobs, queue) = channel::<Job>();
+                let thread = std::thread::Builder::new()
+                    .name("draggy-server-spawner".to_owned())
+                    .spawn(move || {
+                        for (command, runtime, reply) in queue {
+                            let _entered = runtime.enter();
+                            let _ = reply.send(super::spawn_command(command));
+                        }
+                    });
+                thread.ok().map(|_| jobs)
+            })
+            .as_ref()
+    }
+
+    pub fn spawn(mut command: Command, arm: fn(&mut Command)) -> io::Result<Child> {
+        // Armed only when forked on the spawner thread; forked from a short-lived thread, it would die with that thread.
+        let (Some(forker), Ok(runtime)) = (forker(), Handle::try_current()) else {
+            return super::spawn_command(command);
+        };
+        arm(&mut command);
+        let (reply, answer) = channel();
+        let stopped = || io::Error::other("the server spawner stopped");
+        forker
+            .send((command, runtime, reply))
+            .map_err(|_| stopped())?;
+        answer.recv().map_err(|_| stopped())?
+    }
+}
+
+/// Runs in a server child between fork and exec: the kernel sends it SIGTERM when Draggy dies. It fails when Draggy
+/// died before the signal was armed, since then no signal would ever come.
+#[cfg(target_os = "linux")]
+pub fn die_with_parent(parent: u32) -> io::Result<()> {
+    nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGTERM)?;
+    if nix::unistd::getppid().as_raw().unsigned_abs() != parent {
+        return Err(io::Error::from(nix::errno::Errno::ESRCH));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_armed_server_starts_from_the_spawner_thread_with_the_app_hook_applied() {
+        set_server_armer(|command| {
+            command.env("DRAGGY_ARMED", "1");
+        });
+        let server =
+            spawn_hidden_server("sh", &["-c", "echo \"$DRAGGY_ARMED\""], |_| {}).expect("starts");
+        let out = server.wait_with_output().await.expect("runs");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    }
 
     fn limits(limit: usize, head: usize, tail: usize) -> CaptureLimits {
         CaptureLimits { limit, head, tail }

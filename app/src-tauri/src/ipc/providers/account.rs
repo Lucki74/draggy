@@ -517,7 +517,7 @@ impl Setup {
     /// Makes the folders a process needs and returns its environment: the inherited allowlist plus the runtime's
     /// quiet settings, with the account's home in every variable that points a tool at one folder.
     fn new(root: &str, id: &str) -> Result<Self, String> {
-        let parent: Vec<(String, String)> = std::env::vars().collect();
+        let parent: Vec<(String, String)> = crate::env_vars().collect();
         let quiet: Vec<(String, String)> = QUIET
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))

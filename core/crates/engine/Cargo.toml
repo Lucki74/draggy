@@ -24,9 +24,9 @@ tokio = { version = "1", features = ["io-util", "net", "process", "rt", "sync", 
 tracing = "0.1"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal"] }
+nix = { version = "0.30", features = ["process", "signal"] }
 
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }
 tempfile = "3"
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "test-util"] }

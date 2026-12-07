@@ -140,6 +140,42 @@
       }
     },
     {
+      "name": "a multi-line value keeps its later lines",
+      "input": {
+        "op": "parse",
+        "marker": "DGab12",
+        "output": "x\nDGab12:cwd:/w\nDGab12:env:BASH_FUNC_which%%=() {  ( alias;\nDGab12:env: eval ${which_declare} ) | /usr/bin/which --tty-only \"$@\"\nDGab12:env:}\nDGab12:env:K=v\nDGab12:end\n"
+      },
+      "expected": {
+        "output": "x",
+        "state": {
+          "cwd": "/w",
+          "env": {
+            "BASH_FUNC_which%%": "() {  ( alias;\n eval ${which_declare} ) | /usr/bin/which --tty-only \"$@\"\n}",
+            "K": "v"
+          }
+        }
+      }
+    },
+    {
+      "name": "a value's later lines may come untagged and may be empty",
+      "input": {
+        "op": "parse",
+        "marker": "DGab12",
+        "output": "x\r\nDGab12:cwd:C:\\w\r\nDGab12:env:NOTE=one\r\ntwo\r\n\r\nDGab12:env:K=v\r\nDGab12:end\r\n"
+      },
+      "expected": {
+        "output": "x",
+        "state": {
+          "cwd": "C:\\w",
+          "env": {
+            "NOTE": "one\ntwo\n",
+            "K": "v"
+          }
+        }
+      }
+    },
+    {
       "name": "diff finds changed added and removed variables",
       "input": {
         "op": "diff",

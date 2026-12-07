@@ -231,16 +231,27 @@ pub fn parse_state(output: &str, marker: &str) -> (String, Option<ShellState>) {
     let before = output[..cut].to_string();
 
     let mut cwd: Option<String> = None;
-    let mut env = BTreeMap::new();
-    for line in output[first_report..end_at].split('\n') {
+    let mut env: BTreeMap<String, String> = BTreeMap::new();
+    let mut last: Option<String> = None;
+    let report = &output[first_report..end_at];
+    for line in report.strip_suffix('\n').unwrap_or(report).split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if let Some(rest) = line.strip_prefix(&cwd_tag) {
             cwd = Some(rest.to_string());
-        } else if let Some(entry) = line.strip_prefix(&env_tag)
-            && let Some(eq) = entry.find('=')
-            && eq > 0
-        {
-            env.insert(entry[..eq].to_string(), entry[eq + 1..].to_string());
+            last = None;
+            continue;
+        }
+        let entry = line.strip_prefix(&env_tag);
+        let named = entry
+            .and_then(|entry| entry.split_once('='))
+            .filter(|(key, _)| !key.is_empty() && !key.contains(char::is_whitespace));
+        if let Some((key, value)) = named {
+            env.insert(key.to_string(), value.to_string());
+            last = Some(key.to_string());
+        // A multi-line value, such as an exported bash function, prints its later lines as lines of their own.
+        } else if let Some(value) = last.as_ref().and_then(|key| env.get_mut(key)) {
+            value.push('\n');
+            value.push_str(entry.unwrap_or(line));
         }
     }
     let state = cwd

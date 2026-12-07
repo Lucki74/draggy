@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 use crate::AppState;
 use crate::ipc::providers::account::claude_chat::{self, ClaudeChat};
 use crate::ipc::providers::account::codex_chat::{self as codex_chat_runtime, CodexChat};
-use crate::ipc::providers::adapters::{AppHttp, AppKeys, AppKv};
+use crate::ipc::providers::adapters::{AppKeys, AppKv, GatewayHttp, Gone};
 
 const GATEWAY_URL: &str = "draggy-ai://chat";
 const UNKNOWN_URL: &str = "draggy-ai://unknown";
@@ -59,12 +59,7 @@ pub type EnginePort = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = u16> + Send>> 
 /// Answers one request into the sink. Arguments: the request, the engine port, the sink and a check that the reader
 /// has gone. Runs on a blocking thread, as `Gateway::serve` blocks.
 pub type Serve = Arc<
-    dyn Fn(
-            &GatewayRequest,
-            u16,
-            &mut dyn ReplySink,
-            &dyn Fn() -> bool,
-        ) -> Result<(), TransportError>
+    dyn Fn(&GatewayRequest, u16, &mut dyn ReplySink, &Gone) -> Result<(), TransportError>
         + Send
         + Sync,
 >;
@@ -196,7 +191,7 @@ fn send_blocking(tx: &mpsc::Sender<Event>, mut event: Event) -> bool {
 
 /// Waits between retries, and stops waiting once the reader has gone.
 struct Waits<'a> {
-    gone: &'a dyn Fn() -> bool,
+    gone: &'a Gone,
 }
 
 impl Sleeper for Waits<'_> {
@@ -250,7 +245,7 @@ async fn handle(State(core): State<Arc<Core>>, request: Request) -> Response {
     let reader = tx.clone();
     let serve = Arc::clone(&core.serve);
     tauri::async_runtime::spawn_blocking(move || {
-        let gone = move || reader.is_closed();
+        let gone: Gone = Arc::new(move || reader.is_closed());
         let mut sink = ChannelSink(tx);
         // The gateway's own errors reach the reader as a cut or empty reply; nothing here logs the body.
         let _ = serve(&gateway_request, port, &mut sink, &gone);
@@ -350,6 +345,7 @@ pub fn production_serve(app: AppHandle) -> Serve {
                 .map_or(0, |elapsed| elapsed.as_millis() as u64)
         };
         let sleeper = Waits { gone };
+        let http = GatewayHttp(Arc::clone(gone));
         let engine = move || port;
         let claude = ClaudeChat::new(app.clone());
         let codex = CodexChat::new(app.clone());
@@ -357,7 +353,7 @@ pub fn production_serve(app: AppHandle) -> Serve {
             [("claude", &claude), ("codex", &codex)];
         let gateway = Gateway {
             registry: &registry,
-            http: &AppHttp,
+            http: &http,
             sleeper: &sleeper,
             accounts: &accounts,
             allowed_origin: &allowed,

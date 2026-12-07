@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -89,11 +89,34 @@ pub struct Panes {
     halted_until: Mutex<Option<Instant>>,
     /// The tabs whose user-input listener is installed.
     watched: Mutex<HashSet<String>>,
+    /// Set once the agent navigates or acts, cleared when the user types an address or takes over.
+    agent_led: Arc<AtomicBool>,
 }
 
 impl Panes {
     fn lock(&self) -> MutexGuard<'_, Tabs<Webview>> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lead(&self, agent: bool) {
+        self.agent_led.store(agent, Ordering::SeqCst);
+    }
+
+    /// The user's own bar actions take the pane over, so the page they go to is theirs to choose.
+    fn bar_takes_over(&self, action: &str) {
+        if matches!(action, "back" | "forward" | "reload" | "navigate") {
+            self.lead(false);
+        }
+    }
+
+    /// Whether a link the user clicked in the main window may open in the pane. One that may takes the pane over.
+    fn user_opens(&self, url: &Url) -> bool {
+        let allowed =
+            matches!(url.scheme(), "http" | "https") && policy::check_typed(url.as_str()).is_ok();
+        if allowed {
+            self.lead(false);
+        }
+        allowed
     }
 }
 
@@ -158,6 +181,7 @@ async fn navigate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Ok(url) => url,
         Err(message) => return Ok(pages::failure("refused_url", Some(message))),
     };
+    lead(&app, true);
     let empty = app.state::<Panes>().lock().views().is_empty();
     if empty && let Err(failed) = add_tab(&app) {
         return Ok(failed);
@@ -228,6 +252,7 @@ async fn new_tab(app: &AppHandle, options: &Value) -> Value {
         },
         None => None,
     };
+    lead(app, true);
     if let Err(failed) = add_tab(app) {
         return failed;
     }
@@ -342,7 +367,8 @@ fn add_tab(app: &AppHandle) -> Result<(), Value> {
     Ok(())
 }
 
-/// A hidden child webview of the main window, allowed to browse only http, https and about pages.
+/// A hidden child webview of the main window, allowed to browse only http, https and about pages, and no private
+/// address while the agent leads.
 fn create_tab(app: &AppHandle, panes: &Panes) -> Result<Webview, String> {
     let window = app
         .get_window(MAIN_WINDOW)
@@ -353,8 +379,9 @@ fn create_tab(app: &AppHandle, panes: &Panes) -> Result<Webview, String> {
     );
     let blank = Url::parse(BLANK).map_err(|error| error.to_string())?;
     let opener = app.clone();
+    let agent_led = Arc::clone(&panes.agent_led);
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
-        .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
+        .on_navigation(move |url: &Url| may_navigate(url, agent_led.load(Ordering::SeqCst)))
         .on_new_window(move |url: Url, _features| {
             let app = opener.clone();
             tauri::async_runtime::spawn(async move { open_link(&app, url).await });
@@ -913,6 +940,7 @@ where
 
 /// Starts the step a takeover can end. The slot keeps its sender until the step ends.
 fn begin_run(app: &AppHandle) -> watch::Receiver<bool> {
+    lead(app, true);
     let (tx, rx) = watch::channel(false);
     *locked(&app.state::<Panes>().run) = Some(tx);
     rx
@@ -920,6 +948,21 @@ fn begin_run(app: &AppHandle) -> watch::Receiver<bool> {
 
 fn end_run(app: &AppHandle) {
     locked(&app.state::<Panes>().run).take();
+}
+
+/// Records whether the agent leads the pane, which decides where its pages may send it.
+fn lead(app: &AppHandle, agent: bool) {
+    app.state::<Panes>().lead(agent);
+}
+
+/// Where a pane page may go. Once the agent leads, a page cannot redirect it to a loopback or private address, which
+/// the agent may not open itself.
+fn may_navigate(url: &Url, agent_led: bool) -> bool {
+    match url.scheme() {
+        "about" => true,
+        "http" | "https" => !agent_led || policy::check(url.as_str()).is_ok(),
+        _ => false,
+    }
 }
 
 /// Resolves once the user has taken the pane over. A step that ends without one never resolves here.
@@ -938,6 +981,7 @@ async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     if let Some(tx) = locked(&app.state::<Panes>().run).as_ref() {
         tx.send_replace(true);
     }
+    lead(&app, false);
     hide_overlay(&app).await;
     Ok(json!({ "success": true }))
 }
@@ -1655,6 +1699,7 @@ async fn bar_action_on(
 ) -> Result<Value, IpcError> {
     let action = text_arg(&args, 0);
     let value = text_arg(&args, 1);
+    app.state::<Panes>().bar_takes_over(&action);
     let done = match action.as_str() {
         "back" | "forward" | "reload" => {
             step(&webview, &action).await;
@@ -1865,7 +1910,7 @@ pub fn open_from_main_window(app: &AppHandle, url: Url) {
 }
 
 async fn open_main_link(app: &AppHandle, url: Url) {
-    if !matches!(url.scheme(), "http" | "https") || policy::check_typed(url.as_str()).is_err() {
+    if !app.state::<Panes>().user_opens(&url) {
         return;
     }
     let empty = app.state::<Panes>().lock().views().is_empty();
@@ -2243,6 +2288,54 @@ mod tests {
         let waiting = tokio::spawn(taken_over(rx));
         tx.send_replace(true);
         waiting.await.expect("the step ends");
+    }
+
+    #[test]
+    fn a_page_the_agent_led_cannot_redirect_the_pane_to_a_private_address() {
+        let to = |raw: &str| Url::parse(raw).expect("url");
+        for private in [
+            "http://127.0.0.1:8080/admin",
+            "http://localhost:3000/",
+            "http://192.168.1.1/",
+            "http://10.0.0.5/",
+            "http://[::1]/",
+        ] {
+            assert!(!may_navigate(&to(private), true), "{private}");
+            assert!(
+                may_navigate(&to(private), false),
+                "the user's own {private}"
+            );
+        }
+        assert!(may_navigate(&to("https://example.com/next"), true));
+        assert!(may_navigate(&to("about:blank"), true));
+        assert!(!may_navigate(&to("file:///etc/passwd"), false));
+    }
+
+    #[test]
+    fn a_chat_link_the_user_clicks_opens_a_local_address_after_the_agent_browsed() {
+        let panes = Panes::default();
+        let local = Url::parse("http://localhost:5173/").expect("url");
+        panes.lead(true);
+        assert!(panes.user_opens(&local));
+        assert!(may_navigate(&local, panes.agent_led.load(Ordering::SeqCst)));
+        panes.lead(true);
+        assert!(!panes.user_opens(&Url::parse("file:///etc/passwd").expect("url")));
+        assert!(panes.agent_led.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_users_bar_actions_take_the_pane_from_the_agent() {
+        let panes = Panes::default();
+        for action in ["back", "forward", "reload", "navigate"] {
+            panes.lead(true);
+            panes.bar_takes_over(action);
+            assert!(!panes.agent_led.load(Ordering::SeqCst), "{action}");
+        }
+        for action in ["stop", "external", "popout"] {
+            panes.lead(true);
+            panes.bar_takes_over(action);
+            assert!(panes.agent_led.load(Ordering::SeqCst), "{action}");
+        }
     }
 
     #[test]

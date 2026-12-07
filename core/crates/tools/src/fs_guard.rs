@@ -358,6 +358,28 @@ fn nearest_existing(target: &Path) -> Option<PathBuf> {
 
 /// Text a model can work with, or the reason it cannot. A file over `limit` is refused, not cut.
 pub fn read_text(file: &Path, limit: u64, op: &'static str) -> Result<TextFile, ReadError> {
+    let (bytes, size) = read_checked(file, limit, op)?;
+    Ok(TextFile {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        bytes: size,
+    })
+}
+
+/// Like `read_text`, for a caller that writes the text back: a file that is not UTF-8 is refused,
+/// since the lossy text would replace every other byte on disk and in the undo copy.
+pub fn read_editable(file: &Path, limit: u64, op: &'static str) -> Result<TextFile, ReadError> {
+    let (bytes, size) = read_checked(file, limit, op)?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        refuse(
+            op_or_default(op),
+            "not-utf8",
+            "This file is not UTF-8 text, so Draggy will not edit it in place.",
+        )
+    })?;
+    Ok(TextFile { text, bytes: size })
+}
+
+fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u64), ReadError> {
     let op = op_or_default(op);
     // TS quirk: a missing file throws from statSync in the reference. Here it is the Io arm, the same failure by value.
     let meta = fs::metadata(file)?;
@@ -383,16 +405,32 @@ pub fn read_text(file: &Path, limit: u64, op: &'static str) -> Result<TextFile, 
     if probe.contains(&0) {
         return Err(refuse(op, "binary", "That file is not text.").into());
     }
-
-    Ok(TextFile {
-        text: String::from_utf8_lossy(&bytes).into_owned(),
-        bytes: meta.len(),
-    })
+    Ok((bytes, meta.len()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_editable_read_refuses_text_that_is_not_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let latin1 = dir.path().join("legacy.ini");
+        fs::write(&latin1, b"Gr\xf6\xdfe=1\r\n").unwrap();
+        let utf8 = dir.path().join("modern.ini");
+        fs::write(&utf8, "Gr\u{f6}\u{df}e=1\n").unwrap();
+
+        let refused = read_editable(&latin1, 1024, "edit").unwrap_err();
+        assert!(refused.to_string().contains("not UTF-8"), "{refused}");
+        assert_eq!(
+            read_text(&latin1, 1024, "read").unwrap().text,
+            "Gr\u{fffd}\u{fffd}e=1\r\n"
+        );
+        assert_eq!(
+            read_editable(&utf8, 1024, "edit").unwrap().text,
+            "Gr\u{f6}\u{df}e=1\n"
+        );
+    }
 
     #[test]
     fn credential_folders_and_files_are_denied_by_name() {

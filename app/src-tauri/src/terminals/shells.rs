@@ -320,7 +320,7 @@ fn comspec() -> PathBuf {
 
 /// The environment a command starts with: this process's, set so nothing stops to prompt, then `extra`.
 pub fn build_env(extra: &[(String, String)]) -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    let mut env: BTreeMap<String, String> = crate::env_vars().collect();
     let quiet = [
         ("GIT_TERMINAL_PROMPT", "0"),
         ("GH_PROMPT_DISABLED", "1"),

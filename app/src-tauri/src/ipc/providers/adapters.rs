@@ -97,38 +97,80 @@ impl HttpClient for AppHttp {
         &self,
         request: &HttpRequest,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
-        let response = tauri::async_runtime::block_on(start_async(request.clone()))?;
+        GatewayHttp(Arc::new(|| false)).open(request)
+    }
+}
+
+/// Whether the reader of a reply has gone, so the request can stop.
+pub type Gone = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// How often a request waiting on the network checks for a reader that has gone.
+const GONE_POLL: Duration = Duration::from_millis(200);
+
+/// `AppHttp` for the chat gateway. Once the reader has gone the response is dropped, which closes the socket, so a
+/// local engine stops a prefill nobody will read instead of holding its one slot.
+pub struct GatewayHttp(pub Gone);
+
+impl HttpClient for GatewayHttp {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        tauri::async_runtime::block_on(until_gone(&self.0, send_async(request.clone())))
+    }
+
+    fn open(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
+        let response =
+            tauri::async_runtime::block_on(until_gone(&self.0, start_async(request.clone())))?;
         let head = HttpHead {
             status: response.status().as_u16(),
             headers: response_headers(response.headers()),
         };
-        Ok((head, Box::new(Streamed(Some(response)))))
+        let body = Streamed {
+            response: Some(response),
+            gone: Arc::clone(&self.0),
+        };
+        Ok((head, Box::new(body)))
     }
 }
 
-/// A streamed body. Cancelling drops the response, which closes the upstream connection.
-struct Streamed(Option<reqwest::Response>);
+/// Runs `work` until it ends or the reader has gone.
+async fn until_gone<T>(
+    gone: &Gone,
+    work: impl std::future::Future<Output = Result<T, TransportError>>,
+) -> Result<T, TransportError> {
+    let watch = async {
+        while !gone() {
+            tokio::time::sleep(GONE_POLL).await;
+        }
+    };
+    tokio::select! {
+        result = work => result,
+        () = watch => Err(refused("The reader has gone.")),
+    }
+}
+
+/// A streamed body. Cancelling, or a reader that has gone, drops the response, which closes the upstream connection.
+struct Streamed {
+    response: Option<reqwest::Response>,
+    gone: Gone,
+}
 
 impl ByteStream for Streamed {
     fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-        let Some(response) = self.0.as_mut() else {
+        let Some(response) = self.response.as_mut() else {
             return Ok(None);
         };
-        match tauri::async_runtime::block_on(response.chunk()) {
-            Ok(Some(bytes)) => Ok(Some(bytes.to_vec())),
-            Ok(None) => {
-                self.0 = None;
-                Ok(None)
-            }
-            Err(error) => {
-                self.0 = None;
-                Err(transport_error(error))
-            }
+        let chunk = async { response.chunk().await.map_err(transport_error) };
+        let next = tauri::async_runtime::block_on(until_gone(&self.gone, chunk));
+        if !matches!(next, Ok(Some(_))) {
+            self.response = None;
         }
+        next.map(|bytes| bytes.map(|bytes| bytes.to_vec()))
     }
 
     fn cancel(&mut self) {
-        self.0 = None;
+        self.response = None;
     }
 }
 
@@ -314,6 +356,83 @@ mod tests {
             Some(&b"world"[..])
         );
         assert_eq!(body.next_chunk().expect("end"), None);
+        server.join().expect("server");
+    }
+
+    /// Answers with a head, or not even that, and then stays silent, as a local engine does during a long prefill.
+    /// Reports on `closed` once the client closes the connection.
+    fn silent_after_head(
+        listener: std::net::TcpListener,
+        head: bool,
+        closed: std::sync::mpsc::Sender<()>,
+    ) -> std::thread::JoinHandle<()> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .expect("timeout");
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).expect("request");
+            if head {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
+                    .expect("head");
+            }
+            // Zero bytes means the client closed its side; a timeout means it never did.
+            if matches!(stream.read(&mut buf), Ok(0)) {
+                let _ = closed.send(());
+            }
+        })
+    }
+
+    #[test]
+    fn a_reader_that_went_away_closes_a_silent_stream() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        let (closed_tx, closed) = std::sync::mpsc::channel();
+        let server = silent_after_head(listener, true, closed_tx);
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&flag);
+        let reading = std::thread::spawn(move || {
+            let http = GatewayHttp(Arc::new(move || {
+                seen.load(std::sync::atomic::Ordering::SeqCst)
+            }));
+            let (head, mut body) = http.open(&get(url)).expect("open");
+            assert_eq!(head.status, 200);
+            body.next_chunk().is_err()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        closed
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("the upstream socket stayed open after the reader went away");
+        assert!(reading.join().expect("reader"));
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn a_reader_that_went_away_before_the_head_stops_the_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        let (closed_tx, closed) = std::sync::mpsc::channel();
+        let server = silent_after_head(listener, false, closed_tx);
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&flag);
+        let opening = std::thread::spawn(move || {
+            let http = GatewayHttp(Arc::new(move || {
+                seen.load(std::sync::atomic::Ordering::SeqCst)
+            }));
+            http.open(&get(url)).is_err()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        closed
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("the request kept waiting after the reader went away");
+        assert!(opening.join().expect("opener"));
         server.join().expect("server");
     }
 

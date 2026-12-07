@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn streams_output_then_reports_the_exit_code() {
         let (file, args) = cmd("echo one & echo two 1>&2 & exit 4");
-        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
         let cwd = std::env::temp_dir();
         let launch = PipeLaunch {
             file: &file,
@@ -224,7 +224,7 @@ mod tests {
     fn stop_after(line: &str, wait: Duration) -> (PipeExit, Duration) {
         crate::child_job::install();
         let (file, args) = cmd(line);
-        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
         let cwd = std::env::temp_dir();
         let launch = PipeLaunch {
             file: &file,

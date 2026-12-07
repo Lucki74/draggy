@@ -185,8 +185,11 @@ impl SdServer {
         }
     }
 
-    /// The model the server holds, when it runs.
+    /// The model the server holds, when it runs. A server that died between jobs holds none, so the next job starts it.
     pub fn loaded_model(&self) -> Option<String> {
+        if !self.supervisor.status().running {
+            return None;
+        }
         locked(&self.served)
             .as_ref()
             .map(|(model, _)| model.clone())
@@ -414,5 +417,52 @@ mod tests {
     #[tokio::test]
     async fn an_engine_that_exits_did_not_start() {
         assert_eq!(start_script("exit 3").await.code, "E_ENGINE_START");
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_dies_after_its_start_holds_no_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let port_file = dir.path().join("port");
+        // The server is given `--listen-port N` as $3; the test answers its readiness probe on that port.
+        let script = format!("echo $3 > '{}'; sleep 1", port_file.display());
+        let args = ["-c".to_owned(), script];
+        let server = SdServer::new();
+        let answer = async {
+            let port = loop {
+                if let Some(port) = std::fs::read_to_string(&port_file)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u16>().ok())
+                {
+                    break port;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+                .await
+                .unwrap();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut request).await;
+                let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, reply).await;
+            }
+        };
+        let started = tokio::select! {
+            started = server.start(Path::new("/bin/sh"), &args, "m", Duration::from_secs(10), &[]) => started,
+            () = answer => unreachable!(),
+        };
+        started.expect("the probe was answered");
+        assert_eq!(server.loaded_model().as_deref(), Some("m"));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while server.loaded_model().is_some() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            server.loaded_model(),
+            None,
+            "a dead server still claims its model"
+        );
     }
 }
