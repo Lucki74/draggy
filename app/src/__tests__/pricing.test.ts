@@ -114,23 +114,34 @@ describe("pricing a finished turn", () => {
 });
 
 describe("the turn pricer", () => {
-  it("looks the table and the providers up once", async () => {
+  it("looks the table up once until it is reset", async () => {
     let tables = 0;
-    let lists = 0;
     const pricer = createTurnPricer({
       table: async () => (tables++, table),
-      instances: async () => (lists++, [{ id: "openai", type: "openai", kind: "cloud" } as ProviderInstance]),
+      instances: async () => [{ id: "openai", type: "openai", kind: "cloud" } as ProviderInstance],
     });
 
     const first = await pricer.price("@openai/gpt-4o", metrics([usage()]));
     await pricer.price("@openai/gpt-4o", metrics([usage()]));
 
     expect(first.costMicros).toBe(7500);
-    expect([tables, lists]).toEqual([1, 1]);
+    expect(tables).toBe(1);
 
     pricer.reset();
     await pricer.price("@openai/gpt-4o", metrics([usage()]));
-    expect([tables, lists]).toEqual([2, 2]);
+    expect(tables).toBe(2);
+  });
+
+  it("bills a turn on a provider added after the first priced turn", async () => {
+    let instances: ProviderInstance[] = [];
+    const pricer = createTurnPricer({ table: async () => table, instances: async () => instances });
+
+    expect((await pricer.price("qwen3:8b", metrics([usage()]))).kind).toBe("local");
+    instances = [{ id: "openai", type: "openai", kind: "cloud" } as ProviderInstance];
+
+    const fields = await pricer.price("@openai/gpt-4o", metrics([usage()]));
+    expect(fields.kind).toBe("billed");
+    expect(fields.costMicros).toBe(7500);
   });
 
   it("survives a lookup that throws", async () => {

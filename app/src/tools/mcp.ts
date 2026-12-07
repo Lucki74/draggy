@@ -2,6 +2,7 @@ import { registerTools, unregisterGroup } from "./registry";
 import type { ToolParameter, ToolSpec } from "./registry";
 import type { ToolAnnotations } from "../agent/permissions";
 import { toolSearch } from "./toolSearch";
+import { digest } from "../agent/lintLoop";
 
 /** Turns an MCP server's tools into tools Draggy can call. The registry already had an unused
  * "external" group, so this side is only a translation. */
@@ -37,7 +38,7 @@ export interface McpServerState {
 }
 
 /** JSON Schema is richer than a registry parameter. Anything not scalar is described as a string
- * and passed through; the server validates it anyway. */
+ * of JSON, which `withJsonArguments` turns back into the value before the call. */
 function toParameter(schema: {
   type?: string;
   description?: string;
@@ -61,6 +62,42 @@ function toParameter(schema: {
       : "";
 
   return { type, description: `${described}${options}${shape}`.trim() || "No description." };
+}
+
+type JsonKind = "array" | "object";
+
+const isKind = (value: unknown, kind: JsonKind) =>
+  kind === "array" ? Array.isArray(value) : typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The model writes array and object arguments as JSON text, and a validating server refuses a string there. */
+function withJsonArguments(
+  args: Record<string, unknown>,
+  kinds: Map<string, JsonKind>,
+): { args: Record<string, unknown> } | { error: string } {
+  const parsed = { ...args };
+  for (const [key, kind] of kinds) {
+    const value = parsed[key];
+    if (typeof value !== "string") continue;
+    let read: unknown;
+    try {
+      read = JSON.parse(value);
+    } catch {
+      read = undefined;
+    }
+    if (!isKind(read, kind)) return { error: `${key} must be JSON (${kind})` };
+    parsed[key] = read;
+  }
+  return { args: parsed };
+}
+
+/** OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit. */
+const MAX_TOOL_NAME = 64;
+
+/** The name the model sees. A long one keeps its start and a hash of the whole, so two long names stay apart. */
+function providerToolName(qualified: string): string {
+  const name = /^[0-9]/.test(qualified) ? `_${qualified}` : qualified;
+  if (name.length <= MAX_TOOL_NAME) return name;
+  return `${name.slice(0, MAX_TOOL_NAME - 9)}_${digest(qualified)}`;
 }
 
 /** A server's hints read as the MCP specification defines them: a tool that says nothing is assumed
@@ -100,9 +137,12 @@ export function describeMcpTool(
   const properties = tool.inputSchema?.properties || {};
 
   const parameters: Record<string, ToolParameter> = {};
+  const jsonKinds = new Map<string, JsonKind>();
   for (const [key, schema] of Object.entries(properties)) {
     parameters[key] = toParameter(schema);
+    if (schema?.type === "array" || schema?.type === "object") jsonKinds.set(key, schema.type);
   }
+  const name = providerToolName(tool.qualifiedName);
 
   const required = Array.isArray(tool.inputSchema?.required)
     ? tool.inputSchema.required.filter((key) => key in parameters)
@@ -111,7 +151,7 @@ export function describeMcpTool(
   const summary = tool.description || `The ${tool.name} tool from the ${serverId} server.`;
 
   return {
-    name: tool.qualifiedName,
+    name,
     group: "external",
     description: summary,
     parameters,
@@ -124,6 +164,8 @@ export function describeMcpTool(
       // An external tool has to appear in the timeline like a built-in one, or
       // a server that takes ten seconds looks like the app has stopped.
       if (ctx.signal?.aborted) return "Tool execution cancelled.";
+      const prepared = withJsonArguments(args, jsonKinds);
+      if ("error" in prepared) return `TOOL RESULT (${name}): Failed - ${prepared.error}`;
       const stepId = ctx.newId();
       ctx.pushStep({
         id: stepId,
@@ -137,7 +179,7 @@ export function describeMcpTool(
       });
 
       const result = await Promise.race([
-        call(serverId, tool.name, args, ctx.correlationId),
+        call(serverId, tool.name, prepared.args, ctx.correlationId),
         abortPromise,
       ]);
 
@@ -150,7 +192,7 @@ export function describeMcpTool(
       if (!result) {
         ctx.patchStep(stepId, { isComplete: true, type: "error" });
         ctx.syncSteps();
-        return `TOOL RESULT (${tool.qualifiedName}): The ${serverId} server is unavailable.`;
+        return `TOOL RESULT (${name}): The ${serverId} server is unavailable.`;
       }
 
       if (!result.success) {
@@ -160,7 +202,7 @@ export function describeMcpTool(
           content: `${ctx.t("toolCallFailed")} **${tool.name}** · ${serverId}`,
         });
         ctx.syncSteps();
-        return `TOOL RESULT (${tool.qualifiedName}): Failed - ${result.error || "unknown error"}`;
+        return `TOOL RESULT (${name}): Failed - ${result.error || "unknown error"}`;
       }
 
       ctx.patchStep(stepId, {
@@ -182,7 +224,7 @@ export function describeMcpTool(
 
       ctx.syncSteps();
 
-      return `TOOL RESULT (${tool.qualifiedName}):\n${result.text}`;
+      return `TOOL RESULT (${name}):\n${result.text}`;
     },
   };
 }

@@ -10,6 +10,12 @@ import { SETTINGS_KEY } from "../storage";
 import { putOff } from "../updates/offer";
 import type { AppSettings, UpdaterState } from "../types";
 
+const saves = vi.hoisted(() => ({ flush: vi.fn(async () => {}) }));
+vi.mock("../storage", async (original) => ({
+  ...(await original<typeof import("../storage")>()),
+  flushSessionSaves: saves.flush,
+}));
+
 /** The Updates tab: each state the main process can report and the versions of each part. */
 
 const t = (key: string) => translations.en[key] ?? key;
@@ -155,6 +161,19 @@ describe("the Updates tab", () => {
     expect(screen.getByText("build 19")).toBeTruthy();
 
     await act(async () => screen.getByRole("button", { name: "Install and restart" }).click());
+    expect(api.install).toHaveBeenCalledOnce();
+  });
+
+  it("saves the chats still waiting to be written before it installs and restarts", async () => {
+    let saved = () => {};
+    saves.flush.mockImplementationOnce(() => new Promise<void>((resolve) => (saved = resolve)));
+    await show({ status: "available", version: "3.0.19", releasedAt: at(0, 9, 0) });
+
+    await act(async () => screen.getByRole("button", { name: "Install and restart" }).click());
+    expect(saves.flush).toHaveBeenCalledOnce();
+    expect(api.install).not.toHaveBeenCalled();
+
+    await act(async () => saved());
     expect(api.install).toHaveBeenCalledOnce();
   });
 

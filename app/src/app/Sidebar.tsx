@@ -13,7 +13,7 @@ import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
 import { allSteps } from "../agent/allSteps";
 import type { SettingsTab } from "../settings/pages";
-import { keyLabel } from "../ui/shortcuts";
+import { composing, keyLabel } from "../ui/shortcuts";
 
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
@@ -359,6 +359,7 @@ export function Sidebar({
             aria-label={t("rename")}
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (composing(e)) return;
               if (e.key === "Enter") saveRename(session.id);
               if (e.key === "Escape") {
                 renameCancelled.current = true;

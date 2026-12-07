@@ -80,7 +80,7 @@ export function acknowledgeFailed(chatId: string): void {
   publish({ ...state });
 }
 
-/** Drops a chat's tasks when the chat is deleted. */
+/** Stops and drops a chat's tasks when the chat is deleted: the Tasks view could no longer stop them. */
 export function forgetChatTasks(chatId: string): void {
   publish({
     tasks: state.tasks.filter((task) => task.chatId !== chatId),
@@ -88,8 +88,19 @@ export function forgetChatTasks(chatId: string): void {
       Object.entries(state.tails).filter(([uid]) => !uid.startsWith(`${chatId}/`)),
     ),
   });
-  void window.draggy?.tasks?.forget(chatId).catch((error) => logSwallow("tasks", error, "the main process drops them when the app quits"));
+  const api = window.draggy?.tasks;
+  if (api) void stopAndForget(api, chatId).catch((error) => logSwallow("tasks", error, "the main process drops them when the app quits"));
   void window.draggy?.commands?.resetState(chatId).catch((error) => logSwallow("tasks", error, "the saved folder is dropped when the app quits"));
+}
+
+type TaskApi = NonNullable<NonNullable<Window["draggy"]>["tasks"]>;
+
+// The main process only forgets tasks that have ended.
+async function stopAndForget(api: TaskApi, chatId: string): Promise<void> {
+  const listed = await api.list(chatId);
+  const running = (listed.tasks ?? []).filter((task) => task.status === "running");
+  await Promise.allSettled(running.map((task) => api.stop(chatId, task.id)));
+  await api.forget(chatId);
 }
 
 export function resetTaskStore(): void {

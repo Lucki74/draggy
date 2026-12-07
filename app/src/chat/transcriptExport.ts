@@ -247,6 +247,18 @@ function fence(text: string, lang: string): string {
   return `${marks}${lang}\n${text.replace(/\s+$/, "")}\n${marks}`;
 }
 
+/** A reply stopped inside a code block leaves it open, and an open fence runs to the end of the document. */
+function closeFences(text: string): string {
+  let open: string | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marks = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!marks) continue;
+    if (open === null) open = marks;
+    else if (marks[0] === open[0] && marks.length >= open.length && line.trim() === marks) open = null;
+  }
+  return open === null ? text : `${text.replace(/\s+$/, "")}\n${open}`;
+}
+
 function diffText(before: string, after: string): string {
   const removed = before ? before.split(/\r?\n/).map((line) => `- ${line}`) : [];
   const added = after ? after.split(/\r?\n/).map((line) => `+ ${line}`) : [];
@@ -280,9 +292,9 @@ function writeBodyMarkdown(lines: string[], body: Body, level: number): void {
   if (body.attachments.length > 0) lines.push(`*Attached: ${body.attachments.join(", ")}*`, "");
 
   if (body.thinking) {
-    lines.push(`${mdHeading(level)} Thinking`, "", body.thinking, "");
+    lines.push(`${mdHeading(level)} Thinking`, "", closeFences(body.thinking), "");
   }
-  if (body.text) lines.push(body.text, "");
+  if (body.text) lines.push(closeFences(body.text), "");
 
   if (body.steps.length > 0) {
     lines.push(`${mdHeading(level)} Steps`, "");

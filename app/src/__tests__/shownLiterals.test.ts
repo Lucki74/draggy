@@ -64,7 +64,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"No data"', '"the index is unavailable"'] },
   { file: "tools/git.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
-  { file: "tools/mcp.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
+  { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
   { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with text, or replace and remove with an id."'] },
   {
     file: "tools/tasks.ts",

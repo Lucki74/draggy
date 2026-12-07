@@ -3,6 +3,7 @@ import { Button, Icon } from "../ui";
 import { escapeIsFree } from "../ui/overlays";
 import { AnswerQuestionContext } from "./questionContext";
 import type { QuestionAnswer, QuestionItem, SearchStep } from "../types";
+import { composing } from "../ui/shortcuts";
 
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -193,6 +194,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
           rows={hasOptions ? 1 : 3}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               if (hasAnswer) advance(picked, text);

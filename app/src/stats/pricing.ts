@@ -143,23 +143,22 @@ export interface PricerSources {
   instances: () => Promise<readonly ProviderInstance[]>;
 }
 
-/** Looks the table and the provider list up once and keeps them; both change rarely and a turn must not wait on a disk. */
+/** Looks the table up once and keeps it, since a turn must not wait on a disk. The provider list is read per
+ * turn: a provider added since would otherwise be priced as local and free, outside every budget. */
 export function createTurnPricer(sources: PricerSources) {
   let table: Promise<PriceTable | null> | null = null;
-  let instances: Promise<readonly ProviderInstance[]> | null = null;
   return {
     async price(model: string, metrics: Parameters<typeof costFields>[1]): Promise<CostFields> {
       const ref = parseRef(model);
       table ??= sources.table().catch(swallowed("chat", "the turn is kept without a price", null));
-      instances ??= sources.instances().catch(swallowed("stats", "the turn is priced without provider instances", []));
+      const instances = sources.instances().catch(swallowed("stats", "the turn is priced without provider instances", []));
       const [loadedTable, list] = await Promise.all([table, instances]);
       const instance = ref.kind === "remote" ? list.find((item) => item.id === ref.instanceId) : undefined;
       return costFields(model, metrics, instance, loadedTable);
     },
-    /** Forget the lookups, after the table is refreshed or a provider is added. */
+    /** Forget the table, after it is refreshed. */
     reset() {
       table = null;
-      instances = null;
     },
   };
 }

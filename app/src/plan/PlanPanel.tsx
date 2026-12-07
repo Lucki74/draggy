@@ -12,7 +12,7 @@ import {
   toggleItem,
 } from "./plan";
 import type { PlanItem, PlanStatus } from "./plan";
-import { modHeld } from "../ui/shortcuts";
+import { composing, modHeld } from "../ui/shortcuts";
 
 interface PlanPanelProps {
   items: PlanItem[];
@@ -163,6 +163,7 @@ export default function PlanPanel({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key === "Enter") submit();
           }}
           placeholder={t("addStep")}

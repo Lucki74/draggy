@@ -37,7 +37,7 @@ import type {
 import { allowedEfforts, effectiveEffort, effortColor, EFFORT_ORDER, nextEffort } from "../ai/effort";
 import { EffortSlider } from "./EffortSlider";
 import { EFFORT_LABELS } from "../settings/pages";
-import { keyLabel, modHeld } from "../ui/shortcuts";
+import { composing, keyLabel, modHeld } from "../ui/shortcuts";
 
 const MAX_INPUT_HEIGHT = 200;
 const WEB_MODE_ORDER: AppSettings["webMode"][] = ["on", "off"];
@@ -729,8 +729,7 @@ export function Composer({
                         onPaste={onPaste}
                         onDrop={onDrop}
                         onKeyDown={(e) => {
-                            // An IME confirms its candidate with Enter; that key is not a send.
-                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            if (composing(e)) return;
                             if (mentioning) {
                                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                                     e.preventDefault();

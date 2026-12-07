@@ -117,6 +117,28 @@ describe("chatToMarkdown", () => {
     expect(markdown).toContain("the first attempt");
   });
 
+  it("closes a code block the reply stopped inside, so the rest of the export stays text", () => {
+    const markdown = chatToMarkdown(
+      session({
+        messages: [
+          message({ role: "assistant", content: "Here:\n\n```ts\nconst a = 1;", stopped: true }),
+          message({ role: "user", content: "next question" }),
+        ],
+      }),
+      { now: at },
+    );
+    expect(markdown).toContain("const a = 1;\n```\n");
+    const before = markdown.slice(0, markdown.indexOf("next question"));
+    expect((before.match(/^```/gm) ?? []).length % 2).toBe(0);
+  });
+
+  it("leaves a closed code block and a longer closing fence alone", () => {
+    const text = "~~~~\ncode\n~~~~~\n\n```\nmore\n```";
+    const markdown = chatToMarkdown(session({ messages: [message({ role: "assistant", content: text })] }), { now: at });
+    expect(markdown).toContain(`${text}\n`);
+    expect(markdown).not.toContain("```\n```");
+  });
+
   it("keeps the code fence closed when the output holds backticks", () => {
     const markdown = chatToMarkdown(
       session({
