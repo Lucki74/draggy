@@ -1660,6 +1660,141 @@ mod tests {
         assert_eq!(answers.hits[0].line, Some(1));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn search_skips_storage_named_through_a_link() {
+        let fx = fixture();
+        let data = fx.root.join("Draggy");
+        fs::create_dir_all(&data).expect("data");
+        fs::write(data.join("settings.json"), "storage-secret\n").expect("settings");
+        let link = fx.root.with_file_name("link");
+        std::os::unix::fs::symlink(&fx.root, &link).expect("link");
+        // A link inside the project is not followed by the walk, so it cannot reach the storage either.
+        std::os::unix::fs::symlink(&data, fx.root.join("shortcut")).expect("shortcut");
+        let folder = fx.root.clone();
+        let ops = FileOps::new(
+            Guard::new([link.join("Draggy")]),
+            MemoryStore::default(),
+            Binned,
+            move |_: &str| vec![folder.clone()],
+        );
+
+        let found = ops
+            .search(
+                "w1",
+                &Query {
+                    text: "storage-secret".into(),
+                    ..Query::default()
+                },
+            )
+            .expect("search");
+        assert!(found.hits.is_empty(), "{:?}", found.hits);
+    }
+
+    /// FileOps for a chat with no project: its folder lies inside Draggy's storage, as `<data>/chats/<id>`.
+    fn chat_ops(
+        data: &Path,
+        chat: &Path,
+    ) -> FileOps<MemoryStore, Binned, impl Fn(&str) -> Vec<PathBuf>> {
+        let folder = chat.to_path_buf();
+        FileOps::new(
+            Guard::new([data.to_path_buf()]),
+            MemoryStore::default(),
+            Binned,
+            move |_: &str| vec![folder.clone()],
+        )
+    }
+
+    #[test]
+    fn a_chat_folder_inside_storage_is_written_searched_and_undone() {
+        let fx = fixture();
+        let data = fx.root.join("Draggy");
+        let chat = data.join("chats").join("c1");
+        fs::create_dir_all(&chat).expect("chat");
+        let ops = chat_ops(&data, &chat);
+
+        let written = ops
+            .write("chat:c1", "notes.md", "chat-note\n", None)
+            .expect("write");
+        let found = ops
+            .search(
+                "chat:c1",
+                &Query {
+                    text: "chat-note".into(),
+                    ..Query::default()
+                },
+            )
+            .expect("search");
+        assert_eq!(found.hits.len(), 1);
+        ops.revert(written.checkpoint_id).expect("undo");
+        assert!(!chat.join("notes.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn search_skips_storage_when_the_project_is_named_through_another_link() {
+        let fx = fixture();
+        fs::create_dir_all(fx.root.join("Draggy")).expect("data");
+        fs::write(
+            fx.root.join("Draggy").join("settings.json"),
+            "storage-secret\n",
+        )
+        .expect("settings");
+        let [one, two] = ["one", "two"].map(|name| fx.root.with_file_name(name));
+        std::os::unix::fs::symlink(&fx.root, &one).expect("one");
+        std::os::unix::fs::symlink(&fx.root, &two).expect("two");
+        let folder = two.clone();
+        let ops = FileOps::new(
+            Guard::new([one.join("Draggy")]),
+            MemoryStore::default(),
+            Binned,
+            move |_: &str| vec![folder.clone()],
+        );
+
+        let found = ops
+            .search(
+                "w1",
+                &Query {
+                    text: "storage-secret".into(),
+                    ..Query::default()
+                },
+            )
+            .expect("search");
+        assert!(found.hits.is_empty(), "{:?}", found.hits);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn search_skips_storage_when_the_project_is_spelled_in_lower_case() {
+        let fx = fixture();
+        let data = fx.root.join("Draggy");
+        fs::create_dir_all(&data).expect("data");
+        fs::write(data.join("settings.json"), "storage-secret\n").expect("settings");
+        let plain = fx
+            .root
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_owned();
+        let folder = PathBuf::from(plain.to_lowercase());
+        let ops = FileOps::new(
+            Guard::new([PathBuf::from(&plain).join("Draggy")]),
+            MemoryStore::default(),
+            Binned,
+            move |_: &str| vec![folder.clone()],
+        );
+
+        let found = ops
+            .search(
+                "w1",
+                &Query {
+                    text: "storage-secret".into(),
+                    ..Query::default()
+                },
+            )
+            .expect("search");
+        assert!(found.hits.is_empty(), "{:?}", found.hits);
+    }
+
     #[test]
     fn search_stops_at_its_limit_and_never_goes_past_fifty() {
         let fx = fixture();

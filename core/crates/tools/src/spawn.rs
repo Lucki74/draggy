@@ -152,6 +152,19 @@ pub fn current_pid() -> u32 {
     std::process::id()
 }
 
+/// Tests: a junction at `link` to the folder `target`. Unlike a symlink it needs no privilege on Windows.
+#[cfg(all(test, windows))]
+pub(crate) fn make_junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("cmd runs");
+    assert!(status.success(), "{link:?}");
+}
+
 /// Tests: writes an executable script through a child `sh`. A file the test process wrote itself stays "Text file
 /// busy" while a fork from another test thread still holds its write handle.
 #[cfg(all(test, unix))]
