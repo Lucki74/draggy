@@ -328,9 +328,11 @@ fn segments_in(command: Option<&str>, dialect: Dialect) -> Option<Vec<String>> {
             && ((dialect == Dialect::Pwsh
                 && (current.is_empty()
                     || current.ends_with(|ch: char| {
-                        is_js_space(ch) || matches!(ch, '\u{85}' | ',' | '"' | '\'' | '\u{2018}'..='\u{201e}')
+                        is_js_space(ch)
+                            || matches!(ch, '\u{85}' | ',' | '"' | '\'' | '\u{2018}'..='\u{201e}')
                     })))
-                || (dialect == Dialect::Bash && (current.is_empty() || current.ends_with(is_js_space))))
+                || (dialect == Dialect::Bash
+                    && (current.is_empty() || current.ends_with(is_js_space))))
         {
             return None;
         }

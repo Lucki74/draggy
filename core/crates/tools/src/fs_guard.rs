@@ -735,10 +735,7 @@ mod tests {
                 for op in ["read", "write"] {
                     assert!(!allows(&guard, &root, path, op), "{op} {path} in {root:?}");
                 }
-                assert!(
-                    !guard.scope(&root).allows(&root.join(path)),
-                    "{path}"
-                );
+                assert!(!guard.scope(&root).allows(&root.join(path)), "{path}");
             }
         }
     }
@@ -759,10 +756,7 @@ mod tests {
             for op in ["read", "write"] {
                 assert!(!allows(&guard, &root, path, op), "{op} {path} in {root:?}");
             }
-            assert!(
-                !guard.scope(&root).allows(&root.join(path)),
-                "{path}"
-            );
+            assert!(!guard.scope(&root).allows(&root.join(path)), "{path}");
         }
     }
 

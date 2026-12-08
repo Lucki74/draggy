@@ -297,8 +297,12 @@ mod tests {
         ensure_default(&conn).expect("ensure default");
 
         let mode = |id: &str| -> String {
-            conn.query_row("SELECT permission_mode FROM workspaces WHERE id = ?1", [id], |row| row.get(0))
-                .expect("row")
+            conn.query_row(
+                "SELECT permission_mode FROM workspaces WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("row")
         };
         assert_eq!(mode("default"), "turbo");
         assert_eq!(mode("chat-2"), "turbo");
