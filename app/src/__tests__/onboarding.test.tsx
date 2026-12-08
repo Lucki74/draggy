@@ -224,8 +224,8 @@ describe("nothing downloads before the user chooses", () => {
 });
 
 describe("finishing", () => {
-  it("opens Start once the download is under way, leaving the record to the app", async () => {
-    const { api } = freshMachine();
+  it("opens Draggy only once the model is on disk, leaving the record to the app", async () => {
+    const { api, finish } = freshMachine();
     const onFinish = vi.fn();
     render(<Harness onFinish={onFinish} />);
     await toLocalStep();
@@ -237,8 +237,10 @@ describe("finishing", () => {
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     await waitFor(() => expect(api.gguf.downloadModel).toHaveBeenCalled());
+    expect(start.disabled).toBe(true);
+    finish("gpt-oss-20b-GGUF.gguf");
     await waitFor(() => expect(start.disabled).toBe(false));
-    expect(screen.getByText(en("onbReadyWaiting"))).toBeTruthy();
+    expect(screen.getByText(en("onbInstallDone"))).toBeTruthy();
 
     fireEvent.click(start);
     await waitFor(() =>
@@ -445,22 +447,32 @@ describe("the preferences step", () => {
   });
 });
 
-describe("an extra still downloading at Start", () => {
-  it("is taken on by the app's own downloads", async () => {
-    installFakeDraggyApi();
-    const fake = window.draggy as unknown as Record<string, unknown>;
-    const machine = freshMachine();
-    const parts = machine.api as unknown as Record<string, unknown>;
-    for (const key of Object.keys(parts)) fake[key] = parts[key];
-    (window as unknown as { draggy: unknown }).draggy = fake;
-    window.history.pushState(null, "", "/?onboarding=true");
+/** The whole app on a new install, with the fake main process standing in for the real one. */
+function freshApp(sandbox?: Record<string, unknown>) {
+  installFakeDraggyApi();
+  const fake = window.draggy as unknown as Record<string, unknown>;
+  const machine = freshMachine();
+  const parts = machine.api as unknown as Record<string, unknown>;
+  for (const key of Object.keys(parts)) fake[key] = parts[key];
+  if (sandbox) fake.sandbox = sandbox;
+  (window as unknown as { draggy: unknown }).draggy = fake;
+  window.history.pushState(null, "", "/?onboarding=true");
+  render(<App />);
+  return machine;
+}
 
-    render(<App />);
-    await screen.findByRole("heading", { name: en("onbWelcomeTitle") });
-    await toLocalStep();
-    await waitFor(() => expect(continueButton().disabled).toBe(false));
-    fireEvent.click(continueButton());
-    await screen.findByRole("heading", { name: en("onbPrefsTitle") });
+async function toPreferencesInApp() {
+  await screen.findByRole("heading", { name: en("onbWelcomeTitle") });
+  await toLocalStep();
+  await waitFor(() => expect(continueButton().disabled).toBe(false));
+  fireEvent.click(continueButton());
+  await screen.findByRole("heading", { name: en("onbPrefsTitle") });
+}
+
+describe("an extra on the install step", () => {
+  it("holds Open Draggy until it has downloaded", async () => {
+    const machine = freshApp();
+    await toPreferencesInApp();
     const fetched = stubVoiceFetch({ hold: true });
     fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
     fireEvent.click(continueButton());
@@ -468,74 +480,71 @@ describe("an extra still downloading at Start", () => {
     await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
     machine.finish("gpt-oss-20b-GGUF.gguf");
     await waitFor(() => expect(fetched).toHaveLength(1));
+    const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: en("onbStart") }));
-    expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
-    // The voice parts carry on in the app; the model manager is never asked for a chat model.
     fetched.release();
     await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
+    // The model manager is never asked for a chat model beside the one chosen.
     expect(machine.order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
   });
 });
 
-/** The whole app on a new install, with the fake main process standing in for the real one. */
-function freshApp() {
-  installFakeDraggyApi();
-  const fake = window.draggy as unknown as Record<string, unknown>;
-  const machine = freshMachine();
-  const parts = machine.api as unknown as Record<string, unknown>;
-  for (const key of Object.keys(parts)) fake[key] = parts[key];
-  (window as unknown as { draggy: unknown }).draggy = fake;
-  window.history.pushState(null, "", "/?onboarding=true");
-  render(<App />);
-  return machine;
-}
-
-async function toReady() {
-  await screen.findByRole("heading", { name: en("onbWelcomeTitle") });
-  await toLocalStep();
-  await waitFor(() => expect(continueButton().disabled).toBe(false));
-  fireEvent.click(continueButton());
-  await screen.findByRole("heading", { name: en("onbPrefsTitle") });
-  fireEvent.click(continueButton());
-  await screen.findByRole("heading", { name: en("onbReadyTitle") });
-}
-
-describe("entering the app while the model downloads", () => {
-  it("shows the download, holds the first message, and sends it once the model lands", async () => {
-    const machine = freshApp();
-    await toReady();
-    await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
-    const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
-    await waitFor(() => expect(start.disabled).toBe(false));
-    fireEvent.click(start);
-
-    const composer = (await screen.findByPlaceholderText(en("onbStillDownloading"))) as HTMLTextAreaElement;
-    expect(screen.getByText("gpt-oss-20b-GGUF.gguf", { selector: "[aria-live] *" })).toBeTruthy();
-    fireEvent.change(composer, { target: { value: "Hello" } });
-    const send = composer.closest("form")!.querySelector("button[type=submit]") as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    expect(machine.api.onboarding.complete).not.toHaveBeenCalled();
-
+describe("the command sandbox", () => {
+  it("installs on its own when switched on, and Open Draggy waits for it", async () => {
+    let installed = false;
+    let release: () => void = () => {};
+    const sandbox = {
+      image: async () => null,
+      status: vi.fn(async () => (installed ? { state: "ready" } : { state: "missing", bytes: 1e9 })),
+      install: vi.fn(() => new Promise((resolve) => (release = () => resolve({ success: true })))),
+    };
+    const machine = freshApp(sandbox);
+    await toPreferencesInApp();
+    expect((screen.getByRole("switch", { name: en("onbExtraSandbox") }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+    await waitFor(() => expect(sandbox.install).toHaveBeenCalled());
     machine.finish("gpt-oss-20b-GGUF.gguf");
-    await waitFor(() => expect(screen.queryByPlaceholderText(en("onbStillDownloading"))).toBeNull());
-    expect(screen.queryByText("gpt-oss-20b-GGUF.gguf", { selector: "[aria-live] *" })).toBeNull();
-    expect((composer.closest("form")!.querySelector("button[type=submit]") as HTMLButtonElement).disabled).toBe(false);
-    await waitFor(() => expect(machine.api.onboarding.complete).toHaveBeenCalledWith("local"));
+    const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
+    await waitFor(() => expect(screen.getAllByRole("img", { name: en("onbPartReady") }).length).toBeGreaterThan(0));
+    expect(start.disabled).toBe(true);
+
+    installed = true;
+    release();
+    await waitFor(() => expect(start.disabled).toBe(false));
   });
 
-  it("puts a suggested prompt in the composer, not sent", async () => {
-    const machine = freshApp();
-    await toReady();
-    await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
-    machine.finish("gpt-oss-20b-GGUF.gguf");
-    const chip = screen.getByRole("button", { name: en("onbPrompt2") }) as HTMLButtonElement;
-    await waitFor(() => expect(chip.disabled).toBe(false));
-    fireEvent.click(chip);
+  it("shows no switch where this computer cannot run it", async () => {
+    const sandbox = { image: async () => null, status: vi.fn(async () => ({ state: "unavailable", reason: "arch" })), install: vi.fn() };
+    freshApp(sandbox);
+    await toPreferencesInApp();
+    expect(screen.queryByRole("switch", { name: en("onbExtraSandbox") })).toBeNull();
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+    expect(sandbox.install).not.toHaveBeenCalled();
+  });
 
-    const composer = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
-    await waitFor(() => expect(composer.value).toBe(en("onbPrompt2")));
-    expect(localStorage.getItem("draggy_mode")).toBe("chat");
-    expect(screen.queryByText(en("onbPrompt2"), { selector: ".markdown-body *" })).toBeNull();
+  it("offers Retry and Skip when its setup fails", async () => {
+    const sandbox = {
+      image: async () => null,
+      status: vi.fn(async () => ({ state: "missing", bytes: 1e9 })),
+      install: vi.fn(async () => ({ success: false, error: "disk full" })),
+    };
+    const machine = freshApp(sandbox);
+    await toPreferencesInApp();
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+    machine.finish("gpt-oss-20b-GGUF.gguf");
+    const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
+    expect(await screen.findByText(en("onbSandboxFailed"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: en("retry") })).toBeTruthy();
+    expect(start.disabled).toBe(true);
+
+    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    await waitFor(() => expect(start.disabled).toBe(false));
   });
 });

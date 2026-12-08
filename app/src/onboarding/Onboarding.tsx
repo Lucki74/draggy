@@ -4,7 +4,6 @@ import { Icon } from "../ui/icons/Icon";
 import { useTranslator } from "../i18n";
 import { languages } from "../translations";
 import { SETTINGS_KEY } from "../storage";
-import { textSizePx } from "../app/settings";
 import { displayModelName } from "../llama";
 import { MODE_KEY, type AppMode } from "../app/modes";
 import { writeLocalStorage } from "../utils";
@@ -23,9 +22,27 @@ import Appearance from "./steps/Appearance";
 import AiSource from "./steps/AiSource";
 import LocalModel, { type ModelChoice } from "./steps/LocalModel";
 import Provider from "./steps/Provider";
-import Ready from "./steps/Ready";
+import Install, { type Part, type PartState } from "./steps/Install";
 import Preferences, { type ExtraKind, type ExtraOffer } from "./steps/Preferences";
 import { logSwallow, swallowed } from "../logger";
+import Logo from "../Logo";
+import type { IconName } from "../ui/icons/Icon";
+import { ensureSandbox, refreshSandbox, useSandbox } from "../app/sandbox";
+import type { ExtraDownload } from "./useFirstDownload";
+
+/** The sidebar's four sections, each over the steps it holds. */
+const SECTIONS: { id: string; label: string; icon: IconName; steps: StepId[] }[] = [
+  { id: "welcome", label: "onbNavWelcome", icon: "sparkle", steps: ["welcome", "appearance"] },
+  { id: "brain", label: "onbNavBrain", icon: "brain", steps: ["source", "local", "provider"] },
+  { id: "extras", label: "onbNavExtras", icon: "puzzle-piece", steps: ["preferences"] },
+  { id: "install", label: "onbNavInstall", icon: "download-simple", steps: ["ready"] },
+];
+
+const EXTRA_ICONS: Record<ExtraDownload["kind"], IconName> = { voice: "microphone", image: "image", model: "file-text" };
+
+function phaseState(phase: string): PartState {
+  return phase === "done" ? "ready" : phase === "error" ? "failed" : "working";
+}
 
 export interface SetupOutcome {
   path: OnboardingPath;
@@ -52,9 +69,6 @@ interface Surroundings {
   /** Which recognizer weights Talk will load here, which sets the Voice download's size. */
   speechDevice: SpeechDevice;
 }
-
-const EXTRA_KINDS = ["voice", "library", "image"] as const;
-const EXTRA_LABELS = { voice: "onbExtraVoice", library: "onbExtraLibrary", image: "onbExtraImage" } as const;
 
 /** The extra each kind downloads on this machine, as its own feature would size it on first use.
  * Voice is the recognizer and the Supertonic voice only: Talk answers with the chat model. */
@@ -92,6 +106,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     }
   });
   const [extrasChosen, setExtrasChosen] = useState<Record<ExtraKind, boolean>>({ voice: false, library: false, image: false });
+  const sandbox = useSandbox();
+  // Only where this computer can run one: an Intel Mac, an unsupported computer or a build with no bridge shows no switch.
+  const sandboxOffered = Boolean(api?.sandbox) && sandbox.status.state !== "macos" && sandbox.status.state !== "unavailable";
+  const [sandboxOn, setSandboxOn] = useState(true);
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
   // Read before the first save, so only a language never chosen is guessed from the system.
   const [firstVisit] = useState(() => {
     try {
@@ -106,6 +125,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
 
   useEffect(() => {
     api?.onboarding?.start().catch(swallowed("onboarding", "the main process already logged this call"));
+    void refreshSandbox();
     if (firstVisit && settings.language === "en") {
       const guessed = localeToLanguage(navigator.language, CODES);
       if (guessed !== "en") onUpdateSettings({ language: guessed });
@@ -196,8 +216,6 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   const allowed = canContinue(step, flowState);
   const isFirst = step === steps[0];
 
-  const goTo = useCallback((target: StepId) => setStep(target), []);
-
   const voice = useMemo(
     () => surroundings && voiceParts(settings.language, surroundings.speechDevice, settings.neuralVoice),
     [surroundings, settings.language, settings.neuralVoice],
@@ -242,9 +260,10 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         }
         else download.dropExtra(tier.reference);
       }
+      if (sandboxOffered && sandboxOn) void ensureSandbox();
     }
     setStep(nextStep(steps, step));
-  }, [step, flowState, choice, download, path, steps, surroundings, voice, extrasChosen, offers]);
+  }, [step, flowState, choice, download, path, steps, surroundings, voice, extrasChosen, offers, sandboxOffered, sandboxOn]);
 
   const back = useCallback(() => setStep((current) => previousStep(steps, current)), [steps]);
 
@@ -289,47 +308,98 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     }
   };
 
-  const themeLabel = { light: t("light"), dark: t("dark"), system: t("themeSystem") }[settings.theme];
-  const sizeLabel = `${textSizePx(settings.textSize)} px`;
-  const summary = [
-    { label: t("language"), value: languages.find((entry) => entry.code === settings.language)?.name ?? settings.language, step: "appearance" as const },
-    { label: t("theme"), value: `${themeLabel} · ${sizeLabel}`, step: "appearance" as const },
-    ...(path === "provider" ? [] : [{ label: t("model"), value: choice?.label ?? "", step: "local" as const }]),
-    ...(path === "local" ? [] : [{ label: t("providers"), value: providerModel ? displayModelName(providerModel) : "", step: "provider" as const }]),
+  const parts: Part[] = [
     {
-      label: t("onbPrefsTitle"),
-      value: [
-        t(mode === "code" ? "codeMode" : "chatMode"),
-        ...EXTRA_KINDS.filter((kind) => extrasChosen[kind] && !offers[kind]?.installed).map((kind) => t(EXTRA_LABELS[kind])),
-      ].join(" · "),
-      step: "preferences" as const,
+      id: "engine",
+      label: t("onbPartEngine"),
+      icon: "cpu" as const,
+      state: phaseState(download.engine.phase),
+      percent: download.engine.percent,
+      error: download.engine.phase === "error" ? t("missingGgufEngine") : undefined,
+      onRetry: download.retry,
     },
-  ];
+    ...(download.modelless
+      ? []
+      : [
+          {
+            id: "model",
+            label: choice?.label ?? download.model.filename ?? t("model"),
+            icon: "brain" as const,
+            state: phaseState(download.model.phase),
+            percent: download.model.percent,
+            error: download.model.phase === "error" ? t("downloadFailed") : undefined,
+            onRetry: download.retry,
+          },
+        ]),
+    ...download.extras.map((extra): Part => ({
+      id: extra.reference,
+      label: extra.label,
+      icon: EXTRA_ICONS[extra.kind],
+      state: phaseState(extra.phase),
+      percent: extra.percent,
+      error: extra.phase === "error" ? t("downloadFailed") : undefined,
+      onRetry: () => download.queueExtra(extra.reference, extra.label, extra.kind, extra.parts),
+    })),
+    ...(sandboxOffered && sandboxOn ? [sandboxPart()] : []),
+  ].map((part) => (skipped.has(part.id) && part.state !== "ready" ? { ...part, state: "skipped" as const } : part));
 
+  function sandboxPart(): Part {
+    const status = sandbox.status.state;
+    const base = { id: "sandbox", label: t("onbExtraSandbox"), icon: "shield-check" as const };
+    if (status === "ready") return { ...base, state: "ready" };
+    const busy = sandbox.installing || sandbox.checking || status === "loading";
+    if (busy) return { ...base, state: "working" };
+    return { ...base, state: "failed", error: t("onbSandboxFailed"), onRetry: () => void ensureSandbox(true) };
+  }
+
+  const open = () => {
+    if (path === "provider") {
+      if (providerModel) void finish("provider", providerModel);
+    } else if (skipped.has("model") || !download.model.filename) void finish("skipped", "");
+    else void finish(path, download.model.filename);
+  };
+
+  const currentIndex = steps.indexOf(step);
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden bg-surface-canvas text-text-primary outline-none"
+      className="flex h-full w-full overflow-hidden bg-surface-canvas text-text-primary outline-none"
       onKeyDown={onKeyDown}
       tabIndex={-1}
     >
-      <header className="flex flex-shrink-0 justify-center pb-2 pt-10">
-        <div aria-label={t("onbProgress")} role="group" className="flex items-center gap-1.5">
-          {steps.map((id) => {
-            const index = steps.indexOf(id);
-            const current = steps.indexOf(step);
-            return (
-              <span
-                key={id}
-                aria-current={id === step ? "step" : undefined}
-                className={`h-1 rounded-pill transition-[width,background-color] duration-200 ${
-                  id === step ? "w-5 bg-text-primary" : index < current ? "w-1.5 bg-text-secondary" : "w-1.5 bg-rule-strong"
-                }`}
-              />
-            );
-          })}
+      <aside className="hidden w-56 flex-shrink-0 flex-col gap-6 border-e border-rule bg-surface-base px-3 py-6 sm:flex">
+        <div className="flex items-center gap-2 px-2">
+          <Logo className="h-7 w-7 text-text-primary" />
+          <span className="text-[0.9375rem] font-semibold">Draggy</span>
         </div>
-      </header>
+        <nav aria-label={t("onbProgress")}>
+          <ol className="space-y-0.5">
+            {SECTIONS.map((section) => {
+              const own = section.steps.filter((id) => steps.includes(id));
+              const current = own.includes(step);
+              const done = !current && own.every((id) => steps.indexOf(id) < currentIndex);
+              return (
+                <li
+                  key={section.id}
+                  aria-current={current ? "step" : undefined}
+                  className={`flex items-center gap-2.5 rounded-sm px-2 py-2 text-[0.875rem] ${
+                    current ? "bg-surface-raised text-text-primary" : done ? "text-text-secondary" : "text-text-tertiary"
+                  }`}
+                >
+                  <Icon
+                    name={done ? "check-circle" : section.icon}
+                    filled={done}
+                    size={18}
+                    className={done ? "text-ok" : current ? "text-accent-ink" : ""}
+                  />
+                  {t(section.label)}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      </aside>
 
+      <div className="flex min-w-0 flex-1 flex-col">
       <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div key={step} ref={stepRef} className="fade-in mx-auto w-full max-w-[560px] px-6 py-8">
           {step === "welcome" && <Welcome t={t} />}
@@ -387,25 +457,13 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               offers={offers}
               chosen={extrasChosen}
               onExtra={(kind, on) => setExtrasChosen((current) => ({ ...current, [kind]: on }))}
+              sandbox={sandboxOffered ? { on: sandboxOn, onChange: setSandboxOn } : null}
               language={settings.language}
               t={t}
             />
           )}
           {step === "ready" && (
-            <Ready
-              summary={summary}
-              onEdit={goTo}
-              download={download}
-              canStart={allowed}
-              moreProviders={path !== "local"}
-              onStart={(prompt) => {
-                if (path === "provider") {
-                  if (providerModel) void finish("provider", providerModel, prompt);
-                } else if (download.model.filename) void finish(path, download.model.filename, prompt);
-              }}
-              language={settings.language}
-              t={t}
-            />
+            <Install parts={parts} onSkip={(id) => setSkipped((current) => new Set(current).add(id))} onOpen={open} t={t} />
           )}
         </div>
       </main>
@@ -428,6 +486,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         </div>
         {step !== "ready" && <DownloadBar download={download} language={settings.language} t={t} />}
       </footer>
+      </div>
     </div>
   );
 }
