@@ -139,6 +139,13 @@ export function setUpSandbox(): Promise<void> {
   return state.status.state === "needsWsl" ? installWsl() : installSandbox();
 }
 
+/** The first-run setup's step: reads the status, then sets up whatever is missing. Ready, Intel Mac and unavailable
+ * sandboxes are left as they are. */
+export async function ensureSandbox(fresh = false): Promise<void> {
+  if (fresh || state.status.state === "loading") await refreshSandbox(fresh);
+  if (["missing", "needsWsl", "failed"].includes(state.status.state)) await setUpSandbox();
+}
+
 async function download(api: NonNullable<Window["draggy"]>["sandbox"]): Promise<void> {
   try {
     const answer = await api.install();

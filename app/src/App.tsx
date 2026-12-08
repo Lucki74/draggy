@@ -114,12 +114,13 @@ export default function App() {
   }, [landed, landingPath]);
 
   // The optional models join the app's own list once the model is in, never beside it. Voice files
-  // are no models: they carry on in the setup's queue, which the app holds.
+  // and image models carry on in the setup's queue, which the app holds: the list would fetch an
+  // image model a second time, into the chat folder.
   const takeOver = useMemo(
     () =>
       !onboarding && (firstDownload.model.phase === "done" || firstDownload.modelless)
         ? firstDownload.extras
-            .filter((extra) => extra.kind !== "voice" && (extra.phase === "queued" || extra.phase === "downloading"))
+            .filter((extra) => extra.kind === "model" && (extra.phase === "queued" || extra.phase === "downloading"))
             .map((extra) => extra.reference)
         : [],
     [onboarding, firstDownload.model.phase, firstDownload.modelless, firstDownload.extras],

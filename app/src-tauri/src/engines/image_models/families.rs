@@ -709,6 +709,22 @@ mod tests {
             "ernie-image",
         ),
         ("realrebelai/KREA-2_GGUFs", "Krea-2-Raw-Q8_0.gguf", "krea-2"),
+        // The setup's image ladder.
+        (
+            "unsloth/Qwen-Image-2.1-GGUF",
+            "qwen-image-2.1-Q8_0.gguf",
+            "qwen-image-2.1",
+        ),
+        (
+            "unsloth/Z-Image-Turbo-GGUF",
+            "z-image-turbo-Q4_K_M.gguf",
+            "z-image",
+        ),
+        (
+            "unsloth/FLUX.2-klein-4B-GGUF",
+            "flux-2-klein-4b-Q4_K_M.gguf",
+            "flux2-klein-4b",
+        ),
     ];
 
     fn is_hex64(text: &str) -> bool {

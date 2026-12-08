@@ -141,8 +141,8 @@ describe("the provider step", () => {
     await toProvider("onbSourceProvider");
     await toReady();
 
-    expect(screen.getByText(en("onbReadyMoreProviders"))).toBeTruthy();
-    expect(screen.queryByText(en("onbReadyWaiting"))).toBeNull();
+    // No model of Draggy's own is listed, only the engine.
+    expect(screen.getByText(en("onbPartEngine"))).toBeTruthy();
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);

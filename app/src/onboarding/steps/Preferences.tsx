@@ -28,6 +28,7 @@ export default function Preferences({
   offers,
   chosen,
   onExtra,
+  sandbox,
   language,
   t,
 }: {
@@ -38,6 +39,8 @@ export default function Preferences({
   offers: Record<ExtraKind, ExtraOffer | null>;
   chosen: Record<ExtraKind, boolean>;
   onExtra: (kind: ExtraKind, on: boolean) => void;
+  /** The command sandbox's switch, absent where this computer has none. */
+  sandbox?: { on: boolean; onChange: (on: boolean) => void } | null;
   language: string;
   t: (key: string) => string;
 }) {
@@ -114,6 +117,11 @@ export default function Preferences({
         {extraRow("voice", "onbExtraVoice", "onbExtraVoiceHint")}
         {extraRow("library", "onbExtraLibrary", "onbExtraLibraryHint")}
         {extraRow("image", "onbExtraImage", "onbExtraImageHint")}
+        {sandbox && (
+          <Row label={t("onbExtraSandbox")} description={t("onbExtraSandboxHint")}>
+            <Toggle label={t("onbExtraSandbox")} checked={sandbox.on} onChange={sandbox.onChange} />
+          </Row>
+        )}
       </Group>
 
       <div className="space-y-3">

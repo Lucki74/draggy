@@ -30,7 +30,7 @@ The Tauri app for Windows, macOS and Linux lives in `app/`, so run every `npm` c
 
 ## Commits and pull requests
 
-- Commits carry a subject only. A PR carries a title and a description of two sentences at most, written with the `/humanizer` skill, as Issues and pull requests in AGENTS.md says. Neither carries attribution. Squash merge with `gh pr merge N --squash --subject "<title> (#N)" --body ""`.
+- Commits carry a subject only. A PR carries a title and a description filled in from `.github/PULL_REQUEST_TEMPLATE.md`, written with the `/humanizer` skill, as Issues and pull requests in AGENTS.md says. Neither carries attribution. Squash merge with `gh pr merge N --squash --subject "<title> (#N)" --body ""`.
 
 ## Compact instructions
 

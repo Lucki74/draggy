@@ -175,7 +175,7 @@ Evidence is required before concluding work:
 
 When the owner sends a GitHub issue, first restate roughly what they asked. Then fix it, test that the fix works and that nothing else broke, open a PR, and merge it once the tests pass. Never merge a fix you have not tested.
 
-Every PR description names the issue it closes (`Fixes #N`) and explains the change in two sentences at most, written with the `/humanizer` skill. Commits keep a subject only.
+Every PR description follows `.github/PULL_REQUEST_TEMPLATE.md`, as contributors' PRs do: what and why in a sentence or two with `Fixes #N` when there is an issue, the changes as a short list, the AI box ticked with the model and tool, and anything else only when there is something to say. Write the prose with the `/humanizer` skill. Commits keep a subject only.
 
 ## Releases
 
