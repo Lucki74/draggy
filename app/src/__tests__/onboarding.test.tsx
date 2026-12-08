@@ -491,6 +491,30 @@ describe("an extra on the install step", () => {
     // The model manager is never asked for a chat model beside the one chosen.
     expect(machine.order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
   });
+
+  it("carries on with the extras when the model download fails and its part is skipped", async () => {
+    const machine = freshApp();
+    const fetched = stubVoiceFetch();
+    await toPreferencesInApp();
+    fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraVoice") }));
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+    await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
+
+    // The model transfer fails; the extras queued behind it must not stall forever.
+    await machine.api.gguf.cancelDownload("gpt-oss-20b-GGUF.gguf");
+    expect(await screen.findByRole("button", { name: en("retry") })).toBeTruthy();
+    await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
+
+    // The failed model is the last part left: skipping it opens the app with no model.
+    const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
+    expect(machine.api.onboarding.complete).toHaveBeenCalledWith("skipped");
+  });
 });
 
 describe("the command sandbox", () => {
