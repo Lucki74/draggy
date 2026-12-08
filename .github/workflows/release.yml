@@ -370,7 +370,7 @@ jobs:
           $found = (Get-Command draggy -CommandType Application | Select-Object -First 1).Source
           if ($found -ne "$bin\draggy.exe") { throw "draggy resolves to $found" }
           $version = (& draggy --version | Out-String).Trim()
-          if ($version -cne "draggy build $env:N") { throw "draggy --version printed '$version'" }
+          if ($version -cne "draggy build $env:BUILD") { throw "draggy --version printed '$version'" }
           Run $setup '/S', '/UPDATE'
           Check $with '/S /UPDATE'
           Run "$dir\uninstall.exe" '/S', "_?=$dir"
