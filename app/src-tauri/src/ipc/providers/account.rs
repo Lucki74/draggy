@@ -250,7 +250,7 @@ async fn plan_usage(binary: &str, setup: &Setup) -> Result<Value, String> {
     let mut session = Session::start(
         binary,
         &setup.cwd,
-        &setup.env,
+        &usage_env(&setup.env),
         &process_args(&["--no-session-persistence"]),
     )?;
     let ask = async {
@@ -262,6 +262,14 @@ async fn plan_usage(binary: &str, setup: &Setup) -> Result<Value, String> {
     let answer = tokio::time::timeout(Duration::from_millis(USAGE_MS), ask).await;
     session.stop().await;
     answer.unwrap_or_else(|_| Err("Claude Code did not answer in time.".to_owned()))
+}
+
+/// The usage session's environment. Claude Code counts the usage fetch as nonessential traffic and answers
+/// `rate_limits: null` while that switch is on, so only this session drops it.
+fn usage_env(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = env.clone();
+    env.remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
+    env
 }
 
 /// The limit windows, none for an account or a Claude Code without plan limits, or `limitsFailed`.
@@ -721,6 +729,17 @@ mod tests {
         let codex =
             limits_answer(json!({ "signedIn": true, "email": "a@b.c", "limitsFailed": true }));
         assert_eq!(codex, json!({ "success": true, "limitsFailed": true }));
+    }
+
+    #[test]
+    fn the_usage_session_lets_claude_code_fetch_the_limits() {
+        let quiet: BTreeMap<String, String> = QUIET
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let env = usage_env(&quiet);
+        assert_eq!(env.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"), None);
+        assert_eq!(env.get("DISABLE_TELEMETRY").map(String::as_str), Some("1"));
     }
 
     #[test]
