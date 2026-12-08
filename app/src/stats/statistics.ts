@@ -175,10 +175,12 @@ export interface Statistics {
 /** How many models keep a colour of their own; the rest share one. */
 export const SERIES = 5;
 
+/** A model's row name. A split GGUF's part counter goes; the quantization stays, so each keeps its own row. */
 export function displayName(model: string): string {
   const ref = parseRef(model);
   if (ref.kind === "remote") return ref.modelId || ref.instanceId;
-  return ref.file.replace(/\.gguf$/i, "").split(/[\\/]/).pop() ?? ref.file;
+  const name = ref.file.replace(/\.gguf$/i, "").split(/[\\/]/).pop() ?? ref.file;
+  return name.replace(/-\d{5}-of-\d{5}$/i, "");
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");

@@ -76,6 +76,20 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
+/// A small text body, such as a release's version or manifest, or None on any failure. Runs on a blocking thread.
+pub fn fetch_text(url: &str) -> Option<String> {
+    let request = client()
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "Draggy")
+        .timeout(std::time::Duration::from_secs(20))
+        .send();
+    let response = tauri::async_runtime::block_on(request).ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    tauri::async_runtime::block_on(response.text()).ok()
+}
+
 fn failed() -> TransportError {
     TransportError {
         message: "The download failed.".to_owned(),

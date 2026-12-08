@@ -76,6 +76,7 @@ describe("pricing the store's sums", () => {
     const priced = priceGroup(local, { priceLocal: (row) => ({ micros: row.inputTokens! * 2, priceId: "qwen/qwen3.6-27b" }) });
     expect(priced).toMatchObject({ kind: "local", figures: { costMicros: 0, cloudMicros: 6000 } });
     expect(displayName(local.model)).toBe("qwen3.6-27b-q4_k_m");
+    expect(displayName("models/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf")).toBe("Qwen4-35B-A3B-Q8_0");
     expect(displayName("@anthropic/claude-sonnet-4-5")).toBe("claude-sonnet-4-5");
   });
 });

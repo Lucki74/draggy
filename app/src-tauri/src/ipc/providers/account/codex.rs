@@ -13,7 +13,10 @@ use draggy_providers::account::env::account_env;
 use draggy_providers::account::limits::codex_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
-use draggy_providers::codex::binary::{Unpack, VERSION, asset_for, ensure, installed_binary};
+use draggy_providers::codex::binary::{
+    LATEST_URL, Release, Unpack, VERSION, asset_for, ensure_release, installed_binary,
+    parse_release,
+};
 use draggy_providers::codex::process::{
     ARGS, CATALOG_NAME, INITIALIZED, config_toml, context_windows, initialize_params,
 };
@@ -162,8 +165,12 @@ pub(super) async fn install(app: &AppHandle, id: &str, root: &str) -> Result<Str
                 json!({ "id": owner, "step": "installing", "percent": progress.percent }),
             );
         };
-        ensure(
+        let release = latest_release()
+            .filter(|release| release.asset("win32", node_arch()).is_some())
+            .unwrap_or_else(Release::shipped);
+        ensure_release(
             CODEX_INSTALL.get_or_init(SingleFlight::default),
+            &release,
             &root,
             "win32",
             node_arch(),
@@ -176,6 +183,35 @@ pub(super) async fn install(app: &AppHandle, id: &str, root: &str) -> Result<Str
     .await
     .map_err(|_| UNKNOWN.to_owned())?;
     result.map_err(|RuntimeUnavailable(message)| message)
+}
+
+/// The latest Codex release with the digests GitHub publishes for it. None offline or past the hourly API limit.
+fn latest_release() -> Option<Release> {
+    parse_release(&super::install::fetch_text(LATEST_URL)?)
+}
+
+/// Brings an installed app-server up to the latest release. Runs on a blocking thread.
+pub(super) fn update(app: &AppHandle, root: &str) {
+    if installed_binary(root, &Disk).is_none() {
+        return;
+    }
+    let Some(release) =
+        latest_release().filter(|release| release.asset("win32", node_arch()).is_some())
+    else {
+        return;
+    };
+    let outcome = draggy_providers::codex::binary::update(
+        CODEX_INSTALL.get_or_init(SingleFlight::default),
+        &release,
+        root,
+        "win32",
+        node_arch(),
+        &mut Net,
+        &mut Zip,
+        &mut Disk,
+        &mut |_| {},
+    );
+    super::log_update(app, "providers.codex", &release.version, outcome.err());
 }
 
 async fn login(

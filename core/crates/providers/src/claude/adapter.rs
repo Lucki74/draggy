@@ -283,6 +283,31 @@ pub fn turn_failure(text: &str, limit: Option<&Value>) -> AccountFailure {
     failure(ErrorKind::UnknownError, message).into()
 }
 
+/// Plans that include Fable. The runtime lists it on every plan, but only these can run it.
+const FABLE_PLANS: [&str; 2] = ["max", "ultra"];
+
+/// Drops the models the signed-in plan cannot run: Fable is for Max and Ultra only.
+pub fn for_plan(models: Vec<Value>, plan: Option<&str>) -> Vec<Value> {
+    let allowed = plan.is_some_and(|plan| {
+        FABLE_PLANS
+            .iter()
+            .any(|tier| plan.eq_ignore_ascii_case(tier))
+    });
+    models
+        .into_iter()
+        .filter(|model| allowed || !is_fable(model))
+        .collect()
+}
+
+fn is_fable(model: &Value) -> bool {
+    ["id", "resolved", "name"].iter().any(|key| {
+        model
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.to_ascii_lowercase().contains("fable"))
+    })
+}
+
 /// The runtime's model list as Draggy shows it. `default` only repeats another entry, and the version comes from the
 /// runtime's own description ("Opus 5.5 · …"), so a new pin renames the models without a change here.
 pub fn listed_models(listed: &[Value]) -> Vec<Value> {
@@ -323,4 +348,32 @@ pub fn listed_models(listed: &[Value]) -> Vec<Value> {
             Value::Object(out)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(models: Vec<Value>) -> Vec<String> {
+        models
+            .iter()
+            .filter_map(|model| model["id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn fable_shows_on_max_and_ultra_only() {
+        let listed = || {
+            vec![
+                json!({ "id": "fable", "name": "Fable 5.2", "resolved": "claude-fable-5-2" }),
+                json!({ "id": "sonnet", "name": "Sonnet 5.5" }),
+                json!({ "id": "haiku", "name": "Haiku 5.5" }),
+            ]
+        };
+        assert_eq!(ids(for_plan(listed(), Some("max"))).len(), 3);
+        assert_eq!(ids(for_plan(listed(), Some("Ultra"))).len(), 3);
+        for plan in [Some("pro"), Some("free"), None] {
+            assert_eq!(ids(for_plan(listed(), plan)), ["sonnet", "haiku"]);
+        }
+    }
 }

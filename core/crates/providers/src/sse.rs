@@ -141,6 +141,12 @@ impl<C: FnMut() -> u64> SseWriter<C> {
         std::mem::take(&mut self.frames)
     }
 
+    /// The model began its answer, though nothing shows yet: hidden thinking or a tool call still counts as writing,
+    /// so the speed is not its tokens over the last second of visible text.
+    pub fn mark_started(&mut self) {
+        self.mark_first();
+    }
+
     fn mark_first(&mut self) {
         if self.first_at.is_none() {
             self.first_at = Some((self.clock)());
@@ -248,5 +254,32 @@ impl LineSplitter {
         let rest = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
         rest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_time_runs_from_the_first_block_not_the_first_visible_text() {
+        let mut ticks = [0_u64, 1_000, 9_000, 10_000].into_iter();
+        let mut writer = SseWriter::new(move || ticks.next().unwrap_or(10_000));
+        writer.mark_started();
+        writer.delta(Delta {
+            content: Some("Hi".to_owned()),
+            ..Default::default()
+        });
+        let usage = Usage {
+            prompt_tokens: 10,
+            output_tokens: 900,
+            tokens: None,
+        };
+        writer.finish(None, usage);
+        let last = writer.take_frames().pop().expect("finish frame");
+        let body = last.trim_start_matches("data: ").trim();
+        let frame: Value = serde_json::from_str(body).expect("json");
+        assert_eq!(frame["timings"]["prompt_ms"], 1_000);
+        assert_eq!(frame["timings"]["predicted_ms"], 8_000);
     }
 }
