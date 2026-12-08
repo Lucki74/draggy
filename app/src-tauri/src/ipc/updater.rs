@@ -196,7 +196,10 @@ async fn check_now(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         .and_then(Value::as_bool)
         == Some(true);
     // The tab passes the channel it just switched to, since the settings save may not have landed yet.
-    let main = args.first().and_then(|o| o.get("main")).and_then(Value::as_bool);
+    let main = args
+        .first()
+        .and_then(|o| o.get("main"))
+        .and_then(Value::as_bool);
     if STARTED.load(Ordering::SeqCst) {
         check(&app, !auto, main).await;
     }
@@ -771,7 +774,10 @@ mod tests {
         assert!(!main_updates_in(Some("not json")));
         assert!(!main_updates_in(Some(r#"{"mainUpdates":false}"#)));
         assert!(main_updates_in(Some(r#"{"mainUpdates":true}"#)));
-        assert!(main_feed().ends_with(".json") && main_feed().contains("/download/build-latest-dev/latest-"));
+        assert!(
+            main_feed().ends_with(".json")
+                && main_feed().contains("/download/build-latest-dev/latest-")
+        );
     }
 
     #[test]

@@ -189,7 +189,10 @@ fn sources(version: &str, file: &str, legacy_release: &str) -> Vec<String> {
 
 /// The release job sets the version to `3.0.N`; a development build's 0 and a dev channel `3.0.N-dev.R` have no release.
 fn build_number(version: &str) -> Option<u64> {
-    let (_, n) = version.split_once('-').map_or(version, |_| "").rsplit_once('.')?;
+    let (_, n) = version
+        .split_once('-')
+        .map_or(version, |_| "")
+        .rsplit_once('.')?;
     n.parse().ok().filter(|&n| n > 0)
 }
 
