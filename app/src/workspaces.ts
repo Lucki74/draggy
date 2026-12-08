@@ -24,6 +24,11 @@ export function fallbackWorkspace(): Workspace {
   };
 }
 
+/** The permission mode a workspace runs under. Chats are always turbo; only folders choose. */
+export function permissionModeOf(workspace: Workspace): Workspace["permissionMode"] {
+  return workspace.kind === "project" && workspace.rootPath ? workspace.permissionMode : "turbo";
+}
+
 export function createProject(name: string, rootPath: string): Workspace {
   const now = Date.now();
 

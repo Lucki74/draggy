@@ -143,9 +143,9 @@ function runRepetition(input: Fixture): unknown {
   };
 }
 
-/** The grammar a fixture reads its command in; bash unless it names a shell. */
+/** The grammar a fixture reads its command in; bash unless it names a shell, and none for a null shell. */
 function shellOf(input: Fixture) {
-  return dialectFor((input.shell as string | undefined) ?? "bash");
+  return dialectFor(input.shell === undefined ? "bash" : (input.shell as string | null));
 }
 
 function runCommandRules(input: Fixture): unknown {

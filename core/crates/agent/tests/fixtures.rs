@@ -156,9 +156,9 @@ fn repetition(input: &Value) -> Value {
     })
 }
 
-/// The grammar a fixture names; one that names none reads as bash, as the TypeScript runner does.
+/// The grammar a fixture names; one that names none reads as bash, and a null shell as any, as in TypeScript.
 fn dialect(input: &Value) -> draggy_agent::command_rules::Dialect {
-    dialect_for(Some(input["shell"].as_str().unwrap_or("bash")))
+    dialect_for(input.get("shell").map_or(Some("bash"), Value::as_str))
 }
 
 fn command_rules(input: &Value) -> Value {

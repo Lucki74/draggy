@@ -56,8 +56,8 @@ async fn diff(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         untracked: truthy(args.get(3)),
         ignore_whitespace: truthy(args.get(4)),
     };
-    let guard = guard();
-    let allow = |absolute: &Path| guard.is_readable(absolute);
+    let scope = guard().scope(&root);
+    let allow = |absolute: &Path| scope.allows(absolute);
     Ok(GIT.diff(&diag, &root, &opts, &allow).await)
 }
 
@@ -77,8 +77,8 @@ async fn show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(root) = folder(text_of(args.first())).await else {
         return Ok(no_folder());
     };
-    let guard = guard();
-    let allow = |absolute: &Path| guard.is_readable(absolute);
+    let scope = guard().scope(&root);
+    let allow = |absolute: &Path| scope.allows(absolute);
     let hash = nullish_text(args.get(1));
     Ok(GIT
         .show(&diag, &root, &hash, truthy(args.get(2)), &allow)

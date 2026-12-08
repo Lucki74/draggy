@@ -134,6 +134,7 @@ describe("command rules: dialects", () => {
     expect(dialectFor("powershell")).toBe("pwsh");
     expect(dialectFor("cmd")).toBe("cmd");
     expect(dialectFor(undefined)).toBe("any");
+    expect(dialectFor("/bin/bash")).toBe("any");
   });
 
   it("treats /dev/null as a sink only in bash and $null only in PowerShell", () => {

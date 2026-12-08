@@ -582,6 +582,193 @@ mod tests {
         assert_eq!(lexical(Path::new("/a/./b//c/")), PathBuf::from("/a/b/c"));
     }
 
+    /// A project root that holds Draggy's data folder, as when a project is opened at the home folder.
+    fn project_with_storage() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("home");
+        let data = root.join("Draggy");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings.json"), "{}").unwrap();
+        (dir, root, data)
+    }
+
+    fn allows(guard: &Guard, root: &Path, path: &str, op: &'static str) -> bool {
+        let options = ResolveOptions {
+            must_exist: false,
+            create_parents: true,
+            op,
+        };
+        guard
+            .resolve_within(&[root.to_path_buf()], path, options)
+            .is_ok()
+    }
+
+    #[test]
+    fn storage_is_refused_for_reads_and_writes() {
+        let (_dir, root, data) = project_with_storage();
+        let guard = Guard::new([data]);
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "read"));
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "write"));
+        assert!(!allows(&guard, &root, "Draggy/new.json", "write"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_named_through_a_link_is_refused() {
+        let (dir, root, _data) = project_with_storage();
+        std::os::unix::fs::symlink(&root, dir.path().join("link")).unwrap();
+        let guard = Guard::new([dir.path().join("link").join("Draggy")]);
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "read"));
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "write"));
+    }
+
+    #[test]
+    fn storage_made_after_the_guard_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        let guard = Guard::new([root.join("Draggy")]);
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "write"));
+        fs::create_dir_all(root.join("Draggy")).unwrap();
+        fs::write(root.join("Draggy").join("settings.json"), "{}").unwrap();
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "read"));
+        assert!(!allows(&guard, &root, "Draggy/settings.json", "write"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn storage_named_in_another_case_with_a_trailing_separator_is_refused() {
+        let (_dir, root, data) = project_with_storage();
+        let shouted = format!("{}\\", data.to_string_lossy().to_uppercase());
+        let guard = Guard::new([PathBuf::from(shouted)]);
+        assert!(!allows(&guard, &root, "draggy/SETTINGS.json", "read"));
+        assert!(!allows(&guard, &root, "DRAGGY\\new.json", "write"));
+    }
+
+    #[test]
+    fn a_sibling_that_starts_with_the_storage_name_is_allowed() {
+        let (_dir, root, data) = project_with_storage();
+        for sibling in ["Draggy2", "Draggy-backup"] {
+            fs::create_dir_all(root.join(sibling)).unwrap();
+            fs::write(root.join(sibling).join("a.txt"), "a").unwrap();
+        }
+        let guard = Guard::new([data.clone()]);
+        assert!(allows(&guard, &root, "Draggy2/a.txt", "read"));
+        assert!(allows(&guard, &root, "Draggy-backup/a.txt", "write"));
+        assert!(guard.is_readable(&root.join("Draggy2").join("a.txt")));
+        assert!(!guard.is_readable(&data.join("settings.json")));
+    }
+
+    /// Draggy's data folder with a chat folder inside it, as a chat with no project gets one.
+    fn storage_with_chats() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (dir, _root, data) = project_with_storage();
+        for chat in ["c1", "c2"] {
+            fs::create_dir_all(data.join("chats").join(chat)).unwrap();
+            fs::write(data.join("chats").join(chat).join("x.txt"), "x").unwrap();
+        }
+        fs::create_dir_all(data.join("bin").join("llama")).unwrap();
+        fs::write(data.join("draggy.db"), "db").unwrap();
+        fs::write(data.join("bin").join("llama").join("engine.dll"), "dll").unwrap();
+        let chat = data.join("chats").join("c1");
+        (dir, data, chat)
+    }
+
+    #[test]
+    fn a_chat_reaches_its_own_folder_inside_storage() {
+        let (_dir, data, chat) = storage_with_chats();
+        let guard = Guard::new([data]);
+        assert!(allows(&guard, &chat, "x.txt", "read"));
+        assert!(allows(&guard, &chat, "x.txt", "write"));
+        assert!(allows(&guard, &chat, "notes/new.md", "write"));
+    }
+
+    #[test]
+    fn a_chat_cannot_reach_the_rest_of_storage() {
+        let (_dir, data, chat) = storage_with_chats();
+        let guard = Guard::new([data.clone()]);
+        let elsewhere = [
+            data.join("chats").join("c2").join("x.txt"),
+            data.join("settings.json"),
+            data.join("draggy.db"),
+            data.join("bin").join("llama").join("engine.dll"),
+        ];
+        for path in elsewhere {
+            let path = path.to_string_lossy();
+            assert!(!allows(&guard, &chat, &path, "read"), "{path}");
+            assert!(!allows(&guard, &chat, &path, "write"), "{path}");
+        }
+        assert!(!allows(&guard, &chat, "../c2/x.txt", "write"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_a_chat_folder_does_not_reach_the_rest_of_storage() {
+        let (_dir, data, chat) = storage_with_chats();
+        std::os::unix::fs::symlink(data.join("settings.json"), chat.join("s.json")).unwrap();
+        let guard = Guard::new([data]);
+        assert!(!allows(&guard, &chat, "s.json", "read"));
+        assert!(!allows(&guard, &chat, "s.json", "write"));
+    }
+
+    /// A link to a folder: a symlink on Unix, a junction on Windows.
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        crate::spawn::make_junction(link, target);
+    }
+
+    #[test]
+    fn a_project_inside_storage_does_not_reach_it() {
+        let (_dir, data, _chat) = storage_with_chats();
+        let guard = Guard::new([data.clone()]);
+        let cases = [
+            (
+                data.clone(),
+                vec!["settings.json", "draggy.db", "chats/c2/x.txt"],
+            ),
+            (data.join("chats"), vec!["c2/x.txt"]),
+            (data.join("bin").join("llama"), vec!["engine.dll"]),
+        ];
+        for (root, paths) in cases {
+            for path in paths {
+                for op in ["read", "write"] {
+                    assert!(!allows(&guard, &root, path, op), "{op} {path} in {root:?}");
+                }
+                assert!(!guard.scope(&root).allows(&root.join(path)), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chat_folder_that_is_a_link_does_not_reach_storage() {
+        let (_dir, data, _chat) = storage_with_chats();
+        let chats = data.join("chats");
+        link_folder(&data, &chats.join("c3"));
+        link_folder(&chats.join("c2"), &chats.join("c4"));
+        let guard = Guard::new([data.clone()]);
+        let cases = [
+            (chats.join("c3"), "settings.json"),
+            (chats.join("c3"), "draggy.db"),
+            (chats.join("c4"), "x.txt"),
+        ];
+        for (root, path) in cases {
+            for op in ["read", "write"] {
+                assert!(!allows(&guard, &root, path, op), "{op} {path} in {root:?}");
+            }
+            assert!(!guard.scope(&root).allows(&root.join(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_walk_of_a_chat_folder_still_protects_the_rest_of_storage() {
+        let (_dir, data, chat) = storage_with_chats();
+        let walk = Guard::new([data.clone()]).scope(&chat);
+        assert!(walk.allows(&chat.join("x.txt")));
+        assert!(!walk.allows(&data.join("settings.json")));
+        assert!(!walk.allows(&data.join("chats").join("c2").join("x.txt")));
+    }
+
     #[test]
     fn a_child_named_with_two_dots_is_outside_the_folder() {
         // TS quirk: fsGuard.cjs tests the relative path for a leading "..", so "..notes" is refused too.
@@ -622,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn storage_made_after_the_guard_is_refused() {
+    fn storage_made_after_the_walk_guard_is_refused() {
         let base = tempfile::tempdir().unwrap();
         let data = base.path().join("Draggy");
         let guard = Guard::new([data.clone()]);

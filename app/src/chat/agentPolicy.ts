@@ -4,7 +4,7 @@ import { usableCommands } from "./slashCommands";
 import { swallowed } from "../logger";
 
 /** Least to most permissive. An agent may only pick a mode at or below the chat's own. */
-const MODE_RANK: Record<PermissionMode, number> = { plan: 0, ask: 1, acceptEdits: 2, auto: 3, turbo: 4 };
+const MODE_RANK: Record<PermissionMode, number> = { plan: 0, ask: 1, acceptEdits: 2, turbo: 3, auto: 4 };
 
 export interface AgentParent {
   mode: PermissionMode;

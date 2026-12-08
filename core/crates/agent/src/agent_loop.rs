@@ -1506,6 +1506,28 @@ struct Turn<'a> {
     live_ids: Vec<String>,
 }
 
+/// The arguments of a call that its tool declares; the permission check reads nothing else. A tool that declares
+/// none, as a schema built on `$ref` or `allOf` does, has every argument read.
+fn declared_args(definitions: &[ToolDefinition], name: &str, args: &Value) -> Value {
+    let declared = definitions
+        .iter()
+        .find(|definition| definition.function.name == name)
+        .and_then(|definition| definition.function.parameters.get("properties"))
+        .and_then(Value::as_object);
+    if declared.is_none_or(serde_json::Map::is_empty) {
+        return args.clone();
+    }
+    let kept = args
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| declared.is_some_and(|known| known.contains_key(*key)));
+    Value::Object(
+        kept.map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
 impl<'a> Turn<'a> {
     fn new(
         request: &TurnRequest,
@@ -2321,13 +2343,21 @@ impl<'a> Turn<'a> {
         *self.tool_calls.entry(name.to_string()).or_insert(0) += 1;
 
         let annotations = self.ports.tools.annotations(name);
+        // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
+        let declared = declared_args(&self.prepared.definitions, name, args);
         let target = if annotations.executes {
-            target_from_args(&json!({ "command": args.get("command") }))
+            target_from_args(&json!({ "command": declared.get("command") }))
         } else {
-            target_from_args(args)
+            target_from_args(&declared)
         };
-        let shell = args.get("shell").and_then(|value| value.as_str());
+        // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
+        let named = args.get("shell").and_then(|value| value.as_str());
+        let shell = if name == "run_as_admin" {
+            Some("cmd")
+        } else {
+            named.or((self.mode != PermissionMode::Auto).then_some("bash"))
+        };
         let paths = if annotations.executes {
             Vec::new()
         } else {

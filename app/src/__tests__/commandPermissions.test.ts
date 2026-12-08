@@ -98,6 +98,14 @@ describe("what always allow remembers", () => {
     expect(commandPrefix("python -c \"print(1)\"")).toBe('python -c "print(1)"');
     expect(commandPrefix("node scripts/release.js")).toBe("node scripts/release.js");
   });
+  it("keeps the whole command when it sets a variable first, as for env", () => {
+    const always = (command: string) => grantsFor("run_command", command, COMMAND).map((grant) => grant.target as string);
+    expect(always("FOO=1 python script.py")).toEqual(["FOO=1 python script.py"]);
+    expect(ask("ask", "FOO=1 python -c \"import os; os.system('id')\"", always("FOO=1 python script.py"))).toBe("ask");
+    expect(ask("ask", "FOO=1 npm publish", always("FOO=1 npm test"))).toBe("ask");
+    expect(ask("ask", "FOO=1 npm test -- --run", always("FOO=1 npm test"))).toBe("allow");
+  });
+
 
   it("remembers each command in a chain, and nothing for a line it cannot read", () => {
     expect(commandGrantTargets("npm ci && npm test -- --run")).toEqual(["npm ci", "npm test"]);

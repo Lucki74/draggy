@@ -5,6 +5,7 @@ import type { ToolEnvironment } from "../tools/registry";
 import type { AgentRuns } from "./useAgentRuns";
 import type { SessionStore } from "./useSessions";
 import { isProject } from "./modes";
+import { narrowPermission } from "../chat/agentPolicy";
 import { rulesFor } from "../agent/permissionRules";
 import { generateId, titleFromContent, writeLocalStorage } from "../utils";
 import { dueRoutines, msToNextMinute, runTitle } from "../routines/scheduler";
@@ -94,7 +95,8 @@ export function useBackgroundChats(input: Input) {
         environment: environmentFor(environment, workspace, isProject(workspace)),
         // The most the routine may do is the mode saved on it. Nobody answers a prompt, so a call that
         // needs approval is refused.
-        permission: { mode: routine.permissionMode, grants: [], rules: rulesFor(settings.permissionRules, workspace) },
+        // A chat has no project folder, so its routines are capped at turbo.
+        permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace) },
         unattended: true,
         onEnded: (endedChat, outcome) => {
           running.current.delete(id);

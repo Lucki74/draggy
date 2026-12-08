@@ -217,11 +217,15 @@ pub(crate) fn ensure_default(conn: &Connection) -> Result<(), StorageError> {
          ON CONFLICT(id) DO NOTHING",
         params![DEFAULT_WORKSPACE_ID, now],
     )?;
-    // Older builds made the chat workspace YOLO, which Chat has no control to leave.
-    conn.execute(
-        "UPDATE workspaces SET permission_mode = 'turbo' WHERE id = ?1 AND permission_mode = 'auto'",
-        [DEFAULT_WORKSPACE_ID],
+    // Only a project may run above turbo. Older builds let chats and the default workspace run YOLO
+    // (auto) or other modes Chat has no control to leave, so every non-project row is brought down.
+    let capped = conn.execute(
+        "UPDATE workspaces SET permission_mode = 'turbo' WHERE kind <> 'project' AND permission_mode <> 'turbo'",
+        [],
     )?;
+    if capped > 0 {
+        tracing::info!(target: "storage.workspaces", rows = capped, "capped non-project workspaces to turbo");
+    }
     let adopted = conn.execute(
         "UPDATE chats SET workspace_id = ?1 WHERE workspace_id IS NULL",
         [DEFAULT_WORKSPACE_ID],
@@ -275,5 +279,33 @@ mod tests {
     #[test]
     fn a_workspace_built_in_code_has_empty_settings_like_a_read_one() {
         assert_eq!(Workspace::default().settings, json!({}));
+    }
+
+    #[test]
+    fn non_project_workspaces_are_capped_to_turbo_but_projects_keep_their_mode() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        conn.execute_batch(
+            "CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, kind TEXT, root_path TEXT,
+               permission_mode TEXT, settings TEXT, grants TEXT, created_at INTEGER, updated_at INTEGER);
+             CREATE TABLE chats (id TEXT PRIMARY KEY, workspace_id TEXT);
+             INSERT INTO workspaces VALUES ('default', '', 'chat', NULL, 'auto', NULL, NULL, 0, 0);
+             INSERT INTO workspaces VALUES ('chat-2', '', 'chat', NULL, 'auto', NULL, NULL, 0, 0);
+             INSERT INTO workspaces VALUES ('proj', 'p', 'project', '/p', 'auto', NULL, NULL, 0, 0);",
+        )
+        .expect("schema");
+
+        ensure_default(&conn).expect("ensure default");
+
+        let mode = |id: &str| -> String {
+            conn.query_row(
+                "SELECT permission_mode FROM workspaces WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("row")
+        };
+        assert_eq!(mode("default"), "turbo");
+        assert_eq!(mode("chat-2"), "turbo");
+        assert_eq!(mode("proj"), "auto");
     }
 }
