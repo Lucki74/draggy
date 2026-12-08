@@ -118,6 +118,8 @@ pub trait AccountSink {
     fn delta(&mut self, delta: Delta);
     fn finish(&mut self, reason: FinishReason, usage: Usage);
     fn provider_state(&mut self, state: &ProviderState);
+    /// The model began a block of its answer, which may stream nothing visible (hidden thinking, a tool call).
+    fn started(&mut self) {}
     /// True once the reader has gone; a runtime checks it between its steps and stops, as the reference's signal does.
     fn cancelled(&self) -> bool {
         false
@@ -328,6 +330,10 @@ impl<C: FnMut() -> u64> AccountSink for SseAnswer<'_, C> {
     fn provider_state(&mut self, state: &ProviderState) {
         self.writer.provider_state(state);
         self.flush();
+    }
+
+    fn started(&mut self) {
+        self.writer.mark_started();
     }
 
     fn cancelled(&self) -> bool {
