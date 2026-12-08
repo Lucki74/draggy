@@ -1754,6 +1754,8 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
+  /** Take updates from the dev channel, a build of every change to main, instead of releases. Off unless turned on. */
+  mainUpdates?: boolean;
   /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
@@ -2415,7 +2417,7 @@ declare global {
       updater: {
         state: () => Promise<UpdaterState>;
         /** `auto` is a check the user did not ask for: if it fails, a standing offer stays up, and the engine keeps its pace. */
-        check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
+        check: (options?: { auto?: boolean; main?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
         installEngine?: () => Promise<UpdaterState>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;

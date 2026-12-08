@@ -17,7 +17,7 @@ released.
 gh workflow run release.yml --ref main -f notes="$(cat notes.md)"
 ```
 
-The workflow only runs from `main` and only by hand. The Windows job runs `npm run check` before it
+A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The Windows job runs `npm run check` before it
 builds, and the macOS and Linux jobs run the Rust tests in `app/src-tauri`. The publish job waits for all
 three, so a failure on any system means nothing is published.
 
@@ -124,6 +124,23 @@ Every `b-N` release carries the Tauri feed for each system next to the installer
 The macOS feed lists the universal `.app.tar.gz` under `darwin-x86_64` and `darwin-aarch64`. The Linux feed lists the AppImage under `linux-x86_64` and `linux-x86_64-appimage`, and the packages under `linux-x86_64-deb` and `linux-x86_64-rpm`, the keys `tauri-plugin-updater` 2.14 looks up for each installer type.
 
 Installs that predate Tauri read other files. Electron builds use electron-updater, which reads `latest.yml` on Windows and `latest-linux.yml` on Linux from the Latest release and checks the SHA-512 and size listed there. The Windows job writes `latest.yml` for `draggy_3.0.N_setup.exe`; the site also reads its `version:` line. The Linux job writes `latest-linux.yml` fresh for the AppImage, `.deb` and `.rpm`, and electron-updater picks the file that matches how it was installed. GTK Linux builds read no feed: they list the `b-N` releases through the GitHub API, take the first `.deb` or `.rpm`, and check it against `SHA256SUMS.txt`.
+
+## The dev channel
+
+A push to `main` that changes `app/`, `core/` or `shared/` runs the Release workflow on the dev channel. Markdown files,
+the vitest tests and the gallery do not count. A newer push cancels a dev build still running; a stable build is never
+cancelled. The dev build is version `3.0.N-dev.R`, where N is the next build number and R the workflow run, so it sorts
+after build N-1 and before build N. `draggy --version` prints `draggy build N-dev.R`.
+
+It runs the same jobs and checks as a stable build, then replaces the files of one prerelease, `build-latest-dev`:
+installers first, the `latest-<os>.json` feeds after them, then the previous dev build's files are deleted and the tag
+moves to the commit. The prerelease is never marked Latest, so the stable feeds, the Electron bridge feeds and the
+sandbox fallback keep reading `b-N` releases. It carries no sandbox files: a dev install has no own release and takes
+them from the newest build release.
+
+Installs read the dev feed when Settings, Updates, "Updates from main" is on (the `mainUpdates` setting, off by
+default). Turning it off keeps the dev build until a stable build with a higher number comes out. To build the dev
+channel by hand, run Release with `channel` set to `dev`.
 
 ## Tags are permanent
 
