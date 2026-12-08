@@ -54,7 +54,8 @@ export interface FirstDownload {
   cancelAll(): void;
   /** Settles once no engine setup is running, so Skip never starts a second one beside it. */
   engineIdle(): Promise<void>;
-  /** Waits for the model, then runs one at a time: never beside the model, which matters most. */
+  /** Waits for the model, then runs one at a time: never beside the model, which matters most. A failed
+   * model releases the queue, so the extras are not stranded behind a download that will not come. */
   queueExtra(reference: string, label: string, kind?: ExtraDownload["kind"], parts?: VoicePart[]): void;
   /** Takes an extra out of the queue, or stops it. Voice files already fetched stay in the cache. */
   dropExtra(reference: string): void;
@@ -75,6 +76,8 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
   const extrasRef = useRef<ExtraDownload[]>([]);
   const extraControllers = useRef(new Map<string, AbortController>());
   const modelDoneRef = useRef(false);
+  /** True once the model download has failed: nothing is left to wait for, so the extras move on. */
+  const modelFailedRef = useRef(false);
   const [modelless, setModelless] = useState(false);
   const pumpRef = useRef<() => void>(() => {});
 
@@ -90,7 +93,9 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
   );
 
   const pump = useCallback(() => {
-    if (!api || !modelDoneRef.current) return;
+    // Extras wait for the model, then run one at a time: never beside the model, which matters most.
+    // A failed model has nothing left to download, so the queue moves on rather than stalling behind it.
+    if (!api || !(modelDoneRef.current || modelFailedRef.current)) return;
     if (extrasRef.current.some((extra) => extra.phase === "downloading")) return;
     const next = extrasRef.current.find((extra) => extra.phase === "queued");
     if (!next) return;
@@ -182,6 +187,7 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
       controllerRef.current = null;
       lastRef.current = { reference, installed };
       modelDoneRef.current = false;
+      modelFailedRef.current = false;
       setModelless(false);
 
       if (installed) {
@@ -228,6 +234,9 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
           const message =
             error instanceof BootError ? (error.detail ?? "") : error instanceof Error ? error.message : String(error);
           setModel((current) => ({ ...current, phase: "error", error: message }));
+          // The extras queued behind the model can start now: nothing is downloading any more.
+          modelFailedRef.current = true;
+          pumpRef.current();
         },
       );
     },
@@ -254,6 +263,7 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     setModel(IDLE_MODEL);
     setModelless(true);
     modelDoneRef.current = true;
+    modelFailedRef.current = false;
     pumpRef.current();
   }, [startEngine]);
 
@@ -268,6 +278,7 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
     controllerRef.current = null;
     lastRef.current = null;
     modelDoneRef.current = false;
+    modelFailedRef.current = false;
     setModelless(false);
     setModel(IDLE_MODEL);
     for (const controller of extraControllers.current.values()) controller.abort();
