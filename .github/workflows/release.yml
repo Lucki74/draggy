@@ -3,6 +3,8 @@ name: Release
 # Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
 # than the highest b-N tag, then publishes a release named build-N with the installers, the signed
 # Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the sandbox files and SHA256SUMS.txt.
+# A push to main that changes the app builds the dev channel instead: version 3.0.N-dev.R, published by replacing the
+# files of the build-latest-dev prerelease, which installs with "Updates from main" on read.
 on:
   workflow_dispatch:
     inputs:
@@ -10,16 +12,32 @@ on:
         description: Release notes in Markdown, without the Full Changelog line
         required: true
         type: string
+      channel:
+        description: stable publishes build-N; dev replaces build-latest-dev
+        type: choice
+        options: [stable, dev]
+        default: stable
       dry_run:
         description: Build everything but do not publish
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths:
+      - app/**
+      - core/**
+      - shared/**
+      - .github/workflows/release.yml
+      - '!**/*.md'
+      - '!app/src/__tests__/**'
+      - '!app/src/ui/gallery/**'
 
 permissions: {}
 
+# A newer push to main cancels the dev build still running; a stable build always finishes.
 concurrency:
-  group: release
-  cancel-in-progress: false
+  group: release-${{ github.event_name == 'push' && 'dev' || 'stable' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   prepare:
@@ -30,15 +48,40 @@ jobs:
     outputs:
       n: ${{ steps.next.outputs.n }}
       last: ${{ steps.next.outputs.last }}
+      channel: ${{ steps.next.outputs.channel }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      build: ${{ steps.next.outputs.build }}
+      notes: ${{ steps.next.outputs.notes }}
     steps:
+      # The notes and the commit message reach the shell only through env, so their text never runs as code.
       - id: next
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ github.event_name == 'push' && 'dev' || inputs.channel }}
+          NOTES: ${{ inputs.notes }}
+          COMMIT: ${{ github.event.head_commit.message }}
+          RUN: ${{ github.run_number }}
         run: |
           last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/b-" --jq '.[].ref' \
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
-          echo "n=$(( ${last:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+          n=$(( ${last:-0} + 1 ))
+          echo "n=$n" >> "$GITHUB_OUTPUT"
           echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          if [ "$CHANNEL" = dev ]; then
+            # Above build N-1 and below build N, so installs move on to build N once it is released.
+            echo "version=3.0.$n-dev.$RUN" >> "$GITHUB_OUTPUT"
+            echo "tag=build-latest-dev" >> "$GITHUB_OUTPUT"
+            echo "build=$n-dev.$RUN" >> "$GITHUB_OUTPUT"
+            [ -n "$NOTES" ] || NOTES="Built from main at ${GITHUB_SHA::7}: $(printf '%s\n' "$COMMIT" | head -1)"
+          else
+            echo "version=3.0.$n" >> "$GITHUB_OUTPUT"
+            echo "tag=b-$n" >> "$GITHUB_OUTPUT"
+            echo "build=$n" >> "$GITHUB_OUTPUT"
+          fi
+          delimiter="notes_$(openssl rand -hex 16)"
+          { echo "notes<<$delimiter"; printf '%s\n' "$NOTES"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
 
   # Each pipeline's files are copied from the previous build release when they match the pins, and built otherwise.
   # A copy is uploaded under the artifact name its build would use.
@@ -210,7 +253,7 @@ jobs:
       - name: Build the command line tool
         working-directory: core
         env:
-          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
         run: cargo build --release -p draggy-cli
 
       - run: npm run stage:sidecars
@@ -223,9 +266,12 @@ jobs:
         shell: bash
         env:
           N: ${{ needs.prepare.outputs.n }}
-          NOTES: ${{ inputs.notes }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
-          npm version "3.0.$N" --no-git-tag-version --allow-same-version
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
           printf '%s\n' "$NOTES" > build/release-notes.md
 
       - name: Build the Tauri app
@@ -239,11 +285,14 @@ jobs:
         shell: pwsh
         env:
           N: ${{ needs.prepare.outputs.n }}
-          NOTES: ${{ inputs.notes }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
           REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = "3.0.$env:N"
+          $version = $env:VERSION
           $nsis = Join-Path $PWD 'src-tauri/target/release/bundle/nsis'
           $setup = Get-ChildItem -LiteralPath $nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw "No NSIS setup found in $nsis" }
@@ -264,7 +313,7 @@ jobs:
             platforms = [ordered]@{
               'windows-x86_64' = [ordered]@{
                 signature = (Get-Content -Raw -LiteralPath $sigPath).Trim()
-                url       = "https://github.com/$env:REPO/releases/download/b-$env:N/draggy_${version}_setup.exe"
+                url       = "https://github.com/$env:REPO/releases/download/$env:TAG/draggy_${version}_setup.exe"
                 size      = (Get-Item -LiteralPath $installer).Length
               }
             }
@@ -278,9 +327,12 @@ jobs:
         shell: pwsh
         env:
           N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = (Resolve-Path "dist-tauri/draggy_3.0.$($env:N)_setup.exe").Path
+          $setup = (Resolve-Path "dist-tauri/draggy_$($env:VERSION)_setup.exe").Path
           $dir = Join-Path $env:LOCALAPPDATA 'Draggy'
           $bin = Join-Path $dir 'bin'
           $choice = 'HKCU:\Software\The Draggy authors\Draggy'
@@ -381,13 +433,16 @@ jobs:
       - name: Set the version
         env:
           N: ${{ needs.prepare.outputs.n }}
-        run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       # stage-sidecars-mac.sh joins the two into the universal Contents/MacOS/draggy.
       - name: Build the command line tool
         working-directory: core
         env:
-          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
         run: cargo build --release -p draggy-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
 
       # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
@@ -409,12 +464,15 @@ jobs:
       - name: Sign ad hoc, package and write the update feed
         env:
           N: ${{ needs.prepare.outputs.n }}
-          NOTES: ${{ inputs.notes }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
           REPO: ${{ github.repository }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          version="3.0.$N"
+          version="$VERSION"
           bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
           app="$bundle/Draggy.app"
           launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
@@ -435,7 +493,7 @@ jobs:
           tar -czf "dist-tauri/Draggy-$version-macos-universal.app.tar.gz" -C "$bundle" Draggy.app
           npx tauri signer sign "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
           node scripts/verify-update-sig.mjs "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
-          base="https://github.com/$REPO/releases/download/b-$N"
+          base="https://github.com/$REPO/releases/download/$TAG"
           tarball="dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
           node scripts/release-feeds.mjs tauri dist-tauri/latest-macos.json "$version" "$base" \
             "darwin-x86_64=$tarball" "darwin-aarch64=$tarball"
@@ -443,10 +501,13 @@ jobs:
       - name: Check the command line tool in the download
         env:
           N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
         run: |
-          ditto -x -k "dist-tauri/Draggy-3.0.$N-macos-universal.zip" "$RUNNER_TEMP/unzipped"
+          ditto -x -k "dist-tauri/Draggy-$VERSION-macos-universal.zip" "$RUNNER_TEMP/unzipped"
           version="$("$RUNNER_TEMP/unzipped/Draggy.app/Contents/MacOS/draggy" --version)"
-          [ "$version" = "draggy build $N" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
+          [ "$version" = "draggy build $BUILD" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -506,13 +567,16 @@ jobs:
       - name: Set the version
         env:
           N: ${{ needs.prepare.outputs.n }}
-        run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       # /usr/bin/draggy in the packages, and in the AppImage.
       - name: Build the command line tool
         working-directory: core
         env:
-          DRAGGY_BUILD: ${{ needs.prepare.outputs.n }}
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
         run: cargo build --release -p draggy-cli
 
       # The packages carry the VM sandbox launcher and libkrun; the app downloads the guest's disk itself.
@@ -537,10 +601,13 @@ jobs:
       - name: Name the packages and write the update feeds
         env:
           N: ${{ needs.prepare.outputs.n }}
-          NOTES: ${{ inputs.notes }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
           REPO: ${{ github.repository }}
         run: |
-          version="3.0.$N"
+          version="$VERSION"
           bundle="src-tauri/target/release/bundle"
           mkdir -p dist-tauri
           take() {
@@ -553,11 +620,11 @@ jobs:
             cp "$found" "dist-tauri/$3"
             cp "$found.sig" "dist-tauri/$3.sig"
           }
-          take deb "*_${version}_amd64.deb" "draggy_${version}_amd64.deb"
-          take rpm "*-${version}-1.x86_64.rpm" "draggy-${version}-1.x86_64.rpm"
-          take appimage "*_${version}_amd64.AppImage" "draggy_${version}_amd64.AppImage"
+          take deb "*_amd64.deb" "draggy_${version}_amd64.deb"
+          take rpm "*.x86_64.rpm" "draggy-${version}-1.x86_64.rpm"
+          take appimage "*_amd64.AppImage" "draggy_${version}_amd64.AppImage"
           node scripts/verify-update-sig.mjs "dist-tauri/draggy_${version}_amd64.AppImage"             "dist-tauri/draggy_${version}_amd64.deb" "dist-tauri/draggy-${version}-1.x86_64.rpm"
-          base="https://github.com/$REPO/releases/download/b-$N"
+          base="https://github.com/$REPO/releases/download/$TAG"
           node scripts/release-feeds.mjs tauri dist-tauri/latest-linux.json "$version" "$base" \
             "linux-x86_64=dist-tauri/draggy_${version}_amd64.AppImage" \
             "linux-x86_64-appimage=dist-tauri/draggy_${version}_amd64.AppImage" \
@@ -573,9 +640,12 @@ jobs:
       - name: Check the command line tool in each package
         env:
           N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
         run: |
-          version="3.0.$N"
-          expect() { [ "$2" = "draggy build $N" ] || { echo "::error::$1 printed '$2'"; exit 1; }; }
+          version="$VERSION"
+          expect() { [ "$2" = "draggy build $BUILD" ] || { echo "::error::$1 printed '$2'"; exit 1; }; }
           deb="$PWD/dist-tauri/draggy_${version}_amd64.deb"
           sudo apt-get install -y "$deb"
           expect /usr/bin/draggy "$(/usr/bin/draggy --version)"
@@ -621,13 +691,16 @@ jobs:
         shell: bash
         env:
           N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
         run: |
           cd out
-          for file in "draggy_3.0.${N}_setup.exe" "draggy_3.0.${N}_setup.exe.sig" latest.yml latest-windows.json latest-macos.json \
+          for file in "draggy_${VERSION}_setup.exe" "draggy_${VERSION}_setup.exe.sig" latest.yml latest-windows.json latest-macos.json \
             latest-linux.json latest-linux.yml; do
             [ -f "$file" ] || { echo "::error::$file is missing"; exit 1; }
           done
-          ls -1 | grep -qE '^Draggy-[0-9.]+-macos-universal\.zip$' || { echo "::error::macOS zip is missing"; exit 1; }
+          [ -f "Draggy-${VERSION}-macos-universal.zip" ] || { echo "::error::macOS zip is missing"; exit 1; }
           grep -q '^version: ' latest.yml || { echo "::error::latest.yml has no version line"; exit 1; }
           node ../app/scripts/sandbox-files.mjs .
 
@@ -638,10 +711,14 @@ jobs:
           sha256sum -- $(ls -1 | grep -v '^SHA256SUMS.txt$') > SHA256SUMS.txt
 
       - name: Create the release
+        if: needs.prepare.outputs.channel == 'stable'
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ needs.prepare.outputs.n }}
-          NOTES: ${{ inputs.notes }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
           body="$NOTES"
           if [ "$N" -gt 1 ]; then
@@ -650,3 +727,35 @@ jobs:
           gh release create "b-$N" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "build-$N" --notes "$body" --draft
           gh release edit "b-$N" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      # The dev channel is one prerelease whose files are replaced in place: installers first and feeds last, so a feed
+      # never names a file that is not there yet, then the previous build's files go. It never becomes Latest, so the
+      # stable feeds, the bridge feeds and the sandbox fallback keep reading build releases. Dev installs take the
+      # sandbox files from the newest build release, so they are left out here.
+      - name: Replace the dev release files
+        if: needs.prepare.outputs.channel == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          skip="$(node app/scripts/sandbox-files.mjs --names; printf '%s\n' latest.yml latest-linux.yml SHA256SUMS.txt)"
+          mkdir dev
+          for file in out/*; do
+            grep -qxF "$(basename "$file")" <<< "$skip" || mv "$file" dev/
+          done
+          cd dev
+          sha256sum -- * > SHA256SUMS.txt
+          repo=(--repo "$GITHUB_REPOSITORY")
+          if ! gh release view "$TAG" "${repo[@]}" > /dev/null 2>&1; then
+            gh release create "$TAG" "${repo[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$TAG" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" "${repo[@]}" --clobber $(ls -1 | grep -v '^latest-.*\.json$')
+          gh release upload "$TAG" "${repo[@]}" --clobber latest-*.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release edit "$TAG" "${repo[@]}" --prerelease --latest=false --title "$TAG ($VERSION)" --notes "$NOTES"
+          gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[].name' | while read -r name; do
+            [ -e "$name" ] || gh release delete-asset "$TAG" "$name" "${repo[@]}" --yes
+          done

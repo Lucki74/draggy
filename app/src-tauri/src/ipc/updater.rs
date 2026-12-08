@@ -195,8 +195,10 @@ async fn check_now(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         .and_then(|o| o.get("auto"))
         .and_then(Value::as_bool)
         == Some(true);
+    // The tab passes the channel it just switched to, since the settings save may not have landed yet.
+    let main = args.first().and_then(|o| o.get("main")).and_then(Value::as_bool);
     if STARTED.load(Ordering::SeqCst) {
-        check(&app, !auto).await;
+        check(&app, !auto, main).await;
     }
     Ok(json!(published(&app)))
 }
@@ -268,17 +270,60 @@ fn first_check_after_splash(state: &State) -> Duration {
     }
 }
 
+/// The "Updates from main" setting: off unless the settings say `mainUpdates: true`.
+fn main_updates(app: &AppHandle) -> bool {
+    let raw = app.try_state::<AppState>().and_then(|state| {
+        state
+            .storage
+            .handle()
+            .and_then(|db| db.get_value(crate::theme::SETTINGS_KEY).ok().flatten())
+    });
+    main_updates_in(raw.as_deref())
+}
+
+fn main_updates_in(raw: Option<&str>) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|settings| settings.get("mainUpdates")?.as_bool())
+        == Some(true)
+}
+
+/// The dev channel's feed for this system, in the build-latest-dev prerelease the Release workflow refreshes on
+/// every push to main. The stable feed stays in the config files.
+fn main_feed() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "https://github.com/Lucki74/draggy/releases/download/build-latest-dev/latest-windows.json"
+    } else if cfg!(target_os = "macos") {
+        "https://github.com/Lucki74/draggy/releases/download/build-latest-dev/latest-macos.json"
+    } else {
+        "https://github.com/Lucki74/draggy/releases/download/build-latest-dev/latest-linux.json"
+    }
+}
+
 /// The updater with a request timeout, and the exit hook the installer hand-off needs: on Windows the
 /// install ends the process itself, so nothing else would stop the children or write the exit marker.
 pub(crate) fn updater_with(
     app: &AppHandle,
     timeout: Duration,
 ) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    updater_for(app, timeout, main_updates(app))
+}
+
+/// `main` reads the dev channel's feed instead of the release one.
+fn updater_for(
+    app: &AppHandle,
+    timeout: Duration,
+    main: bool,
+) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
     let exiting = app.clone();
-    app.updater_builder()
+    let mut builder = app
+        .updater_builder()
         .timeout(timeout)
-        .on_before_exit(move || crate::shutdown(&exiting))
-        .build()
+        .on_before_exit(move || crate::shutdown(&exiting));
+    if main {
+        let feed = main_feed().parse().expect("the dev feed is a valid URL");
+        builder = builder.endpoints(vec![feed])?;
+    }
+    builder.build()
 }
 
 /// An update the splash found but the user started without, offered in the app like a found one.
@@ -318,7 +363,7 @@ fn start_with(app: &AppHandle, first_delay: Duration) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(first_delay).await;
         loop {
-            check(&app, false).await;
+            check(&app, false, None).await;
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
@@ -380,14 +425,16 @@ fn current_version(app: &AppHandle) -> String {
 }
 
 // The endpoint is `releases/latest/download/latest-<os>.json`: each b-N release carries every system's feed under its own name.
-/// `forced` is a check the user asked for, which shows its failure even over a standing offer.
-async fn check(app: &AppHandle, forced: bool) {
+/// `forced` is a check the user asked for, which shows its failure even over a standing offer. `main` picks the
+/// channel when the caller knows it; otherwise the saved setting does.
+async fn check(app: &AppHandle, forced: bool, main: Option<bool>) {
     if !checkable(snapshot().status) {
         return;
     }
     check_engine(app, forced);
     set(app, |s| s.begin_check(forced));
-    let found = match updater_with(app, REQUEST_TIMEOUT) {
+    let main = main.unwrap_or_else(|| main_updates(app));
+    let found = match updater_for(app, REQUEST_TIMEOUT, main) {
         Ok(updater) => updater.check().await,
         Err(error) => Err(error),
     };
@@ -716,6 +763,15 @@ mod tests {
             "feed"
         );
         assert_eq!(reason_of(&Error::EmptyEndpoints), "other");
+    }
+
+    #[test]
+    fn main_updates_are_off_unless_turned_on() {
+        assert!(!main_updates_in(None));
+        assert!(!main_updates_in(Some("not json")));
+        assert!(!main_updates_in(Some(r#"{"mainUpdates":false}"#)));
+        assert!(main_updates_in(Some(r#"{"mainUpdates":true}"#)));
+        assert!(main_feed().ends_with(".json") && main_feed().contains("/download/build-latest-dev/latest-"));
     }
 
     #[test]

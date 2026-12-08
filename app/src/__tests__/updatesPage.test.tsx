@@ -116,6 +116,23 @@ describe("the Updates tab", () => {
     expect(onUpdate).toHaveBeenCalledWith({ autoUpdate: false });
   });
 
+  it("has an Updates from main switch, off by default, that checks the main channel at once", async () => {
+    await show({ status: "current" });
+    expect(screen.getByText("Releases")).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: "Updates from main" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle.click());
+    expect(onUpdate).toHaveBeenCalledWith({ mainUpdates: true });
+    expect(api.check).toHaveBeenLastCalledWith({ main: true });
+  });
+
+  it("names the main channel once Updates from main is on", async () => {
+    settings = { ...defaultSettings, mainUpdates: true };
+    await show({ status: "current" });
+    expect(screen.getByText("Main (dev builds)")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Updates from main" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("shows the switch off once turned off", async () => {
     settings = { ...defaultSettings, autoUpdate: false };
     await show({ status: "current" });

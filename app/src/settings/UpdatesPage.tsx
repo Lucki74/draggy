@@ -110,8 +110,10 @@ export interface UpdatesViewProps {
   engine: EngineInfo | null;
   image: { name: string; suite: string } | null;
   autoUpdate: boolean;
+  mainUpdates: boolean;
   t: Translate;
   onAutoUpdate: (on: boolean) => void;
+  onMainUpdates: (on: boolean) => void;
   onCheck: () => void;
   onInstall: () => void;
   onInstallEngine?: () => void;
@@ -124,8 +126,10 @@ export function UpdatesView({
   engine,
   image,
   autoUpdate,
+  mainUpdates,
   t,
   onAutoUpdate,
+  onMainUpdates,
   onCheck,
   onInstall,
   onInstallEngine,
@@ -200,7 +204,10 @@ export function UpdatesView({
           </Row>
         )}
         <Row label={t("updateChannel")}>
-          <Value>{t("updateChannelReleases")}</Value>
+          <Value>{t(mainUpdates ? "updateChannelMain" : "updateChannelReleases")}</Value>
+        </Row>
+        <Row label={t("updateFromMain")} description={t("updateFromMainHint")}>
+          <Toggle checked={mainUpdates} onChange={onMainUpdates} label={t("updateFromMain")} />
         </Row>
         <Row label={t("updateAutoAtStartup")}>
           <Toggle checked={autoUpdate} onChange={onAutoUpdate} label={t("updateAutoAtStartup")} />
@@ -278,7 +285,13 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       image={image}
       autoUpdate={settings.autoUpdate !== false}
       t={t}
+      mainUpdates={settings.mainUpdates === true}
       onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
+      onMainUpdates={(mainUpdates) => {
+        onUpdate({ mainUpdates });
+        // Asks the new channel at once; the check names it, since the settings save may not have landed yet.
+        updater?.check({ main: mainUpdates }).then(setState).catch(logged());
+      }}
       onCheck={() => updater?.check().then(setState).catch(logged())}
       onInstall={() =>
         // The restart skips the quit save, so a reply written in the last moments would be lost.

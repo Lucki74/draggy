@@ -187,9 +187,9 @@ fn sources(version: &str, file: &str, legacy_release: &str) -> Vec<String> {
         .collect()
 }
 
-/// The release job sets the version to `3.0.N`; a development build's 0 has no release.
+/// The release job sets the version to `3.0.N`; a development build's 0 and a dev channel `3.0.N-dev.R` have no release.
 fn build_number(version: &str) -> Option<u64> {
-    let (_, n) = version.rsplit_once('.')?;
+    let (_, n) = version.split_once('-').map_or(version, |_| "").rsplit_once('.')?;
     n.parse().ok().filter(|&n| n > 0)
 }
 
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_build_without_a_number_starts_at_the_newest_build() {
-        for version in ["3.0.0", "dev", ""] {
+        for version in ["3.0.0", "dev", "", "3.0.6-dev.12"] {
             assert_eq!(
                 sources(version, "Image", "sandbox-vz-1"),
                 [
