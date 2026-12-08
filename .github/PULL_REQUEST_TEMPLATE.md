@@ -1,8 +1,6 @@
 ## What and why
 <!-- A sentence or two. -->
 
-Fixes #
-
 ## Changes
 -
 
