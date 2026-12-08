@@ -7,7 +7,9 @@ use crate::account::supervisor::RuntimeUnavailable;
 use crate::install_fs::{Download, FileView, InstallFs, Progress, SingleFlight, stream_to_file};
 
 pub const VERSION: &str = "2.1.284";
-const RELEASE: &str = "https://downloads.claude.ai/claude-code-releases/2.1.284";
+const RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
+/// The version the stable channel points at, as plain text.
+pub const CHANNEL_URL: &str = "https://downloads.claude.ai/claude-code-releases/stable";
 
 /// Each build's digest and size, from the release's manifest.
 pub const ASSETS: [(&str, &str, u64); 8] = [
@@ -62,12 +64,96 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// The build for a platform and architecture. A glibc build does not start on musl, which reports no glibc version.
-pub fn asset_for(platform: &str, arch: &str, musl: bool) -> Option<Asset> {
-    asset_in(&ASSETS, platform, arch, musl)
+/// A release to install: its version and each build's target, digest and size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub assets: Vec<(String, String, u64)>,
 }
 
-fn asset_in(table: &[(&str, &str, u64)], platform: &str, arch: &str, musl: bool) -> Option<Asset> {
+impl Release {
+    /// The release this app ships digests for, which works with no network.
+    pub fn shipped() -> Self {
+        Self {
+            version: VERSION.to_owned(),
+            assets: ASSETS
+                .iter()
+                .map(|(target, sha, size)| ((*target).to_owned(), (*sha).to_owned(), *size))
+                .collect(),
+        }
+    }
+
+    fn table(&self) -> Vec<(&str, &str, u64)> {
+        self.assets
+            .iter()
+            .map(|(target, sha, size)| (target.as_str(), sha.as_str(), *size))
+            .collect()
+    }
+
+    /// The build for a platform, or None when the release has none.
+    pub fn asset(&self, platform: &str, arch: &str, musl: bool) -> Option<Asset> {
+        asset_at(&self.version, &self.table(), platform, arch, musl)
+    }
+}
+
+/// Where a version's manifest of digests lives.
+pub fn manifest_url(version: &str) -> String {
+    format!("{RELEASES}/{version}/manifest.json")
+}
+
+/// The release a manifest describes, if it names the version asked for and at least one build with its digest.
+pub fn parse_manifest(text: &str, version: &str) -> Option<Release> {
+    let manifest: serde_json::Value = serde_json::from_str(text).ok()?;
+    if !is_version(version) || manifest.get("version")?.as_str()? != version {
+        return None;
+    }
+    let assets: Vec<(String, String, u64)> = manifest
+        .get("platforms")?
+        .as_object()?
+        .iter()
+        .filter_map(|(target, build)| {
+            let sha = build.get("checksum")?.as_str()?;
+            let size = build.get("size")?.as_u64()?;
+            let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+            hex.then(|| (target.clone(), sha.to_ascii_lowercase(), size))
+        })
+        .collect();
+    (!assets.is_empty()).then(|| Release {
+        version: version.to_owned(),
+        assets,
+    })
+}
+
+/// A dotted version of numbers only, such as 2.1.332, so it can never step outside its folder or URL.
+pub fn is_version(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `a` is a later version than `b`. Anything that is not a version is never later.
+pub fn newer(a: &str, b: &str) -> bool {
+    if !is_version(a) || !is_version(b) {
+        return false;
+    }
+    let parts =
+        |text: &str| -> Vec<u64> { text.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    parts(a) > parts(b)
+}
+
+/// The build for a platform and architecture. A glibc build does not start on musl, which reports no glibc version.
+pub fn asset_for(platform: &str, arch: &str, musl: bool) -> Option<Asset> {
+    asset_at(VERSION, &ASSETS, platform, arch, musl)
+}
+
+fn asset_at(
+    version: &str,
+    table: &[(&str, &str, u64)],
+    platform: &str,
+    arch: &str,
+    musl: bool,
+) -> Option<Asset> {
     let suffix = if platform == "linux" && musl {
         "-musl"
     } else {
@@ -82,18 +168,28 @@ fn asset_in(table: &[(&str, &str, u64)], platform: &str, arch: &str, musl: bool)
     };
     Some(Asset {
         name: name.to_owned(),
-        url: format!("{RELEASE}/{target}/{name}"),
+        url: format!("{RELEASES}/{version}/{target}/{name}"),
         sha256: (*sha256).to_owned(),
         size: *size,
     })
 }
 
-/// The folder one pin installs into.
-pub fn install_dir(app_data: &str) -> String {
+fn bin_dir(app_data: &str) -> String {
     Path::new(app_data)
         .join("claude")
         .join("bin")
-        .join(VERSION)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The folder one pin installs into.
+pub fn install_dir(app_data: &str) -> String {
+    version_dir(app_data, VERSION)
+}
+
+fn version_dir(app_data: &str, version: &str) -> String {
+    Path::new(&bin_dir(app_data))
+        .join(version)
         .to_string_lossy()
         .into_owned()
 }
@@ -105,18 +201,25 @@ fn executable_in(dir: &str, files: &dyn FileView) -> Option<String> {
         .find(|file| files.exists(file))
 }
 
-/// The installed executable for this pin, or None.
+/// The latest installed version at or past the pin, or None. An older one only answers until the pin downloads.
+pub fn installed_version(app_data: &str, files: &dyn FileView) -> Option<String> {
+    files
+        .list(&bin_dir(app_data))?
+        .into_iter()
+        .filter(|name| is_version(name) && !newer(VERSION, name))
+        .filter(|name| executable_in(&version_dir(app_data, name), files).is_some())
+        .reduce(|best, name| if newer(&name, &best) { name } else { best })
+}
+
+/// The installed executable at or past the pin, or None.
 pub fn installed_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
-    executable_in(&install_dir(app_data), files)
+    let version = installed_version(app_data, files)?;
+    executable_in(&version_dir(app_data, &version), files)
 }
 
 /// An earlier pin's binary, still able to say who is signed in until the new one has downloaded.
 pub fn previous_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
-    let bin = Path::new(app_data)
-        .join("claude")
-        .join("bin")
-        .to_string_lossy()
-        .into_owned();
+    let bin = bin_dir(app_data);
     let dirs = files.list(&bin)?;
     dirs.iter()
         .filter(|name| name.as_str() != VERSION && !name.ends_with(".part"))
@@ -141,8 +244,76 @@ pub fn ensure(
         return Ok(Some(existing));
     }
     flight.run(app_data, || {
-        install_with(
+        install_version(
+            VERSION,
             table,
+            app_data,
+            platform,
+            arch,
+            musl,
+            download,
+            fs,
+            on_progress,
+        )
+    })
+}
+
+/// `ensure` for a given release, such as the latest one: what is installed is kept, else the release installs.
+#[allow(clippy::too_many_arguments)]
+pub fn ensure_release(
+    flight: &SingleFlight<Result<Option<String>, RuntimeUnavailable>>,
+    release: &Release,
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    musl: bool,
+    download: &mut dyn Download,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Option<String>, RuntimeUnavailable> {
+    if let Some(existing) = installed_binary(app_data, fs) {
+        return Ok(Some(existing));
+    }
+    flight.run(app_data, || {
+        install_version(
+            &release.version,
+            &release.table(),
+            app_data,
+            platform,
+            arch,
+            musl,
+            download,
+            fs,
+            on_progress,
+        )
+    })
+}
+
+/// Installs a later release over the one on disk; a release no later than it changes nothing. The running build keeps
+/// working, and the next process starts the new one.
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    flight: &SingleFlight<Result<Option<String>, RuntimeUnavailable>>,
+    release: &Release,
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    musl: bool,
+    download: &mut dyn Download,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Option<String>, RuntimeUnavailable> {
+    let current = installed_version(app_data, fs);
+    if current
+        .as_deref()
+        .is_some_and(|current| !newer(&release.version, current))
+    {
+        return Ok(installed_binary(app_data, fs));
+    }
+    flight.run(app_data, || {
+        install_version(
+            &release.version,
+            &release.table(),
             app_data,
             platform,
             arch,
@@ -189,12 +360,42 @@ pub fn install_with(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<String>, RuntimeUnavailable> {
-    let Some(asset) = asset_in(table, platform, arch, musl) else {
+    install_version(
+        VERSION,
+        table,
+        app_data,
+        platform,
+        arch,
+        musl,
+        download,
+        fs,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_version(
+    version: &str,
+    table: &[(&str, &str, u64)],
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    musl: bool,
+    download: &mut dyn Download,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Option<String>, RuntimeUnavailable> {
+    if !is_version(version) {
+        return Err(RuntimeUnavailable(format!(
+            "Claude Code has no release {version}"
+        )));
+    }
+    let Some(asset) = asset_at(version, table, platform, arch, musl) else {
         return Err(RuntimeUnavailable(format!(
             "Claude Code has no build for {platform} {arch}"
         )));
     };
-    let dir = install_dir(app_data);
+    let dir = version_dir(app_data, version);
     let staging = format!("{dir}.part");
     fs.remove_tree(&staging);
     fs.make_dir(&staging);
@@ -226,16 +427,14 @@ pub fn install_with(
     }
     fs.remove_tree(&dir);
     fs.rename(&staging, &dir).map_err(RuntimeUnavailable)?;
-    let parent = Path::new(&dir)
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // A build still running keeps its folder until the next install; the newest version is the one that starts.
+    let parent = bin_dir(app_data);
     for old in fs.list(&parent).unwrap_or_default() {
-        if old != VERSION {
+        if old != version {
             fs.remove_tree(&Path::new(&parent).join(&old).to_string_lossy());
         }
     }
-    Ok(installed_binary(app_data, fs))
+    Ok(executable_in(&dir, fs))
 }
 
 #[cfg(test)]
@@ -475,5 +674,87 @@ mod tests {
             installed_binary(APP, &fs),
             Some(joined(&install_dir(APP), &["claude"]))
         );
+    }
+
+    #[test]
+    fn a_manifest_gives_the_release_it_names_and_nothing_else() {
+        let text = r#"{"version":"2.1.332","platforms":{
+            "win32-x64":{"binary":"claude.exe","checksum":"ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789","size":42},
+            "linux-x64":{"binary":"claude","checksum":"short","size":1}}}"#;
+        let release = parse_manifest(text, "2.1.332").expect("release");
+        assert_eq!(release.version, "2.1.332");
+        assert_eq!(release.assets.len(), 1);
+        let asset = release.asset("win32", "x64", false).expect("windows build");
+        assert_eq!(
+            asset.url,
+            "https://downloads.claude.ai/claude-code-releases/2.1.332/win32-x64/claude.exe"
+        );
+        assert_eq!(
+            asset.sha256,
+            "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        );
+        assert!(parse_manifest(text, "2.1.333").is_none());
+        assert!(parse_manifest(text, "../2.1.332").is_none());
+        assert!(parse_manifest("not json", "2.1.332").is_none());
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(newer("2.1.332", "2.1.284"));
+        assert!(newer("2.10.0", "2.9.9"));
+        assert!(!newer("2.1.284", "2.1.284"));
+        assert!(!newer("2.1.200", "2.1.284"));
+        assert!(!newer("../9", "2.1.284"));
+        assert!(!is_version("2.1.x"));
+    }
+
+    #[test]
+    fn a_later_release_installs_beside_the_pin_and_takes_over() {
+        let bytes = b"claude binary".to_vec();
+        let sha = sha256_hex(&bytes);
+        let mut fs = MemFs::default();
+        fs.make_dir(&install_dir(APP));
+        fs.write_file(&format!("{}/claude", install_dir(APP)), b"pin");
+        let release = Release {
+            version: "9.0.0".to_owned(),
+            assets: vec![("linux-x64".to_owned(), sha.clone(), 13)],
+        };
+        let flight = SingleFlight::default();
+        let mut download = ChunkedDownload {
+            chunks: vec![bytes.clone()],
+            ..ChunkedDownload::default()
+        };
+        let updated = update(
+            &flight,
+            &release,
+            APP,
+            "linux",
+            "x64",
+            false,
+            &mut download,
+            &mut fs,
+            &mut |_| {},
+        );
+        let binary = joined(APP, &["claude", "bin", "9.0.0", "claude"]);
+        assert_eq!(updated, Ok(Some(binary.clone())));
+        assert_eq!(installed_version(APP, &fs).as_deref(), Some("9.0.0"));
+        assert_eq!(installed_binary(APP, &fs), Some(binary.clone()));
+        assert!(!fs.exists(&format!("{}/claude", install_dir(APP))));
+
+        // The same release again downloads nothing.
+        let mut idle = ChunkedDownload::default();
+        let again = update(
+            &flight,
+            &release,
+            APP,
+            "linux",
+            "x64",
+            false,
+            &mut idle,
+            &mut fs,
+            &mut |_| {},
+        );
+        assert_eq!(again, Ok(Some(binary)));
+        assert_eq!(idle.opened, 0);
     }
 }

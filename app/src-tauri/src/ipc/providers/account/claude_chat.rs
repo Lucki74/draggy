@@ -307,10 +307,13 @@ enum Streamed {
     Text(String),
     Reasoning(String),
     Length,
+    /// A block opened: the model is writing, though thinking or a tool call may show nothing until it ends.
+    Started,
 }
 
 fn streamed(event: &Value) -> Option<Streamed> {
     match event.get("type")?.as_str()? {
+        "content_block_start" => Some(Streamed::Started),
         "content_block_delta" => {
             let delta = &event["delta"];
             match delta["type"].as_str()? {
@@ -339,6 +342,7 @@ fn streamed_into(turn: &mut Turn, event: Option<&Value>, sink: &mut dyn AccountS
             ..Default::default()
         }),
         Some(Streamed::Length) => turn.length = true,
+        Some(Streamed::Started) => sink.started(),
         None => {}
     }
 }
@@ -696,6 +700,12 @@ mod tests {
         assert_eq!(
             event(r#"{"type":"stream_event","event":{"type":"message_start"}}"#),
             None
+        );
+        assert_eq!(
+            event(
+                r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}}"#
+            ),
+            Some(Streamed::Started)
         );
     }
 

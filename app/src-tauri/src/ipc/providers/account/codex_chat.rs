@@ -445,6 +445,8 @@ fn notified(turn: &mut Turn, method: &str, params: &Value, sink: &mut dyn Accoun
         None => {}
     }
     match method {
+        // Reasoning and tool calls stream little or nothing, yet the model is writing from the first item on.
+        "item/started" => sink.started(),
         "thread/tokenUsage/updated" => turn.usage = from_codex(params["tokenUsage"].get("last")),
         "turn/completed" if is_other_turn(turn.turn_id.as_deref(), &params["turn"]) => {}
         "turn/completed" => return completed(turn, &params["turn"], sink),

@@ -7,7 +7,7 @@ use crate::account::supervisor::RuntimeUnavailable;
 use crate::install_fs::{Download, FileView, InstallFs, Progress, SingleFlight, stream_to_file};
 
 pub const VERSION: &str = "0.157.1";
-const RELEASE: &str = "https://github.com/openai/codex/releases/download/rust-v0.157.1";
+const RELEASES: &str = "https://github.com/openai/codex/releases/download";
 
 /// Each release archive's name, digest and size, from the release's own metadata.
 pub const ASSETS: [(&str, &str, &str, u64); 6] = [
@@ -58,41 +58,173 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// The archive for a platform and architecture, or None where there is no build.
-pub fn asset_for(platform: &str, arch: &str) -> Option<Asset> {
-    asset_in(&ASSETS, platform, arch)
+/// The latest release, as GitHub describes it.
+pub const LATEST_URL: &str = "https://api.github.com/repos/openai/codex/releases/latest";
+
+/// A release to install: its version and each archive's platform, target, digest and size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub assets: Vec<(String, String, String, u64)>,
 }
 
-fn asset_in(table: &[(&str, &str, &str, u64)], platform: &str, arch: &str) -> Option<Asset> {
+impl Release {
+    /// The release this app ships digests for, which works with no network.
+    pub fn shipped() -> Self {
+        Self {
+            version: VERSION.to_owned(),
+            assets: ASSETS
+                .iter()
+                .map(|(key, target, sha, size)| {
+                    (
+                        (*key).to_owned(),
+                        (*target).to_owned(),
+                        (*sha).to_owned(),
+                        *size,
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn table(&self) -> Vec<(&str, &str, &str, u64)> {
+        self.assets
+            .iter()
+            .map(|(key, target, sha, size)| (key.as_str(), target.as_str(), sha.as_str(), *size))
+            .collect()
+    }
+
+    /// The archive for a platform, or None when the release has none.
+    pub fn asset(&self, platform: &str, arch: &str) -> Option<Asset> {
+        asset_at(&self.version, &self.table(), platform, arch)
+    }
+}
+
+/// The release GitHub's JSON describes, keeping the archives Draggy knows by name and their published digests.
+pub fn parse_release(text: &str) -> Option<Release> {
+    let release: serde_json::Value = serde_json::from_str(text).ok()?;
+    if release.get("draft").and_then(serde_json::Value::as_bool) == Some(true)
+        || release
+            .get("prerelease")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
+        return None;
+    }
+    let version = release.get("tag_name")?.as_str()?.strip_prefix("rust-v")?;
+    if !is_version(version) {
+        return None;
+    }
+    let published = release.get("assets")?.as_array()?;
+    let assets: Vec<(String, String, String, u64)> = ASSETS
+        .iter()
+        .filter_map(|(key, target, _, _)| {
+            let name = format!("codex-app-server-{target}");
+            let found = published.iter().find(|asset| {
+                asset.get("name").and_then(serde_json::Value::as_str) == Some(&name)
+            })?;
+            let sha = found.get("digest")?.as_str()?.strip_prefix("sha256:")?;
+            let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+            let size = found.get("size")?.as_u64()?;
+            hex.then(|| {
+                (
+                    (*key).to_owned(),
+                    (*target).to_owned(),
+                    sha.to_ascii_lowercase(),
+                    size,
+                )
+            })
+        })
+        .collect();
+    (!assets.is_empty()).then(|| Release {
+        version: version.to_owned(),
+        assets,
+    })
+}
+
+/// A dotted version of numbers only, such as 0.174.0, so it can never step outside its folder or URL.
+pub fn is_version(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `a` is a later version than `b`. Anything that is not a version is never later.
+pub fn newer(a: &str, b: &str) -> bool {
+    if !is_version(a) || !is_version(b) {
+        return false;
+    }
+    let parts =
+        |text: &str| -> Vec<u64> { text.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    parts(a) > parts(b)
+}
+
+/// The archive for a platform and architecture, or None where there is no build.
+pub fn asset_for(platform: &str, arch: &str) -> Option<Asset> {
+    asset_at(VERSION, &ASSETS, platform, arch)
+}
+
+fn asset_at(
+    version: &str,
+    table: &[(&str, &str, &str, u64)],
+    platform: &str,
+    arch: &str,
+) -> Option<Asset> {
     let key = format!("{platform}-{arch}");
     let (_, target, sha256, size) = table.iter().find(|(name, _, _, _)| *name == key)?;
     let name = format!("codex-app-server-{target}");
     Some(Asset {
-        url: format!("{RELEASE}/{name}"),
+        url: format!("{RELEASES}/rust-v{version}/{name}"),
         name,
         sha256: (*sha256).to_owned(),
         size: *size,
     })
 }
 
-/// The folder one pin installs into.
-pub fn install_dir(app_data: &str) -> String {
+fn bin_dir(app_data: &str) -> String {
     Path::new(app_data)
         .join("codex")
         .join("bin")
-        .join(VERSION)
         .to_string_lossy()
         .into_owned()
 }
 
-/// The installed executable, or None. The archive holds one file named after the target, whatever the OS.
-pub fn installed_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
-    let dir = install_dir(app_data);
-    let names = files.list(&dir)?;
-    names
+/// The folder one pin installs into.
+pub fn install_dir(app_data: &str) -> String {
+    version_dir(app_data, VERSION)
+}
+
+fn version_dir(app_data: &str, version: &str) -> String {
+    Path::new(&bin_dir(app_data))
+        .join(version)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The app-server in a folder. The archive holds one file named after the target, whatever the OS.
+fn server_in(dir: &str, files: &dyn FileView) -> Option<String> {
+    files
+        .list(dir)?
         .iter()
         .find(|name| name.starts_with("codex-app-server") && !is_archive_or_part(name))
-        .map(|name| Path::new(&dir).join(name).to_string_lossy().into_owned())
+        .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
+}
+
+/// The latest installed version at or past the pin, or None.
+pub fn installed_version(app_data: &str, files: &dyn FileView) -> Option<String> {
+    files
+        .list(&bin_dir(app_data))?
+        .into_iter()
+        .filter(|name| is_version(name) && !newer(VERSION, name))
+        .filter(|name| server_in(&version_dir(app_data, name), files).is_some())
+        .reduce(|best, name| if newer(&name, &best) { name } else { best })
+}
+
+/// The installed executable at or past the pin, or None.
+pub fn installed_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
+    let version = installed_version(app_data, files)?;
+    server_in(&version_dir(app_data, &version), files)
 }
 
 fn is_archive_or_part(name: &str) -> bool {
@@ -117,11 +249,84 @@ pub fn ensure(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<String, RuntimeUnavailable> {
+    ensure_release(
+        flight,
+        &Release::shipped(),
+        app_data,
+        platform,
+        arch,
+        download,
+        unpack,
+        fs,
+        on_progress,
+    )
+}
+
+/// `ensure` for a given release, such as the latest one: what is installed is kept, else the release installs.
+#[allow(clippy::too_many_arguments)]
+pub fn ensure_release(
+    flight: &SingleFlight<Result<String, RuntimeUnavailable>>,
+    release: &Release,
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    download: &mut dyn Download,
+    unpack: &mut dyn Unpack,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<String, RuntimeUnavailable> {
     if let Some(existing) = installed_binary(app_data, fs) {
         return Ok(existing);
     }
     flight.run(app_data, || {
-        install(app_data, platform, arch, download, unpack, fs, on_progress)
+        install_version(
+            &release.version,
+            &release.table(),
+            app_data,
+            platform,
+            arch,
+            download,
+            unpack,
+            fs,
+            on_progress,
+        )
+    })
+}
+
+/// Installs a later release over the one on disk; a release no later than it changes nothing. A running app-server
+/// keeps working, and the next one started is the new build.
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    flight: &SingleFlight<Result<String, RuntimeUnavailable>>,
+    release: &Release,
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    download: &mut dyn Download,
+    unpack: &mut dyn Unpack,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<String, RuntimeUnavailable> {
+    let current = installed_version(app_data, fs);
+    if current
+        .as_deref()
+        .is_some_and(|current| !newer(&release.version, current))
+    {
+        return installed_binary(app_data, fs)
+            .ok_or_else(|| RuntimeUnavailable("Codex is not installed".to_owned()));
+    }
+    flight.run(app_data, || {
+        install_version(
+            &release.version,
+            &release.table(),
+            app_data,
+            platform,
+            arch,
+            download,
+            unpack,
+            fs,
+            on_progress,
+        )
     })
 }
 
@@ -162,12 +367,42 @@ pub fn install_with(
     if let Some(existing) = installed_binary(app_data, fs) {
         return Ok(existing);
     }
-    let Some(asset) = asset_in(table, platform, arch) else {
+    install_version(
+        VERSION,
+        table,
+        app_data,
+        platform,
+        arch,
+        download,
+        unpack,
+        fs,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_version(
+    version: &str,
+    table: &[(&str, &str, &str, u64)],
+    app_data: &str,
+    platform: &str,
+    arch: &str,
+    download: &mut dyn Download,
+    unpack: &mut dyn Unpack,
+    fs: &mut dyn InstallFs,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<String, RuntimeUnavailable> {
+    if !is_version(version) {
+        return Err(RuntimeUnavailable(format!(
+            "Codex has no release {version}"
+        )));
+    }
+    let Some(asset) = asset_at(version, table, platform, arch) else {
         return Err(RuntimeUnavailable(format!(
             "Codex has no build for {platform} {arch}"
         )));
     };
-    let dir = install_dir(app_data);
+    let dir = version_dir(app_data, version);
     let staging = format!("{dir}.part");
     fs.remove_tree(&staging);
     fs.make_dir(&staging);
@@ -201,10 +436,17 @@ pub fn install_with(
     fs.remove_tree(&archive);
     fs.remove_tree(&dir);
     fs.rename(&staging, &dir).map_err(RuntimeUnavailable)?;
-    let binary = installed_binary(app_data, fs)
+    let binary = server_in(&dir, fs)
         .ok_or_else(|| RuntimeUnavailable("The Codex archive held no app-server".to_owned()))?;
     if platform != "win32" {
         fs.set_executable(&binary);
+    }
+    // A server still running keeps its folder until the next install; the newest version is the one that starts.
+    let parent = bin_dir(app_data);
+    for old in fs.list(&parent).unwrap_or_default() {
+        if old != version {
+            fs.remove_tree(&Path::new(&parent).join(&old).to_string_lossy());
+        }
     }
     Ok(binary)
 }
@@ -260,7 +502,10 @@ mod tests {
             linux.name,
             "codex-app-server-x86_64-unknown-linux-musl.tar.gz"
         );
-        assert_eq!(linux.url, format!("{RELEASE}/codex-app-server-{TARGET}"));
+        assert_eq!(
+            linux.url,
+            format!("{RELEASES}/rust-v{VERSION}/codex-app-server-{TARGET}")
+        );
         assert!(asset_for("win32", "x64").is_some_and(|a| a.name.ends_with(".exe.zip")));
         assert!(asset_for("freebsd", "x64").is_none());
     }
@@ -430,5 +675,91 @@ mod tests {
         );
         assert_eq!(leader.join().expect("leader joins"), Ok(expected.clone()));
         assert_eq!(follower.join().expect("follower joins"), Ok(expected));
+    }
+
+    #[test]
+    fn a_github_release_gives_the_archives_draggy_knows_with_their_digests() {
+        let sha = "A".repeat(64);
+        let text = format!(
+            r#"{{"tag_name":"rust-v0.174.0","prerelease":false,"assets":[
+                {{"name":"codex-app-server-{TARGET}","digest":"sha256:{sha}","size":9}},
+                {{"name":"codex-app-server-x86_64-pc-windows-msvc.exe.zip","digest":"md5:nope","size":9}},
+                {{"name":"codex-app-server-package-{TARGET}","digest":"sha256:{sha}","size":9}}]}}"#
+        );
+        let release = parse_release(&text).expect("release");
+        assert_eq!(release.version, "0.174.0");
+        assert_eq!(release.assets.len(), 1);
+        let asset = release.asset("linux", "x64").expect("linux archive");
+        assert_eq!(
+            asset.url,
+            format!("{RELEASES}/rust-v0.174.0/codex-app-server-{TARGET}")
+        );
+        assert_eq!(asset.sha256, "a".repeat(64));
+        assert!(release.asset("win32", "x64").is_none());
+        assert!(parse_release(&text.replace("rust-v0.174.0", "rust-v0.174.0-alpha")).is_none());
+        assert!(
+            parse_release(&text.replace(r#""prerelease":false"#, r#""prerelease":true"#)).is_none()
+        );
+    }
+
+    #[test]
+    fn a_later_release_installs_beside_the_pin_and_takes_over() {
+        let bytes = b"codex archive".to_vec();
+        let sha = sha256_hex(&bytes);
+        let mut fs = MemFs::default();
+        fs.write_file(
+            &format!(
+                "{}/codex-app-server-x86_64-unknown-linux-musl",
+                install_dir(APP)
+            ),
+            b"pin",
+        );
+        let release = Release {
+            version: "9.0.0".to_owned(),
+            assets: vec![("linux-x64".to_owned(), TARGET.to_owned(), sha, 13)],
+        };
+        let flight = SingleFlight::default();
+        let mut download = ChunkedDownload {
+            chunks: vec![bytes],
+            ..ChunkedDownload::default()
+        };
+        let updated = update(
+            &flight,
+            &release,
+            APP,
+            "linux",
+            "x64",
+            &mut download,
+            &mut Unpacker,
+            &mut fs,
+            &mut |_| {},
+        );
+        let binary = joined(
+            APP,
+            &[
+                "codex",
+                "bin",
+                "9.0.0",
+                "codex-app-server-x86_64-unknown-linux-musl",
+            ],
+        );
+        assert_eq!(updated, Ok(binary.clone()));
+        assert_eq!(installed_version(APP, &fs).as_deref(), Some("9.0.0"));
+        assert_eq!(installed_binary(APP, &fs), Some(binary.clone()));
+
+        let mut idle = ChunkedDownload::default();
+        let again = update(
+            &flight,
+            &release,
+            APP,
+            "linux",
+            "x64",
+            &mut idle,
+            &mut Unpacker,
+            &mut fs,
+            &mut |_| {},
+        );
+        assert_eq!(again, Ok(binary));
+        assert_eq!(idle.opened, 0);
     }
 }

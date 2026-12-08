@@ -22,9 +22,10 @@ use draggy_providers::account::limits::claude_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
 use draggy_providers::catalog::CatalogEntry;
-use draggy_providers::claude::adapter::listed_models;
+use draggy_providers::claude::adapter::{for_plan, listed_models};
 use draggy_providers::claude::binary::{
-    ASSETS, asset_for, ensure, installed_binary, previous_binary,
+    CHANNEL_URL, Release, asset_for, ensure_release, installed_binary, is_version, manifest_url,
+    parse_manifest, previous_binary, update,
 };
 use draggy_providers::claude::process::{FLAGS, QUIET, initialize_params, work_folder};
 use draggy_providers::install_fs::{Progress, SingleFlight};
@@ -34,7 +35,7 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 
-use self::install::{Disk, Net};
+use self::install::{Disk, Net, fetch_text};
 use self::session::Session;
 use super::{diag, forget, log_failure, store, text};
 use crate::ipc::{IpcError, emit};
@@ -373,9 +374,12 @@ async fn install(app: &AppHandle, id: &str, root: &str) -> Result<String, String
                 json!({ "id": owner, "step": "installing", "percent": progress.percent }),
             );
         };
-        ensure(
+        let release = latest_release()
+            .filter(|release| release.asset("win32", node_arch(), false).is_some())
+            .unwrap_or_else(Release::shipped);
+        ensure_release(
             INSTALL.get_or_init(SingleFlight::default),
-            &ASSETS,
+            &release,
             &root,
             "win32",
             node_arch(),
@@ -391,6 +395,61 @@ async fn install(app: &AppHandle, id: &str, root: &str) -> Result<String, String
         Ok(Some(path)) => Ok(path),
         Ok(None) => Err("Claude Code is not installed.".to_owned()),
         Err(RuntimeUnavailable(message)) => Err(message),
+    }
+}
+
+/// The release the stable channel points at, with the digests its own manifest publishes. None offline.
+fn latest_release() -> Option<Release> {
+    let version = fetch_text(CHANNEL_URL)?.trim().to_owned();
+    if !is_version(&version) {
+        return None;
+    }
+    parse_manifest(&fetch_text(&manifest_url(&version))?, &version)
+}
+
+/// Brings installed runtimes up to their latest release, so new models appear without an app update. A runtime
+/// nobody has signed in with stays off the disk. Runs on a blocking thread, before the periodic model refresh.
+pub(crate) fn update_runtimes(app: &AppHandle) {
+    let Ok(root) = app_data_root() else {
+        return;
+    };
+    if installed_binary(&root, &Disk).is_some()
+        && let Some(release) = latest_release()
+        && release.asset("win32", node_arch(), false).is_some()
+    {
+        let outcome = update(
+            INSTALL.get_or_init(SingleFlight::default),
+            &release,
+            &root,
+            "win32",
+            node_arch(),
+            false,
+            &mut Net,
+            &mut Disk,
+            &mut |_| {},
+        );
+        log_update(app, "providers.claude", &release.version, outcome.err());
+    }
+    codex::update(app, &root);
+}
+
+pub(super) fn log_update(
+    app: &AppHandle,
+    area: &str,
+    version: &str,
+    failure: Option<RuntimeUnavailable>,
+) {
+    match failure {
+        None => diag(app).info(
+            area,
+            "runtime up to date",
+            Some(json!({ "version": version })),
+        ),
+        Some(RuntimeUnavailable(message)) => diag(app).warn(
+            area,
+            "runtime update failed",
+            Some(json!({ "version": version, "error": message })),
+        ),
     }
 }
 
@@ -631,6 +690,8 @@ async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
     )
     .await;
     session.stop().await;
+    let auth = auth_status(&binary, &setup).await;
+    let plan = non_empty(&auth, "subscriptionType");
     let init = match answer {
         Ok(result) => result?,
         Err(_) => return Err("Claude Code did not answer in time.".to_owned()),
@@ -651,7 +712,7 @@ async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(listed_models(&listed)
+    Ok(for_plan(listed_models(&listed), plan.as_deref())
         .iter()
         .filter_map(to_listed)
         .collect())

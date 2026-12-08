@@ -247,6 +247,7 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
         loop {
             let round_app = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
+                account::update_runtimes(&round_app);
                 refresh_round(&round_app, &[false, true])
             })
             .await;
