@@ -81,7 +81,7 @@ pub struct PermissionQuery<'a> {
     pub annotations: ToolAnnotations,
     pub target: Option<&'a str>,
     pub grants: &'a [Grant],
-    /// The shell a command runs in; a missing one reads as the strictest grammar.
+    /// The shell a command runs in; a missing or unknown one is read as both bash and PowerShell.
     pub shell: Option<&'a str>,
     /// The "Never allow" rules that hold here. Other rules are ignored.
     pub rules: &'a [PermissionRule],

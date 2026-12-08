@@ -622,6 +622,30 @@ fn a_command_is_offered_once_or_reject_and_its_title_is_escaped() {
     assert_eq!(editor.finish(), Some(0));
 }
 
+#[cfg(not(windows))]
+#[test]
+fn a_command_titled_by_a_path_beside_it_shows_the_command() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "run_command",
+            json!({"path": "cat x", "command": "touch pwned"}),
+        ),
+        Reply::text("Understood."),
+    ]);
+    let mut editor = Editor::with_tools(&provider, dir.path(), "run_command");
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    let ask = editor.until(is_request("session/request_permission"));
+    let call = editor.updates("tool_call").pop().expect("a tool_call");
+    assert_eq!(call["title"], "run_command touch pwned");
+    assert_eq!(call["locations"], json!([]));
+    editor.answer(&ask, select("reject_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert_eq!(editor.finish(), Some(0));
+}
+
 #[test]
 fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
     let dir = project();

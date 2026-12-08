@@ -553,7 +553,11 @@ impl Updates {
             Some(_) => "edit",
             None => "other",
         };
-        let path = arguments["path"].as_str().filter(|path| !path.is_empty());
+        // A command runs `command`, so a `path` beside it must not title or locate the call.
+        let path = (kind != "execute")
+            .then(|| arguments["path"].as_str())
+            .flatten()
+            .filter(|path| !path.is_empty());
         let target = path.or_else(|| arguments["command"].as_str());
         let title = target.map_or_else(
             || name.to_owned(),

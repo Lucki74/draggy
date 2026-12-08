@@ -1851,6 +1851,22 @@ fn guarded_request(mode: PermissionMode, grants: Vec<Grant>) -> TurnRequest {
     turn
 }
 
+/// A tool the turn offers, taking the named string arguments.
+fn definition(name: &str, arguments: &[&str]) -> ToolDefinition {
+    let properties: serde_json::Map<String, Value> = arguments
+        .iter()
+        .map(|argument| (argument.to_string(), json!({"type": "string"})))
+        .collect();
+    ToolDefinition {
+        kind: "function".to_string(),
+        function: FunctionDefinition {
+            name: name.to_string(),
+            description: String::new(),
+            parameters: json!({"type": "object", "properties": properties}),
+        },
+    }
+}
+
 /// `turns` passes that each call the search tool, then a plain answer.
 fn search_passes(turns: usize) -> Vec<Vec<ModelChunk>> {
     let mut passes = vec![native_call("search_web", json!({"query": "paris"})); turns];
@@ -2037,10 +2053,94 @@ fn a_command_is_judged_by_the_command_it_runs_and_not_by_a_path_beside_it() {
         tool: "run_command".to_string(),
         target: Some("echo safe".to_string()),
     }];
-    run_ok(&mut h, &guarded_request(PermissionMode::Ask, grants));
+    let mut turn = guarded_request(PermissionMode::Ask, grants);
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    run_ok(&mut h, &turn);
 
     assert_eq!(h.host.approvals.len(), 1);
     assert_eq!(h.host.approvals[0].target.as_deref(), Some("touch pwned"));
+    assert!(h.tools.calls.is_empty());
+}
+
+#[test]
+fn a_grant_does_not_cover_a_command_with_no_shell_that_another_grammar_splits() {
+    let call = json!({"command": "npm test \\\" ; touch pwned ; echo \\\""});
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", call),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let grants = vec![Grant {
+        tool: "run_command".to_string(),
+        target: Some("npm test".to_string()),
+    }];
+    let mut turn = guarded_request(PermissionMode::Ask, grants);
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.host.approvals.len(), 1);
+    assert!(h.tools.calls.is_empty());
+}
+
+#[test]
+fn a_tool_whose_schema_declares_no_properties_is_judged_on_all_its_arguments() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("srv__read", json!({"path": "/home/u/.config/other.txt"})),
+        reply(&["Done."]),
+    ]));
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    turn.tools.push(ToolDefinition {
+        kind: "function".to_string(),
+        function: FunctionDefinition {
+            name: "srv__read".to_string(),
+            description: String::new(),
+            parameters: json!({"$ref": "#/definitions/A", "definitions": {"A": {"type": "object", "properties": {"path": {"type": "string"}}}}}),
+        },
+    });
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(
+        h.host.approvals[0].target.as_deref(),
+        Some("/home/u/.config/other.txt")
+    );
+}
+
+#[test]
+fn a_call_is_judged_only_on_the_arguments_its_tool_declares() {
+    let call = json!({"message": "m", "command": "ls"});
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("git_commit", call),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "git_commit".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let grants = vec![Grant {
+        tool: "git_commit".to_string(),
+        target: Some("ls".to_string()),
+    }];
+    let mut turn = guarded_request(PermissionMode::Ask, grants);
+    turn.tools.push(definition("git_commit", &["message"]));
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(h.host.approvals[0].target, None);
     assert!(h.tools.calls.is_empty());
 }
 

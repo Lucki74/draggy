@@ -16,6 +16,9 @@ export function dialectFor(shell: string | null | undefined): ShellDialect {
   return "any";
 }
 
+/** What the text before a "#" ends with when the "#" starts a comment. PowerShell also starts one after a quote or a comma. */
+const COMMENT_AFTER: Record<Grammar, RegExp> = { bash: /^$|\s$/, pwsh: /^$|[\s\u0085,"'‘-„]$/, cmd: /^$/ };
+
 // Writing output to nowhere, or folding errors into output, changes nothing on disk. In PowerShell
 // "/dev/null" is a real path on the current drive, and in bash "$null" is an empty variable.
 const HARMLESS_REDIRECTS: Record<Grammar, RegExp> = {
@@ -45,6 +48,9 @@ const INTERPRETERS = new Set([
   "wsl",
   "npx",
   "uvx",
+  "bunx",
+  "pnpx",
+  "pipx",
   "sudo",
   "env",
   "eval",
@@ -248,10 +254,7 @@ function segmentsIn(command: string | null | undefined, dialect: Grammar): strin
     }
 
     // A comment hides the rest of the line: in bash from a "#" that starts a word, in PowerShell from any.
-    if (character === "#") {
-      if (dialect === "pwsh") return null;
-      if (dialect === "bash" && (current === "" || /\s$/.test(current))) return null;
-    }
+    if (character === "#" && dialect !== "cmd" && COMMENT_AFTER[dialect].test(current)) return null;
 
     // Bash reads $'...' with its own escapes.
     if (dialect === "bash" && character === "$" && text[index + 1] === "'") return null;
@@ -340,7 +343,7 @@ function programName(word: string): string {
  * assignment, an interpreter or a program that runs the command after it. */
 function namesWholeLine(first: string): boolean {
   if (/["'\\/]/.test(first)) return true;
-  if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(first)) return true;
+  if (/^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(first)) return true;
   const name = programName(first);
   return INTERPRETERS.has(name) || WRAPPERS.has(name);
 }

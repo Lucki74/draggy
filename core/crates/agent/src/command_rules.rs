@@ -68,6 +68,9 @@ const INTERPRETERS: &[&str] = &[
     "wsl",
     "npx",
     "uvx",
+    "bunx",
+    "pnpx",
+    "pipx",
     "sudo",
     "env",
     "eval",
@@ -320,11 +323,14 @@ fn segments_in(command: Option<&str>, dialect: Dialect) -> Option<Vec<String>> {
             index += 1;
             continue;
         }
-        // A comment hides the rest of the line: in bash from a "#" that starts a word, in PowerShell from any.
+        // A comment hides the rest of the line: a "#" that starts a word in bash, or follows a space, quote or comma in PowerShell.
         if c == '#'
-            && (dialect == Dialect::Pwsh
-                || (dialect == Dialect::Bash
-                    && (current.is_empty() || current.ends_with(is_js_space))))
+            && ((dialect == Dialect::Pwsh
+                && (current.is_empty()
+                    || current.ends_with(|ch: char| {
+                        is_js_space(ch) || matches!(ch, '\u{85}' | ',' | '"' | '\'' | '\u{2018}'..='\u{201e}')
+                    })))
+                || (dialect == Dialect::Bash && (current.is_empty() || current.ends_with(is_js_space))))
         {
             return None;
         }
@@ -460,6 +466,12 @@ fn names_whole_line(first: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
     let rest = &first[name_end..];
+    // "name[index]=value" sets a variable too, as "name=value" does.
+    let rest = if starts_ok && rest.starts_with('[') {
+        rest.find(']').map_or(rest, |close| &rest[close + 1..])
+    } else {
+        rest
+    };
     if starts_ok && name_end > 0 && (rest.starts_with('=') || rest.starts_with("+=")) {
         return true;
     }

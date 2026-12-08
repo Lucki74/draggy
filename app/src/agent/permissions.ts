@@ -436,7 +436,8 @@ export function declaredArgs(
   args: Record<string, unknown>,
   parameters: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  if (!parameters) return args;
+  // A schema that declares no top-level properties, as a $ref or allOf one does, has every argument read.
+  if (!parameters || Object.keys(parameters).length === 0) return args;
   return Object.fromEntries(Object.entries(args).filter(([key]) => Object.hasOwn(parameters, key)));
 }
 
