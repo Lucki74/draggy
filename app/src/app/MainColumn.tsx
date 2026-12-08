@@ -6,7 +6,7 @@ import { OpenFileContext, ProjectRootContext } from "../chat/openFileContext";
 import { OpenDiffContext } from "../chat/openDiffContext";
 import { relativePaths } from "../chat/mentions";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
-import { folderName } from "../workspaces";
+import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
 import DownloadBar from "../onboarding/DownloadBar";
@@ -229,7 +229,7 @@ export function MainColumn({
                             onSeedUsed={onSeedUsed}
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
-                            permissionMode={mode === "code" ? active.permissionMode : undefined}
+                            permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}
                             workContext={

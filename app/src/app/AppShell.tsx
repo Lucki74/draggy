@@ -92,6 +92,7 @@ import type { AppMode } from "./modes";
 import {
   fallbackWorkspace,
   isDefault,
+  permissionModeOf,
   resolveSettings,
   sessionsIn,
   workspaceIdOf,
@@ -389,15 +390,16 @@ export default function AppShell({
     void refreshSandbox();
   }, []);
 
+  const permissionMode = permissionModeOf(active);
   const environment: ToolEnvironment = {
     webMode: effectiveSettings.webMode,
     browserActions: effectiveSettings.browserActions !== false,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
-    commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto", sandbox),
+    commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),
     sandboxNetwork: effectiveSettings.sandboxNetwork === true,
     canElevate:
-      mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
+      mode === "code" && permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
     chatFolder: mode === "chat" && !active.rootPath && Boolean(window.draggy?.commands),
     hasFolder: Boolean(active.rootPath),
@@ -422,7 +424,7 @@ export default function AppShell({
     settings: effectiveSettings,
     environment,
     workspaceId: active.id,
-    permission: { mode: active.permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active) },
+    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active) },
     onGrant: workspaces.addGrant,
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;
@@ -454,10 +456,10 @@ export default function AppShell({
 
   useEffect(() => {
     const chatId = proceedChatRef.current;
-    if (!chatId || active.permissionMode === "plan") return;
+    if (!chatId || permissionMode === "plan") return;
     proceedChatRef.current = null;
     runs.send(chatId, t("planProceedPrompt"));
-  }, [active.permissionMode, runs, t]);
+  }, [permissionMode, runs, t]);
 
   const handleDeleteChat = useCallback(
     (e: React.MouseEvent, chatId: string) => {
@@ -783,11 +785,12 @@ export default function AppShell({
   const { regenerate, switchVersion } = runs;
   const chatId = currentChatId ?? "";
 
+  const currentSession = visibleSessions.find((s) => s.id === currentChatId);
   useVmBoot({
     commands: environment.commandSandbox,
-    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder),
+    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession)),
     workspaceId: active.id,
-    chatId: currentChatId ?? undefined,
+    chatId: currentSession?.id,
     chatFolder: Boolean(environment.chatFolder),
     network: effectiveSettings.sandboxNetwork === true,
   });
@@ -868,7 +871,6 @@ export default function AppShell({
     [chatId, store],
   );
 
-  const currentSession = visibleSessions.find((s) => s.id === currentChatId);
   if (openChatId !== currentChatId) setOpenChatId(currentChatId);
 
   useChatGeneration({
@@ -1608,7 +1610,7 @@ export default function AppShell({
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
             const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
-            void startAgentSend(typedText, getCustomCommands(), active.permissionMode, canUse, allToolNames(), (agent) =>
+            void startAgentSend(typedText, getCustomCommands(), permissionMode, canUse, allToolNames(), (agent) =>
               runs.send(chatId, content, attachments, typedText, agent),
             ).then(setAgentErrors, (error: unknown) => setAgentErrors([String(error)]));
           }}
@@ -1663,7 +1665,7 @@ export default function AppShell({
               onContinuePlan={() =>
                 runs.send(currentChatId!, t("continuePlan"))
               }
-              awaitingPlanReview={mode === "code" && active.permissionMode === "plan"}
+              awaitingPlanReview={mode === "code" && permissionMode === "plan"}
               onProceedPlan={() => {
                 if (!currentChatId) return;
                 proceedChatRef.current = currentChatId;
