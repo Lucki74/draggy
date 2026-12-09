@@ -8,7 +8,17 @@ Draggy is a small project and I have pretty strong opinions about where it goes,
 
 Bug fixes, translation fixes and small improvements can go straight to a pull request. For a new feature, a new dependency, or anything that changes what happens on first launch, open an issue first. I say no to a lot of reasonable ideas on purpose, and it's better to find that out before you write the code.
 
-Draggy doesn't phone home, collect analytics, ask for an account or send anything anywhere the user didn't ask for. I'll decline any change that weakens that.
+Draggy works fully offline by default, with no analytics and no account. Anything that sends data somewhere, like an optional cloud feature, needs an issue first, and it has to stay opt-in.
+
+## Who reviews your pull request
+
+Me or a co-maintainer. Who they are and what each role can do is in [MAINTAINERS.md](MAINTAINERS.md). Any of us can merge a pull request once CI is green and someone other than the author approved it. A few paths, like `.github/` and the release files, need my review whatever happens, and GitHub asks for it automatically through [CODEOWNERS](.github/CODEOWNERS).
+
+If nobody has answered after a week, leave a comment on the pull request. That isn't rude, things just get missed.
+
+## Finding something to work on
+
+Issues labelled `good first issue` are small and well scoped. `help wanted` means I'd like the change but don't have time for it. Leave a comment before you start so two people don't end up writing the same fix. If you claimed an issue and can't finish it, say so and someone else can pick it up.
 
 ### Getting it running
 

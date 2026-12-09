@@ -102,7 +102,7 @@ npm run tauri:dev
 
 That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests.
 
-The repo layout is in [Building and architecture](https://docs.draggy.org/development). If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [RELEASING.md](RELEASING.md) explains how builds get out. Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
+The repo layout is in [Building and architecture](https://docs.draggy.org/development). If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first. [MAINTAINERS.md](MAINTAINERS.md) lists who reviews and merges changes, and how to become one of them. [RELEASING.md](RELEASING.md) explains how builds get out. Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Logs
 
