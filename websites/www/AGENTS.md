@@ -95,6 +95,7 @@ For UI work, use the `impeccable` skill.
 
 - Commit messages are a subject line only, with no body and no attribution lines.
 - Do not push or deploy unless asked. Vercel deploys from the default branch.
+- The root [AGENTS.md](../../AGENTS.md) rules on vague requests, readable names, attribution, commit authors and branch names apply here too. Readable names cover the build scripts in `tools/` as well.
 
 ## Subagents
 

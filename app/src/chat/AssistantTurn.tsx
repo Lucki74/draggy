@@ -400,7 +400,7 @@ export function AssistantTurn({
                   entries={toEntries(foldedSegments.flat(), true)}
                   live={runningNow}
                   durationMs={displayMsg.metrics?.totalMs}
-                  turnId={displayMsg.id}
+                  turnId={msg.id}
                   view={view}
                   language={settings.language}
                   joinsNext={rest.length > 0 && drawsRail(rest[0])}

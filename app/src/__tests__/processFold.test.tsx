@@ -55,14 +55,14 @@ describe("ProcessFold", () => {
   const entries = [entry("inner")];
 
   it("is open and reads as working while the turn runs", () => {
-    render(<ProcessFold steps={steps} entries={entries} live view="normal" language="en" t={t} />);
+    render(<ProcessFold turnId="turn-live" steps={steps} entries={entries} live view="normal" language="en" t={t} />);
     expect(screen.getByText("Working")).toBeTruthy();
     expect(screen.getByText("inner")).toBeTruthy();
   });
 
   it("folds under the summary once done and reopens in full on click", () => {
-    const { rerender } = render(<ProcessFold steps={steps} entries={entries} live view="normal" language="en" t={t} />);
-    rerender(<ProcessFold steps={steps} entries={entries} live={false} durationMs={9000} view="normal" language="en" t={t} />);
+    const { rerender } = render(<ProcessFold turnId="turn-done" steps={steps} entries={entries} live view="normal" language="en" t={t} />);
+    rerender(<ProcessFold turnId="turn-done" steps={steps} entries={entries} live={false} durationMs={9000} view="normal" language="en" t={t} />);
     expect(screen.getByText("Worked 9s")).toBeTruthy();
     expect(screen.getByText("Read 2 files")).toBeTruthy();
     expect(screen.queryByText("inner")).toBeNull();
@@ -71,13 +71,13 @@ describe("ProcessFold", () => {
   });
 
   it("stays open once done in the thinking and verbose views", () => {
-    render(<ProcessFold steps={steps} entries={entries} live={false} view="thinking" language="en" t={t} />);
+    render(<ProcessFold turnId="turn-thinking" steps={steps} entries={entries} live={false} view="thinking" language="en" t={t} />);
     expect(screen.getByText("inner")).toBeTruthy();
   });
 
   it("shows edit counts in the row only while the turn is folded", () => {
     const edit = (id: string) => step(id, "edit_file", { before: "a\n", after: "b\n" });
-    render(<ProcessFold steps={[edit("a")]} entries={entries} live={false} view="normal" language="en" t={t} />);
+    render(<ProcessFold turnId="turn-edit" steps={[edit("a")]} entries={entries} live={false} view="normal" language="en" t={t} />);
     expect(screen.getByText("+1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { expanded: false }));
     expect(screen.queryByText("+1")).toBeNull();

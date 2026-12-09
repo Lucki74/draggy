@@ -1,4 +1,5 @@
 {
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"
   },
