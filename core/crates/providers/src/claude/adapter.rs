@@ -193,6 +193,7 @@ pub fn effort_of(body: &Value) -> Value {
             let level = body
                 .get("thinking_level")
                 .and_then(Value::as_str)
+                .map(|level| if level == "max" { "high" } else { level })
                 .filter(|level| LEVELS.contains(level))
                 .unwrap_or("medium");
             json!({ "thinking": true, "effort": level })

@@ -327,12 +327,26 @@
         "fn": "effortOf",
         "body": {
           "think": true,
-          "thinking_level": "max"
+          "thinking_level": "bogus"
         }
       },
       "expected": {
         "thinking": true,
         "effort": "medium"
+      }
+    },
+    {
+      "name": "effort: max asks for high",
+      "input": {
+        "fn": "effortOf",
+        "body": {
+          "think": true,
+          "thinking_level": "max"
+        }
+      },
+      "expected": {
+        "thinking": true,
+        "effort": "high"
       }
     },
     {

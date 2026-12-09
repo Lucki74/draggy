@@ -113,6 +113,10 @@ const SETUP_QUERY: &str = "onboarding=true";
 /// Electron's MIN_WINDOW_WIDTH and MIN_WINDOW_HEIGHT; each is clamped to the work area.
 const MIN_WINDOW_WIDTH: f64 = 760.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
+/// The traffic lights' inset: their center lands at y - 2, the middle of the 40px title bar above its border.
+/// x leaves 12pt before the buttons and after them, up to the dragon mark at the title bar's 78px padding.
+#[cfg(any(target_os = "macos", test))]
+const TRAFFIC_LIGHTS: tauri::LogicalPosition<f64> = tauri::LogicalPosition { x: 12.0, y: 22.0 };
 
 /// The minimum size, clamped to the work area as Electron did with Math.min.
 fn window_minimum(area_width: f64, area_height: f64) -> (f64, f64) {
@@ -206,7 +210,8 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
         window = window
             .decorations(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true);
+            .hidden_title(true)
+            .traffic_light_position(TRAFFIC_LIGHTS);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -577,6 +582,21 @@ mod tests {
         ];
         let kept: Vec<(String, String)> = utf8_only(vars.into_iter()).collect();
         assert_eq!(kept, [("A".into(), "1".into()), ("B".into(), "2".into())]);
+    }
+
+    #[test]
+    fn traffic_lights_center_in_the_title_bar() {
+        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let read = |file: &str| std::fs::read_to_string(app.join(file)).expect(file);
+        assert!(read("src/app/TitleBar.tsx").contains(" h-10 "));
+        assert!(read("src/app/windowChrome.ts").contains("\"ps-[78px]\""));
+        // AppKit's buttons are 14pt wide and 20pt apart, and their center sits at y - 2 from the window's top.
+        let (button, spacing, content_center) = (14.0, 20.0, (40.0 - 1.0) / 2.0);
+        assert!((TRAFFIC_LIGHTS.y - 2.0 - content_center).abs() <= 0.5);
+        assert_eq!(
+            78.0 - (TRAFFIC_LIGHTS.x + 2.0 * spacing + button),
+            TRAFFIC_LIGHTS.x
+        );
     }
 
     #[test]
