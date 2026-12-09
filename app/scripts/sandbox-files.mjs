@@ -5,12 +5,18 @@ import { fileURLToPath } from "node:url";
 
 const pin = (dir, name) => JSON.parse(readFileSync(join(dir, `sandbox-${name}-pin.json`), "utf8"));
 
+// Minimal always ships; another tier ships once its files are named, so an unpublished tier is left out.
+const imageFiles = (image) =>
+  Object.entries(image.tiers)
+    .flatMap(([tier, builds]) => ["amd64", "arm64"].flatMap((arch) => [builds[arch], builds[arch].disk]).map((entry) => ({ tier, ...entry })))
+    .filter(({ tier, file }) => tier === "minimal" || file);
+
 export function pinnedFiles(dir) {
   const image = pin(dir, "image");
   const krun = pin(dir, "krun");
   const vz = pin(dir, "vz");
   return [
-    ...["amd64", "arm64"].flatMap((arch) => [image[arch], image[arch].disk]).map((entry) => ({ ...entry, pipeline: "image" })),
+    ...imageFiles(image).map((entry) => ({ ...entry, pipeline: "image" })),
     ...[krun.amd64, krun.arm64, krun.source].map((entry) => ({ ...entry, pipeline: "krun" })),
     ...Object.entries(vz.arm64).map(([file, { size, sha256 }]) => ({ file, size, sha256, pipeline: "vz" })),
   ].map(({ pipeline, file, size, sha256 }) => ({ pipeline, file, size, sha256 }));

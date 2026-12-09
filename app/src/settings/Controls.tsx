@@ -172,6 +172,8 @@ export interface SelectOption {
   group?: string;
   /** The provider type whose logo leads the group heading; "draggy" is the local engine. */
   groupType?: string;
+  /** Shown but not choosable, with its hint saying why. */
+  disabled?: boolean;
 }
 
 /** A choice of many, in a menu. A value missing from the options is still shown, or a removed
@@ -241,11 +243,13 @@ export function Select({
                 type="button"
                 role="option"
                 aria-selected={option.id === value}
+                aria-disabled={option.disabled || undefined}
+                disabled={option.disabled}
                 onClick={() => {
                   onChange(option.id);
                   setOpen(false);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent"
               >
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
                 {option.hint && <span className="flex-shrink-0 text-[0.75rem] text-text-tertiary">{option.hint}</span>}

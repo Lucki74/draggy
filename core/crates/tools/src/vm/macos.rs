@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{BootFiles, ImageKind, boot_files, fetch_checked, pinned};
-pub use super::setup::{Download, Status, Unavailable};
+use super::setup::{
+    BootFiles, Catalog, ImageKind, boot_files, fetch_checked, has_minimal_disk, not_published,
+};
+pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::vz::{VzConfig, VzSandbox};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
@@ -28,6 +30,8 @@ pub struct Setup {
     hypervisor: OnceLock<bool>,
     /// Whether the launcher ran, once known; `forget` clears it.
     launches: Mutex<Option<bool>>,
+    /// Each tier's pinned root disk, or for tests other files.
+    images: Catalog,
     /// Draggy's documentation that ships with the app, if found.
     docs: Option<PathBuf>,
 }
@@ -47,8 +51,16 @@ impl Setup {
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
             hypervisor: OnceLock::new(),
             launches: Mutex::new(None),
+            images: Catalog::pinned(ImageKind::Disk),
             docs: None,
         }
+    }
+
+    /// For tests: other tiers than the pin's.
+    #[cfg(all(test, target_arch = "aarch64"))]
+    fn with_images(mut self, images: Catalog) -> Self {
+        self.images = images;
+        self
     }
 
     /// Draggy's documentation, which each VM mounts read-only at `GUEST_DOCS` when the folder is there.
@@ -89,10 +101,55 @@ impl Setup {
         *self.launches.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// The root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
+    /// The chosen tier's root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
     pub fn download(&self) -> Option<Download> {
+        self.download_for(self.tier())
+    }
+
+    fn download_for(&self, tier: SandboxTier) -> Option<Download> {
         boot_files()?;
-        pinned(ImageKind::Disk)
+        self.images.download(tier)
+    }
+
+    /// The tier set up and booted: the saved one, or Minimal for a disk from before tiers, else the default.
+    pub fn tier(&self) -> SandboxTier {
+        self.images
+            .chosen(&self.dir, |_| has_minimal_disk(&self.dir))
+    }
+
+    /// Every tier with its packages and download size, read from the pin. None is published for an Intel Mac, which
+    /// has no guest kernel.
+    pub fn tiers(&self) -> Vec<TierInfo> {
+        let mut tiers = self.images.tiers();
+        if boot_files().is_none() {
+            for tier in &mut tiers {
+                tier.download_bytes = None;
+                tier.pinned = false;
+            }
+        }
+        tiers
+    }
+
+    /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused rather
+    /// than set up as Minimal, and so is every tier on an Intel Mac.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        if boot_files().is_none() {
+            return Err(not_published(tier));
+        }
+        self.images.save(&self.dir, tier)
+    }
+
+    /// Downloads and unpacks `tier`, and only then saves it, so a ready sandbox keeps booting its tier until the new
+    /// one is in place, and still does when the download fails. Run it only after the user agreed to the download.
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        if self.download_for(tier).is_none() {
+            return Err(not_published(tier));
+        }
+        self.install_as(Some(tier), fetch).await
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -108,10 +165,14 @@ impl Setup {
         self.dir.join("run")
     }
 
-    /// The three files a VM boots from, or None on an Intel Mac.
+    /// The three files a VM of the chosen tier boots from, or None on an Intel Mac.
     fn wanted(&self) -> Option<[Wanted; 3]> {
+        self.wanted_for(self.tier())
+    }
+
+    fn wanted_for(&self, tier: SandboxTier) -> Option<[Wanted; 3]> {
         let boot = boot_files()?;
-        let image = self.download()?;
+        let image = self.download_for(tier)?;
         let boot_dir = self.boot_dir(&boot);
         Some([
             Wanted {
@@ -171,8 +232,18 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        self.install_as(None, fetch).await
+    }
+
+    /// `install` of `tier`, or of the chosen tier with None.
+    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        let tier = tier.unwrap_or_else(|| self.tier());
         let wanted = self
-            .wanted()
+            .wanted_for(tier)
             .ok_or("The sandbox does not run on this processor.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         // The app and the CLI may install at once: the second waits here, then finds the files in place.
@@ -211,12 +282,14 @@ impl Setup {
             }
             std::fs::rename(&unpacking, &file.path).map_err(|error| error.to_string())?;
         }
+        self.images.save(&self.dir, tier)?;
         self.remove_old_pins(&keep);
-        tracing::info!(target: "tools.vm", "sandbox installed");
+        tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
     }
 
-    /// Deletes the disks and kernel folders of earlier pins, found by the names only this code gives them.
+    /// Deletes the disks and kernel folders of earlier pins and other tiers, found by the names only this code gives
+    /// them. A VM boots from its own clone, so one running now keeps working.
     fn remove_old_pins(&self, keep: &[PathBuf]) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
@@ -684,6 +757,105 @@ mod tests {
             assert!(file.exists(), "{} is kept", file.display());
         }
         assert_eq!(setup.status(), Status::Ready);
+    }
+
+    /// A switch to a published tier downloads only its disk, saves the choice and drops the other tier's disk.
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn a_switch_downloads_the_chosen_tier_and_deletes_the_other_disk() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let packed = ruzstd::encoding::compress_to_vec(
+            &b"standard disk"[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let standard = Download {
+            url: "https://example.invalid/standard".into(),
+            fallbacks: Vec::new(),
+            file: "draggy-sandbox-standard-trixie-20261130-arm64.ext4.zst".into(),
+            size: packed.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(&packed)),
+        };
+        let setup = setup(dir.path(), true).with_images(
+            Catalog::pinned(ImageKind::Disk).with(SandboxTier::Standard, Some(standard)),
+        );
+        assert_eq!(
+            setup.tier(),
+            SandboxTier::Standard,
+            "the default once published"
+        );
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
+        let minimal = setup.wanted().expect("pinned");
+        for file in &minimal {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        assert_eq!(setup.status(), Status::Ready);
+
+        let refused = setup.set_tier(SandboxTier::Full).expect_err("unpublished");
+        assert!(
+            refused.contains("full sandbox is not published yet"),
+            "{refused}"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice stays");
+
+        let failed = setup
+            .install_tier(SandboxTier::Standard, |_, _| async {
+                Err::<(), _>("cancelled".to_owned())
+            })
+            .await
+            .expect_err("fails");
+        assert!(failed.contains("cancelled"), "{failed}");
+        assert_eq!(
+            setup.tier(),
+            SandboxTier::Minimal,
+            "a failed switch keeps the tier"
+        );
+        assert_eq!(setup.status(), Status::Ready);
+
+        let fetched = std::sync::Mutex::new(Vec::new());
+        setup
+            .install_tier(
+                SandboxTier::Standard,
+                |download: Download, dest: PathBuf| {
+                    fetched.lock().expect("log").push(download.file.clone());
+                    let packed = packed.clone();
+                    async move { std::fs::write(dest, packed).map_err(|error| error.to_string()) }
+                },
+            )
+            .await
+            .expect("installs");
+        assert_eq!(
+            fetched.into_inner().expect("log"),
+            ["draggy-sandbox-standard-trixie-20261130-arm64.ext4.zst"],
+            "the kernel and initramfs are not downloaded again"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status(), Status::Ready);
+        let [.., disk] = setup.wanted().expect("pinned");
+        assert_eq!(
+            std::fs::read(&disk.path).expect("unpacked"),
+            b"standard disk"
+        );
+        assert!(!minimal[2].path.exists(), "the Minimal disk is deleted");
+        assert!(minimal[0].path.exists(), "the kernel stays");
+    }
+
+    /// An Intel Mac has no guest kernel, so no tier is offered there, Minimal included.
+    #[cfg(not(target_arch = "aarch64"))]
+    #[test]
+    fn an_intel_mac_publishes_no_tier() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        assert!(
+            setup
+                .tiers()
+                .iter()
+                .all(|tier| !tier.pinned && tier.download_bytes.is_none())
+        );
+        let refused = setup.set_tier(SandboxTier::Minimal).expect_err("refused");
+        assert!(refused.contains("not published yet"), "{refused}");
+        assert!(!dir.path().join("vm/tier.json").exists());
     }
 
     #[test]

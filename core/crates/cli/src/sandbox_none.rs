@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
+use draggy_tools::vm::setup::SandboxTier;
 use tokio::runtime::Handle;
 
 use crate::run::Notices;
@@ -14,6 +15,10 @@ const UNSUPPORTED: &str = "draggy: the command sandbox runs only on Linux, macOS
 pub enum Vm {}
 
 impl Vm {
+    pub fn tools(&self) -> &[String] {
+        match *self {}
+    }
+
     pub async fn run(&self, _: &Path, _: CommandRequest) -> Result<CommandOutput, ShellError> {
         match *self {}
     }
@@ -34,6 +39,10 @@ pub fn status() -> u8 {
     1
 }
 
-pub fn install(_: Option<&Path>) -> u8 {
+pub fn install(_: Option<&Path>, _: Option<SandboxTier>) -> u8 {
+    status()
+}
+
+pub fn tier(_: Option<SandboxTier>) -> u8 {
     status()
 }

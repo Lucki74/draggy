@@ -353,7 +353,7 @@ impl Session {
             prompt,
             grants,
             self.rules.clone(),
-            self.vm.is_some(),
+            self.vm.as_ref().map(sandbox::Vm::tools),
         );
         let mut client = HttpModel {
             target: self.target.clone(),
@@ -499,8 +499,9 @@ fn turn_request(
     prompt: &str,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
-    in_vm: bool,
+    vm_tools: Option<&[String]>,
 ) -> TurnRequest {
+    let in_vm = vm_tools.is_some();
     let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
     if runs_commands && in_vm {
@@ -541,6 +542,7 @@ fn turn_request(
             has_skills: false,
             command_sandbox: Some(command_place(in_vm, cfg!(target_os = "macos"))),
             sandbox_network: in_vm && options.network,
+            sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
         },
         tools: offered.iter().map(|tool| tool.definition.clone()).collect(),
         prompt_tools: Vec::new(),
@@ -788,7 +790,7 @@ mod tests {
                 "hi",
                 Vec::new(),
                 Vec::new(),
-                in_vm,
+                in_vm.then_some(&[][..]),
             );
             assert_eq!(
                 request.environment.sandbox_network, told,
@@ -832,7 +834,7 @@ mod tests {
             "hi",
             Vec::new(),
             Vec::new(),
-            false,
+            None,
         );
         let mut environment = request.environment;
         environment.command_sandbox = Some(command_place(false, true));
@@ -863,6 +865,77 @@ mod tests {
         assert!(app.contains(note), "{note}");
         assert_eq!(command_place(true, true), CommandSandbox::Vm);
         assert_eq!(command_place(false, false), CommandSandbox::Host);
+    }
+
+    #[test]
+    fn in_the_vm_the_prompt_names_the_tier_tools_as_the_app_does() {
+        use draggy_agent::prompts::{
+            PromptMode, PromptTool, SystemPromptInput, build_system_prompt,
+        };
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/agent/prompts.json"
+        ))
+        .expect("the prompt fixtures parse");
+        let case = fixtures["cases"]
+            .as_array()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .find(|case| case["input"]["environment"]["sandboxTools"].is_array())
+            })
+            .expect("a case with the tier's tools");
+        let app = case["expected"].as_str().expect("a prompt");
+        let tools: Vec<String> = case["input"]["environment"]["sandboxTools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        let args: Vec<String> = ["run", "hi", "-m", "q", "--network"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let Ok(crate::Command::Run(options)) =
+            crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
+        else {
+            panic!("expected a run");
+        };
+        let request = turn_request(
+            &options,
+            &tools::catalog(),
+            Path::new("/p"),
+            &[],
+            "hi",
+            Vec::new(),
+            Vec::new(),
+            Some(&tools),
+        );
+        let prompt = build_system_prompt(&SystemPromptInput {
+            settings: &request.settings,
+            mode: PromptMode {
+                native_tools: true,
+                native_thinking: false,
+                profile: Some(PromptProfile::Full),
+            },
+            environment: &request.environment,
+            tools: &[PromptTool {
+                name: "run_command".to_owned(),
+                group: "shell".to_owned(),
+                usage: String::new(),
+                required: Vec::new(),
+            }],
+            date: "",
+            memory: None,
+            skills: &[],
+            model: None,
+            cloud: None,
+        });
+        let note = prompt
+            .split("\n\n")
+            .find(|part| part.starts_with("Commands run in bash in a Debian Linux VM"))
+            .expect("the CLI names the VM");
+        assert!(note.contains("Pre-installed in the VM"), "{note}");
+        assert!(app.contains(note), "{note}");
     }
 
     #[test]

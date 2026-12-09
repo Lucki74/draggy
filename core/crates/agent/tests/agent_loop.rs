@@ -483,6 +483,7 @@ fn environment() -> PromptEnvironment {
         has_skills: true,
         command_sandbox: None,
         sandbox_network: false,
+        sandbox_tools: Vec::new(),
     }
 }
 
@@ -3598,6 +3599,7 @@ fn a_model_without_tools_is_not_told_about_library_code_execution_or_skills() {
         has_skills: true,
         command_sandbox: None,
         sandbox_network: false,
+        sandbox_tools: Vec::new(),
     };
     let prepared = prepared(&turn, &mut skills);
     let system = &prepared.wire[0].content;

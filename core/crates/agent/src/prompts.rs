@@ -111,6 +111,13 @@ const VM_COMMANDS_PROMPT: &str = r##"Commands run in bash in a Debian Linux VM t
 const VM_NETWORK_ON_PROMPT: &str = r##"Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused."##;
 const VM_NETWORK_OFF_PROMPT: &str =
     r##"The VM has no network, so do not try to download or install anything from the internet."##;
+/// Added to the VM note: the tools its tier pre-loads, so the model does not spend turns probing for them.
+fn vm_tools_prompt(packages: &[String]) -> String {
+    format!(
+        "Pre-installed in the VM (Debian package names): {}.",
+        packages.join(", ")
+    )
+}
 const SETTING_UP_COMMANDS_PROMPT: &str = r##"The command sandbox, a Debian Linux VM that sees only the project folder, is being set up on this computer. Each command waits until the setup ends and then runs in it, so use paths relative to the project folder. If the user asks whether commands are sandboxed, say the sandbox is being set up and commands will run in it once it is ready."##;
 const NOT_SET_UP_COMMANDS_PROMPT: &str = r##"The command sandbox, a Debian Linux VM that sees only the project folder, is not set up on this computer. Before each command the user chooses to set the sandbox up or to run that one command directly on this computer, with the user's own access. If the user asks whether commands are sandboxed, say no, not yet, and that they can turn the sandbox on with the setup button above the message box or on a command's approval card."##;
 const FAILED_COMMANDS_PROMPT: &str = r##"The command sandbox could not be set up or is not working. Each command runs directly on this computer, with the user's own access, only after the user approves that one command. If the user asks whether commands are sandboxed, say no, because the sandbox failed, and that the line above the message box shows the error and a button to try again."##;
@@ -248,6 +255,8 @@ pub struct PromptEnvironment {
     pub command_sandbox: Option<CommandSandbox>,
     /// Whether the VM gets the network through the proxy.
     pub sandbox_network: bool,
+    /// The Debian packages the VM's image comes with, its tier's, once the VM is ready.
+    pub sandbox_tools: Vec<String>,
 }
 
 /// `CommandSandbox`: the sandbox VM; a setup the commands wait for; this computer after a yes for each command because
@@ -461,10 +470,19 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
         // The app offers no commands until it knows where they run, so an unknown place names none.
         if let Some(sandbox) = environment.command_sandbox {
             parts.push(match sandbox {
-                CommandSandbox::Vm if environment.sandbox_network => {
-                    format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_ON_PROMPT}")
+                CommandSandbox::Vm => {
+                    let network = if environment.sandbox_network {
+                        VM_NETWORK_ON_PROMPT
+                    } else {
+                        VM_NETWORK_OFF_PROMPT
+                    };
+                    let tools = if environment.sandbox_tools.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {}", vm_tools_prompt(&environment.sandbox_tools))
+                    };
+                    format!("{VM_COMMANDS_PROMPT} {network}{tools}")
                 }
-                CommandSandbox::Vm => format!("{VM_COMMANDS_PROMPT} {VM_NETWORK_OFF_PROMPT}"),
                 CommandSandbox::Host => HOST_COMMANDS_PROMPT.to_string(),
                 CommandSandbox::SettingUp => SETTING_UP_COMMANDS_PROMPT.to_string(),
                 CommandSandbox::NotSetUp => NOT_SET_UP_COMMANDS_PROMPT.to_string(),

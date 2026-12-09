@@ -18,7 +18,7 @@ mod host {
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
     #[cfg(target_os = "macos")]
     use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
-    use draggy_tools::vm::setup::{Download, Status};
+    use draggy_tools::vm::setup::{Download, SandboxTier, Status, TierInfo};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
@@ -127,15 +127,43 @@ mod host {
         {
             return json!({ "state": "macos" });
         }
-        let status = serde_json::to_value(status)
+        let ready = status == Status::Ready;
+        let mut status = serde_json::to_value(status)
             .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
+        with_tiers(&mut status, setup.tier(), setup.tiers(), ready);
         #[cfg(windows)]
         if setup.resume_pending() {
-            let mut status = status;
             status["resume"] = json!(true);
-            return status;
         }
         status
+    }
+
+    /// The chosen tier, the one booted once ready, and every tier with its tools, for Setup, Settings and the prompt.
+    fn with_tiers(status: &mut Value, chosen: SandboxTier, tiers: Vec<TierInfo>, ready: bool) {
+        status["selectedTier"] = json!(chosen);
+        status["tier"] = if ready { json!(chosen) } else { Value::Null };
+        status["tiers"] = json!(tiers);
+    }
+
+    /// Picks the tier the next setup downloads, without downloading. An unpublished tier is refused. A tier that is
+    /// ready at once, as an image WSL imported before, retires the VMs of the tier before.
+    pub async fn set_tier(data_dir: &Path, resource_dir: Option<&Path>, tier: &str) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        let before = vms.setup.tier();
+        let picked = parse_tier(tier).and_then(|tier| vms.setup.set_tier(tier));
+        match picked {
+            Ok(()) => {
+                if vms.setup.tier() != before && current(&vms.setup).await == Status::Ready {
+                    vms.pool.retire_all();
+                }
+                json!({ "success": true })
+            }
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    fn parse_tier(tier: &str) -> Result<SandboxTier, String> {
+        SandboxTier::parse(tier).ok_or_else(|| format!("Unknown sandbox tier {tier}."))
     }
 
     /// Windows: the installer's WSL step, behind the UAC prompt. The renderer calls it only after the user agreed.
@@ -168,10 +196,28 @@ mod host {
         }
     }
 
-    pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        let setup = &vms(data_dir, resource_dir).setup;
-        match setup.install(fetch).await {
-            Ok(()) => json!({ "success": true }),
+    /// Sets up the chosen tier, or switches a sandbox to `tier`: the old tier keeps running commands until the new
+    /// one is in place, and stays when the download fails.
+    pub async fn install(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        tier: Option<&str>,
+    ) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        let before = (current(&vms.setup).await == Status::Ready).then(|| vms.setup.tier());
+        let installed = match tier.map(parse_tier).transpose() {
+            Ok(Some(tier)) => vms.setup.install_tier(tier, fetch).await,
+            Ok(None) => vms.setup.install(fetch).await,
+            Err(error) => Err(error),
+        };
+        match installed {
+            Ok(()) => {
+                // A VM of the tier before keeps its running commands, and the next one boots the new tier.
+                if before != Some(vms.setup.tier()) {
+                    vms.pool.retire_all();
+                }
+                json!({ "success": true })
+            }
             Err(error) => json!({ "success": false, "error": error }),
         }
     }
@@ -353,6 +399,28 @@ mod host {
             assert_eq!(missing["sandbox"]["state"], "missing");
         }
 
+        #[test]
+        fn the_status_names_the_chosen_tier_and_the_booted_one_only_once_ready() {
+            let tiers = vec![TierInfo {
+                id: SandboxTier::Standard,
+                packages: vec!["git".into(), "ffmpeg".into()],
+                download_bytes: None,
+                pinned: false,
+            }];
+            let mut missing = serde_json::to_value(Status::Missing { bytes: 5 }).expect("json");
+            with_tiers(&mut missing, SandboxTier::Minimal, tiers.clone(), false);
+            assert_eq!(missing["state"], "missing");
+            assert_eq!(missing["selectedTier"], "minimal");
+            assert_eq!(missing["tier"], Value::Null);
+            assert_eq!(
+                missing["tiers"],
+                json!([{ "id": "standard", "packages": ["git", "ffmpeg"], "downloadBytes": null, "pinned": false }])
+            );
+            let mut ready = serde_json::to_value(Status::Ready).expect("json");
+            with_tiers(&mut ready, SandboxTier::Standard, tiers, true);
+            assert_eq!(ready["tier"], "standard");
+        }
+
         #[tokio::test]
         async fn stopping_cancels_every_vm_command() {
             let token = CancelToken::new();
@@ -470,16 +538,22 @@ fn notice_json(notice: Notice) -> Value {
     json!({ "planted": planted, "changed": changed, "more": more, "gitOff": git_off })
 }
 
-/// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
-/// the reason, `failed` with WSL's error, or `macos` on an Intel Mac, which has no sandbox. `fresh` asks WSL again at once.
+/// Whether a sandbox can run commands here: `ready`, `missing`, `needsWsl`, `unavailable`, `failed`, or `macos` on an Intel
+/// Mac. All but `macos` carry `selectedTier`, `tier` once ready, and `tiers`. `fresh` asks WSL again at once.
 pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
     host::status(data_dir, resource_dir, fresh).await
 }
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
 /// the Draggy installer began before Windows restarted. It never runs an administrator step.
-pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    host::install(data_dir, resource_dir).await
+pub async fn install(data_dir: &Path, resource_dir: Option<&Path>, tier: Option<&str>) -> Value {
+    host::install(data_dir, resource_dir, tier).await
+}
+
+/// Picks the tier the next install downloads, without downloading. An unpublished tier is refused rather than set
+/// up as another.
+pub async fn set_tier(data_dir: &Path, resource_dir: Option<&Path>, tier: &str) -> Value {
+    host::set_tier(data_dir, resource_dir, tier).await
 }
 
 /// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt, only after the user agreed.

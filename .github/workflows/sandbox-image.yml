@@ -1,6 +1,6 @@
 name: Sandbox image
 
-# Builds the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
+# Builds each tier of the Debian guest image for the command sandbox twice per architecture and fails unless both builds are identical.
 on:
   pull_request:
     paths:
@@ -8,7 +8,19 @@ on:
       - "app/scripts/sandbox-image-pin.json"
       - ".github/workflows/sandbox-image.yml"
   workflow_dispatch:
+    inputs:
+      tiers:
+        description: "Tiers to build: all, pinned, or one tier"
+        type: choice
+        options: [all, pinned, minimal, standard, full]
+        default: all
+  # A release builds only the tiers the pin publishes, so an unpublished tier neither fails it nor costs runner time.
   workflow_call:
+    inputs:
+      tiers:
+        description: "Tiers to build: all, pinned, or one tier"
+        type: string
+        default: pinned
 
 permissions: {}
 
@@ -18,14 +30,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request has no inputs and builds every tier, which prints the values a new tier's pin needs.
+  tiers:
+    name: Pick the tiers
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      json: ${{ steps.pick.outputs.json }}
+      names: ${{ steps.pick.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pick
+        id: pick
+        env:
+          WANTED: ${{ inputs.tiers || 'all' }}
+        run: |
+          node -e '
+            const pin = require("./app/scripts/sandbox-image-pin.json");
+            const wanted = process.argv[1];
+            const all = Object.keys(pin.tiers);
+            const named = (tier) => ["amd64", "arm64"].some((arch) => pin.tiers[tier][arch].file || pin.tiers[tier][arch].disk.file);
+            const pinned = all.filter((tier) => tier === "minimal" || named(tier));
+            const tiers = wanted === "all" ? all : wanted === "pinned" ? pinned : all.filter((tier) => tier === wanted);
+            if (tiers.length === 0) throw new Error(`No tier is named ${wanted}`);
+            console.log(`json=${JSON.stringify(tiers)}`);
+            console.log(`names=${tiers.join(" ")}`);
+          ' "$WANTED" | tee -a "$GITHUB_OUTPUT"
+
   build:
-    name: Build ${{ matrix.arch }} (${{ matrix.run }})
+    name: Build ${{ matrix.tier }} ${{ matrix.arch }} (${{ matrix.run }})
+    needs: tiers
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        tier: ${{ fromJSON(needs.tiers.outputs.json) }}
         arch: [amd64, arm64]
         run: [1, 2]
         include:
@@ -41,21 +86,22 @@ jobs:
       - name: Build
         env:
           ARCH: ${{ matrix.arch }}
+          TIER: ${{ matrix.tier }}
         run: |
-          bash scripts/sandbox-image/build.sh "$ARCH" "$RUNNER_TEMP/out"
-          cd "$RUNNER_TEMP/out" && sha256sum -- *.zst > "$ARCH.sha256"
+          bash scripts/sandbox-image/build.sh "$ARCH" "$RUNNER_TEMP/out" "$TIER"
+          cd "$RUNNER_TEMP/out" && sha256sum -- *.zst > "$TIER-$ARCH.sha256"
 
       # The second build only proves reproducibility, so only its hash is kept.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-${{ matrix.arch }}-${{ matrix.run }}
+          name: image-${{ matrix.tier }}-${{ matrix.arch }}-${{ matrix.run }}
           path: ${{ matrix.run == 1 && format('{0}/out/*', runner.temp) || format('{0}/out/*.sha256', runner.temp) }}
           compression-level: 0
           retention-days: 7
 
   compare:
     name: Compare builds and the pin
-    needs: build
+    needs: [tiers, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -69,25 +115,30 @@ jobs:
           pattern: image-*
           path: ${{ runner.temp }}/builds
 
-      # An empty pin hash means the pin is being bumped; the run then prints the values to record.
+      # An empty pin hash means the pin is being bumped or the tier is not published yet; the run then prints the values to record.
       - name: Compare
+        env:
+          TIERS: ${{ needs.tiers.outputs.names }}
         run: |
           builds="$RUNNER_TEMP/builds"
           mkdir -p "$RUNNER_TEMP/image"
-          for arch in amd64 arm64; do
-            cmp "$builds/image-$arch-1/$arch.sha256" "$builds/image-$arch-2/$arch.sha256"
-            (cd "$builds/image-$arch-1" && sha256sum -c "$arch.sha256")
-            while read -r sha file; do
-              case "$file" in *.ext4.zst) key="$arch.disk" ;; *) key="$arch" ;; esac
-              echo "$key $file size $(stat -c %s "$builds/image-$arch-1/$file") sha256 $sha"
-              pinned="$(node -p "require('./app/scripts/sandbox-image-pin.json').$key.sha256")"
-              if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
-                echo "$key sha256 $sha does not match pin $pinned" >&2
-                exit 1
-              fi
-              mv "$builds/image-$arch-1/$file" "$RUNNER_TEMP/image/"
-            done < "$builds/image-$arch-1/$arch.sha256"
-            cat "$builds/image-$arch-1/$arch.sha256" >> "$RUNNER_TEMP/image/SHA256SUMS.txt"
+          for tier in $TIERS; do
+            for arch in amd64 arm64; do
+              run="$tier-$arch"
+              cmp "$builds/image-$run-1/$run.sha256" "$builds/image-$run-2/$run.sha256"
+              (cd "$builds/image-$run-1" && sha256sum -c "$run.sha256")
+              while read -r sha file; do
+                case "$file" in *.ext4.zst) key="tiers.$tier.$arch.disk" ;; *) key="tiers.$tier.$arch" ;; esac
+                echo "$key $file size $(stat -c %s "$builds/image-$run-1/$file") sha256 $sha"
+                pinned="$(node -p "require('./app/scripts/sandbox-image-pin.json').$key.sha256")"
+                if [ -n "$pinned" ] && [ "$pinned" != "$sha" ]; then
+                  echo "$key sha256 $sha does not match pin $pinned" >&2
+                  exit 1
+                fi
+                mv "$builds/image-$run-1/$file" "$RUNNER_TEMP/image/"
+              done < "$builds/image-$run-1/$run.sha256"
+              cat "$builds/image-$run-1/$run.sha256" >> "$RUNNER_TEMP/image/SHA256SUMS.txt"
+            done
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

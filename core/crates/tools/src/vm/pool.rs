@@ -230,6 +230,21 @@ where
         }
     }
 
+    /// Lets every VM go once its running commands end, as after the sandbox switched tiers, so the next command
+    /// boots from what the setup names now.
+    pub fn retire_all(&self) {
+        let all: Vec<Arc<Slot<B>>> = {
+            let mut slots = self
+                .slots
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            slots.drain().map(|(_, slot)| slot).collect()
+        };
+        for slot in all {
+            tokio::spawn(stop_when_free(slot));
+        }
+    }
+
     /// Stops every VM, for app exit. Gives up after STOP_ALL, since a hung backend or a boot in flight would hold
     /// quit; leftover VMs are swept at the next start.
     pub async fn stop_all(&self) {
@@ -394,6 +409,54 @@ mod tests {
         let mut running = pool.running();
         running.sort();
         assert_eq!(running, [PathBuf::from("/p"), PathBuf::from("/q")]);
+    }
+
+    #[tokio::test]
+    async fn a_retired_vm_finishes_its_command_and_the_next_run_starts_a_new_one() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        let cancel = CancelToken::new();
+        let running = {
+            let (pool, cancel) = (Arc::clone(&pool), cancel.clone());
+            tokio::spawn(async move {
+                pool.exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &cancel,
+                    CaptureLimits::unbounded(),
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        pool.retire_all();
+        assert!(pool.running().is_empty());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.stops.load(Ordering::SeqCst),
+            0,
+            "not while its command runs"
+        );
+        pool.exec(
+            project,
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2, "a new VM");
+        cancel.cancel();
+        running.await.expect("joins").expect("ends");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.stops.load(Ordering::SeqCst),
+            1,
+            "the old VM stops once free"
+        );
     }
 
     #[tokio::test]

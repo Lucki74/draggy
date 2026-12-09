@@ -521,6 +521,7 @@ fn prompts(input: &Value) -> Value {
                     _ => None,
                 },
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
+                sandbox_tools: string_list(&input["environment"]["sandboxTools"]),
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {

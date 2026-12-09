@@ -14,7 +14,7 @@ use draggy_tools::vm::git_guard::GitGuard;
 use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
 #[cfg(target_os = "macos")]
 use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
-use draggy_tools::vm::setup::{Download, Status, Unavailable};
+use draggy_tools::vm::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 #[cfg(windows)]
 use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
 use tokio::runtime::Handle;
@@ -27,6 +27,8 @@ pub struct Vm {
     vms: Arc<Vms>,
     network: bool,
     notices: Notices,
+    /// The packages of the tier the VM boots, for the prompt.
+    tools: Vec<String>,
 }
 
 /// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
@@ -51,6 +53,11 @@ fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
 }
 
 impl Vm {
+    /// The Debian packages the VM's image comes with, so the prompt names them as the app's does.
+    pub fn tools(&self) -> &[String] {
+        &self.tools
+    }
+
     pub async fn run(
         &self,
         project: &Path,
@@ -221,6 +228,7 @@ pub fn open(
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     setup.sweep_runs();
+    let tools = tier_tools(&setup.tiers(), setup.tier());
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
     let pool = Arc::clone(&setup).pool();
@@ -243,7 +251,17 @@ pub fn open(
         }),
         network,
         notices,
+        tools,
     })
+}
+
+/// The packages of `tier`, or none when the pin does not name it.
+fn tier_tools(tiers: &[TierInfo], tier: SandboxTier) -> Vec<String> {
+    tiers
+        .iter()
+        .find(|info| info.id == tier)
+        .map(|info| info.packages.clone())
+        .unwrap_or_default()
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, String> {
@@ -268,15 +286,26 @@ const NOT_READY: &str = if cfg!(windows) {
     "Commands run on this computer"
 };
 
-/// `draggy sandbox`: what is set up and what is not.
+/// `draggy sandbox`: what is set up and what is not, and the tier's pre-loaded tools.
 pub fn status() -> u8 {
-    match setup().and_then(|setup| Ok(current(&setup, runtime()?.handle()))) {
-        Ok(Status::Ready) => {
-            println!("{READY}");
-            0
-        }
-        Ok(status) => {
-            println!("{NOT_READY}: {}.", reason(&status));
+    let read = setup().and_then(|setup| {
+        let status = current(&setup, runtime()?.handle());
+        Ok((status, setup.tier(), setup.tiers()))
+    });
+    match read {
+        Ok((status, tier, tiers)) => {
+            if status == Status::Ready {
+                println!("{READY}");
+            } else {
+                println!("{NOT_READY}: {}.", reason(&status));
+            }
+            if let Some(info) = tiers.iter().find(|info| info.id == tier) {
+                println!(
+                    "Tier: {}, with {}.",
+                    tier.as_str(),
+                    info.packages.join(", ")
+                );
+            }
             0
         }
         Err(error) => {
@@ -286,10 +315,53 @@ pub fn status() -> u8 {
     }
 }
 
+/// `draggy sandbox tier`: every tier with its download, or with `tier` that one picked for the next install.
+pub fn tier(tier: Option<SandboxTier>) -> u8 {
+    let picked = setup().and_then(|setup| {
+        if let Some(tier) = tier {
+            setup.set_tier(tier)?;
+        }
+        Ok(tier_lines(&setup.tiers(), setup.tier()))
+    });
+    match picked {
+        Ok(lines) => {
+            println!("{lines}");
+            if tier.is_some() {
+                println!("`draggy sandbox install` downloads it unless it is set up already.");
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
+/// One line per tier: its name, its download or that it is not published, the chosen one marked, then its tools.
+fn tier_lines(tiers: &[TierInfo], chosen: SandboxTier) -> String {
+    tiers
+        .iter()
+        .map(|info| {
+            let size = info.download_bytes.map_or_else(
+                || "not published yet".to_owned(),
+                |bytes| format!("{} MB", megabytes(bytes)),
+            );
+            let mark = if info.id == chosen { "*" } else { " " };
+            format!(
+                "{mark} {:<9}{size:<18}{}",
+                info.id.as_str(),
+                info.packages.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `draggy sandbox install`: on Windows first WSL, when the user says yes, then the image; elsewhere the image.
-/// Files come from the releases or from `from`, a folder of the same files.
-pub fn install(from: Option<&Path>) -> u8 {
-    match install_steps(from, &mut std::io::stdin().lock()) {
+/// Files come from the releases or from `from`, a folder of the same files. `tier` is picked first, if given.
+pub fn install(from: Option<&Path>, tier: Option<SandboxTier>) -> u8 {
+    match install_steps(from, tier, &mut std::io::stdin().lock()) {
         Ok(message) => {
             println!("{message}");
             0
@@ -301,10 +373,44 @@ pub fn install(from: Option<&Path>) -> u8 {
     }
 }
 
-fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<String, String> {
+fn install_steps(
+    from: Option<&Path>,
+    tier: Option<SandboxTier>,
+    answers: &mut dyn BufRead,
+) -> Result<String, String> {
     let setup = setup()?;
     let runtime = runtime()?;
+    let from = from.map(Path::to_path_buf);
+    let get = |download: Download, dest: PathBuf| {
+        let from = from.clone();
+        async move {
+            eprintln!(
+                "Getting {} ({} MB)",
+                download.file,
+                megabytes(download.size)
+            );
+            tokio::task::spawn_blocking(move || fetch(&download, &dest, from.as_deref()))
+                .await
+                .map_err(|error| error.to_string())?
+        }
+    };
     let mut status = current(&setup, runtime.handle());
+    // A ready sandbox keeps its tier until the new one is in place. Otherwise the choice is saved before WSL's step,
+    // so a tier that is not published asks nothing and installs nothing.
+    match tier {
+        Some(tier) if status == Status::Ready && tier != setup.tier() => {
+            runtime.block_on(setup.install_tier(tier, get))?;
+            return Ok(format!(
+                "The sandbox is set up, with the {} tier.",
+                tier.as_str()
+            ));
+        }
+        Some(tier) if status != Status::Ready => {
+            setup.set_tier(tier)?;
+            status = current(&setup, runtime.handle());
+        }
+        _ => {}
+    }
     if let Status::NeedsWsl { reason, bytes } = status {
         #[cfg(windows)]
         let install_wsl = || {
@@ -328,25 +434,20 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
         }
     }
     match status {
-        Status::Ready => return Ok("The sandbox is already set up.".to_owned()),
+        Status::Ready => {
+            return Ok(format!(
+                "The sandbox is already set up, with the {} tier.",
+                setup.tier().as_str()
+            ));
+        }
         Status::Missing { .. } => {}
         other => return Err(format!("{}.", reason(&other))),
     }
-    let from = from.map(Path::to_path_buf);
-    runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
-        let from = from.clone();
-        async move {
-            eprintln!(
-                "Getting {} ({} MB)",
-                download.file,
-                megabytes(download.size)
-            );
-            tokio::task::spawn_blocking(move || fetch(&download, &dest, from.as_deref()))
-                .await
-                .map_err(|error| error.to_string())?
-        }
-    }))?;
-    Ok("The sandbox is set up.".to_owned())
+    runtime.block_on(setup.install(get))?;
+    Ok(format!(
+        "The sandbox is set up, with the {} tier.",
+        setup.tier().as_str()
+    ))
 }
 
 /// Runs `install_wsl`, the step behind Windows' administrator prompt, only once the user answered yes.
@@ -596,6 +697,27 @@ mod tests {
             "no copy is kept"
         );
         assert_eq!(std::fs::read(&local).expect("still there"), b"disk");
+    }
+
+    #[test]
+    fn the_tier_list_marks_the_chosen_one_and_an_unpublished_one() {
+        let info = |id, download_bytes: Option<u64>, packages: &[&str]| TierInfo {
+            id,
+            packages: packages.iter().map(|name| (*name).to_owned()).collect(),
+            download_bytes,
+            pinned: download_bytes.is_some(),
+        };
+        let lines = tier_lines(
+            &[
+                info(SandboxTier::Minimal, Some(153_468_470), &["git", "npm"]),
+                info(SandboxTier::Standard, None, &["git", "ffmpeg"]),
+            ],
+            SandboxTier::Minimal,
+        );
+        assert_eq!(
+            lines,
+            "* minimal  154 MB            git, npm\n  standard not published yet git, ffmpeg"
+        );
     }
 
     #[test]

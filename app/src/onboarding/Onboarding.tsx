@@ -11,7 +11,7 @@ import { speechDevice, voiceParts, type SpeechDevice } from "../voice/voiceParts
 import { installedMatch, tierForEmbed } from "../embedModel";
 import { adoptInstalled, planFirstDownload, type FirstDownloadPlan } from "../boot/bootSequence";
 import { getRecommendedImageModel } from "../images/imageRecommendations";
-import type { AppSettings, OnboardingPath, SystemSpecs } from "../types";
+import type { AppSettings, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
 import { useProviders } from "../providers/useProviders";
 import { canContinue, nextStep, previousStep, stepsFor, type SetupPath, type StepId } from "./flow";
 import { localeToLanguage } from "./locale";
@@ -27,7 +27,7 @@ import Preferences, { type ExtraKind, type ExtraOffer } from "./steps/Preference
 import { logSwallow, swallowed } from "../logger";
 import Logo from "../Logo";
 import type { IconName } from "../ui/icons/Icon";
-import { ensureSandbox, refreshSandbox, useSandbox } from "../app/sandbox";
+import { ensureSandbox, refreshSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
 import type { ExtraDownload } from "./useFirstDownload";
 
 /** The sidebar's four sections, each over the steps it holds. */
@@ -110,6 +110,9 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   // Only where this computer can run one: an Intel Mac, an unsupported computer or a build with no bridge shows no switch.
   const sandboxOffered = Boolean(api?.sandbox) && sandbox.status.state !== "macos" && sandbox.status.state !== "unavailable";
   const [sandboxOn, setSandboxOn] = useState(true);
+  // Core's choice until the user picks one: Standard once it is published, else the first published tier.
+  const [pickedTier, setPickedTier] = useState<SandboxTierId | null>(null);
+  const sandboxTier = pickedTier ?? sandbox.status.selectedTier ?? null;
   const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
   // Read before the first save, so only a language never chosen is guessed from the system.
   const [firstVisit] = useState(() => {
@@ -260,10 +263,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         }
         else download.dropExtra(tier.reference);
       }
-      if (sandboxOffered && sandboxOn) void ensureSandbox();
+      // The tier is saved first, so the download that follows is the one the user picked.
+      if (sandboxOffered && sandboxOn) void ensureSandbox(false, sandboxTier ?? undefined);
     }
     setStep(nextStep(steps, step));
-  }, [step, flowState, choice, download, path, steps, surroundings, voice, extrasChosen, offers, sandboxOffered, sandboxOn]);
+  }, [step, flowState, choice, download, path, steps, surroundings, voice, extrasChosen, offers, sandboxOffered, sandboxOn, sandboxTier]);
 
   const back = useCallback(() => setStep((current) => previousStep(steps, current)), [steps]);
 
@@ -457,7 +461,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               offers={offers}
               chosen={extrasChosen}
               onExtra={(kind, on) => setExtrasChosen((current) => ({ ...current, [kind]: on }))}
-              sandbox={sandboxOffered ? { on: sandboxOn, onChange: setSandboxOn } : null}
+              sandbox={
+                sandboxOffered
+                  ? { on: sandboxOn, onChange: setSandboxOn, tier: sandboxTier, tiers: sandboxTiers(sandbox.status), onTier: setPickedTier }
+                  : null
+              }
               language={settings.language}
               t={t}
             />
