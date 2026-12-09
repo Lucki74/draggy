@@ -44,18 +44,6 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
     literals: ['"Downloading a model requires the desktop app."', '"The download failed"'],
   },
   { file: "llama.ts", reason: "the desktop app always has the bridge", literals: ['"Downloading a model requires the desktop app."'] },
-  {
-    file: "project/autoMemory.ts",
-    reason: "the save_memory tool's answer to the model; the editor uses keys",
-    literals: [
-      "`A note holds at most ${MAX_NOTE_CHARS} characters. Shorten it.`",
-      "`No note with id ${change.id} in this scope.`",
-      "`This scope already holds ${MAX_NOTES_PER_SCOPE} notes. Remove one first.`",
-      '"That looks like a secret. Notes must not hold passwords, keys or tokens."',
-      '"The note was empty."',
-      '"This scope is full. Remove or merge a note first."',
-    ],
-  },
   { file: "speechWorker.ts", reason: "a file name and an HTTP status, no words", literals: ["`${file}: HTTP ${response.status}`"] },
   {
     file: "storage.ts",
@@ -65,7 +53,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"No data"', '"the index is unavailable"'] },
   { file: "tools/git.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
   { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
-  { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with text, or replace and remove with an id."'] },
+  { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with a title and text, or replace and remove with an id."'] },
   {
     file: "tools/tasks.ts",
     reason: "tool results for the model",

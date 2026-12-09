@@ -83,6 +83,8 @@ const SETTINGS = {
   codeDefaultEffort: "medium",
   allowMaxInChat: false,
   slowModelThinking: false,
+  memoryEnabled: true,
+  memoryProactive: true,
   colibriLossy: false,
   webMode: "on",
   voiceName: "",

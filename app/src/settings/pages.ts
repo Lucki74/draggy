@@ -10,6 +10,7 @@ export type SettingsTab =
   | "providers"
   | "web"
   | "usage"
+  | "memory"
   | "data"
   | "diagnostics"
   | "api"
@@ -48,6 +49,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "providers", label: "providers", icon: "cloud", keywords: ["onThisComputer", "apiKeysGroup", "accountsGroup"] },
       { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "searxngUrl", "braveApiKey", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
       { id: "usage", label: "statistics", icon: "chart-bar" },
+      { id: "memory", label: "memoryPage", icon: "brain", keywords: ["memoryEnabled", "memoryProactive", "memoryAboutYou"] },
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },
       { id: "extensions", label: "extensions", icon: "puzzle-piece", keywords: ["toolSearchThreshold"] },
@@ -68,7 +70,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     label: "codeMode",
     pages: [
       { id: "code", label: "preferences", icon: "code", keywords: ["model", "thinking", "webAccess", "defaultPermission", "customInstructions"] },
-      { id: "projects", label: "projects", icon: "folder-simple", keywords: ["projectName", "projectFolder", "permissionMode", "alwaysAllowed", "projectMemory"] },
+      { id: "projects", label: "projects", icon: "folder-simple", keywords: ["projectName", "projectFolder", "permissionMode", "alwaysAllowed"] },
       { id: "hooks", label: "hooksPage", icon: "plug", keywords: ["hooksUserGroup", "hooksCommand", "hooksMatcher", "hooksProject"] },
       { id: "routines", label: "routinesPage", icon: "clock", keywords: ["routineName", "routineSchedule", "routinePrompt", "routineRunNow"] },
       { id: "permissions", label: "permissions", icon: "shield-check", keywords: ["alwaysAllowed"] },

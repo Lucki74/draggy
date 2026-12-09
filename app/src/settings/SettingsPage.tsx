@@ -11,6 +11,7 @@ import { UpdatesPage } from "./UpdatesPage";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
 import HooksPage from "./HooksPage";
+import MemoryPage from "./MemoryPage";
 import RoutinesPage from "./RoutinesPage";
 import ApiServerField from "./ApiServerField";
 import StatisticsTab from "../stats/StatisticsTab";
@@ -45,7 +46,6 @@ interface SettingsPageProps {
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
   onRevokeGrant: (id: string, grant: WorkspaceGrant) => void;
   onRemoveProject: (id: string) => void;
-  onEditProjectMemory: (id: string) => void;
   /** Every workspace a routine or a Telegram chat can run in, the default one first. */
   runWorkspaces?: Workspace[];
   onRunRoutine?: (id: string) => void;
@@ -218,6 +218,8 @@ export default function SettingsPage(props: SettingsPageProps) {
                 <PricesGroup settings={settings} onUpdate={onUpdate} t={t} />
               </div>
             )}
+
+            {tab === "memory" && <MemoryPage settings={settings} onUpdate={onUpdate} projects={props.projects} t={t} />}
 
             {tab === "data" && (
               <DataPage

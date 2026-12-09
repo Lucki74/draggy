@@ -26,7 +26,6 @@ export function SettingsPreview() {
         onSetPermissionMode={noop}
         onRevokeGrant={noop}
         onRemoveProject={noop}
-        onEditProjectMemory={noop}
         onClearChats={noop}
         onClearSessions={noop}
       />

@@ -42,7 +42,6 @@ function renderSettings(tab: SettingsTab, overrides: Record<string, unknown> = {
       activeProjectId="weather"
       onAddProject={async () => null}
       onRenameProject={() => {}}
-      onEditProjectMemory={() => {}}
       {...handlers}
       {...overrides}
     />,
@@ -93,7 +92,6 @@ describe("the settings menu", () => {
         onSetPermissionMode={() => {}}
         onRevokeGrant={() => {}}
         onRemoveProject={() => {}}
-        onEditProjectMemory={() => {}}
         onClearChats={() => {}}
         onClearSessions={() => {}}
       />,
@@ -113,7 +111,6 @@ describe("the settings menu", () => {
         onSetPermissionMode={() => {}}
         onRevokeGrant={() => {}}
         onRemoveProject={() => {}}
-        onEditProjectMemory={() => {}}
         onClearChats={() => {}}
         onClearSessions={() => {}}
       />,

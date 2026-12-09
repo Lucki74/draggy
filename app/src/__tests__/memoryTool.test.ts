@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_TOOLS, serialized } from "../tools/memory";
-import { setFolderTrusted, USER_MEMORY_KEY } from "../project/autoMemory";
+import { MEMORY_TOOLS } from "../tools/memory";
+import { USER_MEMORY_DB_KEY, projectMemoryDbKey, serialized, type Memory } from "../project/autoMemory";
 
 const tool = MEMORY_TOOLS[0];
-const store = new Map<string, string>();
-let writes: unknown[][] = [];
-let reads: string[] = [];
+const rows = new Map<string, string>();
 
 function ctx(extra: Record<string, unknown> = {}) {
   return {
@@ -21,23 +19,17 @@ function ctx(extra: Record<string, unknown> = {}) {
   } as never;
 }
 
+const stored = (key: string): Memory[] => JSON.parse(rows.get(key) ?? "[]");
+
 beforeEach(() => {
-  store.clear();
-  writes = [];
-  reads = [];
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-  });
+  rows.clear();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   vi.stubGlobal("window", {
     draggy: {
-      files: {
-        read: async (workspaceId: string, path: string) => {
-          reads.push(`${workspaceId}:${path}`);
-          return { success: true, text: "" };
-        },
-        write: async (...args: unknown[]) => {
-          writes.push(args);
+      db: {
+        get: async (key: string) => ({ success: true, value: rows.get(key) ?? null }),
+        set: async (key: string, value: string) => {
+          rows.set(key, value);
           return { success: true };
         },
       },
@@ -49,69 +41,75 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const ADD = { scope: "user", action: "add", title: "Plays jazz guitar", text: "Ten years, learning bebop.", topic: "Music" };
+
 describe("save_memory run", () => {
-  it("shows a saved note as a memory step, not a file edit", async () => {
-    const steps: { type: string }[] = [];
-    await tool.run({ scope: "user", action: "add", text: "Likes tabs" }, ctx({ pushStep: (step: { type: string }) => steps.push(step) }));
+  it("shows a saved memory as a memory step with its title", async () => {
+    const steps: { type: string; content: string }[] = [];
+    await tool.run(ADD, ctx({ pushStep: (step: { type: string; content: string }) => steps.push(step) }));
     expect(steps.map((step) => step.type)).toEqual(["memory"]);
+    expect(steps[0].content).toContain("Plays jazz guitar");
   });
 
-  it("saves a note with no switch to turn auto memory off", async () => {
-    const result = await tool.run({ scope: "user", action: "add", text: "Likes tabs" }, ctx());
-    expect(String(result)).not.toMatch(/off/);
-    expect(store.size).toBe(1);
+  it("stores a titled page with its topic in the database", async () => {
+    const result = String(await tool.run(ADD, ctx()));
+    expect(result).toMatch(/Settings, Memory/);
+    const [page] = stored(USER_MEMORY_DB_KEY);
+    expect(page).toMatchObject({ id: "m1", title: "Plays jazz guitar", topic: "music" });
+    expect(page.updated).toBeGreaterThan(0);
   });
 
   it("refuses writes in plan mode", async () => {
-    const result = await tool.run({ scope: "user", action: "add", text: "Likes tabs" }, ctx({ permissionMode: "plan" }));
+    const result = await tool.run(ADD, ctx({ permissionMode: "plan" }));
     expect(String(result)).toMatch(/Plan mode/);
-    expect(store.size).toBe(0);
+    expect(rows.size).toBe(0);
   });
 
   it("rejects an unknown scope", async () => {
-    const result = await tool.run({ scope: "team", action: "add", text: "x" }, ctx());
-    expect(String(result)).toMatch(/Scope must be/);
+    expect(String(await tool.run({ ...ADD, scope: "team" }, ctx()))).toMatch(/Scope must be/);
   });
 
-  it("needs an open folder for project notes", async () => {
-    const result = await tool.run({ scope: "project", action: "add", text: "x" }, ctx({ workspaceId: undefined, projectRoot: undefined }));
+  it("needs an open folder for project memories", async () => {
+    const result = await tool.run({ ...ADD, scope: "project" }, ctx({ workspaceId: undefined, projectRoot: undefined }));
     expect(String(result)).toMatch(/need an open folder/);
   });
 
-  it("refuses project notes in an untrusted folder without reading the file", async () => {
-    const result = await tool.run({ scope: "project", action: "add", text: "x" }, ctx());
-    expect(String(result)).toMatch(/not trusted/);
-    expect(reads).toEqual([]);
-    expect(writes).toEqual([]);
+  it("saves project memories without a topic", async () => {
+    await tool.run({ ...ADD, scope: "project", title: "Uses pnpm", text: "Not npm." }, ctx());
+    const [page] = stored(projectMemoryDbKey("ws1"));
+    expect(page.title).toBe("Uses pnpm");
+    expect(page.topic).toBeUndefined();
   });
 
-  it("passes the chat id through when saving project notes in a trusted folder", async () => {
-    setFolderTrusted("ws1", true);
-    await tool.run({ scope: "project", action: "add", text: "Uses pnpm" }, ctx());
-    expect(writes).toHaveLength(1);
-    expect(writes[0][0]).toBe("ws1");
-    expect(writes[0][3]).toBe("chat-7");
+  it("refuses a secret and says why", async () => {
+    const result = String(await tool.run({ ...ADD, text: "key sk-abcdefghijklmnopqrstuvwxyz0123456789" }, ctx()));
+    expect(result).toMatch(/secret/);
+    expect(rows.size).toBe(0);
   });
 
-  it("lists every note, including ones the prompt would hide", async () => {
-    const long = "lorem ipsum ".repeat(7).trim();
-    store.set(USER_MEMORY_KEY, Array.from({ length: 30 }, (_, index) => `- [m${index + 1}] ${long}`).join("\n"));
-    const result = String(await tool.run({ scope: "user", action: "list" }, ctx()));
-    expect(result).toContain("[m1]");
-    expect(result).toContain("[m30]");
+  it("replaces and removes by id and lists every memory", async () => {
+    await tool.run(ADD, ctx());
+    await tool.run({ scope: "user", action: "replace", id: "m1", text: "Twelve years now." }, ctx());
+    expect(stored(USER_MEMORY_DB_KEY)[0]).toMatchObject({ title: "Plays jazz guitar", body: "Twelve years now." });
+    expect(String(await tool.run({ scope: "user", action: "list" }, ctx()))).toContain("[m1]");
+    await tool.run({ scope: "user", action: "remove", id: "m1" }, ctx());
+    expect(stored(USER_MEMORY_DB_KEY)).toEqual([]);
   });
 
-  it("removes a hidden note by id", async () => {
-    const long = "lorem ipsum ".repeat(7).trim();
-    store.set(USER_MEMORY_KEY, Array.from({ length: 30 }, (_, index) => `- [m${index + 1}] ${long}`).join("\n"));
-    const result = String(await tool.run({ scope: "user", action: "remove", id: "m1" }, ctx()));
-    expect(result).toMatch(/Saved to user notes/);
-    expect(store.get(USER_MEMORY_KEY)).not.toContain("[m1]");
+  it("asks for an id when replacing without one", async () => {
+    expect(String(await tool.run({ scope: "user", action: "replace" }, ctx()))).toMatch(/with an id/);
+  });
+});
+
+describe("save_memory availability", () => {
+  it("is offered unless memory is off", () => {
+    expect(tool.available?.({} as never)).toBe(true);
+    expect(tool.available?.({ memory: false } as never)).toBe(false);
   });
 });
 
 describe("serialized writes", () => {
-  it("keeps both notes when two adds interleave", async () => {
+  it("runs jobs on one key in order", async () => {
     const order: string[] = [];
     const first = serialized("user", async () => {
       order.push("first start");

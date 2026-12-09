@@ -44,6 +44,8 @@ export interface ToolEnvironment {
   libraryReady: boolean;
   /** Whether this conversation has a folder of the user's to work in. */
   hasFolder?: boolean;
+  /** False when the user switched memory off, which takes save_memory away. */
+  memory?: boolean;
   /** That folder, for the system prompt. Absent in a plain chat. */
   projectRoot?: string;
   /** Whether the user has written any skills down for this workspace. */
