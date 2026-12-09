@@ -12,7 +12,8 @@ use tokio::task::{JoinHandle, JoinSet};
 use super::git_guard;
 use super::launch::{VmDir, accept, drain, git_mounts, write_new};
 use super::{
-    ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
+    ExecOutput, ExecRequest, GUEST_DOCS, PROXY_ENV, Sandbox, SandboxError, VmConfig, docs_share,
+    guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 
@@ -36,6 +37,8 @@ pub struct VzConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
+    /// Draggy's documentation, shared read-only when it is there.
+    pub docs: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for VzConfig {
@@ -78,6 +81,10 @@ impl Sandbox for VzSandbox {
             let project = config.vm.project.canonicalize().map_err(boot)?;
             agent_args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
         }
+        let docs = docs_share(config.docs.as_deref());
+        if docs.is_some() {
+            agent_args.push(format!("docs:{GUEST_DOCS}"));
+        }
         let args = serde_json::to_string(&agent_args).map_err(|error| boot(error.into()))?;
         write_new(&agent_dir.join("args.json"), &args).map_err(boot)?;
         let spec = serde_json::json!({
@@ -89,6 +96,7 @@ impl Sandbox for VzSandbox {
             "ram_mib": config.vm.ram_mib,
             "project": config.vm.project,
             "git": git.as_ref().map(|git| &git.folder),
+            "docs": docs,
             "agent_dir": agent_dir,
             "socket": socket,
             "port": AGENT_PORT,
@@ -212,6 +220,7 @@ mod tests {
             initramfs: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            docs: None,
         };
         let error = VzSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");
@@ -243,10 +252,52 @@ mod tests {
             initramfs: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            docs: None,
         };
         let _ = VzSandbox::start(config).await.err().expect("no VM");
         let args: Vec<String> =
             serde_json::from_str(&std::fs::read_to_string(&copy).expect("copied")).expect("JSON");
         assert_eq!(args, ["1100", "1101", "git:/mnt/project/.git"]);
+    }
+
+    #[tokio::test]
+    async fn the_docs_are_shared_read_only_when_they_are_there() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).expect("docs folder");
+        let (args, spec) = (dir.path().join("args.json"), dir.path().join("spec.json"));
+        // Stands in for the launcher: saves the spec and the agent's arguments, then fails the boot.
+        let script = format!(
+            "#!/bin/sh\nprintf '%s' \"$2\" > '{}'\nagent=$(printf '%s' \"$2\" | sed 's/.*\"agent_dir\":\"\\([^\"]*\\)\".*/\\1/')\ncp \"$agent/args.json\" '{}'\nexit 65\n",
+            spec.display(),
+            args.display()
+        );
+        let launcher = dir.path().join("launcher");
+        crate::spawn::write_program(&launcher, &script);
+        let config = VzConfig {
+            vm: VmConfig {
+                project: dir.path().join("project"),
+                network: false,
+                vcpus: 1,
+                ram_mib: 512,
+            },
+            launcher,
+            kernel: PathBuf::new(),
+            initramfs: PathBuf::new(),
+            root_disk: PathBuf::new(),
+            root_read_only: true,
+            docs: Some(docs.clone()),
+        };
+        std::fs::create_dir(&config.vm.project).expect("project");
+        let _ = VzSandbox::start(config).await.err().expect("no VM");
+        let read = |path: &PathBuf| -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("saved")).expect("JSON")
+        };
+        assert_eq!(
+            read(&args),
+            serde_json::json!(["1100", "0", "docs:/mnt/draggy-docs"])
+        );
+        let real = docs.canonicalize().expect("exists");
+        assert_eq!(read(&spec)["docs"], serde_json::json!(real));
     }
 }

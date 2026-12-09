@@ -58,25 +58,28 @@ mod host {
     /// Made on first use, inside the async runtime the idle watch needs.
     fn vms(data_dir: &Path, resource_dir: Option<&Path>) -> &'static Vms {
         VMS.get_or_init(|| {
+            let docs = super::super::launch::docs_root(resource_dir);
             #[cfg(target_os = "linux")]
             let setup = {
                 let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir);
+                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir)
+                    .with_docs(docs);
                 setup.sweep_runs();
                 Arc::new(setup)
             };
             #[cfg(target_os = "macos")]
             let setup = {
                 let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
-                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher);
+                let setup =
+                    Setup::new(data_dir.join("sandbox").join("vm"), launcher).with_docs(docs);
                 setup.sweep_runs();
                 Arc::new(setup)
             };
             #[cfg(windows)]
             let setup = {
-                let _ = resource_dir;
-                let setup = Arc::new(Setup::new(data_dir.join("sandbox").join("wsl")));
+                let setup =
+                    Arc::new(Setup::new(data_dir.join("sandbox").join("wsl")).with_docs(docs));
                 // Containers a crashed run left behind; the first boot does not wait for it.
                 let sweeping = Arc::clone(&setup);
                 tokio::spawn(async move { sweeping.sweep_runs().await });

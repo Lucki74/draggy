@@ -18,6 +18,9 @@ pub struct VmSpec {
     /// The project's git folder, shared read-only under the tag `git`, since the host runs hooks and config from it.
     #[serde(default)]
     pub git: Option<String>,
+    /// Draggy's documentation, shared read-only under the tag `docs` when core found the folder.
+    #[serde(default)]
+    pub docs: Option<String>,
     pub agent_dir: String,
     pub socket: String,
     pub port: u32,
@@ -238,6 +241,19 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
                 ),
             )?;
         }
+        if let Some(docs) = &spec.docs {
+            let (docs_tag, docs) = (cstr("docs")?, cstr(docs)?);
+            check(
+                "krun_add_virtiofs3 docs",
+                symbol::<AddFs3>(lib, "krun_add_virtiofs3")?(
+                    ctx,
+                    docs_tag.as_ptr(),
+                    docs.as_ptr(),
+                    0,
+                    true,
+                ),
+            )?;
+        }
         // The implicit vsock carries TSI, which gives the guest the host's network, so it never runs.
         check(
             "krun_disable_implicit_vsock",
@@ -297,6 +313,7 @@ mod tests {
             ram_mib: 512,
             project: String::new(),
             git: None,
+            docs: None,
             agent_dir: String::new(),
             socket: String::new(),
             port: 1,
