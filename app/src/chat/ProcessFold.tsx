@@ -12,6 +12,8 @@ interface ProcessFoldProps {
   live: boolean;
   /** How long the finished turn took, shown after the summary. */
   durationMs?: number;
+  /** The message id, to keep the running clock across remounts. */
+  turnId: string;
   view: TranscriptView;
   language: string;
   /** A rail follows right after, so the open chain's line runs on into it. */
@@ -26,9 +28,18 @@ function formatSpan(ms: number) {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** Milliseconds since the row mounted, ticking once a second while `running`. */
-function useRunningFor(running: boolean) {
-  const [from] = useState(() => Date.now());
+/** When each turn first showed as running, so the clock survives the row remounting on a chat switch. */
+const startedAt = new Map<string, number>();
+
+/** Milliseconds since the turn started, ticking once a second while `running`. */
+function useRunningFor(running: boolean, turnId: string) {
+  const [from] = useState(() => {
+    const known = startedAt.get(turnId);
+    if (known !== undefined) return known;
+    const now = Date.now();
+    if (running) startedAt.set(turnId, now);
+    return now;
+  });
   const [now, setNow] = useState(from);
   useEffect(() => {
     if (!running) return;
@@ -40,7 +51,7 @@ function useRunningFor(running: boolean) {
 
 /** A turn's reasoning and tool calls on one rail under a single header line.
  * Open while it runs; once done the normal view folds it and the other views keep it open. */
-export function ProcessFold({ steps, entries, live, durationMs, view, language, joinsNext = false, t }: ProcessFoldProps) {
+export function ProcessFold({ steps, entries, live, durationMs, turnId, view, language, joinsNext = false, t }: ProcessFoldProps) {
   // null follows the turn and the view. A click overrides it.
   const [clicked, setClicked] = useState<boolean | null>(null);
   const open = clicked ?? (live || view !== "normal");
@@ -51,7 +62,7 @@ export function ProcessFold({ steps, entries, live, durationMs, view, language, 
   const failedSteps = work.filter((step) => step.type === "error" || step.failed);
   const summary = summarizeWork(work.filter((step) => !failedSteps.includes(step)), language, t).text;
   const failedText = failedSteps.length > 0 ? summarizeWork(failedSteps, language, t).text : "";
-  const runningFor = useRunningFor(live);
+  const runningFor = useRunningFor(live, turnId);
   const span = live ? runningFor : durationMs;
   const time = span !== undefined && span >= 1000 ? formatSpan(span) : "";
   const head = live ? t("working") : time ? t("workedFor").replace("{time}", time) : "";
