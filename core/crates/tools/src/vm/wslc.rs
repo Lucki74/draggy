@@ -15,8 +15,8 @@ use tokio::task::JoinHandle;
 use super::git_guard::{self, GitShare};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox, SandboxError, VmConfig,
-    decode_split, guest_request, mux, wire,
+    ExecOutput, ExecRequest, GUEST_DOCS, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox,
+    SandboxError, VmConfig, decode_split, docs_share, guest_request, mux, wire,
 };
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
 
@@ -73,6 +73,8 @@ pub struct WslcConfig {
     pub vm: VmConfig,
     /// The imported sandbox image, for example `draggy-sandbox:trixie`.
     pub image: String,
+    /// Draggy's documentation, mounted read-only when it is there.
+    pub docs: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for WslcConfig {
@@ -110,7 +112,7 @@ impl Sandbox for WslcSandbox {
             }
             None => None,
         };
-        let volumes = match &git {
+        let mut volumes = match &git {
             Some(git) => {
                 let project = config.vm.project.canonicalize().map_err(boot)?;
                 let pointer = pointer.as_ref().map(HostDir::pointer);
@@ -118,6 +120,7 @@ impl Sandbox for WslcSandbox {
             }
             None => Vec::new(),
         };
+        volumes.extend(docs_volume(config.docs.as_deref())?);
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
         let output = call(WSLC.as_path(), &args, ANSWER)
@@ -505,6 +508,14 @@ fn git_volumes(
     Ok(volumes)
 }
 
+/// A read-only volume for Draggy's documentation, or None when the folder is missing, so the container starts without.
+fn docs_volume(docs: Option<&Path>) -> Result<Option<String>, SandboxError> {
+    let Some(docs) = docs_share(docs) else {
+        return Ok(None);
+    };
+    Ok(Some(format!("{}:{GUEST_DOCS}:ro", host_path(&docs)?)))
+}
+
 /// A host path below `base` in the container, joined with `/` even when the host is Windows.
 fn guest_path(base: &str, relative: &Path) -> String {
     relative.iter().fold(base.to_string(), |path, part| {
@@ -639,6 +650,7 @@ mod tests {
                 ram_mib: 1024,
             },
             image: "draggy-sandbox:trixie".into(),
+            docs: None,
         }
     }
 
@@ -969,5 +981,28 @@ mod tests {
                 "/project/store:/mnt/project/store:ro"
             ]
         );
+    }
+
+    #[test]
+    fn the_docs_are_mounted_read_only_when_they_are_there() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let real = dir.path().canonicalize().expect("exists");
+        let volume = docs_volume(Some(dir.path())).expect("volume");
+        let expected = format!("{}:/mnt/draggy-docs:ro", host_path(&real).expect("path"));
+        assert_eq!(volume.as_deref(), Some(expected.as_str()));
+        let args =
+            start_args("box", &config(false), std::slice::from_ref(&expected)).expect("args");
+        assert_eq!(
+            after(&args, "--volume"),
+            [r"C:\Users\me\my project:/mnt/project", &expected]
+        );
+    }
+
+    #[test]
+    fn a_container_without_docs_starts_without_the_volume() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(docs_volume(None).expect("no volume"), None);
+        let missing = dir.path().join("missing");
+        assert_eq!(docs_volume(Some(&missing)).expect("no volume"), None);
     }
 }

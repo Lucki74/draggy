@@ -100,14 +100,38 @@ fn lib_dir() -> Option<PathBuf> {
     Some(sandbox_dir(&std::env::current_exe().ok()?)?.join("krun"))
 }
 
+/// Draggy's documentation the app ships beside this program, which the VM mounts read-only; None without the app.
+fn docs() -> Option<PathBuf> {
+    docs_for(&std::env::current_exe().ok()?)
+}
+
+/// From the program's real path: the app's resources are Contents/Resources on macOS, lib/Draggy beside the packages'
+/// /usr/bin on Linux, and the folder above bin on Windows.
+fn docs_for(program: &Path) -> Option<PathBuf> {
+    let install = program
+        .canonicalize()
+        .ok()?
+        .parent()?
+        .parent()?
+        .to_path_buf();
+    #[cfg(target_os = "macos")]
+    let docs = install.join("Resources").join("docs");
+    #[cfg(target_os = "linux")]
+    let docs = install.join("lib").join("Draggy").join("docs");
+    #[cfg(windows)]
+    let docs = install.join("docs");
+    docs.is_dir().then_some(docs)
+}
+
 fn setup() -> Result<Setup, String> {
     let dir = app_data::data_dir(std::env::var_os("APPDATA"))?.join("sandbox");
     #[cfg(target_os = "linux")]
-    return Ok(Setup::new(dir.join("vm"), launcher(), lib_dir()));
+    let setup = Setup::new(dir.join("vm"), launcher(), lib_dir());
     #[cfg(target_os = "macos")]
-    return Ok(Setup::new(dir.join("vm"), launcher()));
+    let setup = Setup::new(dir.join("vm"), launcher());
     #[cfg(windows)]
-    return Ok(Setup::new(dir.join("wsl")));
+    let setup = Setup::new(dir.join("wsl"));
+    Ok(setup.with_docs(docs()))
 }
 
 /// Linux and macOS look at files; Windows asks WSL, which takes the runtime.
@@ -465,6 +489,26 @@ mod tests {
             sandbox_dir(&link).expect("found"),
             usr.join("bin").canonicalize().expect("exists")
         );
+    }
+
+    /// The packaged CLI finds the docs the app installed, through a link too, and runs without them when they are gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_packaged_cli_finds_the_apps_docs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let usr = dir.path().join("usr");
+        let program = usr.join("bin/draggy");
+        let docs = usr.join("lib/Draggy/docs");
+        std::fs::create_dir_all(program.parent().expect("folder")).expect("mkdir");
+        std::fs::write(&program, "").expect("writes");
+        std::fs::create_dir_all(docs.join("en")).expect("mkdir");
+        let link = dir.path().join("draggy");
+        std::os::unix::fs::symlink(&program, &link).expect("link");
+        let real = docs.canonicalize().expect("exists");
+        assert_eq!(docs_for(&program), Some(real.clone()));
+        assert_eq!(docs_for(&link), Some(real));
+        std::fs::remove_dir_all(&docs).expect("rm");
+        assert_eq!(docs_for(&link), None);
     }
 
     #[test]

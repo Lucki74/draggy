@@ -12,7 +12,8 @@ use tokio::task::JoinSet;
 use super::git_guard;
 use super::launch::{VmDir, accept, drain, git_mounts};
 use super::{
-    ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
+    ExecOutput, ExecRequest, GUEST_DOCS, PROXY_ENV, Sandbox, SandboxError, VmConfig, docs_share,
+    guest_request, wire,
 };
 use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 
@@ -34,6 +35,8 @@ pub struct KrunConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
+    /// Draggy's documentation, shared read-only when it is there.
+    pub docs: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for KrunConfig {
@@ -80,6 +83,10 @@ impl Sandbox for KrunSandbox {
             let project = config.vm.project.canonicalize().map_err(boot)?;
             agent_args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
         }
+        let docs = docs_share(config.docs.as_deref());
+        if docs.is_some() {
+            agent_args.push(format!("docs:{GUEST_DOCS}"));
+        }
         let spec = serde_json::json!({
             "lib_dir": config.lib_dir,
             "root_disk": config.root_disk,
@@ -88,6 +95,7 @@ impl Sandbox for KrunSandbox {
             "ram_mib": config.vm.ram_mib,
             "project": config.vm.project,
             "git": git.as_ref().map(|git| &git.folder),
+            "docs": docs,
             "agent_dir": agent_dir,
             "socket": socket,
             "port": AGENT_PORT,
@@ -216,8 +224,64 @@ mod tests {
             lib_dir: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            docs: None,
         };
         let error = KrunSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");
+    }
+
+    /// The spec the launcher got, from a stand-in that saves it and then fails the boot.
+    async fn spec_with_docs(docs: Option<PathBuf>) -> serde_json::Value {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let copy = dir.path().join("spec.json");
+        let launcher = dir.path().join("launcher");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s' \"$2\" > '{}'\nexit 65\n",
+            copy.display()
+        );
+        crate::spawn::write_program(&launcher, &script);
+        let config = KrunConfig {
+            vm: VmConfig {
+                project: dir.path().into(),
+                network: false,
+                vcpus: 1,
+                ram_mib: 512,
+            },
+            launcher,
+            lib_dir: PathBuf::new(),
+            root_disk: PathBuf::new(),
+            root_read_only: true,
+            docs,
+        };
+        let _ = KrunSandbox::start(config).await.err().expect("no VM");
+        serde_json::from_str(&std::fs::read_to_string(&copy).expect("saved")).expect("JSON")
+    }
+
+    #[tokio::test]
+    async fn the_docs_are_shared_read_only_when_they_are_there() {
+        let docs = tempfile::tempdir().expect("temp dir");
+        let spec = spec_with_docs(Some(docs.path().into())).await;
+        let real = docs.path().canonicalize().expect("exists");
+        assert_eq!(spec["docs"], serde_json::json!(real));
+        let args = spec["args"].as_array().expect("args");
+        assert_eq!(
+            args.last(),
+            Some(&serde_json::json!("docs:/mnt/draggy-docs"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_vm_without_docs_boots_without_the_share() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for docs in [None, Some(dir.path().join("missing"))] {
+            let spec = spec_with_docs(docs).await;
+            assert_eq!(spec["docs"], serde_json::Value::Null);
+            let args = spec["args"].as_array().expect("args");
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.as_str().is_some_and(|a| a.starts_with("docs:")))
+            );
+        }
     }
 }

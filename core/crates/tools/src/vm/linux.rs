@@ -30,6 +30,8 @@ pub struct Setup {
     pin: Option<Download>,
     /// Held by an install: a second one, as after a page reload, waits and then finds the disk unpacked.
     installing: tokio::sync::Mutex<()>,
+    /// Draggy's documentation that ships with the app, if found.
+    docs: Option<PathBuf>,
 }
 
 impl Setup {
@@ -42,7 +44,14 @@ impl Setup {
             path: std::env::var_os("PATH"),
             pin: pinned(ImageKind::Disk),
             installing: tokio::sync::Mutex::new(()),
+            docs: None,
         }
+    }
+
+    /// Draggy's documentation, which each VM mounts read-only at `GUEST_DOCS` when the folder is there.
+    pub fn with_docs(mut self, docs: Option<PathBuf>) -> Self {
+        self.docs = docs;
+        self
     }
 
     /// For tests: another device stands in for /dev/kvm.
@@ -199,6 +208,7 @@ impl Setup {
                     .map(|image| self.root_image(&image))
                     .unwrap_or_default(),
                 root_read_only: false,
+                docs: self.docs.clone(),
             },
             runs: self.runs(),
         }

@@ -52,6 +52,7 @@ fn config(project: &Path, network: bool) -> Option<(VzConfig, TempDir)> {
         initramfs,
         root_disk,
         root_read_only: false,
+        docs: None,
     };
     Some((config, disk))
 }
@@ -91,6 +92,40 @@ async fn run<S: Sandbox>(vm: &S, command: &str, cwd: &str) -> ExecOutput {
 
 fn code(output: &ExecOutput) -> Option<i32> {
     output.exit.and_then(|exit| exit.code)
+}
+
+#[tokio::test]
+async fn the_docs_are_readable_and_nothing_in_the_guest_can_write_them() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let docs = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir(docs.path().join("en")).expect("en folder");
+    let page = docs.path().join("en/cli.md");
+    std::fs::write(&page, "MARKER-DOCS\n").expect("page");
+    let Some((mut config, _disk)) = config(project.path(), false) else {
+        return;
+    };
+    config.docs = Some(docs.path().into());
+    let vm = VzSandbox::start(config).await.expect("the VM boots");
+    let output = run(&vm, "cat /mnt/draggy-docs/en/cli.md", "").await;
+    assert_eq!(code(&output), Some(0), "{output:?}");
+    assert_eq!(output.stdout.head, "MARKER-DOCS\n");
+    // Root in the guest tries a plain write, then a remount read-write (MS_REMOUNT) and the write again.
+    let remount = "import ctypes; l = ctypes.CDLL(None); print(l.mount(b'docs', b'/mnt/draggy-docs', b'virtiofs', 32, None))";
+    let command = format!(
+        "echo x > /mnt/draggy-docs/en/cli.md; touch /mnt/draggy-docs/new; python3 -c \"{remount}\"; echo x > /mnt/draggy-docs/en/cli.md; true"
+    );
+    let output = run(&vm, &command, "").await;
+    assert_eq!(output.stdout.head, "-1\n", "{output:?}");
+    assert!(
+        output.stderr.head.contains("Read-only file system"),
+        "{output:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&page).expect("page"),
+        "MARKER-DOCS\n"
+    );
+    assert!(!docs.path().join("new").exists());
+    vm.stop().await;
 }
 
 /// The framework runs each VM in its own process, not a child of the launcher; it holds the project share open.
