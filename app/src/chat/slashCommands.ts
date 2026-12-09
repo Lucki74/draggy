@@ -30,7 +30,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: "image", label: "generateImageCommand", takesArgument: true },
   { id: "settings", label: "settings" },
   { id: "permissions", label: "permissionMode", only: "code" },
-  { id: "memory", label: "projectMemory", only: "code" },
+  { id: "memory", label: "memoryPage", only: "code" },
   { id: "init", label: "initProject", only: "code" },
 ];
 

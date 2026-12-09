@@ -31,6 +31,8 @@ export const defaultSettings: AppSettings = {
   allowMaxInChat: true,
   newChatStart: "defaults",
   slowModelThinking: false,
+  memoryEnabled: true,
+  memoryProactive: true,
   colibriLossy: false,
   webMode: "on",
   browserActions: true,

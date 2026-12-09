@@ -589,6 +589,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     ...sized,
     researchModelStart: settings.researchModelStart !== false,
     researchMaxDepth: settings.researchMaxDepth,
+    memory: settings.memoryEnabled !== false,
   };
   const environment = cannotUseTools ? withoutTools(withResearch) : withResearch;
 
@@ -623,7 +624,11 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     environment.hasFolder && environment.projectRoot && request.workspaceId
       ? await loadProjectMemory(request.workspaceId, environment.projectRoot)
       : null;
-  const autoMemory = await loadAutoMemory(request.workspaceId, Boolean(environment.hasFolder && environment.projectRoot));
+  const autoMemory = await loadAutoMemory(request.workspaceId, Boolean(environment.hasFolder && environment.projectRoot), {
+    enabled: settings.memoryEnabled !== false,
+    proactive: settings.memoryProactive !== false,
+    canSave: availableTools(environment).some((spec) => spec.name === "save_memory"),
+  });
 
   // A project is Code's; everything else is Chat's, and each side has its own skills switched on.
   const skills = environment.hasSkills

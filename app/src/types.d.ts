@@ -1686,6 +1686,10 @@ export interface AppSettings {
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */
   slowModelThinking: boolean;
+  /** Memories go into every prompt and the model may save new ones. */
+  memoryEnabled: boolean;
+  /** The model saves interests, work and preferences on its own, not only when asked. */
+  memoryProactive: boolean;
   /** Lets colibri route to cached experts when the true ones are on disk: faster, and answers may change. */
   colibriLossy: boolean;
   webMode: "on" | "off";

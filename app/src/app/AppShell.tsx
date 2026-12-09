@@ -14,18 +14,6 @@ import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
 import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
-import {
-  AUTO_MEMORY_FILE,
-  hiddenCount,
-  isFolderTrusted,
-  loadProjectNotes,
-  loadUserNotes,
-  parseEditedNotes,
-  renderNotes,
-  saveProjectNotes,
-  saveUserNotes,
-  setFolderTrusted,
-} from "../project/autoMemory";
 import { planProgress, type PlanItem } from "../plan/plan";
 import { loadProjectMemory } from "../project/load";
 import { MEMORY_NAMES } from "../project/memory";
@@ -404,6 +392,7 @@ export default function AppShell({
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
     chatFolder: mode === "chat" && !active.rootPath && Boolean(window.draggy?.commands),
     hasFolder: Boolean(active.rootPath),
+    memory: effectiveSettings.memoryEnabled !== false,
     projectRoot: active.rootPath ?? undefined,
     hasSkills: skills.length > 0,
     hasGit: Boolean(active.rootPath && gitStatus?.available && gitStatus.isRepo),
@@ -474,12 +463,11 @@ export default function AppShell({
 
   const [memoryDraft, setMemoryDraft] = useState<{ tabs: MemoryTab[] } | null>(null);
 
-  // The instructions file, then the two auto memory scopes. Each saves on its own.
+  // /init drafts the instructions file. Memories live in Settings, Memory.
   const memoryTabsFor = useCallback(
     async (workspace: Workspace, rootPath: string, drafted = "") => {
       const existing = await loadProjectMemory(workspace.id, rootPath);
       const path = existing?.path ?? MEMORY_NAMES[0];
-      const editHint = t("autoMemoryEditHint");
 
       const instructions: MemoryTab = {
         id: "instructions",
@@ -496,59 +484,12 @@ export default function AppShell({
         },
       };
 
-      const user: MemoryTab = {
-        id: "auto-user",
-        label: t("autoMemoryTabUser"),
-        path: t("autoMemoryScopeUser"),
-        initial: renderNotes(loadUserNotes()),
-        note: [editHint, t("autoMemoryBrowserOnly")].join(" "),
-        placeholder: t("autoMemoryEmpty"),
-        onSave: async (text) => {
-          const parsed = parseEditedNotes(text);
-          if (parsed.error) return parsed.error;
-          return saveUserNotes(parsed.notes) ? null : t("memorySaveFailed");
-        },
-      };
-
-      // An untrusted folder's notes file is neither read nor written until the user trusts it here.
-      const trusted = isFolderTrusted(workspace.id);
-      const projectNotes = trusted ? await loadProjectNotes(workspace.id) : [];
-      const hidden = hiddenCount(projectNotes);
-      const overflow = hidden > 0 ? t("autoMemoryOverflow").replace("{count}", String(hidden)) : "";
-      const project: MemoryTab = {
-        id: "auto-project",
-        label: t("autoMemoryTabProject"),
-        path: AUTO_MEMORY_FILE,
-        initial: renderNotes(projectNotes),
-        note: [trusted ? editHint : t("autoMemoryTrustHint"), overflow].filter(Boolean).join(" "),
-        placeholder: t("autoMemoryEmpty"),
-        toggle: {
-          label: t("autoMemoryTrust"),
-          checked: trusted,
-          onChange: (next) => setFolderTrusted(workspace.id, next),
-        },
-        onSave: async (text) => {
-          if (!isFolderTrusted(workspace.id)) return t("autoMemoryTrustHint");
-          const parsed = parseEditedNotes(text);
-          if (parsed.error) return parsed.error;
-          return (await saveProjectNotes(workspace.id, parsed.notes)) ? null : t("memorySaveFailed");
-        },
-      };
-
-      return [instructions, user, project];
+      return [instructions];
     },
     [store, t],
   );
 
-  const openMemoryOf = useCallback(
-    async (workspace: Workspace | undefined) => {
-      if (!workspace?.rootPath) return;
-      setMemoryDraft({ tabs: await memoryTabsFor(workspace, workspace.rootPath) });
-    },
-    [memoryTabsFor],
-  );
-
-  const openProjectMemory = useCallback(() => openMemoryOf(active), [openMemoryOf, active]);
+  const openMemorySettings = useCallback(() => openSettings("memory"), [openSettings]);
 
   const draftProject = useCallback(async () => {
     if (!active.rootPath) return;
@@ -1614,7 +1555,7 @@ export default function AppShell({
           onSetTreeOpen={setTreeOpen}
           onSelectWorkspace={handleSelectWorkspace}
           onNewProject={handleNewProject}
-          onOpenProjectMemory={() => void openProjectMemory()}
+          onOpenProjectMemory={openMemorySettings}
           onSelectFile={handleOpenFile}
           agentErrors={agentErrors}
           onSendMessage={(content, attachments, typedText) => {
@@ -1721,11 +1662,6 @@ export default function AppShell({
               closeSettings();
               handleNewChat();
             }}
-            onEditProjectMemory={(id) =>
-              void openMemoryOf(
-                workspaces.workspaces.find((one) => one.id === id),
-              )
-            }
             sessions={store.sessions}
             onResearchFollowUp={followUpResearch}
             onClearChats={() => clearSide("chat")}
