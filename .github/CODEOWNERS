@@ -1,7 +1,12 @@
-# The owner reviews every change. The paths below stay listed so a co-maintainer later added
-# to `*` does not silently gain them.
-*                       @Lucki74
+# Who reviews what. MAINTAINERS.md explains the roles.
+# Co-maintainers go on the `*` line next to the owner, e.g. `*  @Lucki74 @someone`.
+# The paths below stay owner-only, so adding someone to `*` does not give them
+# the workflows, the release process or the dependency lockfiles.
+*                       @Lucki74 @Starwaves1
 
 /.github/               @Lucki74
+/RELEASING.md           @Lucki74
+/SECURITY.md            @Lucki74
+/MAINTAINERS.md         @Lucki74
 /app/package.json           @Lucki74
 /app/package-lock.json      @Lucki74
