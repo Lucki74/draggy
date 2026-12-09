@@ -43,7 +43,13 @@ function isAiCoAuthor(value) {
 
 /** Returns the attribution lines in a PR title, PR description or commit message, ignoring HTML comments. */
 export function findBadges(text) {
-  const visible = (text ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  let visible = text ?? "";
+  let previous;
+  do {
+    previous = visible;
+    visible = visible.replace(/<!--[\s\S]*?-->/g, "");
+  } while (visible !== previous);
+
   const badges = [];
   for (const rawLine of visible.split(/\r?\n/)) {
     const line = rawLine.trim();
