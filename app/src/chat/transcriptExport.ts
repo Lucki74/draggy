@@ -517,6 +517,11 @@ export function chatToHtml(session: ChatSession, options: TranscriptOptions = {}
   ].join("\n");
 }
 
+/** The text of a Markdown or HTML export, the same whether it is saved to a file or copied. */
+export function transcriptText(session: ChatSession, format: "md" | "html", options: TranscriptOptions = {}): string {
+  return format === "md" ? chatToMarkdown(session, options) : chatToHtml(session, options);
+}
+
 /** The default file name for an export: the title and date, with the format's extension. */
 export function transcriptFilename(session: ChatSession, format: ExportFormat, now = new Date()): string {
   return exportFilename(session, now).replace(/\.md$/, `.${format}`);

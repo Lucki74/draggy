@@ -581,6 +581,13 @@ kbd {
     }
 }
 
+/* A menu row's hover actions float over the end of its label, so the label fades out under them
+   instead of colliding. Menu.tsx measures the actions into --menu-actions. */
+.menu-actions-row:is(:hover, :focus-within) .menu-actions-label {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--menu-actions, 0px) - 1.5rem), transparent calc(100% - var(--menu-actions, 0px)));
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--menu-actions, 0px) - 1.5rem), transparent calc(100% - var(--menu-actions, 0px)));
+}
+
 /* Tooltips appear after a short hover or on keyboard focus, never on touch alone. */
 .tip {
     position: absolute;

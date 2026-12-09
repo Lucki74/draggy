@@ -135,6 +135,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// The archive's `chat.json` document, the attachment blobs it names and the counts for the log.
+type SessionChat = (Value, Vec<String>, SessionExport);
+
 impl Storage {
     /// Writes the chat `chat_id` as a session archive. None when no such chat is stored.
     pub fn export_session<W: Write + Seek>(
@@ -142,6 +145,49 @@ impl Storage {
         chat_id: &str,
         out: W,
     ) -> Result<Option<SessionExport>, StorageError> {
+        let Some((chat, blobs, summary)) = self.session_chat(chat_id)? else {
+            return Ok(None);
+        };
+        let mut zip = ZipWriter::new(out);
+        let options = SimpleFileOptions::default();
+        let mut listed = Vec::new();
+        let mut add = |zip: &mut ZipWriter<W>,
+                       path: String,
+                       bytes: &[u8]|
+         -> Result<(), StorageError> {
+            zip.start_file(path.as_str(), options)?;
+            zip.write_all(bytes)?;
+            listed.push(json!({ "path": path, "sha256": sha256_hex(bytes), "bytes": bytes.len() }));
+            Ok(())
+        };
+        add(&mut zip, CHAT_FILE.to_owned(), &serde_json::to_vec(&chat)?)?;
+        for hash in &blobs {
+            // A blob file lost from disk loads as empty in the app, so the archive carries it as empty too.
+            let bytes = std::fs::read(blob_path(&self.blob_dir, hash)).unwrap_or_default();
+            add(&mut zip, format!("blobs/{hash}"), &bytes)?;
+        }
+        let manifest = json!({
+            "format": SESSION_FORMAT,
+            "version": SESSION_VERSION,
+            "exportedAt": now_millis(),
+            "chat": CHAT_FILE,
+            "files": listed,
+        });
+        zip.start_file("manifest.json", options)?;
+        zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+        zip.finish()?;
+        Ok(Some(summary))
+    }
+
+    /// The archive's chat.json text alone, byte for byte, for a copy to the clipboard. None when no such chat is stored.
+    pub fn session_json(&self, chat_id: &str) -> Result<Option<String>, StorageError> {
+        let Some((chat, _, _)) = self.session_chat(chat_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::to_string(&chat)?))
+    }
+
+    fn session_chat(&self, chat_id: &str) -> Result<Option<SessionChat>, StorageError> {
         let conn = self.lock()?;
         let row = conn
             .query_row(
@@ -220,35 +266,7 @@ impl Storage {
             "checkpoints": checkpoints,
         });
 
-        let mut zip = ZipWriter::new(out);
-        let options = SimpleFileOptions::default();
-        let mut listed = Vec::new();
-        let mut add = |zip: &mut ZipWriter<W>,
-                       path: String,
-                       bytes: &[u8]|
-         -> Result<(), StorageError> {
-            zip.start_file(path.as_str(), options)?;
-            zip.write_all(bytes)?;
-            listed.push(json!({ "path": path, "sha256": sha256_hex(bytes), "bytes": bytes.len() }));
-            Ok(())
-        };
-        add(&mut zip, CHAT_FILE.to_owned(), &serde_json::to_vec(&chat)?)?;
-        for hash in &blobs {
-            // A blob file lost from disk loads as empty in the app, so the archive carries it as empty too.
-            let bytes = std::fs::read(blob_path(&self.blob_dir, hash)).unwrap_or_default();
-            add(&mut zip, format!("blobs/{hash}"), &bytes)?;
-        }
-        let manifest = json!({
-            "format": SESSION_FORMAT,
-            "version": SESSION_VERSION,
-            "exportedAt": now_millis(),
-            "chat": CHAT_FILE,
-            "files": listed,
-        });
-        zip.start_file("manifest.json", options)?;
-        zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
-        zip.finish()?;
-        Ok(Some(summary))
+        Ok(Some((chat, blobs, summary)))
     }
 }
 
@@ -407,5 +425,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path()).unwrap();
         assert_eq!(archive(&storage, "missing").1, None);
+    }
+
+    #[test]
+    fn the_session_json_is_the_archives_chat_file_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = stored_chat(dir.path());
+        let files = entries(&archive(&storage, "chat-1").0);
+        let (name, body) = &files[0];
+        assert_eq!(name, CHAT_FILE);
+
+        let text = storage.session_json("chat-1").unwrap().unwrap();
+        assert_eq!(text.as_bytes(), body.as_slice());
+        assert!(!text.contains(SECRET) && !text.contains("provider_state"));
+        assert_eq!(storage.session_json("missing").unwrap(), None);
     }
 }

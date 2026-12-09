@@ -2608,6 +2608,8 @@ declare global {
       }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       /** Saves one chat with its attachments and checkpoint list as a .draggy-session archive. */
       exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
+      /** The archive's chat.json for that chat as text, for a copy to the clipboard. */
+      sessionJson: (request: { chatId: string }) => Promise<string>;
       logEntry: (entry: LogEntry) => void;
       logBatch: (entries: LogEntry[]) => void;
 

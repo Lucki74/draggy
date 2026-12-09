@@ -12,6 +12,23 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** Copies text still on its way, such as an IPC answer. WebKit allows a clipboard write only inside
+ * the click, so the write starts now and takes the text when it arrives. */
+export async function copyPendingText(text: Promise<string>): Promise<boolean> {
+  try {
+    if (typeof ClipboardItem === "undefined" || typeof navigator.clipboard.write !== "function") {
+      await navigator.clipboard.writeText(await text);
+    } else {
+      const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+    }
+    return true;
+  } catch (error) {
+    logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
+    return false;
+  }
+}
+
 export const generateId = (): string => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
