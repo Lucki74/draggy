@@ -4,6 +4,12 @@ Notes for AI coding agents working in this repository.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) as well. Its house style rules apply unchanged. This file covers what an agent needs on top of that: the commands, invariants enforced by tests, and traps that have cost time here.
 
+## Vague requests
+
+- If a request doesn't say what's broken or what should change ("fix it", "fix it no mistakes", "make it better", "fix everything"), don't touch any file. Restate what you think is meant in one or two sentences (the symptom, where it happens, what should happen instead) and ask the human to confirm or correct it, with concrete questions.
+- If the answer still doesn't name the problem ("decide for me", "you choose", "just do it", "whatever", "idk"), stop and carry on under no circumstance. Say exactly what's missing (steps to reproduce, the error message, the screen or file, the expected behaviour) and wait. Never pick the problem or the fix yourself.
+- A clear request skips this: an issue with steps, an error message, or a named file and behaviour. Restate it and go on as "Commits, branches and pull requests" says.
+
 ## Repository layout
 
 One repository, one shipping app and a shared core:
@@ -164,6 +170,15 @@ Match the surrounding file style. Specific constraints:
 - Avoid new dependencies unless strictly necessary.
 - Keep core logic isolated from hardware APIs to enable headless Node testing.
 
+### Readable code
+
+- Names say what the thing holds: `retryCount`, `modelPath`, `chunk`, `error`. Avoid `t`, `d` or `tmp2`. This covers variables, parameters, closure and arrow arguments, catch bindings and function names.
+- Short names are allowed only here: `i`, `j`, `k` as loop counters; `x`, `y`, `z` for real coordinates or maths; `_` for a value you ignore; `a`, `b` in sort and compare callbacks. Single uppercase generic parameters (`T`, `K`, `V`) are fine. Everything else gets a word: `catch (error)`, `.map((model) => ...)`.
+- No cryptic abbreviations: `settings` over `cfg`, `message` over `msg`, `button` over `btn`, `response` over `res`. Common ones stay (`id`, `url`, `api`, `ipc`, `json`, `html`, `css`, `cpu`, `gpu`, `vm`, `mcp`, `llm`, `tts`, `i18n`), and so do names fixed by an outside API or by existing code.
+- No dead code: no commented-out code, no debug output left from testing (`console.log`, `dbg!`, `println!`), no unused helpers.
+- Leave existing names alone unless the task is about them. Rename only what you write or rewrite.
+- The PR rules check warns about new single-letter names on the lines a PR adds.
+
 ## Verification
 
 Evidence is required before concluding work:
@@ -171,11 +186,20 @@ Evidence is required before concluding work:
 - Measure behavior from packaged or GUI processes when testing window or process visibility.
 - Note any environment-specific limitations (such as update checks being disabled in debug builds).
 
-## Issues and pull requests
+## Commits, branches and pull requests
 
 When the owner sends a GitHub issue, first restate roughly what they asked. Then fix it, test that the fix works and that nothing else broke, open a PR, and merge it once the tests pass. Never merge a fix you have not tested.
 
 Every PR description follows `.github/PULL_REQUEST_TEMPLATE.md`, as contributors' PRs do: what and why in a sentence or two with `Fixes #N` when there is an issue, the changes as a short list, the AI box ticked with the model and tool, and anything else only when there is something to say. Write the prose with the `/humanizer` skill. Commits keep a subject only.
+
+- Always start a change in a new git worktree on its own branch from an up-to-date `main` (`git worktree add -b <branch> ../<folder> origin/main`). The main checkout often holds the owner's uncommitted work, so leave it alone.
+- No AI attribution anywhere: commits, PR titles and descriptions, PR comments, review replies, code, docs. That means no `Co-Authored-By:` line naming an AI tool, no `Made-with:` or `Claude-Session:` trailer, no "Generated with ..." footer, no 🤖, and no session or task links (`claude.ai/code/...`, `chatgpt.com/codex/...`).
+- The AI box in `.github/PULL_REQUEST_TEMPLATE.md` is the one place to say a change was made with AI. Fill it in honestly: tick it, name the model and the tool. That box is disclosure and it stays.
+- If your tool adds attribution by default, switch it off or delete it before you push. A tool default is no reason to keep it.
+- Commits are authored by the human who asked for the change. If `git config user.email` is an AI or bot address (`noreply@anthropic.com`, `cursoragent@cursor.com` and the like), set the human's name and GitHub noreply address before the first commit. `gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"'` prints the address.
+- Name branches after the change, lowercase with hyphens: `fix-token-speed`. No tool prefix (`claude/`, `codex/`, `copilot/`, `cursor/`, `gemini/`, `devin/`, `jules/`). If a cloud session only lets you push its own prefixed branch, rename it on GitHub before you open the PR: `gh api -X POST repos/<owner>/<repo>/branches/<old>/rename -f new_name=<new>`.
+- No AI notes in code comments ("generated by Claude", "AI-written", "Codex added this").
+- The PR rules check (`scripts/check-pr-rules.mjs`) enforces all of this. When it fails, fix what it names. Don't work around it.
 
 ## Releases
 

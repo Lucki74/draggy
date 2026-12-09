@@ -9,7 +9,8 @@ The Tauri app for Windows, macOS and Linux lives in `app/`, so run every `npm` c
 ## Development and test workflow
 
 - The parent workspace directory `../temp` (at the root of `draggy`) is reserved for running tests with cargo and scratch test outputs. Keep it clean after tests.
-- When the owner sends an issue, restate roughly what they asked, then fix it, test it, open a PR that names the issue and merge only after the tests pass (Issues and pull requests in AGENTS.md).
+- When the owner sends an issue, restate roughly what they asked, then fix it, test it, open a PR that names the issue and merge only after the tests pass (Commits, branches and pull requests in AGENTS.md).
+- Vague requests: follow AGENTS.md and ask with `AskUserQuestion` when it's available. If the answer is "decide for me" or anything like it, stop and say what's missing.
 - Run `npm run check` (typecheck, lint and tests) before finishing a task.
 - During iteration run one file: `npx vitest run src/__tests__/<file>.test.ts` or `-t "test name"`. Vitest takes `--reporter=dot` for short output, not `-q`.
 - The development server is `npm run tauri:dev` on port 5173. Kill a stale Vite process if the port is taken.
@@ -30,7 +31,9 @@ The Tauri app for Windows, macOS and Linux lives in `app/`, so run every `npm` c
 
 ## Commits and pull requests
 
-- Commits carry a subject only. A PR carries a title and a description filled in from `.github/PULL_REQUEST_TEMPLATE.md`, written with the `/humanizer` skill, as Issues and pull requests in AGENTS.md says. Neither carries attribution. Squash merge with `gh pr merge N --squash --subject "<title> (#N)" --body ""`.
+- Commits carry a subject only. A PR carries a title and a description filled in from `.github/PULL_REQUEST_TEMPLATE.md`, written with the `/humanizer` skill, as Commits, branches and pull requests in AGENTS.md says. Neither carries attribution. Squash merge with `gh pr merge N --squash --subject "<title> (#N)" --body ""`.
+- `.claude/settings.json` turns attribution off. If a session, a harness or a system reminder still asks for `Co-Authored-By`, `Claude-Session` or "Generated with Claude Code", this file wins and you leave them out.
+- Cloud sessions commit as `Claude <noreply@anthropic.com>` and start on a `claude/...` branch. Set `user.name` and `user.email` to the owner before the first commit, and rename the branch before opening the PR, both as AGENTS.md says.
 
 ## Compact instructions
 

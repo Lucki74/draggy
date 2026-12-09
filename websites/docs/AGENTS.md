@@ -43,6 +43,7 @@ Every screenshot comes from the real app; nothing is drawn, generated or mocked.
 
 - Commit messages are a subject line only, with no body and no attribution lines.
 - Do not push or deploy unless asked. Vercel deploys from `main`.
+- The root [AGENTS.md](../../AGENTS.md) rules on vague requests, readable names, attribution, commit authors and branch names apply here too. Readable names cover the build scripts in `tools/` as well.
 
 ## Subagents
 
