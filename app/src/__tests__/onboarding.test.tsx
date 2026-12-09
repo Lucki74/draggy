@@ -363,7 +363,7 @@ describe("the preferences step", () => {
     expect(latest.showMetrics).toBe(true);
     expect(latest.metricsChosen).toBe(true);
     fireEvent.click(screen.getAllByRole("radio", { name: en("effortHigh") })[0]);
-    expect(latest.effort).toBe("high");
+    expect(latest).toMatchObject({ defaultEffort: "high", effort: "high", codeDefaultEffort: "high", codeEffort: "high" });
   });
 
   it("shows the speed and memory switch and thinking without a More button", async () => {

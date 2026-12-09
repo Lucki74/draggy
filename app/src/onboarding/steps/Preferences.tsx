@@ -134,7 +134,9 @@ export default function Preferences({
             label={t("thinking")}
             value={settings.defaultEffort}
             options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
-            onChange={(defaultEffort) => onUpdateSettings({ defaultEffort, effort: defaultEffort })}
+            onChange={(defaultEffort) =>
+              onUpdateSettings({ defaultEffort, effort: defaultEffort, codeDefaultEffort: defaultEffort, codeEffort: defaultEffort })
+            }
           />
         </Row>
       </Group>
