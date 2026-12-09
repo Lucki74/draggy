@@ -208,12 +208,12 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                                     onClick={() => pick(item.onSelect)}
                                     onKeyDown={onRowKeyDown}
                                     onMouseEnter={() => setActive(position)}
-                                    className={`${rowClass} menu-actions-row group/menuitem relative cursor-default focus-within:bg-surface-raised`}
+                                    className={`${rowClass} menu-actions-row group/menuitem relative cursor-default has-[:focus-visible]:bg-surface-raised`}
                                 >
                                     {content}
                                     <span
                                         ref={(node) => node?.parentElement?.style.setProperty("--menu-actions", `${node.offsetWidth}px`)}
-                                        className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 scale-95 gap-1.5 opacity-0 motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:ease-out group-hover/menuitem:pointer-events-auto group-hover/menuitem:scale-100 group-hover/menuitem:opacity-100 group-focus-within/menuitem:pointer-events-auto group-focus-within/menuitem:scale-100 group-focus-within/menuitem:opacity-100"
+                                        className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 scale-95 gap-1.5 opacity-0 motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:ease-out group-hover/menuitem:pointer-events-auto group-hover/menuitem:scale-100 group-hover/menuitem:opacity-100 group-focus-visible/menuitem:pointer-events-auto group-focus-visible/menuitem:scale-100 group-focus-visible/menuitem:opacity-100 group-has-[:focus-visible]/menuitem:pointer-events-auto group-has-[:focus-visible]/menuitem:scale-100 group-has-[:focus-visible]/menuitem:opacity-100"
                                     >
                                         {item.hoverActions.map((action) => (
                                             <button

@@ -158,6 +158,51 @@ describe("copying text that is still on its way", () => {
     expect(writeText).toHaveBeenCalledWith("# Title");
   });
 
+  it("writes the text once it arrives when the ClipboardItem write is refused", async () => {
+    const writeText = vi.fn(async () => undefined);
+    const write = vi.fn(async () => {
+      throw new DOMException("Not allowed", "NotAllowedError");
+    });
+    vi.stubGlobal("ClipboardItem", class {});
+    vi.stubGlobal("navigator", { clipboard: { write, writeText } });
+
+    await expect(copyPendingText(Promise.resolve("# Title"))).resolves.toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith("# Title");
+  });
+
+  it("writes the text once it arrives when ClipboardItem cannot be built", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("ClipboardItem", class {
+      constructor() {
+        throw new TypeError("Unsupported type");
+      }
+    });
+    vi.stubGlobal("navigator", { clipboard: { write: vi.fn(), writeText } });
+
+    await expect(copyPendingText(Promise.resolve("<p>hi</p>"))).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith("<p>hi</p>");
+  });
+
+  it("says so without an unhandled rejection where there is no clipboard", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    vi.stubGlobal("ClipboardItem", class {
+      constructor() {
+        throw new TypeError("Unsupported type");
+      }
+    });
+    vi.stubGlobal("navigator", {});
+    try {
+      await expect(copyPendingText(Promise.reject(new Error("That chat is not saved yet.")))).resolves.toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("says so when the text never arrives", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("ClipboardItem", undefined);

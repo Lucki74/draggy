@@ -149,6 +149,18 @@ describe("Copy and Export on the text export rows", () => {
     expect(row.querySelector(".menu-actions-label")).toBeTruthy();
   });
 
+  it("lights a row and shows its buttons for keyboard focus only, so they clear when the pointer leaves", () => {
+    const menu = openWithCopy();
+    const row = within(menu).getByRole("menuitem", { name: en.exportMarkdown });
+    const actions = within(row).getAllByRole("button")[0].parentElement!;
+    expect(row.className).not.toMatch(/focus-within/);
+    expect(actions.className).not.toMatch(/focus-within/);
+    expect(row.className).toContain("focus-visible:bg-surface-raised");
+    expect(row.className).toContain("has-[:focus-visible]:bg-surface-raised");
+    expect(actions.className).toContain("group-focus-visible/menuitem:opacity-100");
+    expect(actions.className).toContain("group-has-[:focus-visible]/menuitem:opacity-100");
+  });
+
   it.each(TEXT_ROWS)("copies %s without saving a file, and closes the menu", (name, format) => {
     const menu = openWithCopy();
     const row = within(menu).getByRole("menuitem", { name });
