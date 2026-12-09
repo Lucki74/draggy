@@ -134,15 +134,23 @@ export function installSandbox(): Promise<void> {
   return startSetup(download);
 }
 
+/** Switches a set-up sandbox to `tier`. Core saves the tier only once its image is in place, so commands keep running
+ * in the tier before during the download and after one that fails. Call it only after the user agreed to the download. */
+export function switchSandboxTier(tier: SandboxTierId): Promise<void> {
+  return startSetup((api) => download(api, tier));
+}
+
 /** The setup a status asks for: WSL's step first where WSL is missing, else the download. */
 export function setUpSandbox(): Promise<void> {
   return state.status.state === "needsWsl" ? installWsl() : installSandbox();
 }
 
-/** The first-run setup's step: reads the status, picks `tier` when given, then sets up whatever is missing. Ready,
- * Intel Mac and unavailable sandboxes are left as they are, and so is everything when core refuses the tier. */
+/** The first-run setup's step: reads the status, picks `tier` when given, then sets up whatever is missing. A ready
+ * sandbox switches to `tier` with the download first; Intel Mac and unavailable sandboxes are left as they are, and so
+ * is everything when core refuses the tier. */
 export async function ensureSandbox(fresh = false, tier?: SandboxTierId): Promise<void> {
   if (fresh || state.status.state === "loading") await refreshSandbox(fresh);
+  if (tier && state.status.state === "ready" && state.status.selectedTier !== tier) return switchSandboxTier(tier);
   if (tier && !(await chooseSandboxTier(tier))) return;
   if (["missing", "needsWsl", "failed"].includes(state.status.state)) await setUpSandbox();
 }
@@ -181,9 +189,9 @@ export function sandboxTools(status: SandboxStatus): string[] | undefined {
   return sandboxTiers(status).find((tier) => tier.id === status.tier)?.packages;
 }
 
-async function download(api: NonNullable<Window["draggy"]>["sandbox"]): Promise<void> {
+async function download(api: NonNullable<Window["draggy"]>["sandbox"], tier?: SandboxTierId): Promise<void> {
   try {
-    const answer = await api.install();
+    const answer = await (tier ? api.install(tier) : api.install());
     publish({ failure: answer.success ? null : (answer.error ?? "") });
   } catch (error) {
     logRendererError("sandbox", "install failed", error);

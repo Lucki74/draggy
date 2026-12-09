@@ -27,6 +27,8 @@ pub struct Vm {
     vms: Arc<Vms>,
     network: bool,
     notices: Notices,
+    /// The packages of the tier the VM boots, for the prompt.
+    tools: Vec<String>,
 }
 
 /// The run's pool. Stopped through it when the run ends, so each VM's session closes with its last git scan.
@@ -51,6 +53,11 @@ fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
 }
 
 impl Vm {
+    /// The Debian packages the VM's image comes with, so the prompt names them as the app's does.
+    pub fn tools(&self) -> &[String] {
+        &self.tools
+    }
+
     pub async fn run(
         &self,
         project: &Path,
@@ -197,6 +204,7 @@ pub fn open(
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     setup.sweep_runs();
+    let tools = tier_tools(&setup.tiers(), setup.tier());
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
     let pool = Arc::clone(&setup).pool();
@@ -219,7 +227,17 @@ pub fn open(
         }),
         network,
         notices,
+        tools,
     })
+}
+
+/// The packages of `tier`, or none when the pin does not name it.
+fn tier_tools(tiers: &[TierInfo], tier: SandboxTier) -> Vec<String> {
+    tiers
+        .iter()
+        .find(|info| info.id == tier)
+        .map(|info| info.packages.clone())
+        .unwrap_or_default()
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, String> {
@@ -337,12 +355,38 @@ fn install_steps(
     answers: &mut dyn BufRead,
 ) -> Result<String, String> {
     let setup = setup()?;
-    // Before WSL's step, so a tier that is not published asks nothing and installs nothing.
-    if let Some(tier) = tier {
-        setup.set_tier(tier)?;
-    }
     let runtime = runtime()?;
+    let from = from.map(Path::to_path_buf);
+    let get = |download: Download, dest: PathBuf| {
+        let from = from.clone();
+        async move {
+            eprintln!(
+                "Getting {} ({} MB)",
+                download.file,
+                megabytes(download.size)
+            );
+            tokio::task::spawn_blocking(move || fetch(&download, &dest, from.as_deref()))
+                .await
+                .map_err(|error| error.to_string())?
+        }
+    };
     let mut status = current(&setup, runtime.handle());
+    // A ready sandbox keeps its tier until the new one is in place. Otherwise the choice is saved before WSL's step,
+    // so a tier that is not published asks nothing and installs nothing.
+    match tier {
+        Some(tier) if status == Status::Ready && tier != setup.tier() => {
+            runtime.block_on(setup.install_tier(tier, get))?;
+            return Ok(format!(
+                "The sandbox is set up, with the {} tier.",
+                tier.as_str()
+            ));
+        }
+        Some(tier) if status != Status::Ready => {
+            setup.set_tier(tier)?;
+            status = current(&setup, runtime.handle());
+        }
+        _ => {}
+    }
     if let Status::NeedsWsl { reason, bytes } = status {
         #[cfg(windows)]
         let install_wsl = || {
@@ -375,20 +419,7 @@ fn install_steps(
         Status::Missing { .. } => {}
         other => return Err(format!("{}.", reason(&other))),
     }
-    let from = from.map(Path::to_path_buf);
-    runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
-        let from = from.clone();
-        async move {
-            eprintln!(
-                "Getting {} ({} MB)",
-                download.file,
-                megabytes(download.size)
-            );
-            tokio::task::spawn_blocking(move || fetch(&download, &dest, from.as_deref()))
-                .await
-                .map_err(|error| error.to_string())?
-        }
-    }))?;
+    runtime.block_on(setup.install(get))?;
     Ok(format!(
         "The sandbox is set up, with the {} tier.",
         setup.tier().as_str()

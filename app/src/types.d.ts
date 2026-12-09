@@ -2330,8 +2330,10 @@ declare global {
         status: (options?: { fresh?: boolean }) => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
-        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
-        install: () => Promise<{ success: boolean; error?: string }>;
+        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
+         * With `tier`, switches a set-up sandbox: the tier before keeps running until the new one is in place, and
+         * stays when the download fails. */
+        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
         /** Picks the tier the next install downloads, without downloading. A tier not published yet is refused. */
         setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */

@@ -15,6 +15,10 @@ const UNSUPPORTED: &str = "draggy: the command sandbox runs only on Linux, macOS
 pub enum Vm {}
 
 impl Vm {
+    pub fn tools(&self) -> &[String] {
+        match *self {}
+    }
+
     pub async fn run(&self, _: &Path, _: CommandRequest) -> Result<CommandOutput, ShellError> {
         match *self {}
     }

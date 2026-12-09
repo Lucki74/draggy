@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::VmConfig;
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{Catalog, ImageKind, fetch_checked};
+use super::setup::{Catalog, ImageKind, fetch_checked, names_minimal};
 pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::wslc::{self, WslcConfig, WslcSandbox};
 use crate::spawn;
@@ -137,14 +137,15 @@ impl Setup {
         Ok(())
     }
 
-    /// `set_tier`, then `install`. Run it only after the user agreed to the download.
+    /// Imports `tier`, and only then saves it, so a ready sandbox keeps running its tier until the new image is in
+    /// WSL, and still does when the download fails. Run it only after the user agreed to the download.
     pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
     where
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
-        self.set_tier(tier)?;
-        self.install(fetch).await
+        self.images.check(tier)?;
+        self.install_as(Some(tier), fetch).await
     }
 
     /// What is set up, checked once per process, or again once a failure is RECHECK old; `forget` makes the next
@@ -222,37 +223,53 @@ impl Setup {
         }
     }
 
-    /// Missing, unless no tier was ever saved and WSL has the image from before tiers: that one stays, as Minimal.
+    /// Missing, unless no tier was ever saved and WSL has a Minimal image of any pin, as from before tiers: that
+    /// sandbox stays Minimal, ready when the image is this pin's.
     async fn missing(&self, bytes: u64) -> Status {
         if self.images.saved(&self.dir).is_none()
             && self.tier() != SandboxTier::Minimal
-            && let Some(minimal) = self
-                .images
-                .download(SandboxTier::Minimal)
-                .as_ref()
-                .and_then(image_of)
-            && self.has_image(&minimal).await == Some(true)
+            && let Some(minimal) = self.images.download(SandboxTier::Minimal)
+            && let Some(image) = image_of(&minimal)
+            && let Some(names) = self.images_listed().await
+            && names.iter().any(|name| {
+                name.strip_prefix("draggy-sandbox:")
+                    .is_some_and(names_minimal)
+            })
             && self.images.save(&self.dir, SandboxTier::Minimal).is_ok()
         {
-            return Status::Ready;
+            return if names.contains(&image) {
+                Status::Ready
+            } else {
+                Status::Missing {
+                    bytes: minimal.size,
+                }
+            };
         }
         Status::Missing { bytes }
     }
 
     /// Whether WSL lists `image`, or None when its list cannot be read.
     async fn has_image(&self, image: &str) -> Option<bool> {
+        Some(self.images_listed().await?.iter().any(|name| name == image))
+    }
+
+    /// Every image WSL lists, as `repository:tag`, or None when its list cannot be read.
+    async fn images_listed(&self) -> Option<Vec<String>> {
         let args = ["image", "list", "--format", "json"];
         let output = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
         if !output.success {
             return None;
         }
-        let mut found = false;
+        let mut names = Vec::new();
         for line in output.stdout.lines().filter(|line| !line.trim().is_empty()) {
             let row: serde_json::Value = serde_json::from_str(line).ok()?;
-            let name = format!("{}:{}", row["Repository"].as_str()?, row["Tag"].as_str()?);
-            found |= name == image;
+            names.push(format!(
+                "{}:{}",
+                row["Repository"].as_str()?,
+                row["Tag"].as_str()?
+            ));
         }
-        Some(found)
+        Some(names)
     }
 
     /// Why WSL answered with an error: a restart it still waits for, no virtualization, or its own words.
@@ -351,13 +368,24 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        self.install_as(None, fetch).await
+    }
+
+    /// `install` of `tier`, or of the chosen tier with None. A switch from a ready tier checks WSL for the new image,
+    /// since the status names only the tier saved.
+    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
         let _one_at_a_time = self.installing.lock().await;
         self.forget();
         let status = self.status().await;
-        let tier = self.tier();
+        let chosen = self.tier();
+        let tier = tier.unwrap_or(chosen);
         match status {
-            Status::Ready => return self.done(tier),
-            Status::Missing { .. } => {}
+            Status::Ready if tier == chosen => return self.done(tier),
+            Status::Ready | Status::Missing { .. } => {}
             Status::NeedsWsl { .. } => return Err("WSL is not installed yet.".into()),
             Status::Unavailable { reason } => {
                 return Err(format!("The sandbox cannot start here ({reason:?})."));
@@ -368,6 +396,9 @@ impl Setup {
         let (Some(image), Some(download)) = (download.as_ref().and_then(image_of), download) else {
             return Err("The sandbox does not run on this processor.".into());
         };
+        if tier != chosen && self.has_image(&image).await == Some(true) {
+            return self.done(tier);
+        }
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let part = match fetch_checked(&self.dir, &fetch, &download).await {
             Ok(part) => part,
@@ -403,6 +434,7 @@ impl Setup {
     fn done(&self, tier: SandboxTier) -> Result<(), String> {
         let _ = std::fs::remove_file(self.requested());
         self.images.save(&self.dir, tier)?;
+        self.forget();
         tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
     }
@@ -1099,6 +1131,70 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             setup.status().await,
             Status::Ready,
             "nothing to download again"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert!(machine.path("data").join("tier.json").is_file());
+    }
+
+    #[cfg(unix)]
+    async fn fetch_tier(download: Download, dest: PathBuf) -> Result<(), String> {
+        let body = download
+            .file
+            .split('-')
+            .nth(2)
+            .unwrap_or_default()
+            .to_owned();
+        std::fs::write(dest, body).map_err(|error| error.to_string())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_switch_that_fails_leaves_the_ready_tier_running() {
+        let machine = fake::Machine::new();
+        images_wslc(&machine);
+        let setup = tiered(&machine);
+        setup.install(fetch_tier).await.expect("imports");
+        let error = setup
+            .install_tier(SandboxTier::Minimal, |_, _| async {
+                Err::<(), _>("cancelled".to_owned())
+            })
+            .await
+            .expect_err("fails");
+        assert!(error.contains("cancelled"), "{error}");
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status().await, Status::Ready);
+        assert_eq!(
+            setup.image().as_deref(),
+            Some("draggy-sandbox:standard-trixie-20261130-amd64")
+        );
+
+        setup
+            .install_tier(SandboxTier::Minimal, fetch_tier)
+            .await
+            .expect("imports");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        // Back to an image WSL already has: nothing is downloaded.
+        setup
+            .install_tier(SandboxTier::Standard, |_, _| async {
+                Err::<(), _>("no download".to_owned())
+            })
+            .await
+            .expect("already in WSL");
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status().await, Status::Ready);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_image_from_before_tiers_stays_minimal_across_a_snapshot_bump() {
+        let machine = fake::Machine::new();
+        let has = images_wslc(&machine);
+        std::fs::write(&has, "draggy-sandbox:trixie-20250101-amd64\n").expect("writes");
+        let setup = tiered(&machine);
+        assert_eq!(
+            setup.status().await,
+            Status::Missing { bytes: 7 },
+            "the new Minimal, not Standard"
         );
         assert_eq!(setup.tier(), SandboxTier::Minimal);
         assert!(machine.path("data").join("tier.json").is_file());

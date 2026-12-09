@@ -36,7 +36,7 @@ function tiers(published: SandboxTierId[] = ["minimal"]): SandboxTierInfo[] {
 
 /** A main process whose saved tier and installed tier follow the calls, as core's do. */
 function fakeSandbox({ published = ["minimal"] as SandboxTierId[], installed = null as SandboxTierId | null, chosen = "minimal" as SandboxTierId } = {}) {
-  const machine = { installed, chosen, calls: [] as string[] };
+  const machine = { installed, chosen, calls: [] as string[], failure: null as string | null };
   const listed = tiers(published);
   const status = async (): Promise<SandboxStatus> => {
     const ready = machine.installed === machine.chosen;
@@ -53,9 +53,13 @@ function fakeSandbox({ published = ["minimal"] as SandboxTierId[], installed = n
       machine.chosen = tier;
       return { success: true };
     }),
-    install: vi.fn(async () => {
-      machine.calls.push(`install ${machine.chosen}`);
-      machine.installed = machine.chosen;
+    // With a tier, core saves it only once its image is in place, as a switch of a set-up sandbox does.
+    install: vi.fn(async (tier?: SandboxTierId) => {
+      const target = tier ?? machine.chosen;
+      machine.calls.push(`install ${target}`);
+      if (machine.failure) return { success: false, error: machine.failure };
+      machine.installed = target;
+      machine.chosen = target;
       return { success: true };
     }),
     installWsl: vi.fn(async () => ({ success: true })),
@@ -314,8 +318,31 @@ describe("the tier in Settings", () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: en("sandboxConfirmDownload") }));
     });
-    await waitFor(() => expect(sandbox.machine.calls).toEqual(["setTier standard", "install standard"]));
+    await waitFor(() => expect(sandbox.machine.calls).toEqual(["install standard"]));
     await waitFor(() => expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierStandard")));
+  });
+
+  it("keeps the set-up tier running when the switch's download fails", async () => {
+    const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"], installed: "minimal" }));
+    sandbox.machine.failure = "disk full";
+    renderGroup();
+    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en("sandboxConfirmDownload") }));
+    });
+    await waitFor(() => expect(screen.getByText(new RegExp("disk full"))).toBeTruthy());
+    expect(sandbox.machine.calls).toEqual(["install standard"]);
+    expect(sandbox.api.setTier).not.toHaveBeenCalled();
+    expect(await sandbox.api.status()).toMatchObject({ state: "ready", tier: "minimal", selectedTier: "minimal" });
+    expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierMinimal"));
+
+    sandbox.machine.failure = null;
+    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en("sandboxConfirmDownload") }));
+    });
+    await waitFor(() => expect(screen.queryByText(new RegExp("disk full"))).toBeNull());
+    expect(sandbox.machine.calls).toEqual(["install standard", "install standard"]);
   });
 
   it("keeps the tier when the switch is cancelled", async () => {

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{Catalog, ImageKind, fetch_checked};
+use super::setup::{Catalog, ImageKind, fetch_checked, has_minimal_disk};
 pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
@@ -83,10 +83,10 @@ impl Setup {
         self
     }
 
-    /// The tier set up and booted: the saved one, or Minimal for a disk from before tiers, else the default.
+    /// The tier set up and booted: the saved one, or Minimal for a disk from before tiers of any pin, else the default.
     pub fn tier(&self) -> SandboxTier {
         self.images
-            .chosen(&self.dir, |minimal| self.root_image(minimal).is_file())
+            .chosen(&self.dir, |_| has_minimal_disk(&self.dir))
     }
 
     /// Every tier with its packages and download size, read from the pin.
@@ -99,14 +99,15 @@ impl Setup {
         self.images.save(&self.dir, tier)
     }
 
-    /// `set_tier`, then `install`. Run it only after the user agreed to the download.
+    /// Downloads and unpacks `tier`, and only then saves it, so a ready sandbox keeps booting its tier until the new
+    /// one is in place, and still does when the download fails. Run it only after the user agreed to the download.
     pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
     where
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
-        self.set_tier(tier)?;
-        self.install(fetch).await
+        self.images.check(tier)?;
+        self.install_as(Some(tier), fetch).await
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -171,8 +172,17 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        self.install_as(None, fetch).await
+    }
+
+    /// `install` of `tier`, or of the chosen tier with None.
+    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
         let _one_at_a_time = self.installing.lock().await;
-        let tier = self.tier();
+        let tier = tier.unwrap_or_else(|| self.tier());
         let image = self
             .images
             .download(tier)
@@ -612,6 +622,61 @@ mod tests {
         assert!(
             dir.path().join("vm/tier.json").is_file(),
             "the tier it has is now saved"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_switch_that_fails_leaves_the_ready_tier_booting() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = tiered(dir.path());
+        setup.install(fetch_body).await.expect("installs");
+        let standard = setup.config(vm_config(dir.path())).krun.root_disk;
+        let during = std::sync::Mutex::new(Vec::new());
+        let error = setup
+            .install_tier(SandboxTier::Minimal, |_, _| {
+                during
+                    .lock()
+                    .expect("log")
+                    .push((setup.status(), setup.tier()));
+                async { Err::<(), _>("cancelled".to_owned()) }
+            })
+            .await
+            .expect_err("fails");
+        assert!(error.contains("cancelled"), "{error}");
+        assert_eq!(
+            during.into_inner().expect("log"),
+            [(Status::Ready, SandboxTier::Standard)],
+            "the old tier runs commands while the new one downloads"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status(), Status::Ready);
+        assert_eq!(setup.config(vm_config(dir.path())).krun.root_disk, standard);
+        assert!(standard.is_file());
+    }
+
+    #[tokio::test]
+    async fn a_disk_from_before_tiers_stays_minimal_across_a_snapshot_bump() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = tiered(dir.path());
+        std::fs::create_dir_all(dir.path().join("vm")).expect("mkdir");
+        std::fs::write(
+            dir.path()
+                .join("vm/draggy-sandbox-trixie-20250101-amd64.ext4"),
+            "old",
+        )
+        .expect("writes");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert_eq!(
+            setup.status(),
+            Status::Missing { bytes: 7 },
+            "the new Minimal, not Standard"
+        );
+        setup.install(fetch_body).await.expect("installs");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert!(
+            !dir.path()
+                .join("vm/draggy-sandbox-trixie-20250101-amd64.ext4")
+                .exists()
         );
     }
 

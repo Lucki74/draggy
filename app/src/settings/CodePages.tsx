@@ -13,7 +13,7 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import LintChecksSection from "./LintChecksSection";
 import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { chooseSandboxTier, ensureSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
+import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
 import SandboxTierRow from "./SandboxTierRow";
 import { sandboxTierName } from "./sandboxTierText";
 import { formatBytes } from "../formatBytes";
@@ -221,7 +221,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
           onCancel={() => setSwitching(null)}
           onConfirm={() => {
             setSwitching(null);
-            void ensureSandbox(false, switching.id);
+            void switchSandboxTier(switching.id);
           }}
         />
       )}

@@ -329,9 +329,7 @@ impl Catalog {
     /// Saves `tier` in `dir` as the one to set up and boot. A tier with no image here is refused rather than set up
     /// as another.
     pub fn save(&self, dir: &Path, tier: SandboxTier) -> Result<(), String> {
-        if self.download(tier).is_none() {
-            return Err(not_published(tier));
-        }
+        self.check(tier)?;
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
         let body = serde_json::to_string(&SavedTier { tier }).map_err(|error| error.to_string())?;
         let part = dir.join(format!("{TIER_FILE}.part"));
@@ -341,9 +339,43 @@ impl Catalog {
             error.to_string()
         })
     }
+
+    /// Refuses a tier with no image here, before anything is downloaded or saved.
+    pub fn check(&self, tier: SandboxTier) -> Result<(), String> {
+        match self.download(tier) {
+            Some(_) => Ok(()),
+            None => Err(not_published(tier)),
+        }
+    }
 }
 
-fn not_published(tier: SandboxTier) -> String {
+/// Whether an image name, after `draggy-sandbox-` or `draggy-sandbox:`, is Minimal's under any pin. Minimal kept the
+/// name from before tiers, so only the other tiers' prefixes rule a name out.
+pub(crate) fn names_minimal(rest: &str) -> bool {
+    !rest.is_empty()
+        && [SandboxTier::Standard, SandboxTier::Full]
+            .iter()
+            .all(|tier| !rest.starts_with(&format!("{}-", tier.as_str())))
+}
+
+/// Whether `dir` holds a Minimal disk of any pin, as one from before tiers does after a snapshot bump, so that
+/// sandbox stays Minimal instead of getting the new default.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn has_minimal_disk(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        entry.path().is_file()
+            && name
+                .strip_prefix("draggy-sandbox-")
+                .and_then(|rest| rest.strip_suffix(".ext4"))
+                .is_some_and(names_minimal)
+    })
+}
+
+pub(crate) fn not_published(tier: SandboxTier) -> String {
     format!(
         "The {} sandbox is not published yet for this computer, so nothing was downloaded.",
         tier.as_str()
@@ -803,6 +835,37 @@ mod tests {
                 .download(SandboxTier::Full)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_minimal_disk_of_any_pin_is_found_and_other_tiers_are_not() {
+        let dir = tempfile::tempdir().expect("dir");
+        assert!(!has_minimal_disk(dir.path()));
+        assert!(!has_minimal_disk(&dir.path().join("none")));
+        for name in [
+            "draggy-sandbox-standard-trixie-20261130-amd64.ext4",
+            "draggy-sandbox-full-forky-20270601-arm64.ext4",
+            "draggy-sandbox-trixie-20261130-amd64.ext4.zst",
+            "root.unpacking",
+            "tier.json",
+        ] {
+            std::fs::write(dir.path().join(name), "").expect("writes");
+        }
+        std::fs::create_dir(dir.path().join("draggy-sandbox-trixie-20250101-amd64.ext4"))
+            .expect("mkdir");
+        assert!(!has_minimal_disk(dir.path()));
+        std::fs::write(
+            dir.path().join("draggy-sandbox-forky-20270601-arm64.ext4"),
+            "",
+        )
+        .expect("writes");
+        assert!(
+            has_minimal_disk(dir.path()),
+            "an older or newer pin's Minimal"
+        );
+        assert!(names_minimal("trixie-20261130-amd64"));
+        assert!(!names_minimal("standard-trixie-20261130-amd64"));
+        assert!(!names_minimal(""));
     }
 
     #[test]

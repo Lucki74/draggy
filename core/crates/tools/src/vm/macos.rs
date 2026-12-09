@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{BootFiles, Catalog, ImageKind, boot_files, fetch_checked};
+use super::setup::{
+    BootFiles, Catalog, ImageKind, boot_files, fetch_checked, has_minimal_disk, not_published,
+};
 pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::vz::{VzConfig, VzSandbox};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
@@ -103,28 +105,42 @@ impl Setup {
     /// The tier set up and booted: the saved one, or Minimal for a disk from before tiers, else the default.
     pub fn tier(&self) -> SandboxTier {
         self.images
-            .chosen(&self.dir, |minimal| self.root_image(minimal).is_file())
+            .chosen(&self.dir, |_| has_minimal_disk(&self.dir))
     }
 
-    /// Every tier with its packages and download size, read from the pin. None is published for an Intel Mac.
+    /// Every tier with its packages and download size, read from the pin. None is published for an Intel Mac, which
+    /// has no guest kernel.
     pub fn tiers(&self) -> Vec<TierInfo> {
-        self.images.tiers()
+        let mut tiers = self.images.tiers();
+        if boot_files().is_none() {
+            for tier in &mut tiers {
+                tier.download_bytes = None;
+                tier.pinned = false;
+            }
+        }
+        tiers
     }
 
     /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused rather
-    /// than set up as Minimal.
+    /// than set up as Minimal, and so is every tier on an Intel Mac.
     pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        if boot_files().is_none() {
+            return Err(not_published(tier));
+        }
         self.images.save(&self.dir, tier)
     }
 
-    /// `set_tier`, then `install`. Run it only after the user agreed to the download.
+    /// Downloads and unpacks `tier`, and only then saves it, so a ready sandbox keeps booting its tier until the new
+    /// one is in place, and still does when the download fails. Run it only after the user agreed to the download.
     pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
     where
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
-        self.set_tier(tier)?;
-        self.install(fetch).await
+        if self.download_for(tier).is_none() {
+            return Err(not_published(tier));
+        }
+        self.install_as(Some(tier), fetch).await
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -207,7 +223,16 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
-        let tier = self.tier();
+        self.install_as(None, fetch).await
+    }
+
+    /// `install` of `tier`, or of the chosen tier with None.
+    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        let tier = tier.unwrap_or_else(|| self.tier());
         let wanted = self
             .wanted_for(tier)
             .ok_or("The sandbox does not run on this processor.")?;
@@ -764,6 +789,20 @@ mod tests {
         );
         assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice stays");
 
+        let failed = setup
+            .install_tier(SandboxTier::Standard, |_, _| async {
+                Err::<(), _>("cancelled".to_owned())
+            })
+            .await
+            .expect_err("fails");
+        assert!(failed.contains("cancelled"), "{failed}");
+        assert_eq!(
+            setup.tier(),
+            SandboxTier::Minimal,
+            "a failed switch keeps the tier"
+        );
+        assert_eq!(setup.status(), Status::Ready);
+
         let fetched = std::sync::Mutex::new(Vec::new());
         setup
             .install_tier(
@@ -790,6 +829,23 @@ mod tests {
         );
         assert!(!minimal[2].path.exists(), "the Minimal disk is deleted");
         assert!(minimal[0].path.exists(), "the kernel stays");
+    }
+
+    /// An Intel Mac has no guest kernel, so no tier is offered there, Minimal included.
+    #[cfg(not(target_arch = "aarch64"))]
+    #[test]
+    fn an_intel_mac_publishes_no_tier() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        assert!(
+            setup
+                .tiers()
+                .iter()
+                .all(|tier| !tier.pinned && tier.download_bytes.is_none())
+        );
+        let refused = setup.set_tier(SandboxTier::Minimal).expect_err("refused");
+        assert!(refused.contains("not published yet"), "{refused}");
+        assert!(!dir.path().join("vm/tier.json").exists());
     }
 
     #[test]

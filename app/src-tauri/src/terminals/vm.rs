@@ -142,16 +142,25 @@ mod host {
         status["tiers"] = json!(tiers);
     }
 
-    /// Picks the tier the next setup downloads, without downloading. An unpublished tier is refused.
+    /// Picks the tier the next setup downloads, without downloading. An unpublished tier is refused. A tier that is
+    /// ready at once, as an image WSL imported before, retires the VMs of the tier before.
     pub async fn set_tier(data_dir: &Path, resource_dir: Option<&Path>, tier: &str) -> Value {
-        let setup = &vms(data_dir, resource_dir).setup;
-        let picked = SandboxTier::parse(tier)
-            .ok_or_else(|| format!("Unknown sandbox tier {tier}."))
-            .and_then(|tier| setup.set_tier(tier));
+        let vms = vms(data_dir, resource_dir);
+        let before = vms.setup.tier();
+        let picked = parse_tier(tier).and_then(|tier| vms.setup.set_tier(tier));
         match picked {
-            Ok(()) => json!({ "success": true }),
+            Ok(()) => {
+                if vms.setup.tier() != before && current(&vms.setup).await == Status::Ready {
+                    vms.pool.retire_all();
+                }
+                json!({ "success": true })
+            }
             Err(error) => json!({ "success": false, "error": error }),
         }
+    }
+
+    fn parse_tier(tier: &str) -> Result<SandboxTier, String> {
+        SandboxTier::parse(tier).ok_or_else(|| format!("Unknown sandbox tier {tier}."))
     }
 
     /// Windows: the installer's WSL step, behind the UAC prompt. The renderer calls it only after the user agreed.
@@ -184,13 +193,24 @@ mod host {
         }
     }
 
-    pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    /// Sets up the chosen tier, or switches a sandbox to `tier`: the old tier keeps running commands until the new
+    /// one is in place, and stays when the download fails.
+    pub async fn install(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        tier: Option<&str>,
+    ) -> Value {
         let vms = vms(data_dir, resource_dir);
-        let was_ready = current(&vms.setup).await == Status::Ready;
-        match vms.setup.install(fetch).await {
+        let before = (current(&vms.setup).await == Status::Ready).then(|| vms.setup.tier());
+        let installed = match tier.map(parse_tier).transpose() {
+            Ok(Some(tier)) => vms.setup.install_tier(tier, fetch).await,
+            Ok(None) => vms.setup.install(fetch).await,
+            Err(error) => Err(error),
+        };
+        match installed {
             Ok(()) => {
                 // A VM of the tier before keeps its running commands, and the next one boots the new tier.
-                if !was_ready {
+                if before != Some(vms.setup.tier()) {
                     vms.pool.retire_all();
                 }
                 json!({ "success": true })
@@ -523,8 +543,8 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
 /// the Draggy installer began before Windows restarted. It never runs an administrator step.
-pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    host::install(data_dir, resource_dir).await
+pub async fn install(data_dir: &Path, resource_dir: Option<&Path>, tier: Option<&str>) -> Value {
+    host::install(data_dir, resource_dir, tier).await
 }
 
 /// Picks the tier the next install downloads, without downloading. An unpublished tier is refused rather than set

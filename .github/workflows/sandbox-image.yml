@@ -8,7 +8,19 @@ on:
       - "app/scripts/sandbox-image-pin.json"
       - ".github/workflows/sandbox-image.yml"
   workflow_dispatch:
+    inputs:
+      tiers:
+        description: "Tiers to build: all, pinned, or one tier"
+        type: choice
+        options: [all, pinned, minimal, standard, full]
+        default: all
+  # A release builds only the tiers the pin publishes, so an unpublished tier neither fails it nor costs runner time.
   workflow_call:
+    inputs:
+      tiers:
+        description: "Tiers to build: all, pinned, or one tier"
+        type: string
+        default: pinned
 
 permissions: {}
 
@@ -18,15 +30,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request has no inputs and builds every tier, which prints the values a new tier's pin needs.
+  tiers:
+    name: Pick the tiers
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      json: ${{ steps.pick.outputs.json }}
+      names: ${{ steps.pick.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pick
+        id: pick
+        env:
+          WANTED: ${{ inputs.tiers || 'all' }}
+        run: |
+          node -e '
+            const pin = require("./app/scripts/sandbox-image-pin.json");
+            const wanted = process.argv[1];
+            const all = Object.keys(pin.tiers);
+            const named = (tier) => ["amd64", "arm64"].some((arch) => pin.tiers[tier][arch].file || pin.tiers[tier][arch].disk.file);
+            const pinned = all.filter((tier) => tier === "minimal" || named(tier));
+            const tiers = wanted === "all" ? all : wanted === "pinned" ? pinned : all.filter((tier) => tier === wanted);
+            if (tiers.length === 0) throw new Error(`No tier is named ${wanted}`);
+            console.log(`json=${JSON.stringify(tiers)}`);
+            console.log(`names=${tiers.join(" ")}`);
+          ' "$WANTED" | tee -a "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.tier }} ${{ matrix.arch }} (${{ matrix.run }})
+    needs: tiers
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        tier: [minimal, standard, full]
+        tier: ${{ fromJSON(needs.tiers.outputs.json) }}
         arch: [amd64, arm64]
         run: [1, 2]
         include:
@@ -57,7 +101,7 @@ jobs:
 
   compare:
     name: Compare builds and the pin
-    needs: build
+    needs: [tiers, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,10 +117,12 @@ jobs:
 
       # An empty pin hash means the pin is being bumped or the tier is not published yet; the run then prints the values to record.
       - name: Compare
+        env:
+          TIERS: ${{ needs.tiers.outputs.names }}
         run: |
           builds="$RUNNER_TEMP/builds"
           mkdir -p "$RUNNER_TEMP/image"
-          for tier in minimal standard full; do
+          for tier in $TIERS; do
             for arch in amd64 arm64; do
               run="$tier-$arch"
               cmp "$builds/image-$run-1/$run.sha256" "$builds/image-$run-2/$run.sha256"

@@ -50,7 +50,7 @@ It prints the unpacked and compressed sizes. Each file must stay under 500 MB co
 
 ## Check that the build is reproducible
 
-The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each tier for each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. A tier whose pin fields are empty skips the pin check. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside a Release run whose previous build release lacks the pinned files. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
+The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each tier for each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. A tier whose pin fields are empty skips the pin check. It runs on pull requests that touch the pipeline, for every tier; by hand from the Actions tab, for every tier, the pinned ones or one tier; and inside a Release run whose previous build release lacks the pinned files, for the pinned tiers only, so a tier not published yet costs a release nothing. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
 
 To compare by hand, build twice into two folders and compare the hashes.
 
