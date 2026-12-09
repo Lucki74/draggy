@@ -39,11 +39,11 @@ pub fn think_of(req: &ChatRequest) -> Option<bool> {
     })
 }
 
-/// The thinking effort the pill asked for; anything else reads as medium.
+/// The thinking effort the pill asked for. Max sends high, the most every hosted API accepts; anything else reads as medium.
 pub fn level_of(req: &ChatRequest) -> &'static str {
     match req.thinking_level.as_deref() {
         Some("low") => "low",
-        Some("high") => "high",
+        Some("high") | Some("max") => "high",
         _ => "medium",
     }
 }
@@ -298,5 +298,26 @@ impl<D: Decoder> Stream<D> {
             out.push(StreamEvent::Error { error });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asking(level: &str) -> ChatRequest {
+        ChatRequest {
+            thinking_level: Some(level.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn max_sends_high_and_unknown_levels_send_medium() {
+        assert_eq!(level_of(&asking("max")), "high");
+        assert_eq!(level_of(&asking("high")), "high");
+        assert_eq!(level_of(&asking("low")), "low");
+        assert_eq!(level_of(&asking("bogus")), "medium");
+        assert_eq!(level_of(&ChatRequest::default()), "medium");
     }
 }

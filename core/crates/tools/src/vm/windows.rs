@@ -55,6 +55,8 @@ pub struct Setup {
     checking: tokio::sync::Mutex<()>,
     /// Held by an install: a second one, as after a page reload, waits and then finds the image imported.
     installing: tokio::sync::Mutex<()>,
+    /// Draggy's documentation that ships with the app, if found.
+    docs: Option<PathBuf>,
 }
 
 impl Setup {
@@ -72,7 +74,14 @@ impl Setup {
             status: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
             installing: tokio::sync::Mutex::new(()),
+            docs: None,
         }
+    }
+
+    /// Draggy's documentation, which each VM mounts read-only at `GUEST_DOCS` when the folder is there.
+    pub fn with_docs(mut self, docs: Option<PathBuf>) -> Self {
+        self.docs = docs;
+        self
     }
 
     fn wslc(&self) -> PathBuf {
@@ -404,6 +413,7 @@ impl Setup {
         WslcConfig {
             vm,
             image: self.image().unwrap_or_default(),
+            docs: self.docs.clone(),
         }
     }
 

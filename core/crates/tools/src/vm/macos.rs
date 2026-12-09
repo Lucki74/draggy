@@ -28,6 +28,8 @@ pub struct Setup {
     hypervisor: OnceLock<bool>,
     /// Whether the launcher ran, once known; `forget` clears it.
     launches: Mutex<Option<bool>>,
+    /// Draggy's documentation that ships with the app, if found.
+    docs: Option<PathBuf>,
 }
 
 /// One pinned file and where it lives once installed.
@@ -45,7 +47,14 @@ impl Setup {
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
             hypervisor: OnceLock::new(),
             launches: Mutex::new(None),
+            docs: None,
         }
+    }
+
+    /// Draggy's documentation, which each VM mounts read-only at `GUEST_DOCS` when the folder is there.
+    pub fn with_docs(mut self, docs: Option<PathBuf>) -> Self {
+        self.docs = docs;
+        self
     }
 
     /// For tests: `program` answers in place of sysctl.
@@ -262,6 +271,7 @@ impl Setup {
                     .map(|image| self.root_image(&image))
                     .unwrap_or_default(),
                 root_read_only: false,
+                docs: self.docs.clone(),
             },
             runs: self.runs(),
         }

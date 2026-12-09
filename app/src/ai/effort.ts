@@ -6,7 +6,7 @@ import type { EffortLevel } from "../types";
 // the cases both sides must agree on.
 
 export const EFFORT_ORDER: readonly EffortLevel[] = ["off", "low", "medium", "high", "max"];
-export const EFFORT_DEFAULT: EffortLevel = "medium";
+export const EFFORT_DEFAULT: EffortLevel = "max";
 
 /** Reasoning tokens a local model may spend per level, before the context-size cap. */
 export const LOCAL_BUDGET: Record<Exclude<EffortLevel, "off">, number> = {

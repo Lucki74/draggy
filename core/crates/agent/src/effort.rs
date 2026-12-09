@@ -21,7 +21,7 @@ pub const EFFORT_ORDER: [Effort; 5] = [
 ];
 
 /// What a new or unreadable setting reads as.
-pub const EFFORT_DEFAULT: Effort = Effort::Medium;
+pub const EFFORT_DEFAULT: Effort = Effort::Max;
 
 /// Chat stops at High unless the user allows Max there: Max is the slowest and costliest level.
 pub const CHAT_MAX_LEVEL: Effort = Effort::High;
