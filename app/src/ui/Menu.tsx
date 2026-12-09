@@ -4,6 +4,13 @@ import { Kbd } from "./Kbd";
 import { FLOAT_CLASSES, floatPosition, placeInWindow, useDismiss, type PopoverAlign, type PopoverSide } from "./float";
 import type { TriggerProps } from "./Popover";
 
+/** A small button at the end of a row, shown on hover or focus, beside the row's own action. */
+export interface MenuAction {
+    id: string;
+    label: string;
+    onSelect: () => void;
+}
+
 export type MenuEntry =
     | {
           type?: "item";
@@ -22,6 +29,8 @@ export type MenuEntry =
           /** Why the item is disabled, or extra detail on hover. */
           title?: string;
           onSelect: () => void;
+          /** Shown at the row's end on hover or focus; clicking the rest of the row still runs `onSelect`. */
+          hoverActions?: MenuAction[];
       }
     | { type: "separator"; id: string }
     | { type: "heading"; id: string; label: React.ReactNode };
@@ -102,10 +111,10 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         node?.focus();
     }, [open, active]);
 
-    const pick = (item: Item) => {
+    const pick = (onSelect: () => void) => {
         setOpen(false);
         anchorRef.current?.focus();
-        item.onSelect();
+        onSelect();
     };
 
     const onKeyDown = (event: React.KeyboardEvent) => {
@@ -118,7 +127,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         else if (event.key === "Tab") {
             setOpen(false);
             return;
-        } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= count) pick(enabled[Number(event.key) - 1]);
+        } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= count) pick(enabled[Number(event.key) - 1].onSelect);
         else return;
         event.preventDefault();
     };
@@ -155,24 +164,13 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                         const item = entry as Item;
                         const position = item.disabled ? -1 : ++index;
                         const radio = item.checked !== undefined;
-                        return (
-                            <button
-                                key={item.id}
-                                type="button"
-                                role={radio ? (item.toggle ? "menuitemcheckbox" : "menuitemradio") : "menuitem"}
-                                aria-checked={radio ? item.checked : undefined}
-                                aria-disabled={item.disabled || undefined}
-                                title={item.title}
-                                data-index={position}
-                                tabIndex={position === active ? 0 : -1}
-                                onClick={() => !item.disabled && pick(item)}
-                                onMouseEnter={() => position >= 0 && setActive(position)}
-                                className={`w-full flex items-start gap-2.5 px-3 py-1.5 text-start outline-none focus-visible:bg-surface-raised hover:bg-surface-raised ${
-                                    item.disabled ? "text-text-tertiary cursor-default" : item.danger ? "text-danger" : "text-text-primary"
-                                }`}
-                            >
+                        const rowClass = `w-full flex items-start gap-2.5 px-3 py-1.5 text-start outline-none focus-visible:bg-surface-raised hover:bg-surface-raised ${
+                            item.disabled ? "text-text-tertiary cursor-default" : item.danger ? "text-danger" : "text-text-primary"
+                        }`;
+                        const content = (
+                            <>
                                 {item.icon && <span className="mt-0.5 flex-shrink-0 text-text-secondary">{item.icon}</span>}
-                                <span className="min-w-0 flex-1">
+                                <span id={item.hoverActions ? `${id}-${item.id}` : undefined} className={`min-w-0 flex-1 ${item.hoverActions ? "menu-actions-label" : ""}`}>
                                     {/* A fixed menu grows to its longest label and wraps only in a narrower window; an
                                         absolute one takes its width from its labels on one line. */}
                                     <span className={fitWindow ? "block" : "block truncate"}>{item.label}</span>
@@ -184,6 +182,72 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
                                 {radio && (
                                     <span className="mt-0.5 w-4 flex-shrink-0">{item.checked && <Icon name="check" size={16} />}</span>
                                 )}
+                            </>
+                        );
+                        if (item.hoverActions?.length && !item.disabled) {
+                            // A div, since the actions are buttons and a button cannot hold one. Arrow keys step
+                            // between the row and its actions; Enter and Space run the row like a button.
+                            const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+                                const stops: HTMLElement[] = [event.currentTarget, ...event.currentTarget.querySelectorAll("button")];
+                                const at = stops.indexOf(event.target as HTMLElement);
+                                if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                                    const next = at + (event.key === "ArrowRight" ? 1 : -1);
+                                    stops[Math.min(Math.max(next, 0), stops.length - 1)].focus();
+                                } else if (at === 0 && (event.key === "Enter" || event.key === " ")) pick(item.onSelect);
+                                else return;
+                                event.preventDefault();
+                            };
+                            return (
+                                <div
+                                    key={item.id}
+                                    role="menuitem"
+                                    aria-labelledby={`${id}-${item.id}`}
+                                    title={item.title}
+                                    data-index={position}
+                                    tabIndex={position === active ? 0 : -1}
+                                    onClick={() => pick(item.onSelect)}
+                                    onKeyDown={onRowKeyDown}
+                                    onMouseEnter={() => setActive(position)}
+                                    className={`${rowClass} menu-actions-row group/menuitem relative cursor-default has-[:focus-visible]:bg-surface-raised`}
+                                >
+                                    {content}
+                                    <span
+                                        ref={(node) => node?.parentElement?.style.setProperty("--menu-actions", `${node.offsetWidth}px`)}
+                                        className="pointer-events-none absolute end-2 top-1/2 flex -translate-y-1/2 scale-95 gap-1.5 opacity-0 motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:ease-out group-hover/menuitem:pointer-events-auto group-hover/menuitem:scale-100 group-hover/menuitem:opacity-100 group-focus-visible/menuitem:pointer-events-auto group-focus-visible/menuitem:scale-100 group-focus-visible/menuitem:opacity-100 group-has-[:focus-visible]/menuitem:pointer-events-auto group-has-[:focus-visible]/menuitem:scale-100 group-has-[:focus-visible]/menuitem:opacity-100"
+                                    >
+                                        {item.hoverActions.map((action) => (
+                                            <button
+                                                key={action.id}
+                                                type="button"
+                                                tabIndex={-1}
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    pick(action.onSelect);
+                                                }}
+                                                className="h-6 cursor-pointer whitespace-nowrap rounded-xs border border-rule-control bg-surface-base px-2 text-[0.75rem] font-medium text-text-primary shadow-xs outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+                                            >
+                                                {action.label}
+                                            </button>
+                                        ))}
+                                    </span>
+                                </div>
+                            );
+                        }
+                        return (
+                            <button
+                                key={item.id}
+                                type="button"
+                                role={radio ? (item.toggle ? "menuitemcheckbox" : "menuitemradio") : "menuitem"}
+                                aria-checked={radio ? item.checked : undefined}
+                                aria-disabled={item.disabled || undefined}
+                                title={item.title}
+                                data-index={position}
+                                tabIndex={position === active ? 0 : -1}
+                                onClick={() => !item.disabled && pick(item.onSelect)}
+                                onMouseEnter={() => position >= 0 && setActive(position)}
+                                className={rowClass}
+                            >
+                                {content}
                             </button>
                         );
                     })}

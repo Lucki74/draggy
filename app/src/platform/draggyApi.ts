@@ -495,6 +495,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     exportChat: (request) => ipc.invoke("chat:export", request),
     exportSession: (request) => ipc.invoke("chat:export-session", request),
+    sessionJson: (request) => ipc.invoke("chat:session-json", request),
     logEntry: (entry) => ipc.send("logs:write", entry),
     logBatch: (entries) => ipc.send("logs:batch", entries),
 

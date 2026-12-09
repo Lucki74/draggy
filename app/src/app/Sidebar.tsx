@@ -18,6 +18,10 @@ import { composing, keyLabel } from "../ui/shortcuts";
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
 
+type ExportFormat = "md" | "html" | "pdf" | "session";
+/** The exports that are text, so they can go to the clipboard as well as to a file. */
+type CopyFormat = Exclude<ExportFormat, "pdf">;
+
 export interface SidebarProps {
   mode: AppMode;
   codeHome: boolean;
@@ -34,7 +38,8 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
-  onExportChat?: (id: string, format: "md" | "html" | "pdf" | "session") => void;
+  onExportChat?: (id: string, format: ExportFormat) => void;
+  onCopyChat?: (id: string, format: CopyFormat) => void;
   onViewTalk?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
@@ -83,6 +88,7 @@ export function Sidebar({
   onRenameChat,
   onPinChat,
   onExportChat,
+  onCopyChat,
   onViewTalk,
   onOpenSettings,
   onSelectWorkspace,
@@ -249,6 +255,27 @@ export function Sidebar({
     e.preventDefault();
   };
 
+  // A text export also offers Copy beside Export; the rest of the row exports as before.
+  const exportItem = (
+    session: ChatSession,
+    onExport: NonNullable<SidebarProps["onExportChat"]>,
+    format: ExportFormat,
+    label: string,
+    icon: IconName,
+  ): MenuEntry => ({
+    id: `export-${format}`,
+    label,
+    icon: <Icon name={icon} size={16} />,
+    onSelect: () => onExport(session.id, format),
+    hoverActions:
+      onCopyChat && format !== "pdf"
+        ? [
+            { id: "copy", label: t("copy"), onSelect: () => onCopyChat(session.id, format) },
+            { id: "export", label: t("exportChat"), onSelect: () => onExport(session.id, format) },
+          ]
+        : undefined,
+  });
+
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = session.id === currentChatId;
     const isRunning = runningSessionIds.includes(session.id);
@@ -283,34 +310,10 @@ export function Sidebar({
         ? [
             { type: "separator", id: "sep-export" } as MenuEntry,
             { type: "heading", id: "export-heading", label: t("exportChat") } as MenuEntry,
-            {
-              id: "export-md",
-              label: t("exportMarkdown"),
-              icon: <Icon name="download-simple" size={16} />,
-              onSelect: () => onExportChat(session.id, "md"),
-            },
-            {
-              id: "export-html",
-              label: t("exportHtml"),
-              icon: <Icon name="download-simple" size={16} />,
-              onSelect: () => onExportChat(session.id, "html"),
-            },
-            ...(PDF_EXPORT
-              ? [
-                  {
-                    id: "export-pdf",
-                    label: t("exportPdf"),
-                    icon: <Icon name="download-simple" size={16} />,
-                    onSelect: () => onExportChat(session.id, "pdf"),
-                  },
-                ]
-              : []),
-            {
-              id: "export-session",
-              label: t("exportSession"),
-              icon: <Icon name="archive" size={16} />,
-              onSelect: () => onExportChat(session.id, "session"),
-            },
+            exportItem(session, onExportChat, "md", t("exportMarkdown"), "download-simple"),
+            exportItem(session, onExportChat, "html", t("exportHtml"), "download-simple"),
+            ...(PDF_EXPORT ? [exportItem(session, onExportChat, "pdf", t("exportPdf"), "download-simple")] : []),
+            exportItem(session, onExportChat, "session", t("exportSession"), "archive"),
           ]
         : []),
       { type: "separator", id: "sep-group" } as MenuEntry,

@@ -581,6 +581,19 @@ kbd {
     }
 }
 
+/* A menu row's hover actions float over the end of its label, so the label fades out under them
+   instead of colliding. Menu.tsx measures the actions into --menu-actions. Each such label keeps room
+   for a short label beside the actions, so "Export as Markdown (.md)" stays whole and only a long
+   label fades, right at the buttons' edge. The room is there before hover, so the menu never shifts. */
+.menu-actions-label {
+    min-width: min(calc(var(--menu-actions, 0px) + 14rem), calc(100vw - 6rem));
+}
+
+.menu-actions-row:is(:hover, :focus-visible, :has(:focus-visible)) .menu-actions-label {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--menu-actions, 0px) - 0.5rem), transparent calc(100% - var(--menu-actions, 0px) + 0.25rem));
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--menu-actions, 0px) - 0.5rem), transparent calc(100% - var(--menu-actions, 0px) + 0.25rem));
+}
+
 /* Tooltips appear after a short hover or on keyboard focus, never on touch alone. */
 .tip {
     position: absolute;
