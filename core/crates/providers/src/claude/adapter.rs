@@ -309,6 +309,36 @@ fn is_fable(model: &Value) -> bool {
     })
 }
 
+/// Older models a plan can still run by their full id. The runtime lists only the current four under short aliases.
+const OLDER: [(&str, &str); 9] = [
+    ("claude-fable-5-1", "Fable 5.1"),
+    ("claude-fable-5", "Fable 5"),
+    ("claude-opus-5", "Opus 5"),
+    ("claude-sonnet-5", "Sonnet 5"),
+    ("claude-opus-4-8", "Opus 4.8"),
+    ("claude-opus-4-7", "Opus 4.7"),
+    ("claude-opus-4-6", "Opus 4.6"),
+    ("claude-sonnet-4-6", "Sonnet 4.6"),
+    ("claude-haiku-4-5", "Haiku 4.5"),
+];
+
+/// The runtime's list followed by the older models it leaves out, skipping any it already names.
+pub fn with_older(mut models: Vec<Value>) -> Vec<Value> {
+    let named = |id: &str, list: &[Value]| {
+        list.iter().any(|model| {
+            ["id", "resolved"]
+                .iter()
+                .any(|key| model.get(*key).and_then(Value::as_str) == Some(id))
+        })
+    };
+    for (id, name) in OLDER {
+        if !named(id, &models) {
+            models.push(json!({ "id": id, "name": name, "resolved": id, "inputModalities": ["text", "image"] }));
+        }
+    }
+    models
+}
+
 /// The runtime's model list as Draggy shows it. `default` only repeats another entry, and the version comes from the
 /// runtime's own description ("Opus 5.5 · …"), so a new pin renames the models without a change here.
 pub fn listed_models(listed: &[Value]) -> Vec<Value> {
@@ -376,5 +406,20 @@ mod tests {
         for plan in [Some("pro"), Some("free"), None] {
             assert_eq!(ids(for_plan(listed(), plan)), ["sonnet", "haiku"]);
         }
+    }
+
+    #[test]
+    fn older_models_follow_the_listed_ones_and_fable_stays_on_max() {
+        let listed = vec![
+            json!({ "id": "opus", "name": "Opus 5", "resolved": "claude-opus-5" }),
+            json!({ "id": "haiku", "name": "Haiku 5.5" }),
+        ];
+        let all = ids(with_older(listed.clone()));
+        assert_eq!(&all[..2], ["opus", "haiku"]);
+        assert!(!all.contains(&"claude-opus-5".to_owned()));
+        assert!(all.contains(&"claude-opus-4-8".to_owned()));
+        let pro = ids(for_plan(with_older(listed), Some("pro")));
+        assert!(pro.iter().all(|id| !id.contains("fable")));
+        assert!(pro.contains(&"claude-sonnet-4-6".to_owned()));
     }
 }

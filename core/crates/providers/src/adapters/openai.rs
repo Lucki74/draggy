@@ -78,6 +78,19 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
             json!(if on { level_of(req) } else { "low" }),
         );
     }
+    // OpenRouter takes one reasoning object for every vendor; off asks for the least and hides it.
+    if truthy(quirk(conn, "reasoningObject"))
+        && let Some(on) = think
+    {
+        payload.insert(
+            "reasoning".to_owned(),
+            if on {
+                json!({ "effort": level_of(req) })
+            } else {
+                json!({ "effort": "low", "exclude": true })
+            },
+        );
+    }
     if truthy(quirk(conn, "enableThinking"))
         && let Some(on) = think
     {

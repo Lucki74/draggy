@@ -22,7 +22,7 @@ use draggy_providers::account::limits::claude_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
 use draggy_providers::adapters::common::ListedModel;
 use draggy_providers::catalog::CatalogEntry;
-use draggy_providers::claude::adapter::{for_plan, listed_models};
+use draggy_providers::claude::adapter::{for_plan, listed_models, with_older};
 use draggy_providers::claude::binary::{
     CHANNEL_URL, Release, asset_for, ensure_release, installed_binary, is_version, manifest_url,
     parse_manifest, previous_binary, update,
@@ -712,10 +712,12 @@ async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(for_plan(listed_models(&listed), plan.as_deref())
-        .iter()
-        .filter_map(to_listed)
-        .collect())
+    Ok(
+        for_plan(with_older(listed_models(&listed)), plan.as_deref())
+            .iter()
+            .filter_map(to_listed)
+            .collect(),
+    )
 }
 
 /// One listed model in the lister's shape. Claude models are served from the cloud.

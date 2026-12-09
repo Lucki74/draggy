@@ -4,7 +4,7 @@ import type { AccountLimit, AccountStatus } from "../types";
 type Translate = (key: string) => string;
 
 /** "5 h", "week": the vendor's usage window in the reader's own units. */
-function windowLabel(minutes: number | null, t: Translate): string | null {
+export function windowLabel(minutes: number | null, t: Translate): string | null {
   if (!minutes) return null;
   if (minutes === 7 * 24 * 60) return t("usageWeek");
   if (minutes % (24 * 60) === 0) return fill(t("usageDays"), { count: String(minutes / (24 * 60)) });

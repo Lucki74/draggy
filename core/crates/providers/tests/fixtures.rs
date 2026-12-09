@@ -385,6 +385,18 @@ fn registry_case(input: &Value) -> Value {
                     .map(|view| view_json(&view))
                     .map_err(|e| e.to_string())
             }
+            "addKey" => registry
+                .add_key(
+                    &id,
+                    op["label"].as_str().unwrap_or_default(),
+                    op["key"].as_str().unwrap_or_default(),
+                )
+                .map(|view| view_json(&view))
+                .map_err(|e| e.to_string()),
+            "removeKey" => registry
+                .remove_key(&id, op["key"].as_str().unwrap_or_default())
+                .map(|view| view_json(&view))
+                .map_err(|e| e.to_string()),
             "setKey" => registry
                 .set_key(&id, op["key"].as_str().unwrap_or_default())
                 .map(|view| view_json(&view))

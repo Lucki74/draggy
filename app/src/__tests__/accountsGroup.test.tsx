@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ProvidersPage from "../settings/ProvidersPage";
 import { accountSubtitle } from "../providers/accountSubtitle";
 import { fill } from "../onboarding/text";
@@ -71,20 +71,24 @@ afterEach(() => {
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
-const page = () => render(<ProvidersPage engineModels={3} t={en} />);
+const page = () => render(<ProvidersPage engineModels={[{ name: "a.gguf", size: 1 }, { name: "b.gguf", size: 1 }, { name: "c.gguf", size: 1 }] as never} t={en} />);
+/** Picks the plan in the list, which shows its sign-in or its models in the right pane. */
+const pickPlan = async () => fireEvent.click(await screen.findByRole("button", { name: "ChatGPT" }));
 
 describe("the Accounts group", () => {
   it("offers a sign-in for an account never used, reads nothing to show it, and keeps it out of the Add list", async () => {
     const { api } = stubMain();
     page();
-    expect(await screen.findByText(en("accountsGroup"))).toBeTruthy();
-    expect(screen.getByText(en("notSignedIn"))).toBeTruthy();
+    expect(await screen.findByText(en("groupPlans"))).toBeTruthy();
+    await pickPlan();
+    expect(screen.getByText(en("stateSignedOut"))).toBeTruthy();
     expect(screen.getByRole("button", { name: fill(en("signInWith"), { name: "ChatGPT" }) })).toBeTruthy();
     expect(api.accountStatus).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: en("addProvider") }));
-    expect(screen.getByRole("button", { name: "OpenAI" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "ChatGPT" })).toBeNull();
+    const added = within(screen.getByRole("region", { name: en("addProvider") }));
+    expect(added.getByRole("button", { name: "OpenAI" })).toBeTruthy();
+    expect(added.queryByRole("button", { name: "ChatGPT" })).toBeNull();
   });
 
   it("asks which way when a vendor has a plan: the plan starts its sign-in, the key adds the key provider", async () => {
@@ -109,6 +113,7 @@ describe("the Accounts group", () => {
   it("signs in through the vendor's page, can be cancelled while waiting, and ticks what the plan offers", async () => {
     const { api, emit, settle, listeners } = stubMain();
     page();
+    await pickPlan();
     fireEvent.click(await screen.findByRole("button", { name: fill(en("signInWith"), { name: "ChatGPT" }) }));
     await waitFor(() => expect(api.accountSignIn).toHaveBeenCalledWith("chatgpt"));
     expect(api.add).toHaveBeenCalledWith({ type: "chatgpt" });
@@ -122,7 +127,8 @@ describe("the Accounts group", () => {
     expect(api.accountCancel).toHaveBeenCalledWith("chatgpt");
 
     await settle({ success: true, status: PRO });
-    expect(await screen.findByText(`Pro · ${fill(en("usageHours"), { count: "5" })} 23% · ${en("usageWeek")} 41%`)).toBeTruthy();
+    expect((await screen.findAllByText("Pro")).length).toBeGreaterThan(0);
+    expect((await screen.findByRole("progressbar", { name: fill(en("usageHours"), { count: "5" }) })).getAttribute("aria-valuenow")).toBe("23");
     expect(api.update).toHaveBeenLastCalledWith("chatgpt", { enabled: true, pinnedModels: ["gpt-5.5", "gpt-5.4"] });
     expect(listeners()).toBe(0);
   });
@@ -130,6 +136,7 @@ describe("the Accounts group", () => {
   it("asks for the code the sign-in page shows, sends it once, and asks again when the runtime prints another address", async () => {
     const { api, emit } = stubMain();
     page();
+    await pickPlan();
     fireEvent.click(await screen.findByRole("button", { name: fill(en("signInWith"), { name: "ChatGPT" }) }));
     await waitFor(() => expect(api.accountSignIn).toHaveBeenCalled());
     const url = "https://accounts.google.com/o/oauth2/auth?x=1";
@@ -151,6 +158,7 @@ describe("the Accounts group", () => {
   it("says nothing went wrong when the user cancels, and names a failure otherwise", async () => {
     const { settle } = stubMain();
     page();
+    await pickPlan();
     const button = await screen.findByRole("button", { name: fill(en("signInWith"), { name: "ChatGPT" }) });
     fireEvent.click(button);
     await waitFor(() => expect(screen.getByRole("button", { name: en("cancel") })).toBeTruthy());
@@ -172,7 +180,7 @@ describe("the Accounts group", () => {
     fireEvent.click(screen.getByRole("button", { name: en("signOut") }));
     await waitFor(() => expect(api.accountSignOut).toHaveBeenCalledWith("chatgpt"));
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("chatgpt", { enabled: false }));
-    expect(await screen.findByText(en("notSignedIn"))).toBeTruthy();
+    expect((await screen.findAllByText(en("stateSignedOut"))).length).toBeGreaterThan(0);
   });
 
   it("shows a signed-in account before its limits arrive, then adds them", async () => {
@@ -180,10 +188,11 @@ describe("the Accounts group", () => {
     let answer: (value: unknown) => void = () => {};
     api.accountLimits.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     page();
+    fireEvent.click((await screen.findAllByRole("button", { name: "ChatGPT" }))[0]);
     expect(await screen.findByText("Max")).toBeTruthy();
     await waitFor(() => expect(api.accountLimits).toHaveBeenCalledWith("chatgpt"));
     await act(async () => answer({ success: true, limits: [limit({ windowMins: 300, usedPercent: 12 })] }));
-    expect(await screen.findByText(`Max · ${fill(en("usageHours"), { count: "5" })} 12%`)).toBeTruthy();
+    expect((await screen.findByRole("progressbar", { name: fill(en("usageHours"), { count: "5" }) })).getAttribute("aria-valuenow")).toBe("12");
     expect(api.accountLimits).toHaveBeenCalledTimes(1);
   });
 
@@ -191,7 +200,8 @@ describe("the Accounts group", () => {
     const { api } = stubMain({ instances: [account({ enabled: true })], status: PRO });
     page();
     await waitFor(() => expect(api.accountStatus).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/^Pro · /)).toBeTruthy();
+    fireEvent.click((await screen.findAllByRole("button", { name: "ChatGPT" }))[0]);
+    expect(await screen.findByText("Pro")).toBeTruthy();
     expect(api.accountLimits).not.toHaveBeenCalled();
   });
 });

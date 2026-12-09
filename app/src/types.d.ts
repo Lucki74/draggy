@@ -1473,6 +1473,16 @@ export interface ProviderInstance {
   needsKey: boolean;
   /** Curated models providers.json added after the user last chose theirs. */
   newModels: string[];
+  /** Every stored key, listed once there is more than one or the first has a name. */
+  keys?: ProviderKey[];
+}
+
+/** One stored key: its slot, its name and its last four characters. */
+export interface ProviderKey {
+  id: string;
+  label: string;
+  hint: string;
+  active: boolean;
 }
 
 export interface ProviderCatalogEntry {
@@ -2585,10 +2595,12 @@ declare global {
         catalog: () => Promise<ProviderCatalogEntry[]>;
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides">>) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         remove: (id: string) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */
         setKey: (id: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        addKey: (id: string, label: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        removeKey: (id: string, slot: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */

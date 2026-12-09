@@ -18,6 +18,9 @@ const PROFILES: [&str; 3] = ["auto", "compact", "full"];
 const FLAG_NAMES: [&str; 3] = ["tools", "vision", "thinking"];
 const MAX_PINNED: usize = 500;
 const MAX_SEEN: usize = 5000;
+const MAX_KEYS: usize = 20;
+/// The slot of the key every provider had before it could hold more than one.
+const FIRST_KEY: &str = "default";
 
 /// Where the records are kept. A write replaces the whole value.
 pub trait KvStore {
@@ -75,6 +78,32 @@ pub struct Instance {
     pub base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<BTreeMap<String, String>>,
+    /// The name the user gave the first key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_label: Option<String>,
+    /// Keys added after the first, each in its own keystore slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_keys: Vec<KeySlot>,
+    /// The slot requests use; `None` is the first key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_key: Option<String>,
+}
+
+/// A key after the first: its slot id and the name the user gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySlot {
+    pub id: String,
+    pub label: String,
+}
+
+/// One stored key as the renderer sees it: never the key, only its last four characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyView {
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    pub active: bool,
 }
 
 /// What the renderer may see of an instance: everything but the key, with the address and key hint worked out.
@@ -104,6 +133,9 @@ pub struct ProviderView {
     pub key_hint: String,
     pub needs_key: bool,
     pub new_models: Vec<String>,
+    /// Every stored key, listed once the provider has more than one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<KeyView>,
 }
 
 /// What `add` takes: the type, and optionally a label, an address and headers.
@@ -130,6 +162,8 @@ pub struct Patch {
     pub seen_models: Option<Vec<String>>,
     pub model_overrides: Option<BTreeMap<String, Value>>,
     pub enabled: Option<bool>,
+    /// The key slot requests should use.
+    pub active_key: Option<String>,
 }
 
 /// An instance and everything a request to it needs.
@@ -198,6 +232,19 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             .cloned()
             .ok_or_else(|| err(format!("Unknown provider type: {}", args.provider_type)))?;
         let mut instances = self.load();
+        // One provider per service: a second account's key goes in the same provider's key list. Custom and local
+        // servers differ by address, so they may repeat.
+        if entry.id != "custom"
+            && entry.kind != "local"
+            && instances
+                .iter()
+                .any(|instance| instance.provider_type == args.provider_type)
+        {
+            return Err(err(format!(
+                "{} is already added. Add another key to it instead.",
+                entry.name
+            )));
+        }
         let mut id = args.provider_type.clone();
         let mut n = 2;
         while instances.iter().any(|instance| instance.id == id) {
@@ -220,6 +267,9 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             model_overrides: BTreeMap::new(),
             base_url: None,
             headers: None,
+            key_label: None,
+            extra_keys: Vec::new(),
+            active_key: None,
         };
         if args.base_url.is_some() || args.provider_type == "custom" {
             instance.base_url = Some(check_base_url(Some(&entry), args.base_url.as_deref())?);
@@ -285,10 +335,16 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         if let Some(overrides) = &patch.model_overrides {
             instance.model_overrides = check_overrides(overrides);
         }
+        if let Some(slot) = patch.active_key {
+            if !self.slots_of(&instance).iter().any(|(id, _)| *id == slot) {
+                return Err(err("No such key.".to_owned()));
+            }
+            instance.active_key = (slot != FIRST_KEY).then_some(slot);
+        }
         if let Some(enabled) = patch.enabled {
             if enabled
                 && self.needs_key(&instance)
-                && (!self.secrets.available() || self.key_of(id).is_empty())
+                && (!self.secrets.available() || self.active_secret(&instance).is_empty())
             {
                 return Err(err(if self.secrets.available() {
                     "Add a key first."
@@ -305,15 +361,17 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         Ok(self.view(&instance))
     }
 
-    /// Removes an instance and its key.
+    /// Removes an instance and its keys.
     pub fn remove(&mut self, id: &str) {
-        let kept: Vec<Instance> = self
+        let (gone, kept): (Vec<Instance>, Vec<Instance>) = self
             .load()
             .into_iter()
-            .filter(|instance| instance.id != id)
-            .collect();
+            .partition(|instance| instance.id == id);
         self.save(&kept);
         self.secrets.remove(&owner_of(id));
+        for slot in gone.iter().flat_map(|instance| &instance.extra_keys) {
+            self.secrets.remove(&slot_owner(id, &slot.id));
+        }
         info!(target: "providers.registry", id, "provider removed");
     }
 
@@ -326,10 +384,10 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             return Err(err("No keystore on this system.".to_owned()));
         }
         let key = key.trim();
-        if !self
-            .secrets
-            .set(&owner_of(id), (!key.is_empty()).then_some(key))
-        {
+        let owner = self
+            .get(id)
+            .map_or_else(|| owner_of(id), |instance| active_owner(&instance));
+        if !self.secrets.set(&owner, (!key.is_empty()).then_some(key)) {
             return Err(err("The key could not be stored.".to_owned()));
         }
         if key.is_empty() {
@@ -348,12 +406,110 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         Ok(self.view(&instance))
     }
 
+    /// Stores one more key under a name and makes it the one requests use. The first key fills the first slot.
+    pub fn add_key(
+        &mut self,
+        id: &str,
+        label: &str,
+        key: &str,
+    ) -> Result<ProviderView, RegistryError> {
+        let mut instances = self.load();
+        let index = instances
+            .iter()
+            .position(|instance| instance.id == id)
+            .ok_or_else(|| err(format!("No provider {id}")))?;
+        if !self.secrets.available() {
+            return Err(err("No keystore on this system.".to_owned()));
+        }
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(err("Paste a key first.".to_owned()));
+        }
+        let mut instance = instances[index].clone();
+        let label = slice_units(label.trim(), 40);
+        let label = (!label.is_empty()).then_some(label);
+        let first_taken = !self.key_of_owner(&owner_of(id)).is_empty();
+        let slot = if first_taken {
+            if instance.extra_keys.len() + 1 >= MAX_KEYS {
+                return Err(err("This provider holds as many keys as it can.".to_owned()));
+            }
+            let mut n = instance.extra_keys.len() + 2;
+            while instance
+                .extra_keys
+                .iter()
+                .any(|slot| slot.id == format!("k{n}"))
+            {
+                n += 1;
+            }
+            format!("k{n}")
+        } else {
+            FIRST_KEY.to_owned()
+        };
+        let owner = slot_owner(id, &slot);
+        if !self.secrets.set(&owner, Some(key)) {
+            return Err(err("The key could not be stored.".to_owned()));
+        }
+        if slot == FIRST_KEY {
+            instance.key_label = label;
+            instance.active_key = None;
+        } else {
+            let label = label.unwrap_or_else(|| format!("Key {}", instance.extra_keys.len() + 2));
+            instance.extra_keys.push(KeySlot {
+                id: slot.clone(),
+                label,
+            });
+            instance.active_key = Some(slot);
+        }
+        instances[index] = instance.clone();
+        self.save(&instances);
+        info!(target: "providers.registry", id, keys = self.slots_of(&instance).len(), "key added");
+        Ok(self.view(&instance))
+    }
+
+    /// Deletes one stored key. When it was the one in use the next one takes over, and the last one gone switches
+    /// the provider off.
+    pub fn remove_key(&mut self, id: &str, slot: &str) -> Result<ProviderView, RegistryError> {
+        let mut instances = self.load();
+        let index = instances
+            .iter()
+            .position(|instance| instance.id == id)
+            .ok_or_else(|| err(format!("No provider {id}")))?;
+        let mut instance = instances[index].clone();
+        if !self.slots_of(&instance).iter().any(|(id, _)| id == slot) {
+            return Err(err("No such key.".to_owned()));
+        }
+        self.secrets.remove(&slot_owner(id, slot));
+        if slot == FIRST_KEY {
+            instance.key_label = None;
+        } else {
+            instance.extra_keys.retain(|kept| kept.id != slot);
+        }
+        let current = instance
+            .active_key
+            .clone()
+            .unwrap_or_else(|| FIRST_KEY.to_owned());
+        if current == slot {
+            instance.active_key = self
+                .slots_of(&instance)
+                .first()
+                .map(|(id, _)| id.clone())
+                .filter(|id| id != FIRST_KEY);
+        }
+        if self.active_secret(&instance).is_empty() && self.needs_key(&instance) {
+            instance.enabled = false;
+        }
+        instances[index] = instance.clone();
+        self.save(&instances);
+        info!(target: "providers.registry", id, "key removed");
+        Ok(self.view(&instance))
+    }
+
     /// The address, key and headers a request to the instance uses. Only the main process reads these.
     pub fn connection_for(&self, id: &str) -> Option<InstanceConnection> {
         let instance = self.get(id)?;
         Some(InstanceConnection {
             base_url: self.base_url_of(&instance),
-            api_key: self.key_of(id),
+            api_key: self.active_secret(&instance),
             headers: instance.headers.clone().unwrap_or_default(),
             entry: self.catalog.find(&instance.provider_type).cloned(),
             instance,
@@ -422,8 +578,39 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         self.storage.set(KEY, &text);
     }
 
-    fn key_of(&self, id: &str) -> String {
-        self.secrets.get(&owner_of(id)).unwrap_or_default()
+    fn key_of_owner(&self, owner: &str) -> String {
+        self.secrets.get(owner).unwrap_or_default()
+    }
+
+    /// The key requests use: the chosen slot's, else the first stored one.
+    fn active_secret(&self, instance: &Instance) -> String {
+        let chosen = self.key_of_owner(&active_owner(instance));
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        self.slots_of(instance)
+            .into_iter()
+            .map(|(slot, _)| self.key_of_owner(&slot_owner(&instance.id, &slot)))
+            .find(|key| !key.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// Every slot that holds a key, with its name, the first key first.
+    fn slots_of(&self, instance: &Instance) -> Vec<(String, String)> {
+        let mut slots = Vec::new();
+        if !self.key_of_owner(&owner_of(&instance.id)).is_empty() {
+            slots.push((
+                FIRST_KEY.to_owned(),
+                instance.key_label.clone().unwrap_or_default(),
+            ));
+        }
+        slots.extend(
+            instance
+                .extra_keys
+                .iter()
+                .map(|slot| (slot.id.clone(), slot.label.clone())),
+        );
+        slots
     }
 
     fn needs_key(&self, instance: &Instance) -> bool {
@@ -458,7 +645,24 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     }
 
     fn view(&self, instance: &Instance) -> ProviderView {
-        let key = self.key_of(&instance.id);
+        let key = self.active_secret(instance);
+        let slots = self.slots_of(instance);
+        let current = instance.active_key.as_deref().unwrap_or(FIRST_KEY);
+        // A lone first key is described by hasKey and keyHint alone, as before.
+        let keys =
+            if slots.len() > 1 || instance.key_label.is_some() || !instance.extra_keys.is_empty() {
+                slots
+                    .iter()
+                    .map(|(slot, label)| KeyView {
+                        id: slot.clone(),
+                        label: label.clone(),
+                        hint: last_four(&self.key_of_owner(&slot_owner(&instance.id, slot))),
+                        active: slot == current,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let entry = self.catalog.find(&instance.provider_type);
         let known = self.known_of(instance);
         let new_models = entry
@@ -483,16 +687,10 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             protocol: entry.map_or_else(|| "openai".to_owned(), |e| e.protocol.clone()),
             base_url: self.base_url_of(instance),
             has_key: !key.is_empty(),
-            key_hint: key
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect(),
+            key_hint: last_four(&key),
             needs_key: self.needs_key(instance),
             new_models,
+            keys,
         }
     }
 }
@@ -509,6 +707,32 @@ fn err(message: String) -> RegistryError {
 
 fn owner_of(id: &str) -> String {
     format!("provider:{id}")
+}
+
+/// The keystore owner of one key slot. The first key keeps the owner it always had.
+fn slot_owner(id: &str, slot: &str) -> String {
+    if slot == FIRST_KEY {
+        owner_of(id)
+    } else {
+        format!("provider:{id}#{slot}")
+    }
+}
+
+fn active_owner(instance: &Instance) -> String {
+    slot_owner(
+        &instance.id,
+        instance.active_key.as_deref().unwrap_or(FIRST_KEY),
+    )
+}
+
+fn last_four(key: &str) -> String {
+    key.chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
 }
 
 /// A set of strings in first-seen order.

@@ -539,7 +539,9 @@
       }
     ],
     "defaultModels": [],
-    "quirks": {},
+    "quirks": {
+      "reasoningObject": true
+    },
     "image": {
       "protocol": "openrouter-images",
       "defaultModels": [

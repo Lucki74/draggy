@@ -191,7 +191,7 @@ export default function SettingsPage(props: SettingsPageProps) {
         </nav>
 
         <main key={tab} className="flex-1 min-w-0 overflow-y-auto">
-          <div className="mx-auto max-w-[720px] px-8 py-8">
+          <div className={tab === "providers" ? "mx-auto flex h-full w-full max-w-[1280px] flex-col px-8 pt-8 pb-6" : "mx-auto max-w-[720px] px-8 py-8"}>
             {tab === "updates" && <UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
 
@@ -206,7 +206,7 @@ export default function SettingsPage(props: SettingsPageProps) {
               />
             )}
 
-            {tab === "providers" && <ProvidersPage engineModels={manager.installed.length} t={t} />}
+            {tab === "providers" && <ProvidersPage engineModels={manager.installed} t={t} />}
 
             {tab === "web" && <WebSearchPage settings={settings} onUpdate={onUpdate} t={t} />}
 
