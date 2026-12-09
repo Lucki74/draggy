@@ -124,7 +124,7 @@ describe("legacy values", () => {
   });
 
   it("reads an unknown value as the default level", () => {
-    expect(normalizeEffort("bogus")).toBe("medium");
+    expect(normalizeEffort("bogus")).toBe("max");
   });
 });
 
@@ -136,16 +136,18 @@ describe("settings migration", () => {
     const settings = loadSettings();
     expect(settings.effort).toBe("off");
     expect(settings.codeEffort).toBe("high");
+    expect(settings.defaultEffort).toBe("off");
+    expect(settings.codeDefaultEffort).toBe("high");
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}")).not.toHaveProperty("thinkingMode");
   });
 
   it("keeps the new key when a saved blob has both", () => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ thinkingMode: "high", effort: "max" }));
-    expect(loadSettings().effort).toBe("max");
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ thinkingMode: "high", effort: "max", defaultEffort: "low" }));
+    expect(loadSettings()).toMatchObject({ effort: "max", defaultEffort: "low" });
   });
 
-  it("resets an unknown saved value to medium", () => {
+  it("resets an unknown saved value to the default level", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ effort: "turbo" }));
-    expect(loadSettings().effort).toBe("medium");
+    expect(loadSettings().effort).toBe("max");
   });
 });
