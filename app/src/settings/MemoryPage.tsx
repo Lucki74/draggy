@@ -110,8 +110,6 @@ export default function MemoryPage({
         </Group>
       ))}
 
-      <p className="text-[0.75rem] leading-4 text-text-tertiary">{t("memoryInstructionsHint")}</p>
-
       {editing && (
         <MemoryDialog
           editing={editing}
