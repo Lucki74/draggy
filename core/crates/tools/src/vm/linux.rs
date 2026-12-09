@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
-pub use super::setup::{Download, Status, Unavailable};
-use super::setup::{ImageKind, fetch_checked, pinned};
+use super::setup::{Catalog, ImageKind, fetch_checked};
+pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
@@ -26,8 +26,8 @@ pub struct Setup {
     kvm: PathBuf,
     /// Where `zstd` is looked for, PATH unless a test sets it.
     path: Option<std::ffi::OsString>,
-    /// The pinned root disk, or for tests another file.
-    pin: Option<Download>,
+    /// Each tier's pinned root disk, or for tests other files.
+    images: Catalog,
     /// Held by an install: a second one, as after a page reload, waits and then finds the disk unpacked.
     installing: tokio::sync::Mutex<()>,
 }
@@ -40,7 +40,7 @@ impl Setup {
             lib_dir,
             kvm: PathBuf::from("/dev/kvm"),
             path: std::env::var_os("PATH"),
-            pin: pinned(ImageKind::Disk),
+            images: Catalog::pinned(ImageKind::Disk),
             installing: tokio::sync::Mutex::new(()),
         }
     }
@@ -64,15 +64,49 @@ impl Setup {
             .find(|candidate| candidate.is_file())
     }
 
-    /// The root disk for this machine's architecture, unless none is pinned for it.
+    /// The root disk of the chosen tier for this machine's architecture, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        self.pin.clone()
+        self.images.download(self.tier())
     }
 
-    /// For tests: a file of their own stands in for the pinned root disk.
+    /// For tests: a file of their own stands in for the pinned root disk, the only tier published.
+    #[cfg(test)]
     pub fn with_download(mut self, download: Download) -> Self {
-        self.pin = Some(download);
+        self.images = Catalog::only(download);
         self
+    }
+
+    /// For tests: other tiers than the pin's.
+    #[cfg(test)]
+    fn with_images(mut self, images: Catalog) -> Self {
+        self.images = images;
+        self
+    }
+
+    /// The tier set up and booted: the saved one, or Minimal for a disk from before tiers, else the default.
+    pub fn tier(&self) -> SandboxTier {
+        self.images
+            .chosen(&self.dir, |minimal| self.root_image(minimal).is_file())
+    }
+
+    /// Every tier with its packages and download size, read from the pin.
+    pub fn tiers(&self) -> Vec<TierInfo> {
+        self.images.tiers()
+    }
+
+    /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        self.images.save(&self.dir, tier)
+    }
+
+    /// `set_tier`, then `install`. Run it only after the user agreed to the download.
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.set_tier(tier)?;
+        self.install(fetch).await
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -138,12 +172,14 @@ impl Setup {
         Fut: Future<Output = Result<(), String>>,
     {
         let _one_at_a_time = self.installing.lock().await;
+        let tier = self.tier();
         let image = self
-            .download()
+            .images
+            .download(tier)
             .ok_or("The sandbox does not run on this processor.")?;
         let root = self.root_image(&image);
         if root.is_file() {
-            return Ok(());
+            return self.images.save(&self.dir, tier);
         }
         let zstd = self.zstd().ok_or("zstd is not installed.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
@@ -169,8 +205,27 @@ impl Setup {
             return Err(format!("The root disk could not be unpacked: {error}"));
         }
         std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
-        tracing::info!(target: "tools.vm", "sandbox installed");
+        self.images.save(&self.dir, tier)?;
+        self.remove_other_images(&root);
+        tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
+    }
+
+    /// Deletes the disks of other tiers and earlier pins, found by the names only this code gives them. A VM boots
+    /// from its own copy, so one running now keeps working.
+    fn remove_other_images(&self, keep: &Path) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path() != keep
+                && name.starts_with("draggy-sandbox-")
+                && name.ends_with(".ext4")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     /// Deletes root copies left by VMs of a process that is gone, such as one that crashed.
@@ -424,6 +479,149 @@ mod tests {
         let unpacked = std::fs::read_to_string(&unpacks).unwrap_or_default();
         assert_eq!(unpacked.lines().count(), 1);
         assert_eq!(setup.status(), Status::Ready);
+    }
+
+    /// A disk of `tier` whose download holds `body`.
+    fn disk(tier: SandboxTier, body: &str) -> Download {
+        use sha2::Digest;
+        Download {
+            url: format!("https://example.invalid/{}.ext4.zst", tier.as_str()),
+            fallbacks: Vec::new(),
+            file: format!(
+                "draggy-sandbox-{}-trixie-20261130-amd64.ext4.zst",
+                tier.as_str()
+            ),
+            size: body.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(body.as_bytes())),
+        }
+    }
+
+    /// A setup with Minimal and Standard published as small files, and a zstd that copies.
+    fn tiered(dir: &Path) -> Setup {
+        let setup = setup(dir, true).with_images(
+            Catalog::only(disk(SandboxTier::Minimal, "minimal")).with(
+                SandboxTier::Standard,
+                Some(disk(SandboxTier::Standard, "standard")),
+            ),
+        );
+        spawn::write_program(
+            &dir.join("bin").join("zstd"),
+            "#!/bin/sh\ncp \"$4\" \"$6\"\n",
+        );
+        setup
+    }
+
+    async fn fetch_body(download: Download, dest: PathBuf) -> Result<(), String> {
+        let body = download
+            .url
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(".ext4.zst")
+            .to_owned();
+        std::fs::write(dest, body).map_err(|error| error.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_new_sandbox_gets_standard_and_a_switch_keeps_only_the_chosen_disk() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = tiered(dir.path());
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status(), Status::Missing { bytes: 8 });
+        setup.install(fetch_body).await.expect("installs");
+        assert_eq!(setup.status(), Status::Ready);
+        let standard = dir
+            .path()
+            .join("vm/draggy-sandbox-standard-trixie-20261130-amd64.ext4");
+        assert_eq!(
+            std::fs::read_to_string(&standard).expect("unpacked"),
+            "standard"
+        );
+        assert_eq!(setup.config(vm_config(dir.path())).krun.root_disk, standard);
+
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
+        assert_eq!(
+            setup.status(),
+            Status::Missing { bytes: 7 },
+            "chosen, not yet downloaded"
+        );
+        setup
+            .install_tier(SandboxTier::Minimal, fetch_body)
+            .await
+            .expect("installs");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert_eq!(setup.status(), Status::Ready);
+        assert!(!standard.exists(), "the other tier's disk is deleted");
+        assert!(
+            dir.path()
+                .join("vm/draggy-sandbox-minimal-trixie-20261130-amd64.ext4")
+                .is_file()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unpublished_tier_is_refused_without_a_download() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = tiered(dir.path());
+        let fetched = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |download: Download, dest: PathBuf| {
+            fetched.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            fetch_body(download, dest)
+        };
+        let error = setup
+            .install_tier(SandboxTier::Full, fetch)
+            .await
+            .expect_err("refused");
+        assert!(
+            error.contains("full sandbox is not published yet"),
+            "{error}"
+        );
+        assert_eq!(fetched.into_inner(), 0);
+        assert_eq!(setup.tier(), SandboxTier::Standard, "the choice stays");
+        let tiers = setup.tiers();
+        assert_eq!(
+            tiers
+                .iter()
+                .map(|tier| (tier.id, tier.pinned))
+                .collect::<Vec<_>>(),
+            [
+                (SandboxTier::Minimal, true),
+                (SandboxTier::Standard, true),
+                (SandboxTier::Full, false)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disk_from_before_tiers_stays_minimal_once_standard_is_published() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = tiered(dir.path());
+        std::fs::create_dir_all(dir.path().join("vm")).expect("mkdir");
+        std::fs::write(
+            dir.path()
+                .join("vm/draggy-sandbox-minimal-trixie-20261130-amd64.ext4"),
+            "old",
+        )
+        .expect("writes");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert_eq!(setup.status(), Status::Ready, "nothing to download again");
+        setup
+            .install(|_, _| async { Err::<(), _>("no download".to_owned()) })
+            .await
+            .expect("already there");
+        assert!(
+            dir.path().join("vm/tier.json").is_file(),
+            "the tier it has is now saved"
+        );
+    }
+
+    fn vm_config(dir: &Path) -> VmConfig {
+        VmConfig {
+            project: dir.join("project"),
+            network: false,
+            vcpus: 1,
+            ram_mib: 512,
+        }
     }
 
     #[test]

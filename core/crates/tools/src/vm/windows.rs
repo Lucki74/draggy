@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::VmConfig;
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-pub use super::setup::{Download, Status, Unavailable};
-use super::setup::{ImageKind, fetch_checked, pinned};
+use super::setup::{Catalog, ImageKind, fetch_checked};
+pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
 use super::wslc::{self, WslcConfig, WslcSandbox};
 use crate::spawn;
 
@@ -48,8 +48,8 @@ pub struct Setup {
     wsl: PathBuf,
     /// System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
     system: PathBuf,
-    /// The pinned tarball, or for tests another file.
-    pin: Option<Download>,
+    /// Each tier's pinned tarball, or for tests other files.
+    images: Catalog,
     status: Mutex<Option<(Status, Instant)>>,
     /// One check at a time, so a command sent during the first check waits for it instead of booting WSL twice.
     checking: tokio::sync::Mutex<()>,
@@ -68,7 +68,7 @@ impl Setup {
             dir,
             wsl,
             system,
-            pin: pinned(ImageKind::Tarball),
+            images: Catalog::pinned(ImageKind::Tarball),
             status: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
             installing: tokio::sync::Mutex::new(()),
@@ -95,25 +95,56 @@ impl Setup {
         self.dir.join(REQUESTED)
     }
 
-    /// The image tarball for this machine's architecture, unless none is pinned for it.
+    /// The image tarball of the chosen tier for this machine's architecture, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        self.pin.clone()
+        self.images.download(self.tier())
     }
 
-    /// For tests: a file of their own stands in for the pinned tarball.
+    /// For tests: a file of their own stands in for the pinned tarball, the only tier published.
+    #[cfg(test)]
     pub fn with_download(mut self, download: Download) -> Self {
-        self.pin = Some(download);
+        self.images = Catalog::only(download);
         self
     }
 
-    /// The image's name in WSL, from the pinned file, so a new pin is a new import.
+    /// For tests: other tiers than the pin's, which only the fake WSL of Unix test runs uses.
+    #[cfg(all(test, unix))]
+    fn with_images(mut self, images: Catalog) -> Self {
+        self.images = images;
+        self
+    }
+
+    /// The image's name in WSL, from the pinned file, so a new pin or tier is a new import.
     pub fn image(&self) -> Option<String> {
-        let file = self.download()?.file;
-        let stem = file.strip_suffix(".tar.zst")?;
-        Some(format!(
-            "draggy-sandbox:{}",
-            stem.strip_prefix("draggy-sandbox-").unwrap_or(stem)
-        ))
+        image_of(&self.download()?)
+    }
+
+    /// The tier set up and booted: the saved one, else the default. `check` keeps an image from before tiers as
+    /// Minimal, since only WSL knows it is there.
+    pub fn tier(&self) -> SandboxTier {
+        self.images.chosen(&self.dir, |_| false)
+    }
+
+    /// Every tier with its packages and download size, read from the pin.
+    pub fn tiers(&self) -> Vec<TierInfo> {
+        self.images.tiers()
+    }
+
+    /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        self.images.save(&self.dir, tier)?;
+        self.forget();
+        Ok(())
+    }
+
+    /// `set_tier`, then `install`. Run it only after the user agreed to the download.
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.set_tier(tier)?;
+        self.install(fetch).await
     }
 
     /// What is set up, checked once per process, or again once a failure is RECHECK old; `forget` makes the next
@@ -184,13 +215,28 @@ impl Setup {
             Ok(output) if wslc::boot_failed(&output.text) => self.failed(output.text).await,
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
             Ok(output) => match self.has_image(&image).await {
-                Some(false) => Status::Missing {
-                    bytes: download.size,
-                },
+                Some(false) => self.missing(download.size).await,
                 _ => self.failed(output.text).await,
             },
             Err(error) => self.failed(error).await,
         }
+    }
+
+    /// Missing, unless no tier was ever saved and WSL has the image from before tiers: that one stays, as Minimal.
+    async fn missing(&self, bytes: u64) -> Status {
+        if self.images.saved(&self.dir).is_none()
+            && self.tier() != SandboxTier::Minimal
+            && let Some(minimal) = self
+                .images
+                .download(SandboxTier::Minimal)
+                .as_ref()
+                .and_then(image_of)
+            && self.has_image(&minimal).await == Some(true)
+            && self.images.save(&self.dir, SandboxTier::Minimal).is_ok()
+        {
+            return Status::Ready;
+        }
+        Status::Missing { bytes }
     }
 
     /// Whether WSL lists `image`, or None when its list cannot be read.
@@ -307,8 +353,10 @@ impl Setup {
     {
         let _one_at_a_time = self.installing.lock().await;
         self.forget();
-        match self.status().await {
-            Status::Ready => return self.done(),
+        let status = self.status().await;
+        let tier = self.tier();
+        match status {
+            Status::Ready => return self.done(tier),
             Status::Missing { .. } => {}
             Status::NeedsWsl { .. } => return Err("WSL is not installed yet.".into()),
             Status::Unavailable { reason } => {
@@ -316,7 +364,8 @@ impl Setup {
             }
             Status::Failed { error } => return Err(error),
         }
-        let (Some(download), Some(image)) = (self.download(), self.image()) else {
+        let download = self.images.download(tier);
+        let (Some(image), Some(download)) = (download.as_ref().and_then(image_of), download) else {
             return Err("The sandbox does not run on this processor.".into());
         };
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
@@ -336,7 +385,7 @@ impl Setup {
         let _ = std::fs::remove_file(&tarball);
         self.forget();
         match result {
-            Ok(output) if output.success => self.done(),
+            Ok(output) if output.success => self.done(tier),
             Ok(output) => {
                 self.not_installed(format!("The image could not be imported: {}", output.text))
             }
@@ -350,9 +399,11 @@ impl Setup {
         Err(error)
     }
 
-    fn done(&self) -> Result<(), String> {
+    /// Saves the tier that is set up, so a later default does not replace it. An earlier tier's image stays in WSL.
+    fn done(&self, tier: SandboxTier) -> Result<(), String> {
         let _ = std::fs::remove_file(self.requested());
-        tracing::info!(target: "tools.vm", "sandbox installed");
+        self.images.save(&self.dir, tier)?;
+        tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
     }
 
@@ -412,6 +463,15 @@ impl Setup {
     pub fn pool(self: Arc<Self>) -> Arc<WindowsPool> {
         Pool::new(IDLE_STOP, move |vm| self.config(vm))
     }
+}
+
+/// An image's name in WSL, from its tarball's name.
+fn image_of(download: &Download) -> Option<String> {
+    let stem = download.file.strip_suffix(".tar.zst")?;
+    Some(format!(
+        "draggy-sandbox:{}",
+        stem.strip_prefix("draggy-sandbox-").unwrap_or(stem)
+    ))
 }
 
 /// What a program that ran to the end said. `text` has both streams, since wslc prints some errors to stdout.
@@ -932,6 +992,116 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         assert!(!tarball.exists(), "the tarball is deleted after the import");
         assert!(!setup.resume_pending());
+    }
+
+    /// Minimal and Standard published as tarballs of their own names.
+    #[cfg(unix)]
+    fn tiered(machine: &fake::Machine) -> Setup {
+        let tarball = |tier: SandboxTier| Download {
+            file: format!(
+                "draggy-sandbox-{}-trixie-20261130-amd64.tar.zst",
+                tier.as_str()
+            ),
+            ..download_of(tier.as_str())
+        };
+        machine.setup().with_images(
+            Catalog::only(tarball(SandboxTier::Minimal))
+                .with(SandboxTier::Standard, Some(tarball(SandboxTier::Standard))),
+        )
+    }
+
+    /// WSL that has the images named in `has`, a file of image names, and imports by adding to it.
+    #[cfg(unix)]
+    fn images_wslc(machine: &fake::Machine) -> PathBuf {
+        let has = machine.path("has");
+        std::fs::write(&has, "").expect("writes");
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(
+                r#"case "$1 $2" in "image inspect") grep -qx "$3" '{0}' && exit 0; echo "not found"; exit 1;; "image list") while read -r name; do echo "{{\"Repository\":\"${{name%%:*}}\",\"Tag\":\"${{name#*:}}\"}}"; done < '{0}';; import*) echo "$3" >> '{0}';; esac"#,
+                has.display()
+            ),
+        );
+        has
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_sandbox_imports_standard_and_a_switch_imports_the_chosen_tier() {
+        let machine = fake::Machine::new();
+        images_wslc(&machine);
+        let setup = tiered(&machine);
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status().await, Status::Missing { bytes: 8 });
+        let fetch = |download: Download, dest: PathBuf| async move {
+            let body = download
+                .file
+                .split('-')
+                .nth(2)
+                .unwrap_or_default()
+                .to_owned();
+            std::fs::write(dest, body).map_err(|error| error.to_string())
+        };
+        setup.install(fetch).await.expect("imports");
+        assert!(
+            machine
+                .calls()
+                .contains("draggy-sandbox:standard-trixie-20261130-amd64"),
+            "{}",
+            machine.calls()
+        );
+        assert_eq!(setup.status().await, Status::Ready);
+        assert_eq!(
+            setup
+                .config(VmConfig {
+                    project: PathBuf::new(),
+                    network: false,
+                    vcpus: 1,
+                    ram_mib: 512
+                })
+                .image,
+            "draggy-sandbox:standard-trixie-20261130-amd64"
+        );
+
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
+        assert_eq!(
+            setup.status().await,
+            Status::Missing { bytes: 7 },
+            "asked again after the switch"
+        );
+        setup.install(fetch).await.expect("imports");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert_eq!(
+            setup.image().as_deref(),
+            Some("draggy-sandbox:minimal-trixie-20261130-amd64")
+        );
+        assert_eq!(setup.status().await, Status::Ready);
+
+        let error = setup
+            .install_tier(SandboxTier::Full, fetch)
+            .await
+            .expect_err("refused");
+        assert!(
+            error.contains("full sandbox is not published yet"),
+            "{error}"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice stays");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_image_from_before_tiers_stays_minimal_once_standard_is_published() {
+        let machine = fake::Machine::new();
+        let has = images_wslc(&machine);
+        std::fs::write(&has, "draggy-sandbox:minimal-trixie-20261130-amd64\n").expect("writes");
+        let setup = tiered(&machine);
+        assert_eq!(
+            setup.status().await,
+            Status::Ready,
+            "nothing to download again"
+        );
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        assert!(machine.path("data").join("tier.json").is_file());
     }
 
     /// A resumed setup that fails would otherwise download the image again at every start without asking.

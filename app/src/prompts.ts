@@ -167,6 +167,12 @@ export const COMMAND_PLACE_PROMPTS = {
   mac: `Environment: macOS. Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot. Unless the user turned approvals off, each one waits for their approval. If the user asks whether commands are sandboxed, say no: Draggy has no command sandbox on this Mac.`,
 } as const;
 
+/** Added to the VM note: the tools its tier pre-loads, also listed in /etc/draggy-tools.json in Standard and Full, so
+ * the model does not spend turns probing for them. */
+export function vmToolsPrompt(packages: string[]): string {
+  return `Pre-installed in the VM (Debian package names): ${packages.join(", ")}.`;
+}
+
 /** Added to the VM note: what the sandbox network lets through, so a refused connection does not look like an outage. */
 export const VM_NETWORK_PROMPTS = {
   on: `Only http and https to ports 80 and 443 leave the VM, through the proxy in HTTP_PROXY and HTTPS_PROXY, so use https URLs, git remotes included; ssh, raw sockets, ping and DNS lookups by hand fail, and addresses on the local network are refused.`,
@@ -373,7 +379,8 @@ export function buildSystemPrompt(
     const sandbox = environment.commandSandbox;
     // A chat without a project always gets a VM with no network, whatever the setting says.
     const network = VM_NETWORK_PROMPTS[environment.sandboxNetwork && !environment.chatFolder ? "on" : "off"];
-    if (sandbox) parts.push(sandbox === "vm" ? `${COMMAND_PLACE_PROMPTS.vm} ${network}` : COMMAND_PLACE_PROMPTS[sandbox]);
+    const tools = environment.sandboxTools?.length ? ` ${vmToolsPrompt(environment.sandboxTools)}` : "";
+    if (sandbox) parts.push(sandbox === "vm" ? `${COMMAND_PLACE_PROMPTS.vm} ${network}${tools}` : COMMAND_PLACE_PROMPTS[sandbox]);
   }
 
   if (environment.libraryReady) parts.push(LIBRARY_PROMPT);

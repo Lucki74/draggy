@@ -22,12 +22,13 @@ use draggy_agent::permissions::PermissionMode;
 use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
 use draggy_tools::app_data;
 use draggy_tools::vm::git_guard::{GitGuard, STATE_FILE};
+use draggy_tools::vm::setup::SandboxTier;
 
 use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
        draggy acp [options]
-       draggy sandbox [install [--from <dir>]]
+       draggy sandbox [install [--tier <tier>] [--from <dir>] | tier [<tier>]]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
 
@@ -38,7 +39,8 @@ the agent. The editor sends the prompts and the project folder, and answers the 
 `draggy sandbox` says where commands run. `draggy sandbox install` downloads the guest's image and sets up the VM
 that commands then run in: a libkrun VM on Linux, a Virtualization.framework VM on an Apple silicon Mac, a WSL
 container on Windows, where it first installs WSL if it is missing, after asking, and Windows then needs a restart.
---from takes the same files from a folder instead.
+--from takes the same files from a folder instead. The image comes in tiers of pre-loaded tools: minimal, standard
+and full. --tier picks one, and `draggy sandbox tier` lists them or picks one for the next install without downloading.
 
 Options:
   -p, --provider <id>    Catalog provider id (default: ollama)
@@ -85,10 +87,18 @@ enum Command {
     Version,
     Run(Box<RunOptions>),
     Acp(Box<RunOptions>),
-    Sandbox {
-        install: bool,
+    Sandbox(SandboxCommand),
+}
+
+#[derive(Debug, PartialEq)]
+enum SandboxCommand {
+    Status,
+    Install {
         from: Option<PathBuf>,
+        tier: Option<SandboxTier>,
     },
+    /// Lists the tiers, or with one picks it for the next install.
+    Tier(Option<SandboxTier>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -341,24 +351,36 @@ fn parse_args(
     })
 }
 
+const SANDBOX_USAGE: &str = "Use `draggy sandbox`, `draggy sandbox install [--tier <tier>] [--from <dir>]` or `draggy sandbox tier [<tier>]`.";
+
 fn sandbox_args(args: &[String]) -> Result<Command, String> {
-    match args {
-        [] => Ok(Command::Sandbox {
-            install: false,
-            from: None,
-        }),
-        [install] if install == "install" => Ok(Command::Sandbox {
-            install: true,
-            from: None,
-        }),
-        [install, flag, folder] if install == "install" && flag == "--from" => {
-            Ok(Command::Sandbox {
-                install: true,
-                from: Some(PathBuf::from(folder)),
-            })
+    let command = match args {
+        [] => SandboxCommand::Status,
+        [tier] if tier == "tier" => SandboxCommand::Tier(None),
+        [tier, name] if tier == "tier" => SandboxCommand::Tier(Some(sandbox_tier(name)?)),
+        [install, flags @ ..] if install == "install" => {
+            let (mut from, mut tier) = (None, None);
+            let mut flags = flags.iter();
+            while let Some(flag) = flags.next() {
+                let value = flags.next();
+                match (flag.as_str(), value) {
+                    ("--from", Some(folder)) if from.is_none() => {
+                        from = Some(PathBuf::from(folder));
+                    }
+                    ("--tier", Some(name)) if tier.is_none() => tier = Some(sandbox_tier(name)?),
+                    _ => return Err(SANDBOX_USAGE.to_owned()),
+                }
+            }
+            SandboxCommand::Install { from, tier }
         }
-        _ => Err("Use `draggy sandbox` or `draggy sandbox install [--from <dir>]`.".to_owned()),
-    }
+        _ => return Err(SANDBOX_USAGE.to_owned()),
+    };
+    Ok(Command::Sandbox(command))
+}
+
+fn sandbox_tier(name: &str) -> Result<SandboxTier, String> {
+    SandboxTier::parse(name)
+        .ok_or_else(|| format!("Unknown sandbox tier `{name}`: use minimal, standard or full."))
 }
 
 /// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
@@ -404,7 +426,7 @@ fn main() -> ExitCode {
         eprintln!("draggy: {message}");
         return ExitCode::FAILURE;
     }
-    if let Ok(Command::Run(_) | Command::Acp(_) | Command::Sandbox { .. }) = &command {
+    if let Ok(Command::Run(_) | Command::Acp(_) | Command::Sandbox(_)) = &command {
         start_log();
     }
     match command {
@@ -418,10 +440,10 @@ fn main() -> ExitCode {
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
         Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
-        Ok(Command::Sandbox { install, from }) => ExitCode::from(if install {
-            sandbox::install(from.as_deref())
-        } else {
-            sandbox::status()
+        Ok(Command::Sandbox(command)) => ExitCode::from(match command {
+            SandboxCommand::Status => sandbox::status(),
+            SandboxCommand::Install { from, tier } => sandbox::install(from.as_deref(), tier),
+            SandboxCommand::Tier(tier) => sandbox::tier(tier),
         }),
         Err(message) => {
             eprintln!("draggy: {message}\n\n{}", usage());
@@ -456,22 +478,55 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_takes_install_and_a_folder() {
+    fn sandbox_takes_install_a_folder_and_a_tier() {
+        let install = |from: Option<&str>, tier| {
+            Ok(Command::Sandbox(SandboxCommand::Install {
+                from: from.map(PathBuf::from),
+                tier,
+            }))
+        };
         assert_eq!(
             parse(&["sandbox"]),
-            Ok(Command::Sandbox {
-                install: false,
-                from: None
-            })
+            Ok(Command::Sandbox(SandboxCommand::Status))
         );
+        assert_eq!(parse(&["sandbox", "install"]), install(None, None));
         assert_eq!(
             parse(&["sandbox", "install", "--from", "dl"]),
-            Ok(Command::Sandbox {
-                install: true,
-                from: Some(PathBuf::from("dl"))
-            })
+            install(Some("dl"), None)
         );
-        assert!(parse(&["sandbox", "remove"]).is_err());
+        assert_eq!(
+            parse(&["sandbox", "install", "--tier", "Standard", "--from", "dl"]),
+            install(Some("dl"), Some(SandboxTier::Standard))
+        );
+        assert_eq!(
+            parse(&["sandbox", "install", "--from", "dl", "--tier", "full"]),
+            install(Some("dl"), Some(SandboxTier::Full))
+        );
+        assert_eq!(
+            parse(&["sandbox", "tier"]),
+            Ok(Command::Sandbox(SandboxCommand::Tier(None)))
+        );
+        assert_eq!(
+            parse(&["sandbox", "tier", "minimal"]),
+            Ok(Command::Sandbox(SandboxCommand::Tier(Some(
+                SandboxTier::Minimal
+            ))))
+        );
+        let unknown = parse(&["sandbox", "install", "--tier", "office"]).expect_err("unknown");
+        assert!(
+            unknown.contains("Unknown sandbox tier `office`"),
+            "{unknown}"
+        );
+        for wrong in [
+            &["sandbox", "remove"][..],
+            &["sandbox", "install", "--tier"],
+            &["sandbox", "install", "--from", "a", "--from", "b"],
+            &["sandbox", "install", "--tier", "full", "--tier", "minimal"],
+            &["sandbox", "install", "--network", "on"],
+            &["sandbox", "tier", "full", "now"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
         assert!(options(&["run", "hi", "-m", "q", "--network"]).network);
         assert!(!options(&["run", "hi", "-m", "q"]).network);
     }

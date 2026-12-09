@@ -109,7 +109,7 @@ import { sameGeneration, startingEffort, useChatGeneration, type Generation } fr
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
-import { commandSandbox, refreshSandbox, useSandbox, useVmBoot } from "./sandbox";
+import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
@@ -398,6 +398,7 @@ export default function AppShell({
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),
     sandboxNetwork: effectiveSettings.sandboxNetwork === true,
+    sandboxTools: sandboxTools(sandbox.status),
     canElevate:
       mode === "code" && permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,

@@ -1598,8 +1598,22 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-/** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
-export type SandboxStatus =
+/** The sets of tools a sandbox image comes with: Minimal is the developer basics, Standard and Full add more. */
+export type SandboxTierId = "minimal" | "standard" | "full";
+
+/** One tier as the pin describes it, with no network call. */
+export interface SandboxTierInfo {
+  id: SandboxTierId;
+  /** The Debian packages the image is built with. */
+  packages: string[];
+  /** The download for this computer, or null while the tier is not published for it. */
+  downloadBytes: number | null;
+  pinned: boolean;
+}
+
+/** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. Every other
+ * state names the chosen tier, the one booted once ready, and all tiers. */
+export type SandboxStatus = (
   | { state: "loading" }
   /** An Intel Mac, which has no sandbox. */
   | { state: "macos" }
@@ -1625,7 +1639,8 @@ export type SandboxStatus =
         | "restartPending";
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string };
+  | { state: "failed"; error: string }
+) & { selectedTier?: SandboxTierId; tier?: SandboxTierId | null; tiers?: SandboxTierInfo[] };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -2317,6 +2332,8 @@ declare global {
         image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
         install: () => Promise<{ success: boolean; error?: string }>;
+        /** Picks the tier the next install downloads, without downloading. A tier not published yet is refused. */
+        setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
         installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
         /** Boots the VM of the chat's folder ahead of its first command. */

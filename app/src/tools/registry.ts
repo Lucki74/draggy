@@ -60,6 +60,8 @@ export interface ToolEnvironment {
   commandSandbox?: CommandSandbox;
   /** Whether the VM gets the network through the proxy, as the setting says. */
   sandboxNetwork?: boolean;
+  /** The Debian packages the VM's image comes with, its tier's, once the VM is ready. */
+  sandboxTools?: string[];
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;
   /** Whether the chat model can read pictures, which is what lets it look at one of the chat's images. */

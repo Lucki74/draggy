@@ -1,4 +1,5 @@
-//! What every OS's setup shares: the pinned image, the checked download, and why no VM can start.
+//! What every OS's setup shares: the pinned image of each tier, the chosen tier, the checked download, and why no VM
+//! can start.
 
 use std::future::Future;
 use std::io::{self, Read};
@@ -12,6 +13,8 @@ const IMAGE_PIN: &str = include_str!("../../../../../app/scripts/sandbox-image-p
 const VZ_PIN: &str = include_str!("../../../../../app/scripts/sandbox-vz-pin.json");
 const PACKAGE: &str = include_str!("../../../../../app/package.json");
 const RELEASES: &str = "https://github.com/Lucki74/draggy/releases";
+/// The tier the user chose, beside the images, so the app and the CLI boot the same one.
+const TIER_FILE: &str = "tier.json";
 
 #[derive(Deserialize)]
 struct Package {
@@ -33,12 +36,81 @@ struct ImageBuild {
     disk: Pinned,
 }
 
+/// One tier: what it installs and its builds, whose fields stay empty until the tier is published.
+#[derive(Deserialize)]
+struct TierPin {
+    packages: Vec<String>,
+    amd64: ImageBuild,
+    arm64: ImageBuild,
+}
+
+#[derive(Deserialize)]
+struct Tiers {
+    minimal: TierPin,
+    standard: TierPin,
+    full: TierPin,
+}
+
 #[derive(Deserialize)]
 struct ImagePin {
     snapshot: String,
     suite: String,
-    amd64: ImageBuild,
-    arm64: ImageBuild,
+    tiers: Tiers,
+}
+
+impl ImagePin {
+    fn tier(&self, tier: SandboxTier) -> &TierPin {
+        match tier {
+            SandboxTier::Minimal => &self.tiers.minimal,
+            SandboxTier::Standard => &self.tiers.standard,
+            SandboxTier::Full => &self.tiers.full,
+        }
+    }
+}
+
+/// Which tools the guest image comes with. Minimal is the image from before tiers; Standard and Full add tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxTier {
+    #[default]
+    Minimal,
+    Standard,
+    Full,
+}
+
+impl SandboxTier {
+    pub const ALL: [Self; 3] = [Self::Minimal, Self::Standard, Self::Full];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Standard => "standard",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|tier| tier.as_str().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
+/// A tier as Setup and Settings show it, read from the pin with no network call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TierInfo {
+    pub id: SandboxTier,
+    /// The Debian packages the image is built with, which its `/etc/draggy-tools.json` lists too.
+    pub packages: Vec<String>,
+    /// The download for this machine, or None while the tier is not published for it.
+    pub download_bytes: Option<u64>,
+    pub pinned: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedTier {
+    tier: SandboxTier,
 }
 
 /// A file the vz pin names by its key.
@@ -152,27 +224,151 @@ fn arch() -> Option<&'static str> {
     }
 }
 
-/// The pinned image file of `kind` for this machine's architecture, unless none is pinned for it.
-pub fn pinned(kind: ImageKind) -> Option<Download> {
-    let arch = arch()?;
-    let pin: ImagePin = serde_json::from_str(IMAGE_PIN).ok()?;
+/// Each tier's image of one kind for this machine, as pinned, and the choice between them saved beside the images.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Catalog {
+    /// In the order of `SandboxTier::ALL`; a download is None while its tier is not published for this machine.
+    entries: Vec<(TierInfo, Option<Download>)>,
+}
+
+impl Catalog {
+    /// The pin's images of `kind` for this machine's architecture.
+    pub fn pinned(kind: ImageKind) -> Self {
+        match serde_json::from_str::<ImagePin>(IMAGE_PIN) {
+            Ok(pin) => Self::from_pin(&pin, arch(), kind),
+            Err(_) => Self {
+                entries: Vec::new(),
+            },
+        }
+    }
+
+    fn from_pin(pin: &ImagePin, arch: Option<&str>, kind: ImageKind) -> Self {
+        let entries = SandboxTier::ALL
+            .into_iter()
+            .map(|tier| {
+                let download = arch.and_then(|arch| pinned_in(pin, arch, tier, kind));
+                let info = TierInfo {
+                    id: tier,
+                    packages: pin.tier(tier).packages.clone(),
+                    download_bytes: download.as_ref().map(|download| download.size),
+                    pinned: download.is_some(),
+                };
+                (info, download)
+            })
+            .collect();
+        Self { entries }
+    }
+
+    /// For tests: `tier` is published as `download`, or with None no longer published.
+    #[cfg(test)]
+    pub(crate) fn with(mut self, tier: SandboxTier, download: Option<Download>) -> Self {
+        if let Some((info, entry)) = self.entries.iter_mut().find(|(info, _)| info.id == tier) {
+            info.download_bytes = download.as_ref().map(|download| download.size);
+            info.pinned = download.is_some();
+            *entry = download;
+        }
+        self
+    }
+
+    /// For tests: only Minimal is published, as `download`.
+    #[cfg(test)]
+    pub(crate) fn only(download: Download) -> Self {
+        Self::pinned(ImageKind::Disk)
+            .with(SandboxTier::Standard, None)
+            .with(SandboxTier::Full, None)
+            .with(SandboxTier::Minimal, Some(download))
+    }
+
+    /// The image of `tier`, unless it is not published for this machine.
+    pub fn download(&self, tier: SandboxTier) -> Option<Download> {
+        self.entries
+            .iter()
+            .find(|(info, _)| info.id == tier)
+            .and_then(|(_, download)| download.clone())
+    }
+
+    /// Every tier with its packages and, once published for this machine, its download size.
+    pub fn tiers(&self) -> Vec<TierInfo> {
+        self.entries.iter().map(|(info, _)| info.clone()).collect()
+    }
+
+    /// The tier a new sandbox gets: Standard once it is published for this machine, else the first tier that is.
+    pub fn default_tier(&self) -> SandboxTier {
+        let published = |tier: SandboxTier| self.download(tier).is_some();
+        if published(SandboxTier::Standard) {
+            return SandboxTier::Standard;
+        }
+        SandboxTier::ALL
+            .into_iter()
+            .find(|&tier| published(tier))
+            .unwrap_or_default()
+    }
+
+    /// The tier saved in `dir`, unless none was or this build does not publish it for this machine.
+    pub fn saved(&self, dir: &Path) -> Option<SandboxTier> {
+        let text = std::fs::read_to_string(dir.join(TIER_FILE)).ok()?;
+        let tier = serde_json::from_str::<SavedTier>(&text).ok()?.tier;
+        self.download(tier).is_some().then_some(tier)
+    }
+
+    /// The tier to set up and boot: the saved one, else Minimal when `has_minimal` finds an image from before tiers,
+    /// so an existing sandbox is not downloaded again, else the default.
+    pub fn chosen(&self, dir: &Path, has_minimal: impl FnOnce(&Download) -> bool) -> SandboxTier {
+        if let Some(saved) = self.saved(dir) {
+            return saved;
+        }
+        let default = self.default_tier();
+        match self.download(SandboxTier::Minimal) {
+            Some(minimal) if default != SandboxTier::Minimal && has_minimal(&minimal) => {
+                SandboxTier::Minimal
+            }
+            _ => default,
+        }
+    }
+
+    /// Saves `tier` in `dir` as the one to set up and boot. A tier with no image here is refused rather than set up
+    /// as another.
+    pub fn save(&self, dir: &Path, tier: SandboxTier) -> Result<(), String> {
+        if self.download(tier).is_none() {
+            return Err(not_published(tier));
+        }
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        let body = serde_json::to_string(&SavedTier { tier }).map_err(|error| error.to_string())?;
+        let part = dir.join(format!("{TIER_FILE}.part"));
+        std::fs::write(&part, body).map_err(|error| error.to_string())?;
+        std::fs::rename(&part, dir.join(TIER_FILE)).map_err(|error| {
+            let _ = std::fs::remove_file(&part);
+            error.to_string()
+        })
+    }
+}
+
+fn not_published(tier: SandboxTier) -> String {
+    format!(
+        "The {} sandbox is not published yet for this computer, so nothing was downloaded.",
+        tier.as_str()
+    )
+}
+
+fn pinned_in(pin: &ImagePin, arch: &str, tier: SandboxTier, kind: ImageKind) -> Option<Download> {
+    let entry = pin.tier(tier);
     let build = if arch == "amd64" {
-        pin.amd64
+        &entry.amd64
     } else {
-        pin.arm64
+        &entry.arm64
     };
     let file = match kind {
-        ImageKind::Tarball => build.tarball,
-        ImageKind::Disk => build.disk,
+        ImageKind::Tarball => &build.tarball,
+        ImageKind::Disk => &build.disk,
     };
-    if file.file.is_empty() {
+    if file.file.is_empty() || file.sha256.is_empty() {
         return None;
     }
     let legacy_release = format!("sandbox-image-{}", pin.snapshot);
     Some(release_file(
-        file.file,
+        file.file.clone(),
         file.size,
-        file.sha256,
+        file.sha256.clone(),
         &legacy_release,
     ))
 }
@@ -331,7 +527,9 @@ mod tests {
             (ImageKind::Disk, ".ext4.zst"),
             (ImageKind::Tarball, ".tar.zst"),
         ] {
-            let image = pinned(kind).expect("pinned");
+            let image = Catalog::pinned(kind)
+                .download(SandboxTier::Minimal)
+                .expect("pinned");
             assert!(image.file.ends_with(end), "{}", image.file);
             assert!(!image.file.ends_with(".ext4.zst") || kind == ImageKind::Disk);
             let mut urls = vec![image.url];
@@ -431,7 +629,8 @@ mod tests {
         let (name, suite) = image_name().expect("pinned");
         assert!(name.starts_with(&format!("{suite}-")), "{name}");
         assert!(
-            pinned(ImageKind::Disk)
+            Catalog::pinned(ImageKind::Disk)
+                .download(SandboxTier::Minimal)
                 .expect("pinned")
                 .file
                 .contains(&name),
@@ -456,5 +655,236 @@ mod tests {
             assert_eq!(download.sha256.len(), 64);
             assert!(download.size > 0);
         }
+    }
+
+    fn real_pin() -> ImagePin {
+        serde_json::from_str(IMAGE_PIN).expect("pin")
+    }
+
+    fn made_up(tier: SandboxTier, size: u64) -> Download {
+        Download {
+            url: format!("https://example.invalid/{}.ext4.zst", tier.as_str()),
+            fallbacks: Vec::new(),
+            file: format!(
+                "draggy-sandbox-{}-trixie-20261130-amd64.ext4.zst",
+                tier.as_str()
+            ),
+            size,
+            sha256: "b".repeat(64),
+        }
+    }
+
+    #[test]
+    fn minimal_keeps_the_files_published_before_tiers() {
+        for kind in [ImageKind::Disk, ImageKind::Tarball] {
+            let image = Catalog::pinned(kind)
+                .download(SandboxTier::Minimal)
+                .expect("pinned");
+            assert!(
+                image.file.starts_with("draggy-sandbox-trixie-"),
+                "{}",
+                image.file
+            );
+        }
+        let pin = real_pin();
+        let minimal = &pin.tiers.minimal;
+        for (file, sha256) in [
+            (
+                &minimal.amd64.tarball,
+                "d9b1b5f865c58a963447af209d8b50fe74200d856693c015fc82cf0896e6802b",
+            ),
+            (
+                &minimal.amd64.disk,
+                "e801481c36fae2f17b71a3e17e40b781b3dfd16f5a5daab316068b07f1fcdd9f",
+            ),
+            (
+                &minimal.arm64.tarball,
+                "65bc0b2529b248a97ad3f20882d0b4073c8bdacec3fa59c9afc583551de7eee6",
+            ),
+            (
+                &minimal.arm64.disk,
+                "acf3aa9ac478940a35ed337887656106b963feb1a622439c4195eefc1e2509d5",
+            ),
+        ] {
+            assert_eq!(file.sha256, sha256, "{}", file.file);
+        }
+    }
+
+    #[test]
+    fn each_tier_lists_its_packages_and_only_a_published_one_has_a_size() {
+        for arch in ["amd64", "arm64"] {
+            for kind in [ImageKind::Disk, ImageKind::Tarball] {
+                let tiers = Catalog::from_pin(&real_pin(), Some(arch), kind).tiers();
+                assert_eq!(
+                    tiers.iter().map(|tier| tier.id).collect::<Vec<_>>(),
+                    SandboxTier::ALL
+                );
+                for tier in &tiers {
+                    assert_eq!(tier.download_bytes.is_some(), tier.pinned, "{:?}", tier.id);
+                    assert!(
+                        tier.packages.iter().any(|name| name == "git"),
+                        "{:?}",
+                        tier.id
+                    );
+                }
+                assert!(tiers[0].pinned);
+                let has =
+                    |index: usize, name: &str| tiers[index].packages.iter().any(|p| p == name);
+                assert!(!has(0, "ffmpeg") && has(1, "ffmpeg") && has(2, "ffmpeg"));
+                assert!(has(1, "pandoc") && has(1, "python3-pandas"));
+                assert!(!has(1, "libreoffice-writer-nogui") && has(2, "libreoffice-writer-nogui"));
+            }
+        }
+        let nowhere = Catalog::from_pin(&real_pin(), None, ImageKind::Disk);
+        assert!(nowhere.tiers().iter().all(|tier| !tier.pinned));
+        assert_eq!(nowhere.default_tier(), SandboxTier::Minimal);
+    }
+
+    #[test]
+    fn standard_is_the_default_once_published_and_full_never_is() {
+        let pin = real_pin();
+        let catalog = Catalog::from_pin(&pin, Some("amd64"), ImageKind::Disk)
+            .with(SandboxTier::Standard, None)
+            .with(SandboxTier::Full, None);
+        assert_eq!(catalog.default_tier(), SandboxTier::Minimal);
+        let full = catalog
+            .clone()
+            .with(SandboxTier::Full, Some(made_up(SandboxTier::Full, 900)));
+        assert_eq!(full.default_tier(), SandboxTier::Minimal);
+        let standard = full.with(
+            SandboxTier::Standard,
+            Some(made_up(SandboxTier::Standard, 400)),
+        );
+        assert_eq!(standard.default_tier(), SandboxTier::Standard);
+        assert_eq!(standard.tiers()[1].download_bytes, Some(400));
+        let only_full = Catalog::from_pin(&pin, Some("amd64"), ImageKind::Disk)
+            .with(SandboxTier::Minimal, None)
+            .with(SandboxTier::Standard, None)
+            .with(SandboxTier::Full, Some(made_up(SandboxTier::Full, 900)));
+        assert_eq!(
+            only_full.default_tier(),
+            SandboxTier::Full,
+            "the first published one"
+        );
+    }
+
+    #[test]
+    fn a_published_tier_has_its_own_files_and_the_same_fallbacks() {
+        let mut pin = real_pin();
+        pin.tiers.full.arm64.disk = Pinned {
+            file: "draggy-sandbox-full-trixie-20261130-arm64.ext4.zst".into(),
+            size: 400,
+            sha256: "b".repeat(64),
+        };
+        let full = Catalog::from_pin(&pin, Some("arm64"), ImageKind::Disk)
+            .download(SandboxTier::Full)
+            .expect("pinned");
+        assert_eq!(
+            full.file,
+            "draggy-sandbox-full-trixie-20261130-arm64.ext4.zst"
+        );
+        assert_eq!(
+            full.fallbacks.last().expect("legacy release"),
+            &format!(
+                "{BASE}/download/sandbox-image-20261130T000000Z/{}",
+                full.file
+            )
+        );
+        // A tier named for one architecture only is not published for the other.
+        assert!(
+            Catalog::from_pin(&pin, Some("amd64"), ImageKind::Disk)
+                .download(SandboxTier::Full)
+                .is_none_or(|download| download.sha256 != "b".repeat(64))
+        );
+        // A file with no hash yet is not published.
+        pin.tiers.full.arm64.disk.sha256.clear();
+        assert!(
+            Catalog::from_pin(&pin, Some("arm64"), ImageKind::Disk)
+                .download(SandboxTier::Full)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_tier_is_parsed_by_name_only() {
+        assert_eq!(
+            SandboxTier::parse(" Standard "),
+            Some(SandboxTier::Standard)
+        );
+        assert_eq!(SandboxTier::parse("full"), Some(SandboxTier::Full));
+        assert_eq!(SandboxTier::parse("office"), None);
+        assert_eq!(
+            serde_json::to_value(SandboxTier::Minimal).expect("json"),
+            serde_json::json!("minimal")
+        );
+    }
+
+    #[test]
+    fn the_choice_is_saved_and_an_unpublished_tier_is_refused() {
+        let dir = tempfile::tempdir().expect("dir");
+        let catalog = Catalog::pinned(ImageKind::Disk)
+            .with(
+                SandboxTier::Standard,
+                Some(made_up(SandboxTier::Standard, 400)),
+            )
+            .with(SandboxTier::Full, None);
+        assert_eq!(catalog.saved(dir.path()), None);
+        assert_eq!(catalog.chosen(dir.path(), |_| false), SandboxTier::Standard);
+        catalog
+            .save(dir.path(), SandboxTier::Minimal)
+            .expect("saves");
+        assert_eq!(catalog.chosen(dir.path(), |_| false), SandboxTier::Minimal);
+        assert!(!dir.path().join("tier.json.part").exists());
+
+        let refused = catalog
+            .save(dir.path(), SandboxTier::Full)
+            .expect_err("refused");
+        assert!(
+            refused.contains("full sandbox is not published yet"),
+            "{refused}"
+        );
+        assert_eq!(
+            catalog.saved(dir.path()),
+            Some(SandboxTier::Minimal),
+            "the choice stays"
+        );
+
+        // Saved by a build that published Full: this one has no image for it, so the default boots instead.
+        std::fs::write(dir.path().join("tier.json"), r#"{"tier":"full"}"#).expect("writes");
+        assert_eq!(catalog.saved(dir.path()), None);
+        assert_eq!(catalog.chosen(dir.path(), |_| false), SandboxTier::Standard);
+        std::fs::write(dir.path().join("tier.json"), "not json").expect("writes");
+        assert_eq!(catalog.saved(dir.path()), None);
+    }
+
+    #[test]
+    fn an_image_from_before_tiers_stays_minimal_only_when_nothing_was_saved() {
+        let dir = tempfile::tempdir().expect("dir");
+        let catalog = Catalog::pinned(ImageKind::Disk).with(
+            SandboxTier::Standard,
+            Some(made_up(SandboxTier::Standard, 400)),
+        );
+        let chosen = catalog.chosen(dir.path(), |minimal| {
+            minimal.file.starts_with("draggy-sandbox-trixie-")
+        });
+        assert_eq!(chosen, SandboxTier::Minimal);
+        catalog
+            .save(dir.path(), SandboxTier::Standard)
+            .expect("saves");
+        assert_eq!(
+            catalog.chosen(dir.path(), |_| panic!(
+                "a saved choice is not second-guessed"
+            )),
+            SandboxTier::Standard
+        );
+        // With only Minimal published there is nothing to keep it from, so nothing is looked at.
+        let fresh = tempfile::tempdir().expect("dir");
+        let only_minimal = catalog
+            .with(SandboxTier::Standard, None)
+            .with(SandboxTier::Full, None);
+        assert_eq!(
+            only_minimal.chosen(fresh.path(), |_| panic!("not asked")),
+            SandboxTier::Minimal
+        );
     }
 }

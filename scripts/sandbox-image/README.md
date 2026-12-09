@@ -1,10 +1,18 @@
 # Sandbox image
 
-`build.sh` builds the Debian guest that the command sandbox will boot: Debian trixie with git, build-essential, python3, Node and npm, for amd64 and arm64. The app does not download or use it yet.
+`build.sh` builds the Debian guest that the command sandbox boots, Debian trixie for amd64 and arm64, in three tiers of pre-loaded tools:
 
-The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261130-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261130-amd64.ext4.zst`. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
+- `minimal`: git, build-essential, python3, Node and npm.
+- `standard`: Minimal plus pandoc, ffmpeg, ImageMagick, Tesseract, SQLite and Python libraries for data, charts and documents.
+- `full`: Standard plus LibreOffice without its GUI, Graphviz and more fonts.
 
-Everything comes from [app/scripts/sandbox-image-pin.json](../../app/scripts/sandbox-image-pin.json): the snapshot.debian.org timestamp, the package list, the Debian image that runs mmdebstrap, and the name, size and SHA-256 of each built file, with the disk's under `disk`. The build sets `SOURCE_DATE_EPOCH` to the snapshot time, so two builds from the same pin give the same bytes.
+The user picks a tier in Setup, in Settings or with `draggy sandbox tier <tier>`, and the app downloads only that tier. A tier whose files are not pinned yet shows as not published and cannot be picked.
+
+The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261130-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261130-amd64.ext4.zst`. Standard and Full put the tier in the name, as in `draggy-sandbox-standard-trixie-20261130-amd64.ext4.zst`; Minimal keeps the name it had before tiers. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
+
+Everything comes from [app/scripts/sandbox-image-pin.json](../../app/scripts/sandbox-image-pin.json): the snapshot.debian.org timestamp, the Debian image that runs mmdebstrap, and under `tiers.<tier>` each tier's package list and the name, size and SHA-256 of each built file, at `tiers.<tier>.<arch>` with the disk's under `disk`.
+
+Standard and Full also carry `/etc/draggy-tools.json`, which names the tier, the snapshot and the sorted package list. Minimal has no such file, so its bytes stay the same as before tiers. The app tells the model which packages its tier pre-loads from the pin, not from this file. The build sets `SOURCE_DATE_EPOCH` to the snapshot time, so two builds from the same pin give the same bytes.
 
 ## The ext4 disk
 
@@ -14,11 +22,11 @@ It uses Debian trixie's default ext4 features (`has_journal ext_attr resize_inod
 
 Setup should use it like this:
 
-1. Download `draggy-sandbox-<suite>-<date>-<arch>.ext4.zst` from the build release and check its size and SHA-256 against `<arch>.disk` in the pin.
+1. Download the chosen tier's `.ext4.zst` from the build release and check its size and SHA-256 against `tiers.<tier>.<arch>.disk` in the pin.
 2. Unpack it with `zstd -d --sparse <file> -o root.ext4`. With `--sparse`, zstd writes the empty part of the file system as holes, so the disk takes about 800 MB on disk. Without it, zstd 1.5.5 (Ubuntu 24.04) and 1.5.7 write all 8 GiB.
 3. Give `root.ext4` to the VM backend.
 
-For the 20261130 snapshot:
+For Minimal at the 20261130 snapshot:
 
 | | amd64 | arm64 |
 | --- | --- | --- |
@@ -33,7 +41,8 @@ To check a disk by hand, run `e2fsck -fn root.ext4`; it reports no errors and le
 You need Docker and Node. The build runs mmdebstrap as root inside a privileged container, so it works without sudo for any user who can run Docker. Build on a machine of the target architecture.
 
 ```bash
-bash scripts/sandbox-image/build.sh amd64 out
+bash scripts/sandbox-image/build.sh amd64 out            # minimal
+bash scripts/sandbox-image/build.sh amd64 out standard
 sha256sum out/*.zst
 ```
 
@@ -41,20 +50,22 @@ It prints the unpacked and compressed sizes. Each file must stay under 500 MB co
 
 ## Check that the build is reproducible
 
-The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside a Release run whose previous build release lacks the pinned files. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
+The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each tier for each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. A tier whose pin fields are empty skips the pin check. It runs on pull requests that touch the pipeline, by hand from the Actions tab, and inside a Release run whose previous build release lacks the pinned files. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
 
 To compare by hand, build twice into two folders and compare the hashes.
 
 ## Update the pin
 
-1. Change `snapshot` to a newer timestamp, or change `packages`.
-2. Empty the `file`, `size` and `sha256` fields of both architectures and of their `disk`, so the workflow skips the pin check.
-3. Run the workflow on the branch. The Compare step prints the file name, size and SHA-256 of each file, the disk's under `<arch>.disk`.
+1. Change `snapshot` to a newer timestamp, or change a tier's `packages`.
+2. Empty the `file`, `size` and `sha256` fields of both architectures and of their `disk` in every tier the change touches, so the workflow skips the pin check. A new snapshot touches all three.
+3. Run the workflow on the branch. The Compare step prints the file name, size and SHA-256 of each file under its key, `tiers.<tier>.<arch>` and `tiers.<tier>.<arch>.disk`.
 4. Write them into the pin. The next run then checks every build against it.
+
+To publish Standard or Full for the first time, do steps 3 and 4 for that tier alone. Once its files are pinned, the Release workflow ships them, the app offers the tier, and Setup preselects Standard for a new sandbox. A sandbox set up before keeps its tier.
 
 ## Publish
 
-The Release workflow attaches both tarballs and both disks to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and set a sandbox up from them with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
+The Release workflow attaches the tarballs and disks of every pinned tier to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and set a sandbox up from them with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
 
 ## Boot it with libkrun (Linux)
 

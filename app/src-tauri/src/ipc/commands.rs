@@ -24,6 +24,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
+    register!(registry, "sandbox:setTier" => sandbox_set_tier);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
@@ -67,6 +68,12 @@ async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 /// Downloads the sandbox. The renderer calls it only after the user agreed to the download.
 async fn sandbox_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// Picks the sandbox tier the next install downloads. Nothing is downloaded here.
+async fn sandbox_set_tier(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let tier = text(args.first());
+    Ok(vm::set_tier(&data_dir(&app), resource_dir(&app).as_deref(), &tier).await)
 }
 
 /// Installs WSL on Windows, behind its administrator prompt. The renderer calls it only after the user agreed.

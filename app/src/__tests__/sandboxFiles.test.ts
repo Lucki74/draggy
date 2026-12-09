@@ -18,18 +18,27 @@ const temp = () => {
 afterEach(() => made.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
 type Entry = { file: string; size: number; sha256: string };
+type Build = Entry & { disk: Entry };
 type Pins = {
-  image: Record<"amd64" | "arm64", Entry & { disk: Entry }>;
+  image: { tiers: Record<"minimal" | "standard" | "full", Record<"amd64" | "arm64", Build>> };
   krun: Record<"amd64" | "arm64" | "source", Entry>;
   vz: { release: string; arm64: Record<string, Entry> };
 };
 
 function pins(edit: (pin: Pins) => void = () => {}) {
   const entry = (file: string) => ({ file, size: file.length, sha256: sha(file) });
+  const unpublished = { file: "", size: 0, sha256: "" };
+  const later = { amd64: { ...unpublished, disk: unpublished }, arm64: { ...unpublished, disk: unpublished } };
   const pin: Pins = {
     image: {
-      amd64: { ...entry("i-amd64.tar.zst"), disk: entry("i-amd64.ext4.zst") },
-      arm64: { ...entry("i-arm64.tar.zst"), disk: entry("i-arm64.ext4.zst") },
+      tiers: {
+        minimal: {
+          amd64: { ...entry("i-amd64.tar.zst"), disk: entry("i-amd64.ext4.zst") },
+          arm64: { ...entry("i-arm64.tar.zst"), disk: entry("i-arm64.ext4.zst") },
+        },
+        standard: later,
+        full: later,
+      },
     },
     krun: { amd64: entry("k-amd64.tar.zst"), arm64: entry("k-arm64.tar.zst"), source: entry("k-src.tar.zst") },
     vz: { release: "sandbox-vz-1", arm64: { Image: entry("Image"), "initramfs.cpio.gz": entry("initramfs.cpio.gz") } },
@@ -83,8 +92,32 @@ describe("sandbox files in a build release", () => {
   });
 
   it("refuses a pin still being bumped, with an empty SHA-256", () => {
-    const bumping = pins((pin) => (pin.image.arm64.disk.sha256 = ""));
+    const bumping = pins((pin) => (pin.image.tiers.minimal.arm64.disk.sha256 = ""));
     expect(checkAndCopy(bumping, artifacts())).toEqual(["i-arm64.ext4.zst has no SHA-256 in its pin"]);
+  });
+
+  it("leaves out a tier that is not published yet and ships one once its files are pinned", () => {
+    const files = (dir: string) => pinnedFiles(dir).map((f: { file: string }) => f.file);
+    expect(files(pins())).not.toContain("");
+    expect(files(pins())).toHaveLength(9);
+    const published = pins((pin) => {
+      pin.image.tiers.standard = {
+        amd64: { file: "s-amd64.tar.zst", size: 15, sha256: sha("s-amd64.tar.zst"), disk: { file: "s-amd64.ext4.zst", size: 16, sha256: sha("s-amd64.ext4.zst") } },
+        arm64: { file: "s-arm64.tar.zst", size: 15, sha256: sha("s-arm64.tar.zst"), disk: { file: "s-arm64.ext4.zst", size: 16, sha256: sha("s-arm64.ext4.zst") } },
+      };
+    });
+    expect(files(published)).toHaveLength(13);
+    expect(checkAndCopy(published, artifacts())).toEqual([
+      "s-amd64.tar.zst found 0 times, not once",
+      "s-amd64.ext4.zst found 0 times, not once",
+      "s-arm64.tar.zst found 0 times, not once",
+      "s-arm64.ext4.zst found 0 times, not once",
+    ]);
+  });
+
+  it("refuses a pin that names a tier's file but has no SHA-256 for it", () => {
+    const half = pins((pin) => (pin.image.tiers.full.amd64 = { ...pin.image.tiers.full.amd64, file: "f-amd64.tar.zst" }));
+    expect(checkAndCopy(half, artifacts())).toContain("f-amd64.tar.zst has no SHA-256 in its pin");
   });
 
   it("refuses a file found twice, since either copy could be the one published", () => {

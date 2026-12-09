@@ -13,7 +13,12 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import LintChecksSection from "./LintChecksSection";
 import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { useSandbox } from "../app/sandbox";
+import { chooseSandboxTier, ensureSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
+import SandboxTierRow from "./SandboxTierRow";
+import { sandboxTierName } from "./sandboxTierText";
+import { formatBytes } from "../formatBytes";
+import { fill } from "../onboarding/text";
+import type { SandboxTierInfo } from "../types";
 
 const NO_LIMIT = "none";
 
@@ -166,12 +171,36 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Whether commands in the sandbox reach the public internet, through Draggy's proxy. Hidden where no sandbox can run. */
+/** The sandbox's pre-loaded tools and whether its commands reach the public internet, through Draggy's proxy. Hidden
+ * where no sandbox can run, as on an Intel Mac; an Apple silicon Mac has both. */
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
-  const { status } = useSandbox();
+  const { status, installing, failure } = useSandbox();
+  const [switching, setSwitching] = useState<SandboxTierInfo | null>(null);
   if (status.state === "loading" || status.state === "macos" || status.state === "unavailable") return null;
+  const tiers = sandboxTiers(status);
+  const selected = status.selectedTier;
+  const language = settings.language;
+  // A set-up sandbox downloads the new tier only after a yes; one not set up yet only remembers the choice.
+  const pick = (tier: SandboxTierInfo) => {
+    if (status.state === "ready") setSwitching(tier);
+    else void chooseSandboxTier(tier.id);
+  };
+  const busy = installing ? t("sandboxSettingUp") : failure ? `${t("sandboxSetupFailed")} ${failure}` : undefined;
   return (
     <Group title={t("sandboxTitle")}>
+      {selected && tiers.length > 0 && (
+        <SandboxTierRow
+          tiers={tiers}
+          value={selected}
+          onChange={(id) => {
+            const tier = tiers.find((info) => info.id === id);
+            if (tier && !installing) pick(tier);
+          }}
+          description={busy}
+          language={language}
+          t={t}
+        />
+      )}
       <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
         <Toggle
           checked={settings.sandboxNetwork === true}
@@ -179,6 +208,23 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
           label={t("sandboxNetwork")}
         />
       </Row>
+      {switching && switching.downloadBytes !== null && (
+        <ConfirmDialog
+          title={fill(t("sandboxTierSwitchTitle"), { tier: sandboxTierName(switching.id, t) })}
+          body={fill(t("sandboxTierSwitchBody"), {
+            tier: sandboxTierName(switching.id, t),
+            size: formatBytes(switching.downloadBytes, language),
+          })}
+          confirmLabel={t("sandboxConfirmDownload")}
+          cancelLabel={t("cancel")}
+          tone="primary"
+          onCancel={() => setSwitching(null)}
+          onConfirm={() => {
+            setSwitching(null);
+            void ensureSandbox(false, switching.id);
+          }}
+        />
+      )}
     </Group>
   );
 }

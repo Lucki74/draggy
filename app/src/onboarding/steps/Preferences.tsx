@@ -9,6 +9,8 @@ import { Icon } from "../../ui/icons/Icon";
 import { Checkbox } from "../../ui/Checkbox";
 import { fill } from "../text";
 import { formatBytes } from "../../formatBytes";
+import SandboxTierRow from "../../settings/SandboxTierRow";
+import type { SandboxTierId, SandboxTierInfo } from "../../types";
 import StepHeader from "./StepHeader";
 
 /** One optional download, sized to this computer, or already on it. */
@@ -19,6 +21,15 @@ export interface ExtraOffer {
 }
 
 export type ExtraKind = "voice" | "library" | "image";
+
+/** The sandbox switch and the tier the setup downloads, which is saved only once the user goes on. */
+export interface SandboxChoice {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  tier: SandboxTierId | null;
+  tiers: SandboxTierInfo[];
+  onTier: (tier: SandboxTierId) => void;
+}
 
 export default function Preferences({
   settings,
@@ -39,8 +50,8 @@ export default function Preferences({
   offers: Record<ExtraKind, ExtraOffer | null>;
   chosen: Record<ExtraKind, boolean>;
   onExtra: (kind: ExtraKind, on: boolean) => void;
-  /** The command sandbox's switch, absent where this computer has none. */
-  sandbox?: { on: boolean; onChange: (on: boolean) => void } | null;
+  /** The command sandbox's switch and its tier, absent where this computer has none. */
+  sandbox?: SandboxChoice | null;
   language: string;
   t: (key: string) => string;
 }) {
@@ -121,6 +132,9 @@ export default function Preferences({
           <Row label={t("onbExtraSandbox")} description={t("onbExtraSandboxHint")}>
             <Toggle label={t("onbExtraSandbox")} checked={sandbox.on} onChange={sandbox.onChange} />
           </Row>
+        )}
+        {sandbox?.on && sandbox.tier && sandbox.tiers.length > 0 && (
+          <SandboxTierRow tiers={sandbox.tiers} value={sandbox.tier} onChange={sandbox.onTier} language={language} t={t} />
         )}
       </Group>
 

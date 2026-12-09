@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
-import type { SandboxGitNotice, SandboxStatus } from "../types";
+import type { SandboxGitNotice, SandboxStatus, SandboxTierId, SandboxTierInfo } from "../types";
 
 export interface SandboxState {
   status: SandboxStatus;
@@ -139,11 +139,46 @@ export function setUpSandbox(): Promise<void> {
   return state.status.state === "needsWsl" ? installWsl() : installSandbox();
 }
 
-/** The first-run setup's step: reads the status, then sets up whatever is missing. Ready, Intel Mac and unavailable
- * sandboxes are left as they are. */
-export async function ensureSandbox(fresh = false): Promise<void> {
+/** The first-run setup's step: reads the status, picks `tier` when given, then sets up whatever is missing. Ready,
+ * Intel Mac and unavailable sandboxes are left as they are, and so is everything when core refuses the tier. */
+export async function ensureSandbox(fresh = false, tier?: SandboxTierId): Promise<void> {
   if (fresh || state.status.state === "loading") await refreshSandbox(fresh);
+  if (tier && !(await chooseSandboxTier(tier))) return;
   if (["missing", "needsWsl", "failed"].includes(state.status.state)) await setUpSandbox();
+}
+
+/** Picks the tier the next setup downloads, without downloading, then reads the status that now names it. False
+ * when core refused it, as for a tier not published yet; `failure` then says why. */
+export async function chooseSandboxTier(tier: SandboxTierId): Promise<boolean> {
+  const api = window.draggy?.sandbox;
+  if (!api) return false;
+  if (state.status.selectedTier === tier) return true;
+  // Checking until the status names the tier, so the setup's line does not flash a failure meanwhile.
+  publish({ checking: true });
+  let answer: { success: boolean; error?: string };
+  try {
+    answer = await api.setTier(tier);
+  } catch (error) {
+    logRendererError("sandbox", "tier choice failed", error);
+    answer = { success: false, error: String(error) };
+  }
+  if (!answer.success) {
+    publish({ checking: false, failure: answer.error ?? "" });
+    return false;
+  }
+  await refreshSandbox();
+  return true;
+}
+
+/** Every tier the status names, for Setup and Settings; empty before the status arrives and on an Intel Mac. */
+export function sandboxTiers(status: SandboxStatus): SandboxTierInfo[] {
+  return status.tiers ?? [];
+}
+
+/** The packages of the tier the VM boots, once it is ready, so the prompt can name the tools already there. */
+export function sandboxTools(status: SandboxStatus): string[] | undefined {
+  if (status.state !== "ready" || !status.tier) return undefined;
+  return sandboxTiers(status).find((tier) => tier.id === status.tier)?.packages;
 }
 
 async function download(api: NonNullable<Window["draggy"]>["sandbox"]): Promise<void> {
