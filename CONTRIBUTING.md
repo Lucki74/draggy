@@ -2,13 +2,15 @@
 
 Draggy is a small project and I have pretty strong opinions about where it goes, so most of this file is about that.
 
-## Open an issue first for big stuff
+## Normal developers
+
+### Open an issue first for big stuff
 
 Bug fixes, translation fixes and small improvements can go straight to a pull request. For a new feature, a new dependency, or anything that changes what happens on first launch, open an issue first. I say no to a lot of reasonable ideas on purpose, and it's better to find that out before you write the code.
 
 Draggy doesn't phone home, collect analytics, ask for an account or send anything anywhere the user didn't ask for. I'll decline any change that weakens that.
 
-## Getting it running
+### Getting it running
 
 You need Node 24 (the version in `app/.nvmrc`, same as CI) and the Rust toolchain for the Tauri shell, plus the system pieces Tauri needs on your platform:
 
@@ -37,7 +39,7 @@ npm run tauri:dev
 
 That stages the sidecar, then starts Vite on port 5173 with hot reload inside the Tauri window.
 
-## Before you open a pull request
+### Before you open a pull request
 
 ```bash
 npm run check
@@ -47,11 +49,11 @@ That runs the typecheck, the linter and the tests. CI runs the same command on e
 
 Tests run without a GPU and without a Tauri window, so keep new logic away from the hardware and the window shell, that way it stays testable.
 
-## Website and docs
+### Website and docs
 
 The website and the docs live in this repo: [websites/www](websites/www) for draggy.org and [websites/docs](websites/docs) for docs.draggy.org. Each has its own README and AGENTS.md.
 
-## Architecture and boundaries
+### Architecture and boundaries
 
 The folder layout is in the [docs](https://docs.draggy.org/development). Two boundaries matter more than the rest:
 
@@ -64,15 +66,33 @@ Pictures come either from a cloud provider the user picked or from stable-diffus
 
 Models too big for memory run on colibri, a second engine managed by the same crate. Its tests use fakes too, so no engine, no GPU and no huge download. Only one local engine runs at a time (`core/crates/engine/src/engine_host.rs`). The user side of all this is on [docs.draggy.org](https://docs.draggy.org).
 
-## Style
+### Style
 
 - Match the file you're editing.
 - Source files use CRLF line endings. ESLint checks the renderer.
 - Don't add a dependency unless you really need it.
 
-## Translations
+### Translations
 
 Draggy is in English, French, Spanish and Russian. CI checks that every language has exactly the keys English has. No machine translation please, and each language keeps its own register (`vous` in French, `tú` in Spanish, `вы` in Russian).
+
+## Vibe coders
+
+This part is for you if an AI agent writes your change. Everything under Normal developers applies to you too; this covers what's different.
+
+Your agent reads [AGENTS.md](AGENTS.md). Claude Code also reads [CLAUDE.md](CLAUDE.md), and Gemini CLI reads [GEMINI.md](GEMINI.md).
+
+Tell it what's wrong rather than "fix it": what you did, what happened, what you expected, and the error message if there is one. If you can't say, the agent asks, and it won't start until you answer. "Decide for me" doesn't count as an answer.
+
+You're the author. Read the whole diff before you open the pull request and be ready to explain any line of it.
+
+Please leave the AI badges out: no Co-Authored-By trailers, no "Generated with" footers, no session links, no `claude/`-style branch names and no commits authored as the AI. A check runs on every pull request, fails on these and tells you how to fix them.
+
+Do tick the AI box in the pull request template and name the model and the tool. That's where AI use goes, and it's welcome there.
+
+Names need to be readable. The same check warns about new one-letter variables.
+
+Run `npm run check` yourself before you open the pull request.
 
 ## License
 
