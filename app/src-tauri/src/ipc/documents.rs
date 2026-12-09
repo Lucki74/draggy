@@ -1,5 +1,5 @@
-//! Handlers for read-document and chat:export. Text extraction comes from draggy_documents; the save dialog is the
-//! only way a chat leaves the app, so nothing is written before the user picks a path.
+//! Handlers for read-document and chat:export. Text extraction comes from draggy_documents; a chat leaves the app
+//! only through the save dialog or a copy the user asks for, so nothing is written before the user picks a path.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -20,6 +20,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "read-document" => read_document);
     register!(registry, "chat:export" => export_chat);
     register!(registry, "chat:export-session" => export_session);
+    register!(registry, "chat:session-json" => session_json);
 }
 
 /// The bridge sends a Uint8Array through JSON, so it arrives as an index-keyed object; base64 and arrays also work.
@@ -228,6 +229,24 @@ async fn export_session(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     }
     let _ = app.opener().reveal_item_in_dir(&target);
     Ok(json!({ "saved": true, "file": target.to_string_lossy(), "bytes": bytes }))
+}
+
+/// The session archive's chat.json for a copy to the clipboard. Nothing is written, so there is no dialog.
+async fn session_json(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat_id = args
+        .first()
+        .and_then(|request| request.get("chatId"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Some(storage) = app.state::<AppState>().storage.handle() else {
+        return Err(IpcError::Failed("The chat database is not open.".into()));
+    };
+    let text = blocking(move || storage.session_json(&chat_id))
+        .await?
+        .map_err(|error| IpcError::Failed(error.to_string()))?
+        .ok_or_else(|| IpcError::Failed("That chat is not saved yet.".into()))?;
+    Ok(Value::String(text))
 }
 
 /// Largest export accepted over IPC (64 MiB of text or base64).

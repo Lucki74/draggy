@@ -1,10 +1,36 @@
-import { logRendererEvent, logSwallow } from "./logger";
+import { logRendererEvent, logSwallow, swallowed } from "./logger";
 
 /** Puts text on the clipboard and says whether it got there, so a copy button only claims what
  * actually happened. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
+  } catch (error) {
+    logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
+    return false;
+  }
+}
+
+/** Copies text still on its way, such as an IPC answer. WebKit allows a clipboard write only inside
+ * the click, so the write starts now and takes the text when it arrives. Where that write is missing
+ * or refused, it writes the text once it arrives instead. */
+export async function copyPendingText(text: Promise<string>): Promise<boolean> {
+  // A path below may fail before it awaits the text; this keeps the text's rejection handled meanwhile.
+  text.catch(swallowed("clipboard", "the copy reports its own failure"));
+  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  if (typeof ClipboardItem !== "undefined" && typeof clipboard?.write === "function") {
+    try {
+      const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+      blob.catch(swallowed("clipboard", "the copy reports its own failure"));
+      await clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      return true;
+    } catch (error) {
+      logSwallow("clipboard", error, "ClipboardItem write refused, writing the text once it arrives");
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(await text);
     return true;
   } catch (error) {
     logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
