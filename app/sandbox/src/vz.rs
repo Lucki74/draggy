@@ -32,6 +32,9 @@ pub struct VzSpec {
     /// The project's git folder, shared read-only under the tag `git`, since the host runs hooks and config from it.
     #[serde(default)]
     pub git: Option<String>,
+    /// Draggy's documentation, shared read-only under the tag `docs` when core found the folder.
+    #[serde(default)]
+    pub docs: Option<String>,
     pub agent_dir: String,
     /// Unix socket the helper listens on; each connection becomes one vsock connection to `port`.
     pub socket: String,
@@ -232,12 +235,14 @@ pub fn validate(spec: &VzSpec) -> Result<(), String> {
         }
     }
     let git = spec.git.iter().map(|path| ("git folder", path));
+    let docs = spec.docs.iter().map(|path| ("docs folder", path));
     for (what, path) in [
         ("project", &spec.project),
         ("agent folder", &spec.agent_dir),
     ]
     .into_iter()
     .chain(git)
+    .chain(docs)
     {
         let meta = std::fs::metadata(path).map_err(|error| format!("{what} {path}: {error}"))?;
         if !meta.is_dir() {
@@ -340,6 +345,9 @@ fn configure(
         ];
         if let Some(git) = &spec.git {
             shares.push(share("git", git, true));
+        }
+        if let Some(docs) = &spec.docs {
+            shares.push(share("docs", docs, true));
         }
         config.setDirectorySharingDevices(&NSArray::from_retained_slice(&shares));
         config.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(
@@ -679,6 +687,7 @@ mod tests {
             ram_mib: 512,
             project: folder.clone(),
             git: None,
+            docs: None,
             agent_dir: folder.clone(),
             socket: format!("{folder}/agent.sock"),
             port: 1100,
@@ -730,6 +739,16 @@ mod tests {
             ..spec(&dir)
         };
         assert!(validate(&file_as_git).is_err());
+        let docs = VzSpec {
+            docs: Some(dir.to_string_lossy().into_owned()),
+            ..spec(&dir)
+        };
+        assert!(validate(&docs).is_ok());
+        let file_as_docs = VzSpec {
+            docs: Some(spec(&dir).kernel),
+            ..spec(&dir)
+        };
+        assert!(validate(&file_as_docs).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

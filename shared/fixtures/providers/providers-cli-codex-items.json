@@ -231,6 +231,34 @@
       }
     },
     {
+      "name": "effort: max asks for high",
+      "input": {
+        "fn": "effortOf",
+        "body": {
+          "think": true,
+          "thinking_level": "max"
+        }
+      },
+      "expected": {
+        "effort": "high",
+        "summary": "auto"
+      }
+    },
+    {
+      "name": "effort: thinking on with a bogus level is medium",
+      "input": {
+        "fn": "effortOf",
+        "body": {
+          "think": true,
+          "thinking_level": "bogus"
+        }
+      },
+      "expected": {
+        "effort": "medium",
+        "summary": "auto"
+      }
+    },
+    {
       "name": "effort: thinking on with no level is medium",
       "input": {
         "fn": "effortOf",

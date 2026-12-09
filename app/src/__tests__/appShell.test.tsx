@@ -228,13 +228,13 @@ describe("the chat and code switch", () => {
     const api = installFakeDraggyApi();
     await openProject(api);
 
-    const thinking = screen.getByRole("button", { name: /medium/i });
+    const thinking = screen.getByRole("button", { name: /^max\b/i });
     await act(async () => thinking.click());
-    await act(async () => fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" }));
+    await act(async () => fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowLeft" }));
 
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
     expect(saved.codeEffort).toBe("high");
-    expect(saved.effort ?? "medium").toBe("medium");
+    expect(saved.effort ?? "max").toBe("max");
   });
 
   it("comes back in the mode it was left in", async () => {

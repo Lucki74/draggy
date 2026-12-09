@@ -12,8 +12,8 @@ import { sanitizeRoutines } from "../routines/store";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
-  ["thinkingMode", "effort"],
-  ["codeThinkingMode", "codeEffort"],
+  ["thinkingMode", "effort", "defaultEffort"],
+  ["codeThinkingMode", "codeEffort", "codeDefaultEffort"],
 ] as const;
 
 export const defaultSettings: AppSettings = {
@@ -202,11 +202,14 @@ export function loadSettings(): AppSettings {
     if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@chatgpt(?:-\d+)?\/)gpt-5\.5$/, "$1gpt-6-astra");
   }
   // Thinking modes are now effort levels. Old "low" meant thinking off, so it maps to off. A blob
-  // with both keys keeps the new one, and an unreadable value reads as the default.
+  // with both keys keeps the new one, and an unreadable value reads as the default. The old mode
+  // also seeds the new-chat default, so an upgrade does not jump the next chat to Max.
   const legacy = parsed as Record<string, unknown>;
-  for (const [oldKey, newKey] of LEGACY_EFFORT_KEYS) {
+  for (const [oldKey, newKey, defaultKey] of LEGACY_EFFORT_KEYS) {
     if (!(oldKey in legacy)) continue;
-    if (!(newKey in legacy)) legacy[newKey] = effortFromLegacy(legacy[oldKey]) ?? EFFORT_DEFAULT;
+    const level = effortFromLegacy(legacy[oldKey]) ?? EFFORT_DEFAULT;
+    if (!(newKey in legacy)) legacy[newKey] = level;
+    if (!(defaultKey in legacy)) legacy[defaultKey] = level;
     delete legacy[oldKey];
     migrated = true;
   }

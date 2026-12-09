@@ -26,7 +26,7 @@ pub mod wslc;
 
 use std::future::Future;
 use std::io;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use tokio::sync::mpsc;
 
@@ -34,6 +34,8 @@ use crate::spawn::{CancelToken, CaptureLimits, Captured, Stream};
 
 /// Where the project folder appears inside the guest.
 pub const GUEST_PROJECT: &str = "/mnt/project";
+/// Where Draggy's own documentation appears inside the guest, always read-only.
+pub const GUEST_DOCS: &str = "/mnt/draggy-docs";
 
 /// What a VM boots with. Network is fixed for the VM's life, because libkrun sets its devices before boot.
 #[derive(Clone, Debug)]
@@ -197,6 +199,17 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
         cwd,
         env: request.env.clone(),
     })
+}
+
+/// The documentation folder a VM shares, resolved, or None when it is missing, a link or not a folder, so the VM
+/// boots without it. Read at each boot, since an update can replace the folder while the app runs.
+pub fn docs_share(docs: Option<&Path>) -> Option<PathBuf> {
+    let docs = docs?;
+    if !std::fs::symlink_metadata(docs).ok()?.is_dir() {
+        return None;
+    }
+    let real = docs.canonicalize().ok()?;
+    real.is_dir().then_some(real)
 }
 
 /// Decodes `cut` followed by `bytes`, keeping in `cut` a character the end of `bytes` splits, so only invalid bytes
@@ -630,5 +643,27 @@ mod tests {
         let mut cut = Vec::new();
         assert_eq!(decode_split(&mut cut, b"a\xffb\xe2"), "a\u{FFFD}b");
         assert_eq!(cut, b"\xe2");
+    }
+
+    #[test]
+    fn only_a_real_docs_folder_is_shared() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).expect("mkdir");
+        assert_eq!(
+            docs_share(Some(&docs)),
+            Some(docs.canonicalize().expect("exists"))
+        );
+        assert_eq!(docs_share(None), None);
+        assert_eq!(docs_share(Some(&dir.path().join("missing"))), None);
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").expect("writes");
+        assert_eq!(docs_share(Some(&file)), None);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&docs, &link).expect("symlink");
+            assert_eq!(docs_share(Some(&link)), None);
+        }
     }
 }

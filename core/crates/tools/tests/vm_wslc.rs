@@ -24,6 +24,7 @@ async fn boot(project: &Path, network: bool) -> Option<WslcSandbox> {
             ram_mib: 512,
         },
         image: image.to_string_lossy().into_owned(),
+        docs: None,
     };
     let started = Instant::now();
     let vm = WslcSandbox::start(config)
