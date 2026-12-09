@@ -712,10 +712,12 @@ async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(for_plan(with_older(listed_models(&listed)), plan.as_deref())
-        .iter()
-        .filter_map(to_listed)
-        .collect())
+    Ok(
+        for_plan(with_older(listed_models(&listed)), plan.as_deref())
+            .iter()
+            .filter_map(to_listed)
+            .collect(),
+    )
 }
 
 /// One listed model in the lister's shape. Claude models are served from the cloud.
