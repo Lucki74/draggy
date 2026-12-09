@@ -1,11 +1,9 @@
-import { useState } from "react";
 import { Block, Group, Row, Segmented, Select, Toggle } from "../../settings/Controls";
 import PermissionChoice from "../../settings/PermissionChoice";
 import { effortOptions, searchProviderOptions } from "../../settings/pages";
 import { allowedEfforts } from "../../ai/effort";
 import type { AppMode } from "../../app/modes";
 import type { AppSettings, SearchProvider } from "../../types";
-import { Icon } from "../../ui/icons/Icon";
 import { Checkbox } from "../../ui/Checkbox";
 import { fill } from "../text";
 import { formatBytes } from "../../formatBytes";
@@ -44,7 +42,6 @@ export default function Preferences({
   language: string;
   t: (key: string) => string;
 }) {
-  const [more, setMore] = useState(false);
   const gb = (bytes: number) => formatBytes(bytes, language);
 
   const extraRow = (kind: ExtraKind, labelKey: string, hintKey: string) => {
@@ -124,36 +121,23 @@ export default function Preferences({
         )}
       </Group>
 
-      <div className="space-y-3">
-        <button
-          type="button"
-          onClick={() => setMore((open) => !open)}
-          aria-expanded={more}
-          className="-mx-1 inline-flex items-center gap-1 rounded-xs px-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
-        >
-          {t("onbMore")}
-          <Icon name="caret-right" size={14} className={`transition-transform ${more ? "rotate-90" : ""}`} />
-        </button>
-        {more && (
-          <Group>
-            <Row label={t("showMetrics")} description={t("showMetricsHint")}>
-              <Toggle
-                label={t("showMetrics")}
-                checked={settings.showMetrics}
-                onChange={(showMetrics) => onUpdateSettings({ showMetrics, metricsChosen: true })}
-              />
-            </Row>
-            <Row label={t("thinking")}>
-              <Segmented
-                label={t("thinking")}
-                value={settings.defaultEffort}
-                options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
-                onChange={(defaultEffort) => onUpdateSettings({ defaultEffort, effort: defaultEffort })}
-              />
-            </Row>
-          </Group>
-        )}
-      </div>
+      <Group>
+        <Row label={t("showMetrics")} description={t("showMetricsHint")}>
+          <Toggle
+            label={t("showMetrics")}
+            checked={settings.showMetrics}
+            onChange={(showMetrics) => onUpdateSettings({ showMetrics, metricsChosen: true })}
+          />
+        </Row>
+        <Row label={t("thinking")}>
+          <Segmented
+            label={t("thinking")}
+            value={settings.defaultEffort}
+            options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
+            onChange={(defaultEffort) => onUpdateSettings({ defaultEffort, effort: defaultEffort })}
+          />
+        </Row>
+      </Group>
     </div>
   );
 }

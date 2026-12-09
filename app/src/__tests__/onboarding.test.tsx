@@ -359,7 +359,6 @@ describe("the preferences step", () => {
     fireEvent.click(within(permissions).getAllByRole("radio")[0]);
     expect(latest.codePermissionMode).not.toBe("acceptEdits");
 
-    fireEvent.click(screen.getByRole("button", { name: en("onbMore") }));
     fireEvent.click(screen.getByRole("switch", { name: en("showMetrics") }));
     expect(latest.showMetrics).toBe(true);
     expect(latest.metricsChosen).toBe(true);
@@ -367,12 +366,15 @@ describe("the preferences step", () => {
     expect(latest.effort).toBe("high");
   });
 
-  it("says what the speed and memory switch shows", async () => {
+  it("shows the speed and memory switch and thinking without a More button", async () => {
     freshMachine();
     render(<Harness onFinish={() => {}} />);
     await toPreferences();
-    fireEvent.click(screen.getByRole("button", { name: en("onbMore") }));
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(screen.getByRole("switch", { name: en("showMetrics") })).toBeTruthy();
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
+    const thinking = screen.getByRole("radiogroup", { name: en("thinking") });
+    expect(within(thinking).getByRole("radio", { name: en("effortMax") }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("queues the speech recognizer and the Supertonic voice behind the model, and no chat model", async () => {

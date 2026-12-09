@@ -124,7 +124,7 @@ describe("legacy values", () => {
   });
 
   it("reads an unknown value as the default level", () => {
-    expect(normalizeEffort("bogus")).toBe("medium");
+    expect(normalizeEffort("bogus")).toBe("max");
   });
 });
 
@@ -144,8 +144,8 @@ describe("settings migration", () => {
     expect(loadSettings().effort).toBe("max");
   });
 
-  it("resets an unknown saved value to medium", () => {
+  it("resets an unknown saved value to the default level", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ effort: "turbo" }));
-    expect(loadSettings().effort).toBe("medium");
+    expect(loadSettings().effort).toBe("max");
   });
 });
