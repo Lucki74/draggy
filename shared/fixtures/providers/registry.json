@@ -3,7 +3,7 @@
   "description": "The provider registry (registry.cjs) as an ordered op list over a kv store and a keystore. Each op's result is its value or its error message, and the final providers record and vault are listed. Keys appear only in the vault.",
   "cases": [
     {
-      "name": "adding a provider starts it off with its curated models, and a second one gets -2",
+      "name": "adding a provider starts it off with its curated models, and the same service cannot be added twice",
       "input": {
         "ops": [
           {
@@ -53,30 +53,7 @@
             }
           },
           {
-            "value": {
-              "id": "openai-2",
-              "type": "openai",
-              "label": "OpenAI (work)",
-              "enabled": false,
-              "pinnedModels": [
-                "gpt-5.5",
-                "gpt-5-mini"
-              ],
-              "knownModels": [
-                "gpt-5.5",
-                "gpt-5-mini"
-              ],
-              "promptProfile": "auto",
-              "modelOverrides": {},
-              "name": "OpenAI",
-              "kind": "cloud",
-              "protocol": "openai",
-              "baseUrl": "https://api.openai.com/v1",
-              "hasKey": false,
-              "keyHint": "",
-              "needsKey": true,
-              "newModels": []
-            }
+            "error": "OpenAI is already added. Add another key to it instead."
           },
           {
             "value": [
@@ -84,30 +61,6 @@
                 "id": "openai",
                 "type": "openai",
                 "label": "OpenAI",
-                "enabled": false,
-                "pinnedModels": [
-                  "gpt-5.5",
-                  "gpt-5-mini"
-                ],
-                "knownModels": [
-                  "gpt-5.5",
-                  "gpt-5-mini"
-                ],
-                "promptProfile": "auto",
-                "modelOverrides": {},
-                "name": "OpenAI",
-                "kind": "cloud",
-                "protocol": "openai",
-                "baseUrl": "https://api.openai.com/v1",
-                "hasKey": false,
-                "keyHint": "",
-                "needsKey": true,
-                "newModels": []
-              },
-              {
-                "id": "openai-2",
-                "type": "openai",
-                "label": "OpenAI (work)",
                 "enabled": false,
                 "pinnedModels": [
                   "gpt-5.5",
@@ -148,11 +101,73 @@
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
-            },
-            {
-              "id": "openai-2",
+            }
+          ]
+        },
+        "vault": {}
+      }
+    },
+    {
+      "name": "a provider holds several keys, uses the one picked, and removing the one in use falls back to the next",
+      "input": {
+        "ops": [
+          {
+            "op": "add",
+            "args": {
+              "type": "openai"
+            }
+          },
+          {
+            "op": "addKey",
+            "id": "openai",
+            "label": "Personal",
+            "key": "sk-a-1111"
+          },
+          {
+            "op": "addKey",
+            "id": "openai",
+            "label": "Work",
+            "key": "sk-b-2222"
+          },
+          {
+            "op": "connectionFor",
+            "id": "openai"
+          },
+          {
+            "op": "update",
+            "id": "openai",
+            "patch": {
+              "activeKey": "default"
+            }
+          },
+          {
+            "op": "update",
+            "id": "openai",
+            "patch": {
+              "activeKey": "nope"
+            }
+          },
+          {
+            "op": "removeKey",
+            "id": "openai",
+            "key": "default"
+          },
+          {
+            "op": "remove",
+            "id": "openai"
+          },
+          {
+            "op": "vaultSize"
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "value": {
+              "id": "openai",
               "type": "openai",
-              "label": "OpenAI (work)",
+              "label": "OpenAI",
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
@@ -163,9 +178,211 @@
                 "gpt-5-mini"
               ],
               "promptProfile": "auto",
-              "modelOverrides": {}
+              "modelOverrides": {},
+              "name": "OpenAI",
+              "kind": "cloud",
+              "protocol": "openai",
+              "baseUrl": "https://api.openai.com/v1",
+              "hasKey": false,
+              "keyHint": "",
+              "needsKey": true,
+              "newModels": []
             }
-          ]
+          },
+          {
+            "value": {
+              "id": "openai",
+              "type": "openai",
+              "label": "OpenAI",
+              "enabled": false,
+              "pinnedModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "knownModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "name": "OpenAI",
+              "kind": "cloud",
+              "protocol": "openai",
+              "baseUrl": "https://api.openai.com/v1",
+              "hasKey": true,
+              "keyHint": "1111",
+              "needsKey": true,
+              "newModels": [],
+              "keys": [
+                {
+                  "id": "default",
+                  "label": "Personal",
+                  "hint": "1111",
+                  "active": true
+                }
+              ]
+            }
+          },
+          {
+            "value": {
+              "id": "openai",
+              "type": "openai",
+              "label": "OpenAI",
+              "enabled": false,
+              "pinnedModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "knownModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "name": "OpenAI",
+              "kind": "cloud",
+              "protocol": "openai",
+              "baseUrl": "https://api.openai.com/v1",
+              "hasKey": true,
+              "keyHint": "2222",
+              "needsKey": true,
+              "newModels": [],
+              "keys": [
+                {
+                  "id": "default",
+                  "label": "Personal",
+                  "hint": "1111",
+                  "active": false
+                },
+                {
+                  "id": "k2",
+                  "label": "Work",
+                  "hint": "2222",
+                  "active": true
+                }
+              ]
+            }
+          },
+          {
+            "value": {
+              "instance": {
+                "id": "openai",
+                "type": "openai",
+                "label": "OpenAI",
+                "enabled": false,
+                "pinnedModels": [
+                  "gpt-5.5",
+                  "gpt-5-mini"
+                ],
+                "knownModels": [
+                  "gpt-5.5",
+                  "gpt-5-mini"
+                ],
+                "promptProfile": "auto",
+                "modelOverrides": {},
+                "keyLabel": "Personal",
+                "extraKeys": [
+                  {
+                    "id": "k2",
+                    "label": "Work"
+                  }
+                ],
+                "activeKey": "k2"
+              },
+              "baseUrl": "https://api.openai.com/v1",
+              "apiKey": "sk-b-2222",
+              "headers": {},
+              "entryId": "openai"
+            }
+          },
+          {
+            "value": {
+              "id": "openai",
+              "type": "openai",
+              "label": "OpenAI",
+              "enabled": false,
+              "pinnedModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "knownModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "name": "OpenAI",
+              "kind": "cloud",
+              "protocol": "openai",
+              "baseUrl": "https://api.openai.com/v1",
+              "hasKey": true,
+              "keyHint": "1111",
+              "needsKey": true,
+              "newModels": [],
+              "keys": [
+                {
+                  "id": "default",
+                  "label": "Personal",
+                  "hint": "1111",
+                  "active": true
+                },
+                {
+                  "id": "k2",
+                  "label": "Work",
+                  "hint": "2222",
+                  "active": false
+                }
+              ]
+            }
+          },
+          {
+            "error": "No such key."
+          },
+          {
+            "value": {
+              "id": "openai",
+              "type": "openai",
+              "label": "OpenAI",
+              "enabled": false,
+              "pinnedModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "knownModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ],
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "name": "OpenAI",
+              "kind": "cloud",
+              "protocol": "openai",
+              "baseUrl": "https://api.openai.com/v1",
+              "hasKey": true,
+              "keyHint": "2222",
+              "needsKey": true,
+              "newModels": [],
+              "keys": [
+                {
+                  "id": "k2",
+                  "label": "Work",
+                  "hint": "2222",
+                  "active": true
+                }
+              ]
+            }
+          },
+          {
+            "value": {
+              "success": true
+            }
+          },
+          {
+            "value": 0
+          }
+        ],
+        "providers": {
+          "instances": []
         },
         "vault": {}
       }

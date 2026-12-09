@@ -142,6 +142,29 @@ export function Toggle({
   );
 }
 
+/** A tick box for one item of a list, such as a model offered in the picker. */
+export function Check({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
+  return (
+    <span className="relative inline-flex h-[18px] w-[18px] flex-shrink-0">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        aria-label={label}
+        className="peer absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-[6px] shadow-[inset_0_0_0_1.5px_var(--rule-control)] outline-none transition-colors duration-150 checked:bg-action-bg checked:shadow-none hover:shadow-[inset_0_0_0_1.5px_var(--text-secondary)] checked:hover:shadow-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base motion-reduce:transition-none"
+      />
+      <svg
+        aria-hidden
+        viewBox="0 0 12 12"
+        fill="none"
+        className="pointer-events-none absolute inset-0 m-auto h-3 w-3 scale-50 text-action-fg opacity-0 transition duration-150 ease-out peer-checked:scale-100 peer-checked:opacity-100 motion-reduce:transition-none"
+      >
+        <path d="M2.5 6.3 5 8.6 9.5 3.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
 /** A choice of a few, shown all at once. */
 export function Segmented<T extends string>({
   value,
@@ -268,15 +291,18 @@ export function Button({
   children,
   tone = "plain",
   disabled,
+  expanded,
 }: {
   onClick: () => void;
   children: React.ReactNode;
   tone?: "plain" | "primary" | "danger";
   disabled?: boolean;
+  /** For a button that shows or hides a panel. */
+  expanded?: boolean;
 }) {
   const variant = tone === "plain" ? "secondary" : tone;
   return (
-    <UiButton variant={variant} size="dense" onClick={onClick} disabled={disabled} className="whitespace-nowrap">
+    <UiButton variant={variant} size="dense" onClick={onClick} disabled={disabled} aria-expanded={expanded} className="whitespace-nowrap">
       {children}
     </UiButton>
   );

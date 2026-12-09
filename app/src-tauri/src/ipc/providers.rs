@@ -62,6 +62,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:update" => update);
     register!(registry, "providers:remove" => remove);
     register!(registry, "providers:set-key" => set_key);
+    register!(registry, "providers:add-key" => add_key);
+    register!(registry, "providers:remove-key" => remove_key);
     register!(registry, "providers:models" => models);
     register!(registry, "providers:test" => test);
     register!(registry, "providers:scan" => scan);
@@ -132,6 +134,26 @@ async fn set_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = text(&args, 1);
     blocking(move || {
         let result = store(&app).set_key(&id, &key);
+        forget(&id);
+        outcome(&app, result, |view| json!({ "instance": view }))
+    })
+    .await
+}
+
+async fn add_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (id, label, key) = (text(&args, 0), text(&args, 1), text(&args, 2));
+    blocking(move || {
+        let result = store(&app).add_key(&id, &label, &key);
+        forget(&id);
+        outcome(&app, result, |view| json!({ "instance": view }))
+    })
+    .await
+}
+
+async fn remove_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (id, slot) = (text(&args, 0), text(&args, 1));
+    blocking(move || {
+        let result = store(&app).remove_key(&id, &slot);
         forget(&id);
         outcome(&app, result, |view| json!({ "instance": view }))
     })

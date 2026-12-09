@@ -112,6 +112,8 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),
     remove: (id: string) => change((p) => p.remove(id)),
     setKey: (id: string, key: string) => change((p) => p.setKey(id, key)),
+    addKey: (id: string, label: string, key: string) => change((p) => p.addKey(id, label, key)),
+    removeKey: (id: string, slot: string) => change((p) => p.removeKey(id, slot)),
   };
 }
 

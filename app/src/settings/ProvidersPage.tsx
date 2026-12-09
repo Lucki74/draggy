@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
-import { Button, Group, Page } from "./Controls";
-import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow, ScanStatus } from "../providers/ProviderRows";
+import { Button as UiButton } from "../ui/Button";
+import type { InstalledModel } from "../llama";
+import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow, ScanStatus, type Pane } from "../providers/ProviderRows";
 import { useProviders } from "../providers/useProviders";
 
 type Translate = (key: string) => string;
@@ -14,10 +15,25 @@ const hostOf = (baseUrl: string) => {
   }
 };
 
-/** Servers on this computer first, the engine among them, then the providers reached with a key. */
-export default function ProvidersPage({ engineModels, t }: { engineModels: number; t: Translate }) {
+const ENGINE = "engine";
+const ADD = "add";
+const FOUND = "found:";
+const ACCOUNT = "account:";
+
+function ListGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <h3 className="px-2 pt-1 pb-1.5 text-[0.6875rem] font-medium text-text-tertiary">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+/** Two panes: every provider in a list on the left, grouped by where it runs, and the picked one's details on the right. */
+export default function ProvidersPage({ engineModels, t }: { engineModels: InstalledModel[]; t: Translate }) {
   const providers = useProviders();
-  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [picked, setPicked] = useState(ENGINE);
+  const [target, setTarget] = useState<HTMLElement | null>(null);
   const plans = useRef(new Map<string, () => void>());
   const register = (id: string, begin: (() => void) | null) => (begin ? plans.current.set(id, begin) : plans.current.delete(id));
   const { instances, catalog, servers, scanning, scanState } = providers;
@@ -30,69 +46,111 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: numbe
   const runningHosts = new Set(servers.map((server) => hostOf(server.baseUrl)));
   const found = servers.filter((server) => !addedHosts.has(hostOf(server.baseUrl)));
 
+  // A pick that is gone falls back: a found server once added becomes its provider, anything else the engine.
+  const keys = new Set([
+    ENGINE,
+    ADD,
+    ...instances.map((instance) => instance.id),
+    ...found.map((server) => FOUND + server.baseUrl),
+    ...accounts.map((entry) => ACCOUNT + entry.id),
+  ]);
+  const promoted = picked.startsWith(FOUND) ? local.find((instance) => hostOf(instance.baseUrl) === hostOf(picked.slice(FOUND.length)))?.id : undefined;
+  const selected = keys.has(picked) ? picked : (promoted ?? ENGINE);
+  const pane = (key: string): Pane => ({ selected: selected === key, select: () => setPicked(key), target });
+
   return (
-    <Page title={t("providers")}>
-      <Group title={t("onThisComputer")}>
-        <EngineRow count={engineModels} t={t} />
-        {local.map((instance) => (
-          <InstanceRow
-            key={instance.id}
-            instance={instance}
-            entry={entryOf(instance.type)}
-            running={scanning ? undefined : runningHosts.has(hostOf(instance.baseUrl))}
-            providers={providers}
-            initiallyOpen={instance.id === justAdded}
-            t={t}
-          />
-        ))}
-        {found.map((server) => (
-          <DiscoveredRow key={server.baseUrl} server={server} providers={providers} t={t} />
-        ))}
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <Button onClick={() => void providers.scan()} disabled={scanning}>
-            <span className="inline-flex items-center gap-1.5">
-              {scanning ? <Icon name="circle-notch" size={14} className="animate-spin" /> : <Icon name="arrow-clockwise" size={14} />}
-              {t("scanServers")}
-            </span>
-          </Button>
-          <ScanStatus state={scanState} t={t} />
+    <div className="flex h-full min-h-0 flex-col gap-5">
+      <header>
+        <h2 className="text-[1.375rem] font-semibold leading-8 text-text-primary">{t("providers")}</h2>
+        <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{t("providersHint")}</p>
+      </header>
+      <div className="-mx-2 flex min-h-[32rem] flex-1 overflow-hidden">
+        <nav aria-label={t("providers")} className="flex w-[15.5rem] flex-shrink-0 flex-col border-e border-rule">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2">
+            <ListGroup title={t("onThisComputer")}>
+              <EngineRow models={engineModels} pane={pane(ENGINE)} t={t} />
+              {local.map((instance) => (
+                <InstanceRow
+                  key={instance.id}
+                  instance={instance}
+                  entry={entryOf(instance.type)}
+                  running={scanning ? undefined : runningHosts.has(hostOf(instance.baseUrl))}
+                  providers={providers}
+                  pane={pane(instance.id)}
+                  t={t}
+                />
+              ))}
+              {found.map((server) => (
+                <DiscoveredRow key={server.baseUrl} server={server} providers={providers} pane={pane(FOUND + server.baseUrl)} t={t} />
+              ))}
+            </ListGroup>
+
+            {accounts.length > 0 && (
+              <ListGroup title={t("groupPlans")}>
+                {accounts.map((entry) => (
+                  <AccountRow
+                    key={entry.id}
+                    entry={entry}
+                    instance={instances.find((instance) => instance.type === entry.id)}
+                    providers={providers}
+                    register={register}
+                    pane={pane(ACCOUNT + entry.id)}
+                    t={t}
+                  />
+                ))}
+              </ListGroup>
+            )}
+
+            {keyed.length > 0 && (
+              <ListGroup title={t("apiKeysGroup")}>
+                {keyed.map((instance) => (
+                  <InstanceRow key={instance.id} instance={instance} entry={entryOf(instance.type)} providers={providers} pane={pane(instance.id)} t={t} />
+                ))}
+              </ListGroup>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5 border-t border-rule p-2">
+            <div className="flex items-center gap-1.5">
+              <UiButton variant="secondary" size="dense" className="flex-1" onClick={() => setPicked(ADD)} icon={<Icon name="plus" size={14} />}>
+                {t("addProvider")}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                size="dense"
+                className="w-7 shrink-0 !px-0"
+                aria-label={t("scanServers")}
+                title={t("scanServers")}
+                disabled={scanning}
+                onClick={() => void providers.scan()}
+              >
+                <Icon name={scanning ? "circle-notch" : "arrow-clockwise"} size={14} className={scanning ? "animate-spin" : undefined} />
+              </UiButton>
+            </div>
+            <ScanStatus state={scanState} t={t} />
+            {catalog.some((entry) => entry.available === false) && (
+              <p className="px-1 text-[0.6875rem] font-medium leading-4 text-text-tertiary">{t("noKeystoreProviders")}</p>
+            )}
+          </div>
+        </nav>
+
+        <div className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+          {selected === ADD && (
+            <section aria-label={t("addProvider")} className="-mx-4 -my-3">
+              <AddProvider
+                catalog={catalog}
+                providers={providers}
+                startOpen
+                onClose={() => setPicked((now) => (now === ADD ? ENGINE : now))}
+                onAdded={setPicked}
+                onPlan={(id) => plans.current.get(id)?.()}
+                t={t}
+              />
+            </section>
+          )}
+          <div ref={setTarget} />
         </div>
-      </Group>
-
-      {accounts.length > 0 && (
-        <Group title={t("accountsGroup")}>
-          {accounts.map((entry) => (
-            <AccountRow
-              key={entry.id}
-              entry={entry}
-              instance={instances.find((instance) => instance.type === entry.id)}
-              providers={providers}
-              register={register}
-              t={t}
-            />
-          ))}
-        </Group>
-      )}
-
-      <Group description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
-        {keyed.map((instance) => (
-          <InstanceRow
-            key={instance.id}
-            instance={instance}
-            entry={entryOf(instance.type)}
-            providers={providers}
-            initiallyOpen={instance.id === justAdded}
-            t={t}
-          />
-        ))}
-        <AddProvider
-          catalog={catalog}
-          providers={providers}
-          onAdded={setJustAdded}
-          onPlan={(id) => plans.current.get(id)?.()}
-          t={t}
-        />
-      </Group>
-    </Page>
+      </div>
+    </div>
   );
 }

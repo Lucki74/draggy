@@ -53,7 +53,7 @@ afterEach(() => {
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
-const page = () => render(<ProvidersPage engineModels={3} t={en} />);
+const page = () => render(<ProvidersPage engineModels={[{ name: "a.gguf", size: 1 }, { name: "b.gguf", size: 1 }, { name: "c.gguf", size: 1 }] as never} t={en} />);
 const expand = async (label: string) => fireEvent.click((await screen.findAllByRole("button", { name: label }))[0]);
 
 describe("the Providers page", () => {
@@ -66,16 +66,17 @@ describe("the Providers page", () => {
       ],
     });
     page();
-    await screen.findByRole("switch", { name: "LM Studio" });
-    expect(screen.getAllByRole("switch", { name: /ollama|Ollama/ })).toHaveLength(1);
-    expect(screen.getByText(/built-in/)).toBeTruthy();
+    await screen.findByRole("button", { name: "LM Studio" });
+    expect(screen.getAllByRole("button", { name: /^(ollama|Ollama)$/ })).toHaveLength(1);
+    expect(screen.getAllByText(en("engineAbout")).length).toBeGreaterThan(0);
     expect(api.scan).toHaveBeenCalledTimes(1);
   });
 
   it("adds a found server with its address, then switches it on", async () => {
     const api = stubMain({ servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }] });
     page();
-    fireEvent.click(await screen.findByRole("switch", { name: "LM Studio" }));
+    await expand("LM Studio");
+    fireEvent.click(await screen.findByRole("button", { name: "Use LM Studio" }));
     await waitFor(() => expect(api.update).toHaveBeenCalledWith("lmstudio", { enabled: true }));
     expect(api.add).toHaveBeenCalledWith({ type: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1" });
   });
@@ -108,16 +109,19 @@ describe("the Providers page", () => {
     });
     page();
     expect(await screen.findByText("Checked 37 ports · Found 2 servers")).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "LM Studio" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "OpenAI-compatible server" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "LM Studio" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "OpenAI-compatible server" })).toBeTruthy();
   });
 
   it("names each found generic server after its port, so two never share a name", async () => {
     const generic = (port: number) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true });
     const api = stubMain({ servers: [generic(8001), generic(9000)] });
     page();
-    for (const toggle of await screen.findAllByRole("switch", { name: "OpenAI-compatible server" })) fireEvent.click(toggle);
-    await waitFor(() => expect(api.add).toHaveBeenCalledTimes(2));
+    for (const count of [1, 2]) {
+      await expand("OpenAI-compatible server");
+      fireEvent.click(await screen.findByRole("button", { name: "Use OpenAI-compatible server" }));
+      await waitFor(() => expect(api.add).toHaveBeenCalledTimes(count));
+    }
     expect(api.add.mock.calls.map(([input]) => input)).toEqual([
       { type: "openai-compatible", label: "OpenAI-compatible server (:8001)", baseUrl: "http://127.0.0.1:8001/v1" },
       { type: "openai-compatible", label: "OpenAI-compatible server (:9000)", baseUrl: "http://127.0.0.1:9000/v1" },
@@ -136,7 +140,8 @@ describe("the Providers page", () => {
     const api = stubMain({ servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }] });
     api.add.mockResolvedValue({ success: false, error: { kind: "provider-unknown-error" } } as never);
     page();
-    fireEvent.click(await screen.findByRole("switch", { name: "LM Studio" }));
+    await expand("LM Studio");
+    fireEvent.click(await screen.findByRole("button", { name: "Use LM Studio" }));
     expect(await screen.findByText(en("serverAddFailed"))).toBeTruthy();
     expect(api.update).not.toHaveBeenCalled();
   });
@@ -144,10 +149,10 @@ describe("the Providers page", () => {
   it("keeps a keyed provider off until it has a key, and never shows the key back", async () => {
     const api = stubMain({ instances: [instance("openai")] });
     page();
+    await expand("openai");
     const toggle = await screen.findByRole("switch", { name: "openai" });
     expect(toggle.hasAttribute("disabled")).toBe(true);
 
-    await expand("openai");
     const field = screen.getByLabelText("API key openai") as HTMLInputElement;
     expect(field.type).toBe("password");
     fireEvent.change(field, { target: { value: "sk-secret-1234" } });
@@ -158,22 +163,22 @@ describe("the Providers page", () => {
     expect(document.body.innerHTML).not.toContain("sk-secret");
   });
 
-  it("pins a model with its switch, and unpins it again", async () => {
+  it("pins a model with its tick box, and unpins it again", async () => {
     const api = stubMain({ instances: [instance("openai", { hasKey: true, keyHint: "1234", enabled: true })] });
     page();
     await expand("openai");
-    const model = await screen.findByRole("switch", { name: "m-2" });
-    expect(model.getAttribute("aria-checked")).toBe("false");
+    const model = (await screen.findByRole("checkbox", { name: "m-2" })) as HTMLInputElement;
+    expect(model.checked).toBe(false);
     fireEvent.click(model);
     await waitFor(() => expect(api.update).toHaveBeenCalledWith("openai", { pinnedModels: ["m-2"] }));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "m-2" }).getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "m-2" }) as HTMLInputElement).checked).toBe(true));
     expect(api.update).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText("m-2"));
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("openai", { pinnedModels: [] }));
     expect(api.update).toHaveBeenCalledTimes(2);
   });
 
-  it("names a local server's cloud model switch with its Cloud badge", async () => {
+  it("names a local server's cloud model tick box with its Cloud badge", async () => {
     const api = stubMain({ instances: [instance("ollama", { kind: "local", needsKey: false, enabled: true })] });
     api.models.mockResolvedValue({
       success: true,
@@ -181,7 +186,7 @@ describe("the Providers page", () => {
     });
     page();
     await expand("ollama");
-    expect(await screen.findByRole("switch", { name: `big:cloud ${en("cloudModelBadge")}` })).toBeTruthy();
+    expect(await screen.findByRole("checkbox", { name: `big:cloud ${en("cloudModelBadge")}` })).toBeTruthy();
   });
 
   it("shows the address of a provider that only providers.json knows, and adds it only once confirmed", async () => {
@@ -359,7 +364,7 @@ describe("the Providers page", () => {
       servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }],
     });
     const { container } = page();
-    await screen.findByRole("switch", { name: "LM Studio" });
+    await screen.findByRole("button", { name: "LM Studio" });
     fireEvent.click(screen.getByRole("button", { name: en("addProvider") }));
     await screen.findByText("Mistral");
     const shown = [...container.querySelectorAll("[data-icon]")].map((icon) => (icon as HTMLElement).dataset.icon);

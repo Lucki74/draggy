@@ -351,9 +351,14 @@ fn thinking_controllable(entry: Option<&CatalogEntry>) -> bool {
         return true;
     }
     ["ollama", "anthropic", "gemini"].contains(&entry.protocol.as_str())
-        || ["reasoningEffort", "enableThinking", "templateKwargs"]
-            .iter()
-            .any(|name| truthy(entry.quirks.as_ref().and_then(|q| q.get(*name))))
+        || [
+            "reasoningEffort",
+            "reasoningObject",
+            "enableThinking",
+            "templateKwargs",
+        ]
+        .iter()
+        .any(|name| truthy(entry.quirks.as_ref().and_then(|q| q.get(*name))))
 }
 
 /// What a listing states as capability flags, or None where it says nothing.
