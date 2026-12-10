@@ -52,12 +52,19 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 </td>
 </tr>
 <tr>
-<td colspan="2" align="center">
+<td width="50%" align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-browser-dark.webp"/>
   <img alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
 </picture>
 <br/><b>Browser</b><br/><sub>Pages open beside the chat</sub>
+</td>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-skill-request-dark.webp"/>
+  <img alt="The proofreader skill fixing a sentence in a chat" src="websites/www/assets/img/app-skill-request-light.webp"/>
+</picture>
+<br/><b>Skills</b><br/><sub>Type a slash and a skill name to run it</sub>
 </td>
 </tr>
 </table>
