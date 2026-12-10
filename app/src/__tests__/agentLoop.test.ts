@@ -461,7 +461,7 @@ describe("the budget between tool passes", () => {
     const host = makeHost();
     const spentTokens: number[] = [];
     // Each pass writes 40 tokens; the limit is reached once two passes have run.
-    host.host.passBudget = async (spent) => {
+    host.host.passBudget = async (_model, [spent]) => {
       spentTokens.push(spent.responseTokens);
       return spent.responseTokens >= 80 ? "Budget reached: $10.00 of $10.00 daily limit spent." : null;
     };

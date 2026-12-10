@@ -18,6 +18,7 @@ import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
+import type { RunningSpend } from "../stats/budgetGuard";
 import { setLiveTurn } from "./liveTurn";
 import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
@@ -97,8 +98,8 @@ export interface TaskHost {
   /** Who paid for a finished turn and what it cost, from its token split. */
   priceTurn?: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>;
   /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped.
-   * `runningMicros` is what the turn under way has spent and not yet saved. */
-  checkBudget?: (model: string, runningMicros?: number) => Promise<string | null>;
+   * `running` is what the turn under way has spent and not yet saved, per model. */
+  checkBudget?: (model: string, running?: readonly RunningSpend[]) => Promise<string | null>;
   /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
   commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
   /** Resolves when the sandbox setup that is running ends. */
@@ -551,13 +552,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     };
   }
 
-  /** Prices what the turn has spent so far as its row will be priced, and asks the budget with that counted. */
-  function passBudget(model: string): ((spent: GenerationMetrics) => Promise<string | null>) | undefined {
+  /** Prices what the turn has spent so far as its rows will be priced, and asks the budget with that counted. */
+  function passBudget(model: string): AgentHost["passBudget"] {
     const { priceTurn, checkBudget } = host;
     if (!priceTurn || !checkBudget) return undefined;
-    return async (spent) => {
-      const cost = await priceTurn(spent.model || model, spent);
-      return checkBudget(model, cost.costMicros ?? 0);
+    return async (sending, spent) => {
+      const running = await Promise.all(spent.map(async (metrics) => {
+        const spentOn = metrics.model || model;
+        return { model: spentOn, costMicros: (await priceTurn(spentOn, metrics)).costMicros ?? 0 };
+      }));
+      return checkBudget(sending, running);
     };
   }
 
@@ -934,7 +938,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         );
       }
       // The pass that crossed the limit is saved and shown above; the stop reads as the reply's failure, as before a send.
-      if (result.budgetStop) throw new Error(result.budgetStop);
+      if (result.budgetStop) throw Object.assign(new Error(result.budgetStop), { toolResults: result.toolResults ?? [] });
 
       // A long task that worked may be worth keeping as a skill. The offer is a card; nothing is written until the user says so.
       if (

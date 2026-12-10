@@ -619,6 +619,30 @@ describe("the task manager", () => {
     expect(reply?.toolResults).toEqual(["search_web: results"]);
   });
 
+  it("keeps the carried and new tool output when a resumed reply stops on the budget between passes", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+
+    seed(sessions, "chat-1");
+    sessions.set("chat-1", {
+      ...(sessions.get("chat-1") as ChatSession),
+      messages: [
+        { id: "m1", role: "user", content: "look it up" },
+        { id: "m2", role: "assistant", content: "half", textContent: "half", toolResults: ["read_url s1: page text"], failed: true, error: "the request exceeds the available context size", errorKind: "context" },
+      ],
+    });
+
+    manager.regenerate("chat-1");
+    expect(pending.at(-1)?.request.isContinuation).toBe(true);
+    const words = "Budget reached: $10.00 of $10.00 daily limit spent.";
+    pending.at(-1)?.resolve({ ...finished(), toolResults: ["search_web: results"], budgetStop: words });
+    await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
+
+    const reply = sessions.get("chat-1")?.messages.at(-1);
+    expect(reply).toMatchObject({ failed: true, error: words });
+    expect(reply?.toolResults).toEqual(["read_url s1: page text", "search_web: results"]);
+  });
+
   it("preserves message versions when a retry attempt fails", async () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager(host);
@@ -1124,7 +1148,7 @@ describe("recording a finished turn for the statistics page", () => {
     expect(recorded[0]).toMatchObject({ chatId: "a", aborted: true, kind: "billed", costMicros: 4_000_000 });
     const budgets = { enabled: true, global: { dailyMicros: 4_000_000, monthlyMicros: null }, providers: {} };
     const sources = { rows: async () => recorded, instances: async () => [{ id: "openai", type: "openai", kind: "cloud" }] as ProviderInstance[], now: () => Date.now(), locale: "en-US" };
-    expect(await budgetStop("@openai/gpt-4o", budgets, 0, sources)).toBe("Budget reached: $4.00 of $4.00 daily limit spent.");
+    expect(await budgetStop("@openai/gpt-4o", budgets, [], sources)).toBe("Budget reached: $4.00 of $4.00 daily limit spent.");
   });
 
   it("stops a turn between tool passes once what it spent reaches the limit, and keeps the pass that did", async () => {
@@ -1139,7 +1163,7 @@ describe("recording a finished turn for the statistics page", () => {
     const budgets = { enabled: true, global: { dailyMicros: 10_000_000, monthlyMicros: null }, providers: {} };
     const earlier = [{ recordedAt: Date.now(), model: "@openai/gpt-4o", providerId: "openai", kind: "billed", costMicros: 9_990_000 }] as MetricRow[];
     const sources = { rows: async () => [...earlier, ...recorded], instances: async () => instances, now: () => Date.now(), locale: "en-US" };
-    host.checkBudget = (model, runningMicros) => budgetStop(model, budgets, runningMicros, sources);
+    host.checkBudget = (model, running) => budgetStop(model, budgets, running, sources);
     seed(sessions, "a");
 
     const manager = createTaskManager(host);
@@ -1148,8 +1172,8 @@ describe("recording a finished turn for the statistics page", () => {
 
     const pass = { input: 1000, cacheRead: 0, cacheWrite: 0, output: 500, reasoning: 0, source: "reported" as const };
     const spent = (passes: number) => ({ ...measured().metrics!, model: "@openai/gpt-4o", passUsage: Array.from({ length: passes }, () => pass) });
-    expect(await pending[0].host.passBudget?.(spent(1))).toBeNull();
-    const words = await pending[0].host.passBudget?.(spent(2));
+    expect(await pending[0].host.passBudget?.("@openai/gpt-4o", [spent(1)])).toBeNull();
+    const words = await pending[0].host.passBudget?.("@openai/gpt-4o", [spent(2)]);
     expect(words).toBe("Budget reached: $10.01 of $10.00 daily limit spent.");
 
     pending[0].resolve(measured({ metrics: spent(2), budgetStop: words! }));
