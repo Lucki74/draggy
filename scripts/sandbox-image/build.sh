@@ -23,6 +23,7 @@ if [ -z "${IN_BUILDER:-}" ]; then
     -e IN_BUILDER=1 -e HOST_IDS="$(id -u):$(id -g)" \
     -e SNAPSHOT="$(field snapshot)" -e SUITE="$(field suite)" -e PACKAGES="$(field "tiers.$tier.packages")" \
     -e TOOLS_JSON="$tools" \
+    -e NODE_URL="https://nodejs.org/dist/$(field node.version)/$(field "node.$arch.file")" -e NODE_SHA256="$(field "node.$arch.sha256")" \
     -v "$here/build.sh:/build.sh:ro" -v "$(cd "$out" && pwd):/out" \
     "$(field builder)" bash /build.sh "$arch" /out "$tier"
 fi
@@ -36,7 +37,11 @@ rm -f /etc/apt/sources.list.d/*
 echo "deb $debian $SUITE main" > /etc/apt/sources.list
 apt-get -qq -o Acquire::Check-Valid-Until=false update
 # mmdebstrap needs arch-test to build for an architecture other than the builder's, as through binfmt and qemu.
-apt-get -qq install -y --no-install-recommends mmdebstrap arch-test zstd e2fsprogs libarchive13t64 >/dev/null
+apt-get -qq install -y --no-install-recommends mmdebstrap arch-test zstd e2fsprogs libarchive13t64 curl ca-certificates xz-utils >/dev/null
+
+# trixie's nodejs is 20, which cannot run TypeScript, so the official build goes in /usr/local and comes first on PATH.
+curl -fsSL --retry 5 "$NODE_URL" -o /tmp/node.tar.xz
+echo "$NODE_SHA256  /tmp/node.tar.xz" | sha256sum -c --quiet
 
 # Snapshot Release files expire, so the guest's apt ignores Valid-Until; the dpkg excludes also stay for later installs.
 # mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
@@ -51,6 +56,7 @@ mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGE
   --dpkgopt='path-include=/usr/share/doc/*/copyright' \
   --customize-hook="find \"\$1/var/log\" -type f -delete" \
   --customize-hook="rm -f \"\$1/etc/hostname\" \"\$1/etc/resolv.conf\"" \
+  --customize-hook='tar -xJf /tmp/node.tar.xz -C "$1/usr/local" --strip-components=1 --no-same-owner --exclude="*/CHANGELOG.md" --exclude="*/README.md"' \
   "${tier_hooks[@]}" \
   "$SUITE" /tmp/rootfs.tar \
   "deb $debian $SUITE main" "deb $debian $SUITE-updates main" "deb $security $SUITE-security main"
