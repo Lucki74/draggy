@@ -13,6 +13,7 @@ import { TaskChip } from "./TaskChip";
 import { isWorkStep, processFoldLength } from "./workSummary";
 import ProcessFold from "./ProcessFold";
 import { CitationContext, runOf } from "./citationContext";
+import { TurnSettingsContext } from "./turnSettings";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import TurnActions from "./TurnActions";
@@ -346,6 +347,7 @@ export function AssistantTurn({
 
   return (
     <CitationContext.Provider value={run}>
+    <TurnSettingsContext.Provider value={settings}>
       {msg.attachments && msg.attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-3">
           {msg.attachments.map((file, fIdx) =>
@@ -528,6 +530,7 @@ export function AssistantTurn({
         alt={previewFile?.name}
         onClose={() => setPreviewFile(null)}
       />
+    </TurnSettingsContext.Provider>
     </CitationContext.Provider>
   );
 }

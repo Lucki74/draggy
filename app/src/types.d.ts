@@ -488,6 +488,8 @@ export interface SubagentStepState {
   toolCount: number;
   steps: SearchStep[];
   summary?: string;
+  /** The child's whole answer, kept only when the summary the parent got had to cut it. */
+  reply?: string;
 }
 
 export interface SearchStep {

@@ -90,7 +90,7 @@ import {
 import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
-import { trackSubagent } from "./subagentStop";
+import { takeSubagentMessages, trackSubagent } from "./subagentStop";
 import {
   chooseChannel,
   looksLikeCall,
@@ -1179,10 +1179,12 @@ async function runTurn(
       readOnlyTools: child.allowEdits && mode !== "plan" ? environment.readOnlyTools : true,
       allowedGroups: childGroups,
     };
+    /** Steps of the child's finished turns, kept above the one running now. */
+    let earlier: SearchStep[] = [];
     const childHost: AgentHost = {
       t: host.t,
       onPatch: () => undefined,
-      onSteps: (childSteps) => publish({ steps: childSteps }),
+      onSteps: (childSteps) => publish({ steps: [...earlier, ...childSteps] }),
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
       requestAnswer: host.requestAnswer,
@@ -1195,36 +1197,61 @@ async function runTurn(
         host.onGrant?.(grant);
       },
       checkBudget: host.checkBudget,
+      takeSteering: () => takeSubagentMessages(stepId),
     };
     let outcome: SubagentOutcome;
+    let reply = "";
     try {
-      const result = await runAgentTurn(
-        {
-          model: childModel,
-          settings,
-          environment: childEnvironment,
-          messages: [{ id: generateId(), role: "user", content: child.task }],
-          workspaceId: request.workspaceId,
-          chatId: request.chatId,
-          correlationId: newCorrelationId(),
-          permission: { mode, grants: [...grants], rules },
-          seed: null,
-          compaction: null,
-          contextBase: null,
-          signal: childSignal,
-        },
-        childHost,
-      );
-      const toolCount = Object.values(result.toolCalls).reduce((sum, count) => sum + count, 0);
-      // The child's calls count in this turn's statistics too.
-      for (const [name, count] of Object.entries(result.toolCalls)) toolCalls[name] = (toolCalls[name] ?? 0) + count;
-      // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
-      if (result.metrics && childModel !== model && host.onChildMetrics) host.onChildMetrics({ ...result.metrics, model: childModel });
-      else if (result.metrics) {
-        const merged = mergeMetrics(metrics, result.metrics);
-        if (merged) metrics = { ...merged, promptTokens: (metrics?.promptTokens ?? 0) + result.metrics.promptTokens };
+      let conversation: Message[] = [{ id: generateId(), role: "user", content: child.task }];
+      let toolCount = 0;
+      let result: AgentResult;
+      for (;;) {
+        result = await runAgentTurn(
+          {
+            model: childModel,
+            settings,
+            environment: childEnvironment,
+            messages: conversation,
+            workspaceId: request.workspaceId,
+            chatId: request.chatId,
+            correlationId: newCorrelationId(),
+            permission: { mode, grants: [...grants], rules },
+            seed: null,
+            compaction: null,
+            contextBase: null,
+            signal: childSignal,
+          },
+          childHost,
+        );
+        toolCount += Object.values(result.toolCalls).reduce((sum, count) => sum + count, 0);
+        // The child's calls count in this turn's statistics too.
+        for (const [name, count] of Object.entries(result.toolCalls)) toolCalls[name] = (toolCalls[name] ?? 0) + count;
+        // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
+        if (result.metrics && childModel !== model && host.onChildMetrics) host.onChildMetrics({ ...result.metrics, model: childModel });
+        else if (result.metrics) {
+          const merged = mergeMetrics(metrics, result.metrics);
+          if (merged) metrics = { ...merged, promptTokens: (metrics?.promptTokens ?? 0) + result.metrics.promptTokens };
+        }
+        reply = (result.textContent || result.content).trim();
+        // The turn's final steps come back on its result, not through onSteps.
+        publish({ steps: [...earlier, ...result.steps] });
+        // A message sent during the child's last pass arrives after its answer, so the child answers it in one more turn.
+        const late = result.aborted ? [] : takeSubagentMessages(stepId);
+        if (late.length === 0) break;
+        earlier = [
+          ...earlier,
+          ...result.steps,
+          ...(reply ? [{ id: generateId(), type: "text" as const, content: reply, isComplete: true }] : []),
+          ...late.map((note) => ({ id: generateId(), type: "steer" as const, content: note, isComplete: true })),
+        ];
+        publish({ steps: earlier });
+        conversation = [
+          ...conversation,
+          { id: generateId(), role: "assistant", content: result.content, textContent: reply, toolResults: result.toolResults },
+          { id: generateId(), role: "user", content: late.join("\n\n") },
+        ];
       }
-      const text = capSummary(result.textContent || result.content);
+      const text = capSummary(reply);
       // An empty answer means the model call failed or the child stopped before it wrote anything.
       const status = result.aborted ? "stopped" : text ? "done" : "failed";
       outcome = { summary: text || "The subagent gave no answer.", toolCount, status };
@@ -1235,7 +1262,9 @@ async function runTurn(
         ? { summary: "The subagent was stopped.", toolCount: 0, status: "stopped" }
         : { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
     }
-    publish({ status: outcome.status, toolCount: outcome.toolCount, summary: outcome.summary });
+    // The parent gets the capped summary; the step keeps the whole answer for the child's own view.
+    const whole = outcome.status === "done" && reply !== outcome.summary ? { reply } : {};
+    publish({ status: outcome.status, toolCount: outcome.toolCount, summary: outcome.summary, ...whole });
     patchStep(stepId, { isComplete: true });
     syncSteps();
     return outcome;
