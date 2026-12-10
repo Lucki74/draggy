@@ -77,6 +77,14 @@ function openMenu(props: Partial<SidebarProps> = {}) {
 }
 
 describe("Sidebar chat menu", () => {
+  it("puts Import session right after the session export", () => {
+    const onImportSession = vi.fn();
+    const items = within(openMenu({ onImportSession })).getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items.indexOf(translations.en.importSession)).toBe(items.indexOf(translations.en.exportSession) + 1);
+    fireEvent.click(screen.getByRole("menuitem", { name: translations.en.importSession }));
+    expect(onImportSession).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the whole session export label with no line under it", () => {
     openMenu();
     const item = screen.getByRole("menuitem", { name: translations.en.exportSession });
@@ -311,6 +319,28 @@ describe("copying an export from the chat menu in the app", () => {
     fireEvent.click(within(await rowOf(en.exportSession)).getByRole("button", { name: en.copy }));
     await screen.findByText(en.exportCopyFailed);
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("imports a picked session as a new chat beside the old ones and opens it", async () => {
+    const imported: ChatSession = {
+      id: "c2",
+      title: "Imported plan",
+      messages: [{ id: "m1", role: "user", content: "plan the move" }],
+      updatedAt: 2,
+      isGenerating: false,
+    };
+    bridge.importSession = vi.fn(async () => ({ imported: true, chat: imported }));
+    fireEvent.click(await rowOf(en.importSession));
+    await waitFor(() => expect(bridge.importSession).toHaveBeenCalledWith({ workspaceId: expect.any(String) }));
+    expect((await screen.findAllByText("Imported plan")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Refactor").length).toBeGreaterThan(0);
+    expect(await screen.findByText("plan the move")).toBeTruthy();
+  });
+
+  it("says why a refused session was not imported", async () => {
+    bridge.importSession = vi.fn(async () => ({ imported: false, reason: "newer" }));
+    fireEvent.click(await rowOf(en.importSession));
+    expect(await screen.findByText(en.importSessionNewer)).toBeTruthy();
   });
 
   it("still exports the session through the save dialog from the row", async () => {

@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { StepLine } from "./StepLine";
 import { RailContext } from "./railContext";
 import WorkBlock from "./WorkBlock";
+import SubagentChat from "./SubagentChat";
+import { OpenSubagentContext } from "./turnSettings";
 import { isSubagentRunning, stopSubagent } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
@@ -13,9 +15,13 @@ const VERB_KEY: Record<string, string> = {
   failed: "subagentFailed",
 };
 
+const ACTION = "text-[0.75rem] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline";
+
 /** A child agent run as one rail row. Its own steps and summary open on a click, the rest stays folded. */
 export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const [clicked, setClicked] = useState<boolean | null>(null);
+  const [viewing, setViewing] = useState(false);
+  const openInTurn = useContext(OpenSubagentContext);
   const run = step.subagent;
   if (!run) return null;
   const active = run.status === "running" || run.status === "queued";
@@ -60,19 +66,21 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
         onToggle={() => setClicked(!open)}
         hoverCaret
         actions={
-          active && isSubagentRunning(step.id) ? (
-            <button
-              type="button"
-              onClick={() => stopSubagent(step.id)}
-              className="text-[0.75rem] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline"
-            >
-              {t("subagentStop")}
+          <>
+            <button type="button" onClick={() => (openInTurn ? openInTurn(step.id) : setViewing(true))} className={ACTION}>
+              {t("subagentOpenChat")}
             </button>
-          ) : undefined
+            {active && isSubagentRunning(step.id) && (
+              <button type="button" onClick={() => stopSubagent(step.id)} className={ACTION}>
+                {t("subagentStop")}
+              </button>
+            )}
+          </>
         }
         details={details}
         t={t}
       />
+      {viewing && <SubagentChat step={step} onClose={() => setViewing(false)} t={t} />}
     </div>
   );
 }

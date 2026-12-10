@@ -70,3 +70,13 @@ fn a_channel_is_not_both_registered_and_pending() {
         .collect();
     assert!(both.is_empty(), "registered and still pending: {both:?}");
 }
+
+#[test]
+fn the_session_import_channel_is_served_and_called() {
+    assert!(
+        Registry::build()
+            .channels()
+            .contains(&"chat:import-session")
+    );
+    assert!(renderer_channels().contains("chat:import-session"));
+}

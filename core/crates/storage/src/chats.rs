@@ -309,7 +309,7 @@ impl Storage {
     }
 }
 
-fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result<(), StorageError> {
+pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result<(), StorageError> {
     let Some(messages) = chat.messages.as_deref() else {
         return Err(StorageError::MessagesMissing);
     };
@@ -582,7 +582,7 @@ fn de_messages<'de, D: Deserializer<'de>>(
 
 /// One session as the reference's import saves it, with each field defaulted the way its `||` default reads.
 /// Unlike the reference, the plan, summary, pin, model choice and view are kept: build 18 left them in localStorage.
-fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
+pub(crate) fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
     let or = |key: &str, fallback: Value| {
         session
             .get(key)

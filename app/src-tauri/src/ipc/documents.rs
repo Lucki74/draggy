@@ -4,6 +4,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_documents::office_files::{DOCUMENT_TEXT_LIMIT, extract_text};
+use draggy_storage::{SessionImportError, StorageError};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -21,6 +22,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "chat:export" => export_chat);
     register!(registry, "chat:export-session" => export_session);
     register!(registry, "chat:session-json" => session_json);
+    register!(registry, "chat:import-session" => import_session);
 }
 
 /// The bridge sends a Uint8Array through JSON, so it arrives as an index-keyed object; base64 and arrays also work.
@@ -249,6 +251,85 @@ async fn session_json(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     Ok(Value::String(text))
 }
 
+/// What the renderer tells the user about an archive the reader refused. None is a failure of this machine, not the file.
+fn import_refusal(error: &StorageError) -> Option<&'static str> {
+    match error {
+        StorageError::SessionImport(SessionImportError::NewerVersion { .. }) => Some("newer"),
+        StorageError::SessionImport(
+            SessionImportError::TooManyEntries(_) | SessionImportError::TooLarge(_),
+        ) => Some("too-large"),
+        StorageError::SessionImport(_) | StorageError::Zip(_) | StorageError::Json(_) => {
+            Some("invalid")
+        }
+        _ => None,
+    }
+}
+
+/// Reads a session archive the user picks into a new chat. The reader in draggy_storage checks the file and picks fresh ids.
+async fn import_session(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace_id = args
+        .first()
+        .and_then(|request| request.get("workspaceId"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Some(storage) = app.state::<AppState>().storage.handle() else {
+        return Err(IpcError::Failed("The chat database is not open.".into()));
+    };
+    let Some(picked) = pick_open_path(&app, "Draggy session", SESSION_EXT).await else {
+        return Ok(json!({ "imported": false }));
+    };
+    let outcome = blocking(move || -> Result<_, StorageError> {
+        let file = std::fs::File::open(&picked)?;
+        storage.import_session(std::io::BufReader::new(file), &workspace_id)
+    })
+    .await?;
+    let chat = match outcome {
+        Ok(chat) => chat,
+        Err(error) => {
+            let Some(reason) = import_refusal(&error) else {
+                return Err(IpcError::Failed(error.to_string()));
+            };
+            if let Some(state) = app.try_state::<AppState>() {
+                state.diag.warn(
+                    "files",
+                    "session import refused",
+                    Some(json!({ "reason": reason, "error": error.to_string() })),
+                );
+            }
+            return Ok(json!({ "imported": false, "reason": reason }));
+        }
+    };
+    if let Some(state) = app.try_state::<AppState>() {
+        let messages = chat.messages.as_ref().map_or(0, Vec::len);
+        state.diag.info(
+            "files",
+            "session imported",
+            Some(json!({ "messages": messages })),
+        );
+    }
+    Ok(json!({ "imported": true, "chat": chat }))
+}
+
+/// The file the user picked in an Open dialog on Documents, or the e2e answer in a debug build.
+async fn pick_open_path(app: &AppHandle, label: &str, ext: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = super::e2e_dialog::answer() {
+        return Some(path);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file().add_filter(label, &[ext]);
+    if let Ok(documents) = app.path().document_dir() {
+        dialog = dialog.set_directory(documents);
+    }
+    dialog.pick_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    match rx.await {
+        Ok(Some(picked)) => picked.into_path().ok(),
+        _ => None,
+    }
+}
+
 /// Largest export accepted over IPC (64 MiB of text or base64).
 const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;
 /// Largest SVG or PNG export (8 MiB of markup or base64).
@@ -328,6 +409,24 @@ fn with_extension(path: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_archive_names_its_reason_and_a_disk_failure_stays_an_error() {
+        let refused = |error: SessionImportError| import_refusal(&StorageError::from(error));
+        let newer = SessionImportError::NewerVersion { found: 2, known: 1 };
+        assert_eq!(refused(newer), Some("newer"));
+        assert_eq!(refused(SessionImportError::TooLarge(1)), Some("too-large"));
+        assert_eq!(
+            refused(SessionImportError::TooManyEntries(1)),
+            Some("too-large")
+        );
+        assert_eq!(
+            refused(SessionImportError::UnsafeName("../x".into())),
+            Some("invalid")
+        );
+        let disk = StorageError::Io(std::io::Error::other("disk full"));
+        assert_eq!(import_refusal(&disk), None);
+    }
 
     #[test]
     fn decodes_base64_and_byte_arrays() {

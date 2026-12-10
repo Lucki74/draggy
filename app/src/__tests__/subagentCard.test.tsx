@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import WorkBlock from "../chat/WorkBlock";
+import { OpenSubagentContext } from "../chat/turnSettings";
 import type { SearchStep } from "../types";
-import { trackSubagent } from "../agent/subagentStop";
+import { pendingSubagentMessages, takeSubagentMessages, trackSubagent } from "../agent/subagentStop";
 
 const t = (key: string) => key;
 
@@ -109,5 +110,67 @@ describe("SubagentCard states", () => {
     const call = { id: "tc", type: "tool_call", content: "", isComplete: false, tool: "run_subagent" } as SearchStep;
     const { container } = render(<WorkBlock step={call} t={t} />);
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("a child's conversation view", () => {
+  it("asks the reply to open it, so folding the card cannot close it", () => {
+    const asked: string[] = [];
+    const step = card("done");
+    render(
+      <OpenSubagentContext.Provider value={(id) => asked.push(id)}>
+        <WorkBlock step={step} t={t} />
+      </OpenSubagentContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "subagentOpenChat" }));
+    expect(asked).toEqual([step.id]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  const openChat = () => {
+    fireEvent.click(screen.getByRole("button", { name: "subagentOpenChat" }));
+    return screen.getByRole("dialog");
+  };
+
+  it("shows a finished child's task, steps and whole answer, read only", () => {
+    const whole = "Three keys found: port, host and the cache folder.";
+    render(<WorkBlock step={card("done", { reply: whole, summary: "Three keys found." })} t={t} />);
+    const dialog = openChat();
+    const log = within(dialog).getByRole("log", { name: "subagentConversation" });
+    expect(within(log).getByText("Find the config keys")).toBeTruthy();
+    expect(within(log).getByText(whole)).toBeTruthy();
+    expect(within(dialog).getByRole("status").textContent).toBe("subagentChatReadOnly");
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "edit" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "regenerateFromScratch" })).toBeNull();
+  });
+
+  it("stays read only for a child still marked running whose run has ended", () => {
+    render(<WorkBlock step={card("running", { summary: undefined })} t={t} />);
+    const dialog = openChat();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).getByRole("status").textContent).toBe("subagentChatReadOnly");
+  });
+
+  it("queues a typed message for its own running child only", () => {
+    const parent = new AbortController();
+    const own = trackSubagent("sa1", parent.signal);
+    const other = trackSubagent("sa2", parent.signal);
+    render(<WorkBlock step={card("running", { summary: undefined })} t={t} />);
+    const dialog = openChat();
+    const box = within(dialog).getByRole("textbox", { name: "subagentMessageLabel" });
+    fireEvent.change(box, { target: { value: "Also read the .env file" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "send" }));
+
+    expect(pendingSubagentMessages("sa1")).toEqual(["Also read the .env file"]);
+    expect(pendingSubagentMessages("sa2")).toEqual([]);
+    expect((box as HTMLTextAreaElement).value).toBe("");
+    expect(within(within(dialog).getByRole("list", { name: "subagentMessagesWaiting" })).getByText("Also read the .env file")).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: "And the tests" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(takeSubagentMessages("sa1")).toEqual(["Also read the .env file", "And the tests"]);
+    own.done();
+    other.done();
   });
 });

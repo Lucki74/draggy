@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireSubagent, resetTailNotesForTests, runAgentTurn } from "../agent/agentLoop";
 import { forgetContextSize, forgetModelInfo } from "../llama";
 import { registerSubagentTools } from "../tools/subagent";
-import { stopSubagent } from "../agent/subagentStop";
+import { messageSubagent, pendingSubagentMessages, stopSubagent } from "../agent/subagentStop";
+import { subagentMessages } from "../chat/subagentMessages";
 import type { ToolEnvironment } from "../tools/registry";
 import { registerTools, resetRegistry } from "../tools/registry";
 import type { AgentHost } from "../agent/agentLoop";
@@ -654,5 +655,204 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     const child = host.steps.find((step) => step.type === "subagent");
     expect(child?.subagent?.status).toBe("stopped");
     expect(child?.subagent?.steps?.find((step) => step.type === "question")).toMatchObject({ reply: "cancelled", isComplete: true });
+  });
+});
+
+describe("a child's own conversation", () => {
+  const CALL: Turn = { toolCall: { name: "run_subagent", arguments: { task: "Find the config file", label: "Config", tools: "files" } } };
+
+  /** Scripts the model like scriptModel, and runs `during` while model request number `at` is in flight. */
+  function scriptWith(turns: Turn[], at: number, during: (stepId: string) => void, host: { steps: SearchStep[] }) {
+    const requests = scriptModel(turns);
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const original = fetchMock.getMockImplementation()!;
+    let calls = 0;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url === "draggy-ai://chat" && calls++ === at) during(host.steps.find((step) => step.type === "subagent")?.id ?? "");
+      return original(url as string, init);
+    });
+    return requests;
+  }
+
+  async function run(host: ReturnType<typeof makeHost>) {
+    return runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      host.host,
+    );
+  }
+
+  it("keeps the child's whole answer and steps on its step while the parent gets only the capped summary", async () => {
+    const whole = `${"The config lives in settings.json. ".repeat(150)}END-OF-ANSWER`;
+    registerTools([{
+      name: "peek_file",
+      group: "files",
+      description: "Reads one file.",
+      parameters: { path: { type: "string", description: "The file." } },
+      required: ["path"],
+      usage: "peek_file(path)",
+      annotations: { readOnlyHint: true },
+      run: async (_args, context) => {
+        context.pushStep({ id: "peek", type: "reading", content: "child-only-contents", isComplete: true });
+        return "TOOL RESULT (peek_file): child-only-contents";
+      },
+    }]);
+    const requests = scriptModel([
+      CALL,
+      { toolCall: { name: "peek_file", arguments: { path: "child-only-path.json" } } },
+      { content: whole },
+      { content: "It is settings.json." },
+    ]);
+    const host = makeHost();
+    const result = await run(host);
+
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.reply).toBe(whole);
+    expect(step.subagent?.summary).toMatch(/\[summary cut\]$/);
+    const [task, reply] = subagentMessages(step)!;
+    expect(task).toMatchObject({ role: "user", content: "Find the config file" });
+    expect(reply).toMatchObject({ role: "assistant", content: whole });
+    expect(JSON.stringify(reply.steps)).toContain("child-only-contents");
+    // A finished child's view shows no row still at work.
+    expect(reply.steps?.filter((entry) => !entry.isComplete)).toEqual([]);
+
+    // The parent's next request and a later turn over its saved reply hold the summary, not the child's work.
+    const parentNext = JSON.stringify(requests[3].messages);
+    expect(parentNext).toContain("The config lives in settings.json.");
+    expect(parentNext).not.toContain("END-OF-ANSWER");
+    expect(parentNext).not.toContain("child-only-contents");
+    const laterRequests = scriptModel([{ content: "Still settings.json." }]);
+    const saved: Message = { id: "a1", role: "assistant", content: result.content, textContent: result.textContent, steps: host.steps };
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION, saved, { id: "u2", role: "user", content: "Sure?" }], compaction: null, signal: new AbortController().signal },
+      makeHost().host,
+    );
+    const later = JSON.stringify(laterRequests[0].messages);
+    expect(later).toContain("Sure?");
+    expect(later).not.toContain("END-OF-ANSWER");
+    expect(later).not.toContain("child-only-contents");
+  });
+
+  it("hands a message sent to a running child to that child as a user message after its current pass", async () => {
+    const host = makeHost();
+    let sent = false;
+    const requests = scriptWith(
+      [CALL, { toolCall: { name: "read_file", arguments: { path: "settings.json" } } }, { content: "Checked both." }, { content: "Done." }],
+      1,
+      (stepId) => {
+        sent = messageSubagent(stepId, "Also check the .env file");
+        expect(pendingSubagentMessages(stepId)).toEqual(["Also check the .env file"]);
+      },
+      host,
+    );
+    await run(host);
+
+    expect(sent).toBe(true);
+    const childNext = requests[2].messages;
+    expect(childNext.at(-1)).toMatchObject({ role: "user", content: expect.stringMatching(/^Also check the \.env file/) });
+    expect(JSON.stringify(requests[1].messages)).not.toContain(".env file");
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.steps.find((entry) => entry.type === "steer")?.content).toBe("Also check the .env file");
+    expect(pendingSubagentMessages(step.id)).toEqual([]);
+    // The parent never sees the note.
+    expect(JSON.stringify(requests[3].messages)).not.toContain(".env file");
+  });
+
+  it("answers a message sent during the child's last pass in one more child turn", async () => {
+    const host = makeHost();
+    const requests = scriptWith(
+      [CALL, { content: "First answer." }, { content: "Second answer." }, { content: "Done." }],
+      1,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    // The loop adds a time note to user messages, so those are matched by their start.
+    const followUp = requests[2].messages.map(({ role, content }) => ({ role, content }));
+    expect(followUp.slice(-3)).toEqual([
+      { role: "user", content: expect.stringMatching(/^Find the config file/) },
+      { role: "assistant", content: "First answer." },
+      { role: "user", content: expect.stringMatching(/^And the tests\?/) },
+    ]);
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.summary).toBe("Second answer.");
+    expect(step.subagent?.steps.map((entry) => [entry.type, entry.content])).toEqual(
+      expect.arrayContaining([["text", "First answer."], ["steer", "And the tests?"]]),
+    );
+    expect(JSON.stringify(requests[3].messages)).toContain("Second answer.");
+    expect(JSON.stringify(requests[3].messages)).not.toContain("First answer.");
+  });
+
+  it("carries the child's work from its first pass into the turn that answers a late message", async () => {
+    registerTools([{
+      name: "probe_file",
+      group: "files",
+      description: "Reads one file.",
+      parameters: { path: { type: "string", description: "The file." } },
+      required: ["path"],
+      usage: "probe_file(path)",
+      annotations: { readOnlyHint: true },
+      run: async (_args, context) => {
+        context.pushStep({ id: "probe", type: "reading", content: "probe-step-contents", isComplete: true });
+        return "TOOL RESULT (probe_file): read";
+      },
+    }]);
+    const host = makeHost();
+    const requests = scriptWith(
+      [CALL, { toolCall: { name: "probe_file", arguments: { path: "a.json" } } }, { content: "First answer." }, { content: "Second answer." }, { content: "Done." }],
+      2,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    const followUp = JSON.stringify(requests[3].messages);
+    expect(followUp).toContain("And the tests?");
+    expect(followUp).toContain("probe-step-contents");
+  });
+
+  it("does not answer a late message once the budget is spent, and says so", async () => {
+    const host = makeHost();
+    let checks = 0;
+    host.host.checkBudget = async () => (checks++ === 0 ? null : "The daily budget is spent.");
+    const requests = scriptWith(
+      [CALL, { content: "First answer." }, { content: "Done." }],
+      1,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    expect(requests).toHaveLength(3);
+    expect(checks).toBe(2);
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.summary).toMatch(/^First answer\.\n\nThe daily budget is spent\./);
+    expect(step.subagent?.steps.find((entry) => entry.type === "steer")?.content).toBe("And the tests?");
+    expect(JSON.stringify(requests[2].messages)).toContain("The daily budget is spent.");
+  });
+
+  it("counts unsaved spend before it answers a late message", async () => {
+    const host = makeHost();
+    host.host.passBudget = async (_model, spent) => (spent.reduce((sum, metrics) => sum + metrics.responseTokens, 0) >= 10 ? "The daily budget is spent." : null);
+    const requests = scriptWith(
+      [CALL, { content: "First answer." }, { content: "Done." }],
+      1,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.summary).toContain("The daily budget is spent.");
+    expect(requests.map((request) => JSON.stringify(request.messages)).filter((sent) => sent.includes("First answer.") && sent.includes("And the tests?") && !sent.includes("budget"))).toEqual([]);
+  });
+
+  it("takes no message once the child has ended", async () => {
+    scriptModel([CALL, { content: "Found." }, { content: "Done." }]);
+    const host = makeHost();
+    await run(host);
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(messageSubagent(step.id, "Too late")).toBe(false);
+    expect(pendingSubagentMessages(step.id)).toEqual([]);
   });
 });

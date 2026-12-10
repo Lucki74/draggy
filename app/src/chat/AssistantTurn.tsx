@@ -13,6 +13,8 @@ import { TaskChip } from "./TaskChip";
 import { isWorkStep, processFoldLength } from "./workSummary";
 import ProcessFold from "./ProcessFold";
 import { CitationContext, runOf } from "./citationContext";
+import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
+import SubagentChat from "./SubagentChat";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import TurnActions from "./TurnActions";
@@ -127,6 +129,7 @@ export function AssistantTurn({
   t,
 }: AssistantTurnProps) {
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
+  const [viewedSubagent, setViewedSubagent] = useState<string | null>(null);
   const isFailed = Boolean(displayMsg.failed) && !isGenerating;
   const errorMessage = displayMsg.error || (isFailed ? text : "");
   // Content keeps only model text on failure; the error sits in `error`.
@@ -346,6 +349,8 @@ export function AssistantTurn({
 
   return (
     <CitationContext.Provider value={run}>
+    <TurnSettingsContext.Provider value={settings}>
+    <OpenSubagentContext.Provider value={setViewedSubagent}>
       {msg.attachments && msg.attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-3">
           {msg.attachments.map((file, fIdx) =>
@@ -528,6 +533,11 @@ export function AssistantTurn({
         alt={previewFile?.name}
         onClose={() => setPreviewFile(null)}
       />
+      {steps.filter((step) => step.id === viewedSubagent).map((step) => (
+        <SubagentChat key={step.id} step={step} onClose={() => setViewedSubagent(null)} t={t} />
+      ))}
+    </OpenSubagentContext.Provider>
+    </TurnSettingsContext.Provider>
     </CitationContext.Provider>
   );
 }

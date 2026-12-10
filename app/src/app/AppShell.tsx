@@ -88,7 +88,7 @@ import {
 } from "../workspaces";
 import { writeLocalStorage } from "../utils";
 import type { FollowUp } from "../research/libraryView";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, Workspace } from "../types";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
 import { nextView, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
@@ -99,6 +99,14 @@ import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
+import { settleSession } from "../storage";
+
+/** The toast for each reason an archive was refused. */
+const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
+  newer: "importSessionNewer",
+  "too-large": "importSessionTooLarge",
+  invalid: "importSessionInvalid",
+};
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
 
@@ -1519,6 +1527,20 @@ export default function AppShell({
             const copied =
               format !== "session" ? copyText(transcriptText(session, format)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
+          }}
+          onImportSession={() => {
+            window.draggy
+              ?.importSession({ workspaceId: active.id })
+              ?.then((result) => {
+                if (result.imported && result.chat) {
+                  store.addSession(settleSession(result.chat));
+                  selectChat(result.chat.id);
+                } else if (result.reason) setViewToast(t(IMPORT_REFUSAL[result.reason]));
+              })
+              .catch((error: unknown) => {
+                logSwallow("chat", error, "the session archive was not imported");
+                store.setStorageWarning(String(error));
+              });
           }}
           onViewTalk={() => {
             setSelectedChatId(generateId());

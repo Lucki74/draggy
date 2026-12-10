@@ -11,7 +11,8 @@ export interface UserTurnProps {
   msg: Message;
   idx: number;
   text: string;
-  onEditMessage: (messageIndex: number, newContent: string) => void;
+  /** Left out where the turn is read only, which hides Edit. */
+  onEditMessage?: (messageIndex: number, newContent: string) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   onFork?: (index: number) => void;
   /** Opens the rewind preview for this message. */
@@ -114,7 +115,7 @@ export function UserTurn({
             <Button
               variant="primary"
               size="dense"
-              onClick={() => onEditMessage(idx, editContent)}
+              onClick={() => onEditMessage?.(idx, editContent)}
             >
               {t("save")}
             </Button>
@@ -149,17 +150,19 @@ export function UserTurn({
               onClick={() => copyToClipboard(typed, idx)}
             />
           )}
-          <IconButton
-            name="pencil-simple"
-            label={forkDisabled ? t("editBusy") : t("edit")}
-            size="sm"
-            disabled={forkDisabled}
-            onClick={() => {
-              setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-              setEditingAt(totalVersions);
-              setEditContent(text);
-            }}
-          />
+          {onEditMessage && (
+            <IconButton
+              name="pencil-simple"
+              label={forkDisabled ? t("editBusy") : t("edit")}
+              size="sm"
+              disabled={forkDisabled}
+              onClick={() => {
+                setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
+                setEditingAt(totalVersions);
+                setEditContent(text);
+              }}
+            />
+          )}
           {onFork && idx > 0 && (
             <IconButton
               name="git-branch"
