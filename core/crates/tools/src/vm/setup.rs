@@ -723,19 +723,19 @@ mod tests {
         for (file, sha256) in [
             (
                 &minimal.amd64.tarball,
-                "d9b1b5f865c58a963447af209d8b50fe74200d856693c015fc82cf0896e6802b",
+                "e9b2fb11b4ce168cc51289fdbabe814cb6046a0e7ec86f95b17b1b4109683768",
             ),
             (
                 &minimal.amd64.disk,
-                "e801481c36fae2f17b71a3e17e40b781b3dfd16f5a5daab316068b07f1fcdd9f",
+                "35b18453ec0510a4c6f8a4c6e0ad670a6fdf5b1e59d83c2ac9dfdc9e1f7a6407",
             ),
             (
                 &minimal.arm64.tarball,
-                "65bc0b2529b248a97ad3f20882d0b4073c8bdacec3fa59c9afc583551de7eee6",
+                "f96c063c082e1ffc04ffa32c057a85ab9bd0f0aa66c1914f82376860fab19383",
             ),
             (
                 &minimal.arm64.disk,
-                "acf3aa9ac478940a35ed337887656106b963feb1a622439c4195eefc1e2509d5",
+                "3c26be4858e9b0abd04573ca94ae7f55a69a5eab9609b8261e350767f82505e6",
             ),
         ] {
             assert_eq!(file.sha256, sha256, "{}", file.file);
@@ -804,7 +804,7 @@ mod tests {
     fn a_published_tier_has_its_own_files_and_the_same_fallbacks() {
         let mut pin = real_pin();
         pin.tiers.full.arm64.disk = Pinned {
-            file: "draggy-sandbox-full-trixie-20261130-arm64.ext4.zst".into(),
+            file: "draggy-sandbox-full-trixie-20261209-arm64.ext4.zst".into(),
             size: 400,
             sha256: "b".repeat(64),
         };
@@ -813,12 +813,12 @@ mod tests {
             .expect("pinned");
         assert_eq!(
             full.file,
-            "draggy-sandbox-full-trixie-20261130-arm64.ext4.zst"
+            "draggy-sandbox-full-trixie-20261209-arm64.ext4.zst"
         );
         assert_eq!(
             full.fallbacks.last().expect("legacy release"),
             &format!(
-                "{BASE}/download/sandbox-image-20261130T000000Z/{}",
+                "{BASE}/download/sandbox-image-20261209T000000Z/{}",
                 full.file
             )
         );

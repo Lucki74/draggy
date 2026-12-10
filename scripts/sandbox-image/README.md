@@ -8,7 +8,7 @@
 
 The user picks a tier in Setup, in Settings or with `draggy sandbox tier <tier>`, and the app downloads only that tier. A tier whose files are not pinned yet shows as not published and cannot be picked.
 
-The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261130-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261130-amd64.ext4.zst`. Standard and Full put the tier in the name, as in `draggy-sandbox-standard-trixie-20261130-amd64.ext4.zst`; Minimal keeps the name it had before tiers. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
+The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261209-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261209-amd64.ext4.zst`. Standard and Full put the tier in the name, as in `draggy-sandbox-standard-trixie-20261209-amd64.ext4.zst`; Minimal keeps the name it had before tiers. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
 
 Everything comes from [app/scripts/sandbox-image-pin.json](../../app/scripts/sandbox-image-pin.json): the snapshot.debian.org timestamp, the Debian image that runs mmdebstrap, and under `tiers.<tier>` each tier's package list and the name, size and SHA-256 of each built file, at `tiers.<tier>.<arch>` with the disk's under `disk`.
 
@@ -23,16 +23,16 @@ It uses Debian trixie's default ext4 features (`has_journal ext_attr resize_inod
 Setup should use it like this:
 
 1. Download the chosen tier's `.ext4.zst` from the build release and check its size and SHA-256 against `tiers.<tier>.<arch>.disk` in the pin.
-2. Unpack it with `zstd -d --sparse <file> -o root.ext4`. With `--sparse`, zstd writes the empty part of the file system as holes, so the disk takes about 800 MB on disk. Without it, zstd 1.5.5 (Ubuntu 24.04) and 1.5.7 write all 8 GiB.
+2. Unpack it with `zstd -d --sparse <file> -o root.ext4`. With `--sparse`, zstd writes the empty part of the file system as holes, so the disk takes about 1 GB on disk. Without it, zstd 1.5.5 (Ubuntu 24.04) and 1.5.7 write all 8 GiB.
 3. Give `root.ext4` to the VM backend.
 
-For Minimal at the 20261130 snapshot:
+For Minimal at the 20261209 snapshot:
 
 | | amd64 | arm64 |
 | --- | --- | --- |
-| `.ext4.zst` | 154 MB | 148 MB |
+| `.ext4.zst` | 193 MB | 186 MB |
 | `root.ext4`, apparent size | 8 GiB | 8 GiB |
-| `root.ext4`, on disk with `--sparse` | 808 MB | 783 MB |
+| `root.ext4`, on disk with `--sparse` | 1051 MB | 1026 MB |
 
 To check a disk by hand, run `e2fsck -fn root.ext4`; it reports no errors and leaves the file alone.
 

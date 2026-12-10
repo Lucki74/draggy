@@ -11,16 +11,16 @@
     "minimal": {
       "packages": ["ca-certificates", "git", "build-essential", "python3", "nodejs", "npm"],
       "amd64": {
-        "file": "",
-        "size": 0,
-        "sha256": "",
-        "disk": { "file": "", "size": 0, "sha256": "" }
+        "file": "draggy-sandbox-trixie-20261209-amd64.tar.zst",
+        "size": 192062755,
+        "sha256": "e9b2fb11b4ce168cc51289fdbabe814cb6046a0e7ec86f95b17b1b4109683768",
+        "disk": { "file": "draggy-sandbox-trixie-20261209-amd64.ext4.zst", "size": 193137358, "sha256": "35b18453ec0510a4c6f8a4c6e0ad670a6fdf5b1e59d83c2ac9dfdc9e1f7a6407" }
       },
       "arm64": {
-        "file": "",
-        "size": 0,
-        "sha256": "",
-        "disk": { "file": "", "size": 0, "sha256": "" }
+        "file": "draggy-sandbox-trixie-20261209-arm64.tar.zst",
+        "size": 185171110,
+        "sha256": "f96c063c082e1ffc04ffa32c057a85ab9bd0f0aa66c1914f82376860fab19383",
+        "disk": { "file": "draggy-sandbox-trixie-20261209-arm64.ext4.zst", "size": 186101116, "sha256": "3c26be4858e9b0abd04573ca94ae7f55a69a5eab9609b8261e350767f82505e6" }
       }
     },
     "standard": {
