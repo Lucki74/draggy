@@ -9,56 +9,57 @@
 
 <br/>
 
-[![Stars](https://img.shields.io/github/stars/Lucki74/draggy?style=flat-square&label=stars&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLDk2YTIwLjMzLDIwLjMzLDAsMCwwLTE3Ljc0LTE0bC01Ni41OS00LjU3TDE0Ni44MywyNC42MmEyMC4zNiwyMC4zNiwwLDAsMC0zNy42NiwwTDg3LjM1LDc3LjQ0LDMwLjc2LDgyQTIwLjQ1LDIwLjQ1LDAsMCwwLDE5LjEsMTE3Ljg4bDQzLjE4LDM3LjI0LTEzLjIsNTUuN0EyMC4zNywyMC4zNywwLDAsMCw3OS41NywyMzNMMTI4LDIwMy4xOSwxNzYuNDMsMjMzYTIwLjM5LDIwLjM5LDAsMCwwLDMwLjQ5LTIyLjE1bC0xMy4yLTU1LjcsNDMuMTgtMzcuMjRBMjAuNDMsMjAuNDMsMCwwLDAsMjQzLDk2Wk0xNzIuNTMsMTQxLjdhMTIsMTIsMCwwLDAtMy44NCwxMS44NkwxODEuNTgsMjA4bC00Ny4yOS0yOS4wOGExMiwxMiwwLDAsMC0xMi41OCwwTDc0LjQyLDIwOGwxMi44OS01NC40YTEyLDEyLDAsMCwwLTMuODQtMTEuODZMNDEuMiwxMDUuMjRsNTUuNC00LjQ3YTEyLDEyLDAsMCwwLDEwLjEzLTcuMzhMMTI4LDQxLjg5bDIxLjI3LDUxLjVhMTIsMTIsMCwwLDAsMTAuMTMsNy4zOGw1NS40LDQuNDdaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/stargazers) [![Downloads](https://img.shields.io/github/downloads/Lucki74/draggy/total?style=flat-square&label=downloads&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjI4LDE0NHY2NGExMiwxMiwwLDAsMS0xMiwxMkg0MGExMiwxMiwwLDAsMS0xMi0xMlYxNDRhMTIsMTIsMCwwLDEsMjQsMHY1MkgyMDRWMTQ0YTEyLDEyLDAsMCwxLDI0LDBabS0xMDguNDksOC40OWExMiwxMiwwLDAsMCwxNywwbDQwLTQwYTEyLDEyLDAsMCwwLTE3LTE3TDE0MCwxMTVWMzJhMTIsMTIsMCwwLDAtMjQsMHY4M0w5Ni40OSw5NS41MWExMiwxMiwwLDAsMC0xNywxN1oiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/releases) [![Release](https://img.shields.io/github/v/release/Lucki74/draggy?style=flat-square&label=release&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQ2LjE1LDEzMy4xOCwxNDYuODMsMzMuODZBMTkuODUsMTkuODUsMCwwLDAsMTMyLjY5LDI4SDQwQTEyLDEyLDAsMCwwLDI4LDQwdjkyLjY5YTE5Ljg1LDE5Ljg1LDAsMCwwLDUuODYsMTQuMTRsOTkuMzIsOTkuMzJhMjAsMjAsMCwwLDAsMjguMjgsMGw4NC42OS04NC42OUEyMCwyMCwwLDAsMCwyNDYuMTUsMTMzLjE4Wm0tOTguODMsOTMuMTdMNTIsMTMxVjUyaDc5bDk1LjMyLDk1LjMyWk0xMDQsODhBMTYsMTYsMCwxLDEsODgsNzIsMTYsMTYsMCwwLDEsMTA0LDg4WiIvPjwvc3ZnPg%3D%3D)](https://github.com/Lucki74/draggy/releases/latest) [![Contributors](https://img.shields.io/github/contributors/Lucki74/draggy?style=flat-square&label=contributors&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTY0LjM4LDE4MS4xYTUyLDUyLDAsMSwwLTcyLjc2LDAsNzUuODksNzUuODksMCwwLDAtMzAsMjguODksMTIsMTIsMCwwLDAsMjAuNzgsMTIsNTMsNTMsMCwwLDEsOTEuMjIsMCwxMiwxMiwwLDEsMCwyMC43OC0xMkE3NS44OSw3NS44OSwwLDAsMCwxNjQuMzgsMTgxLjFaTTEwMCwxNDRhMjgsMjgsMCwxLDEsMjgsMjhBMjgsMjgsMCwwLDEsMTAwLDE0NFptMTQ3LjIxLDkuNTlhMTIsMTIsMCwwLDEtMTYuODEtMi4zOWMtOC4zMy0xMS4wOS0xOS44NS0xOS41OS0yOS4zMy0yMS42NGExMiwxMiwwLDAsMS0xLjgyLTIyLjkxLDIwLDIwLDAsMSwwLTI0Ljc4LTI4LjMsMTIsMTIsMCwxLDEtMjEtMTEuNiw0NCw0NCwwLDEsMSw3My4yOCw0OC4zNSw5Mi4xOCw5Mi4xOCwwLDAsMSwyMi44NSwyMS42OUExMiwxMiwwLDAsMSwyNDcuMjEsMTUzLjU5Wm0tMTkyLjI4LTI0Yy05LjQ4LDIuMDUtMjEsMTAuNTUtMjkuMzMsMjEuNjVBMTIsMTIsMCwwLDEsNi40MSwxMzYuNzksOTIuMzcsOTIuMzcsMCwwLDEsMjkuMjYsMTE1LjFhNDQsNDQsMCwxLDEsNzMuMjgtNDguMzUsMTIsMTIsMCwxLDEtMjEsMTEuNiwyMCwyMCwwLDEsMC0yNC43OCwyOC4zLDEyLDEyLDAsMCwxLTEuODIsMjIuOTFaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/graphs/contributors) [![Build](https://img.shields.io/github/actions/workflow/status/Lucki74/draggy/ci.yml?style=flat-square&label=build&labelColor=0f1410&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTc2LjQ5LDk1LjUxYTEyLDEyLDAsMCwxLDAsMTdsLTU2LDU2YTEyLDEyLDAsMCwxLTE3LDBsLTI0LTI0YTEyLDEyLDAsMSwxLDE3LTE3TDExMiwxNDNsNDcuNTEtNDcuNTJBMTIsMTIsMCwwLDEsMTc2LjQ5LDk1LjUxWk0yMzYsMTI4QTEwOCwxMDgsMCwxLDEsMTI4LDIwLDEwOC4xMiwxMDguMTIsMCwwLDEsMjM2LDEyOFptLTI0LDBhODQsODQsMCwxLDAtODQsODRBODQuMDksODQuMDksMCwwLDAsMjEyLDEyOFoiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/Lucki74/draggy?style=flat-square&label=license&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLjE0LDEzMS41NGwtMzItODBoMGExMiwxMiwwLDAsMC0xMy43My03LjI1TDE0MCw1N1Y0MGExMiwxMiwwLDAsMC0yNCwwVjYyLjM3TDUzLjQsNzYuMjlhMTIsMTIsMCwwLDAtOC41NCw3LjI1aDBsMCwwdjBsLTMyLDc5LjkyQTEyLDEyLDAsMCwwLDEyLDE2OGMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOUE1NSw1NSwwLDAsMCw1NiwyMDRhNTUsNTUsMCwwLDAsMjYuNTUtN0M5My44LDE5MC40MywxMDAsMTgwLjEzLDEwMCwxNjhhMTIsMTIsMCwwLDAtLjg2LTQuNDZMNzIuMzgsOTYuNjUsMTE2LDg3VjIwNEgxMDRhMTIsMTIsMCwwLDAsMCwyNGg0OGExMiwxMiwwLDAsMCwwLTI0SDE0MFY4MS42M2w0MC40Mi05LTIzLjU2LDU4LjlBMTIsMTIsMCwwLDAsMTU2LDEzNmMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOWE1My43OCw1My43OCwwLDAsMCw1My4xLDBDMjM3LjgsMTU4LjQzLDI0NCwxNDguMTMsMjQ0LDEzNkExMiwxMiwwLDAsMCwyNDMuMTQsMTMxLjU0Wk01NiwxODBjLTMuNzEsMC0xOC0xLjg3LTE5LjgxLTEwLjE4TDU2LDEyMC4zMWwxOS44MSw0OS41MUM3NCwxNzguMTMsNTkuNzEsMTgwLDU2LDE4MFptMTQ0LTMyYy0zLjcxLDAtMTgtMS44Ny0xOS44MS0xMC4xOEwyMDAsODguMzFsMTkuODEsNDkuNTFDMjE4LDE0Ni4xMywyMDMuNzEsMTQ4LDIwMCwxNDhaIi8%2BPC9zdmc%2B)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/Lucki74/draggy?style=flat-square&label=stars&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLDk2YTIwLjMzLDIwLjMzLDAsMCwwLTE3Ljc0LTE0bC01Ni41OS00LjU3TDE0Ni44MywyNC42MmEyMC4zNiwyMC4zNiwwLDAsMC0zNy42NiwwTDg3LjM1LDc3LjQ0LDMwLjc2LDgyQTIwLjQ1LDIwLjQ1LDAsMCwwLDE5LjEsMTE3Ljg4bDQzLjE4LDM3LjI0LTEzLjIsNTUuN0EyMC4zNywyMC4zNywwLDAsMCw3OS41NywyMzNMMTI4LDIwMy4xOSwxNzYuNDMsMjMzYTIwLjM5LDIwLjM5LDAsMCwwLDMwLjQ5LTIyLjE1bC0xMy4yLTU1LjcsNDMuMTgtMzcuMjRBMjAuNDMsMjAuNDMsMCwwLDAsMjQzLDk2Wk0xNzIuNTMsMTQxLjdhMTIsMTIsMCwwLDAtMy44NCwxMS44NkwxODEuNTgsMjA4bC00Ny4yOS0yOS4wOGExMiwxMiwwLDAsMC0xMi41OCwwTDc0LjQyLDIwOGwxMi44OS01NC40YTEyLDEyLDAsMCwwLTMuODQtMTEuODZMNDEuMiwxMDUuMjRsNTUuNC00LjQ3YTEyLDEyLDAsMCwwLDEwLjEzLTcuMzhMMTI4LDQxLjg5bDIxLjI3LDUxLjVhMTIsMTIsMCwwLDAsMTAuMTMsNy4zOGw1NS40LDQuNDdaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/stargazers) [![Downloads](https://img.shields.io/github/downloads/Lucki74/draggy/total?style=flat-square&label=downloads&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjI4LDE0NHY2NGExMiwxMiwwLDAsMS0xMiwxMkg0MGExMiwxMiwwLDAsMS0xMi0xMlYxNDRhMTIsMTIsMCwwLDEsMjQsMHY1MkgyMDRWMTQ0YTEyLDEyLDAsMCwxLDI0LDBabS0xMDguNDksOC40OWExMiwxMiwwLDAsMCwxNywwbDQwLTQwYTEyLDEyLDAsMCwwLTE3LTE3TDE0MCwxMTVWMzJhMTIsMTIsMCwwLDAtMjQsMHY4M0w5Ni40OSw5NS41MWExMiwxMiwwLDAsMC0xNywxN1oiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/releases) [![Release](https://img.shields.io/github/v/release/Lucki74/draggy?style=flat-square&label=release&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQ2LjE1LDEzMy4xOCwxNDYuODMsMzMuODZBMTkuODUsMTkuODUsMCwwLDAsMTMyLjY5LDI4SDQwQTEyLDEyLDAsMCwwLDI4LDQwdjkyLjY5YTE5Ljg1LDE5Ljg1LDAsMCwwLDUuODYsMTQuMTRsOTkuMzIsOTkuMzJhMjAsMjAsMCwwLDAsMjguMjgsMGw4NC42OS04NC42OUEyMCwyMCwwLDAsMCwyNDYuMTUsMTMzLjE4Wm0tOTguODMsOTMuMTdMNTIsMTMxVjUyaDc5bDk1LjMyLDk1LjMyWk0xMDQsODhBMTYsMTYsMCwxLDEsODgsNzIsMTYsMTYsMCwwLDEsMTA0LDg4WiIvPjwvc3ZnPg%3D%3D)](https://github.com/Lucki74/draggy/releases/latest) [![Contributors](https://img.shields.io/github/contributors/Lucki74/draggy?style=flat-square&label=contributors&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTY0LjM4LDE4MS4xYTUyLDUyLDAsMSwwLTcyLjc2LDAsNzUuODksNzUuODksMCwwLDAtMzAsMjguODksMTIsMTIsMCwwLDAsMjAuNzgsMTIsNTMsNTMsMCwwLDEsOTEuMjIsMCwxMiwxMiwwLDEsMCwyMC43OC0xMkE3NS44OSw3NS44OSwwLDAsMCwxNjQuMzgsMTgxLjFaTTEwMCwxNDRhMjgsMjgsMCwxLDEsMjgsMjhBMjgsMjgsMCwwLDEsMTAwLDE0NFptMTQ3LjIxLDkuNTlhMTIsMTIsMCwwLDEtMTYuODEtMi4zOWMtOC4zMy0xMS4wOS0xOS44NS0xOS41OS0yOS4zMy0yMS42NGExMiwxMiwwLDAsMS0xLjgyLTIyLjkxLDIwLDIwLDAsMSwwLTI0Ljc4LTI4LjMsMTIsMTIsMCwxLDEtMjEtMTEuNiw0NCw0NCwwLDEsMSw3My4yOCw0OC4zNSw5Mi4xOCw5Mi4xOCwwLDAsMSwyMi44NSwyMS42OUExMiwxMiwwLDAsMSwyNDcuMjEsMTUzLjU5Wm0tMTkyLjI4LTI0Yy05LjQ4LDIuMDUtMjEsMTAuNTUtMjkuMzMsMjEuNjVBMTIsMTIsMCwwLDEsNi40MSwxMzYuNzksOTIuMzcsOTIuMzcsMCwwLDEsMjkuMjYsMTE1LjFhNDQsNDQsMCwxLDEsNzMuMjgtNDguMzUsMTIsMTIsMCwxLDEtMjEsMTEuNiwyMCwyMCwwLDEsMC0yNC43OCwyOC4zLDEyLDEyLDAsMCwxLTEuODIsMjIuOTFaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/graphs/contributors) [![Build](https://img.shields.io/github/actions/workflow/status/Lucki74/draggy/ci.yml?style=flat-square&label=build&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTc2LjQ5LDk1LjUxYTEyLDEyLDAsMCwxLDAsMTdsLTU2LDU2YTEyLDEyLDAsMCwxLTE3LDBsLTI0LTI0YTEyLDEyLDAsMSwxLDE3LTE3TDExMiwxNDNsNDcuNTEtNDcuNTJBMTIsMTIsMCwwLDEsMTc2LjQ5LDk1LjUxWk0yMzYsMTI4QTEwOCwxMDgsMCwxLDEsMTI4LDIwLDEwOC4xMiwxMDguMTIsMCwwLDEsMjM2LDEyOFptLTI0LDBhODQsODQsMCwxLDAtODQsODRBODQuMDksODQuMDksMCwwLDAsMjEyLDEyOFoiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/Lucki74/draggy?style=flat-square&label=license&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLjE0LDEzMS41NGwtMzItODBoMGExMiwxMiwwLDAsMC0xMy43My03LjI1TDE0MCw1N1Y0MGExMiwxMiwwLDAsMC0yNCwwVjYyLjM3TDUzLjQsNzYuMjlhMTIsMTIsMCwwLDAtOC41NCw3LjI1aDBsMCwwdjBsLTMyLDc5LjkyQTEyLDEyLDAsMCwwLDEyLDE2OGMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOUE1NSw1NSwwLDAsMCw1NiwyMDRhNTUsNTUsMCwwLDAsMjYuNTUtN0M5My44LDE5MC40MywxMDAsMTgwLjEzLDEwMCwxNjhhMTIsMTIsMCwwLDAtLjg2LTQuNDZMNzIuMzgsOTYuNjUsMTE2LDg3VjIwNEgxMDRhMTIsMTIsMCwwLDAsMCwyNGg0OGExMiwxMiwwLDAsMCwwLTI0SDE0MFY4MS42M2w0MC40Mi05LTIzLjU2LDU4LjlBMTIsMTIsMCwwLDAsMTU2LDEzNmMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOWE1My43OCw1My43OCwwLDAsMCw1My4xLDBDMjM3LjgsMTU4LjQzLDI0NCwxNDguMTMsMjQ0LDEzNkExMiwxMiwwLDAsMCwyNDMuMTQsMTMxLjU0Wk01NiwxODBjLTMuNzEsMC0xOC0xLjg3LTE5LjgxLTEwLjE4TDU2LDEyMC4zMWwxOS44MSw0OS41MUM3NCwxNzguMTMsNTkuNzEsMTgwLDU2LDE4MFptMTQ0LTMyYy0zLjcxLDAtMTgtMS44Ny0xOS44MS0xMC4xOEwyMDAsODguMzFsMTkuODEsNDkuNTFDMjE4LDE0Ni4xMywyMDMuNzEsMTQ4LDIwMCwxNDhaIi8%2BPC9zdmc%2B)](LICENSE)
 
 **[Download](https://github.com/Lucki74/draggy/releases/latest)** · [draggy.org](https://draggy.org) · [Docs](https://docs.draggy.org)
 
 </div>
 
-<br/>
+Draggy is a desktop app that runs AI models on your own computer and uses them as a coding agent. You open a project folder, ask for a change, and the agent reads the code, edits files and runs commands. Every edit shows up as a diff you can undo. The same app also chats, browses the web, talks and draws images.
 
-<table>
-<tr>
-<td width="50%" align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-project-dark.webp"/>
-  <img alt="Code mode: the agent edits two files in a project" src="websites/www/assets/img/app-project-light.webp"/>
-</picture>
-<br/><b>Code</b><br/><sub>The agent reads, edits and runs commands in a project folder</sub>
-</td>
-<td width="50%" align="center">
+<img width="100%" alt="Draggy in Code mode, working on a sample project" src=".github/media/demo-code.gif"/>
+
+<sub>Code mode on a sample project. Model waits are sped up 6 times.</sub>
+
+## What's different
+
+If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. If you've used Claude Code or Codex, Draggy is the same kind of agent, built to run on local models.
+
+- Local models need no setup. Draggy suggests a GGUF model that fits your hardware, downloads it and runs it through an embedded `llama.cpp`, with CUDA, Metal, Vulkan or ROCm.
+- The agent's commands run in a sandbox that sees only the project folder and has no network unless you turn it on. On Windows that's a WSL container, on macOS and Linux a small Debian virtual machine.
+- Every edit is an undoable diff, and you choose how much the agent may do from five permission modes.
+- You can still use a ChatGPT or Claude plan you already pay for, an API key, or a server you already run such as Ollama or LM Studio.
+- Skills, instructions and MCP servers can be imported from Claude Code and Codex.
+- There is no account and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
+
+## Screenshots
+
+### Chat
+
+Every chat gets a folder where the model saves files and runs code.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-mode-chat-dark.webp"/>
-  <img alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
+  <img width="100%" alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
 </picture>
-<br/><b>Chat</b><br/><sub>Every chat gets a folder where the model saves files and runs code</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center">
+
+### Browser
+
+Web pages open in a panel beside the chat.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-browser-dark.webp"/>
-  <img alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
+  <img width="100%" alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
 </picture>
-<br/><b>Browser</b><br/><sub>Pages open beside the chat</sub>
-</td>
-<td width="50%" align="center">
+
+### Talk
+
+Voice chat with a local or cloud voice.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/docs/assets/img/app-talk-dark.webp"/>
-  <img alt="Talk, the voice mode, listening" src="websites/docs/assets/img/app-talk-light.webp"/>
+  <img width="100%" alt="Talk, the voice mode, listening" src="websites/docs/assets/img/app-talk-light.webp"/>
 </picture>
-<br/><b>Talk</b><br/><sub>Voice chat with a local or cloud voice</sub>
-</td>
-</tr>
-</table>
-
-## About
-
-Draggy is a desktop app that chats, browses the web and works in your project folders. Despite the name, it isn't slow. The core is written in Rust.
-
-Models run on your computer through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face. You can also add a cloud provider with an API key, sign in with a ChatGPT or Claude plan you already pay for, or use a local server you already run, such as Ollama or LM Studio ([Providers](https://docs.draggy.org/providers)).
-
-If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It works under one of five permission modes, and in every mode but YOLO its commands run in a sandbox. There is no account and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
 
 ## Features
 
