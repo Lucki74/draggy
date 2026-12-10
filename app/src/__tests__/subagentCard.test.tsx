@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import WorkBlock from "../chat/WorkBlock";
+import { OpenSubagentContext } from "../chat/turnSettings";
 import type { SearchStep } from "../types";
 import { pendingSubagentMessages, takeSubagentMessages, trackSubagent } from "../agent/subagentStop";
 
@@ -113,6 +114,19 @@ describe("SubagentCard states", () => {
 });
 
 describe("a child's conversation view", () => {
+  it("asks the reply to open it, so folding the card cannot close it", () => {
+    const asked: string[] = [];
+    const step = card("done");
+    render(
+      <OpenSubagentContext.Provider value={(id) => asked.push(id)}>
+        <WorkBlock step={step} t={t} />
+      </OpenSubagentContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "subagentOpenChat" }));
+    expect(asked).toEqual([step.id]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   const openChat = () => {
     fireEvent.click(screen.getByRole("button", { name: "subagentOpenChat" }));
     return screen.getByRole("dialog");

@@ -1,4 +1,5 @@
 import { useContext, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Button, Dialog } from "../ui";
 import { composing } from "../ui/shortcuts";
 import UserTurn from "./UserTurn";
@@ -34,7 +35,8 @@ export function SubagentChat({ step, onClose, t }: { step: SearchStep; onClose: 
     if (messageSubagent(step.id, draft)) setDraft("");
   };
 
-  return (
+  // A message row contains its own layout, which would clip a dialog rendered inside it.
+  return createPortal(
     <Dialog open onClose={onClose} title={run.label || run.task} closeLabel={t("closeDialog")} width={760}>
       <div role="log" aria-label={t("subagentConversation")} className="flex flex-col gap-4">
         <div className="group/msg flex w-full justify-end">
@@ -111,7 +113,8 @@ export function SubagentChat({ step, onClose, t }: { step: SearchStep; onClose: 
           {t("subagentChatReadOnly")}
         </p>
       )}
-    </Dialog>
+    </Dialog>,
+    document.body,
   );
 }
 export default SubagentChat;

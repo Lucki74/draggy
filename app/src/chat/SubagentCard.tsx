@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { StepLine } from "./StepLine";
 import { RailContext } from "./railContext";
 import WorkBlock from "./WorkBlock";
 import SubagentChat from "./SubagentChat";
+import { OpenSubagentContext } from "./turnSettings";
 import { isSubagentRunning, stopSubagent } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
@@ -20,6 +21,7 @@ const ACTION = "text-[0.75rem] text-text-secondary underline-offset-2 hover:text
 export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const [clicked, setClicked] = useState<boolean | null>(null);
   const [viewing, setViewing] = useState(false);
+  const openInTurn = useContext(OpenSubagentContext);
   const run = step.subagent;
   if (!run) return null;
   const active = run.status === "running" || run.status === "queued";
@@ -65,7 +67,7 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
         hoverCaret
         actions={
           <>
-            <button type="button" onClick={() => setViewing(true)} className={ACTION}>
+            <button type="button" onClick={() => (openInTurn ? openInTurn(step.id) : setViewing(true))} className={ACTION}>
               {t("subagentOpenChat")}
             </button>
             {active && isSubagentRunning(step.id) && (
