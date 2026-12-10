@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { budgetMessage, checkBudget, periodStart, spendSince, BUDGET_ERROR_PREFIX } from "../stats/budget";
+import { budgetMessage, checkBudget, periodStart, spendSince, BUDGET_ERROR_PREFIX, NO_LIMITS } from "../stats/budget";
 import { budgetStop, type BudgetSources } from "../stats/budgetGuard";
 import { classifyTurnError } from "../agent/turnHistory";
 import type { BudgetSettings, MetricRow, ProviderInstance } from "../types";
@@ -114,17 +114,31 @@ describe("budgetStop", () => {
   const spent = [row({ costMicros: 10_000_000 })];
 
   it("stops a billed cloud send once the limit is spent", async () => {
-    const text = await budgetStop("@openai/gpt-4o", budgets(), sources(spent, [instance("openai", "cloud")]));
+    const text = await budgetStop("@openai/gpt-4o", budgets(), [], sources(spent, [instance("openai", "cloud")]));
     expect(text).toBe("Budget reached: $10.00 of $10.00 daily limit spent.");
   });
 
   it("never stops a local model or an account login", async () => {
-    expect(await budgetStop("llama-3", budgets(), sources(spent, []))).toBeNull();
-    expect(await budgetStop("@claude/opus", budgets(), sources(spent, [instance("claude", "account")]))).toBeNull();
+    expect(await budgetStop("llama-3", budgets(), [], sources(spent, []))).toBeNull();
+    expect(await budgetStop("@claude/opus", budgets(), [], sources(spent, [instance("claude", "account")]))).toBeNull();
+  });
+
+  it("counts what the turn under way has spent, which has no row yet", async () => {
+    const cloud = [instance("openai", "cloud")];
+    const nine = [row({ costMicros: 9_000_000 })];
+    expect(await budgetStop("@openai/gpt-4o", budgets(), [], sources(nine, cloud))).toBeNull();
+    expect(await budgetStop("@openai/gpt-4o", budgets(), [{ model: "@openai/gpt-4o", costMicros: 999_999 }], sources(nine, cloud))).toBeNull();
+    expect(await budgetStop("@openai/gpt-4o", budgets(), [{ model: "@openai/gpt-4o", costMicros: 1_200_000 }], sources(nine, cloud))).toBe("Budget reached: $10.20 of $10.00 daily limit spent.");
+    // A provider cap counts the running turn against the provider it runs on, and no other.
+    const capped = budgets({ global: NO_LIMITS, providers: { openai: { dailyMicros: 1_000_000, monthlyMicros: null } } });
+    const both = [instance("openai", "cloud"), instance("anthropic", "cloud")];
+    expect(await budgetStop("@openai/gpt-4o", capped, [{ model: "@openai/gpt-4o", costMicros: 1_000_000 }], sources([], cloud))).toContain("for OPENAI");
+    expect(await budgetStop("@anthropic/claude", capped, [{ model: "@openai/gpt-4o", costMicros: 1_000_000 }], sources([], both))).toBeNull();
+    expect(await budgetStop("@openai/gpt-4o", capped, [{ model: "@anthropic/claude", costMicros: 1_000_000 }], sources([], both))).toBeNull();
   });
 
   it("lets a send through while under the limit or with budgets off", async () => {
-    expect(await budgetStop("@openai/gpt-4o", budgets(), sources([row()], [instance("openai", "cloud")]))).toBeNull();
-    expect(await budgetStop("@openai/gpt-4o", budgets({ enabled: false }), sources(spent, [instance("openai", "cloud")]))).toBeNull();
+    expect(await budgetStop("@openai/gpt-4o", budgets(), [], sources([row()], [instance("openai", "cloud")]))).toBeNull();
+    expect(await budgetStop("@openai/gpt-4o", budgets({ enabled: false }), [], sources(spent, [instance("openai", "cloud")]))).toBeNull();
   });
 });

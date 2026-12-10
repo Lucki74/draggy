@@ -1,0 +1,234 @@
+{
+  "area": "tools",
+  "description": "The edit_file match (files.apply_edit), which the app's edit and the core tools share. Input: the file text, find, replace and expected count (zero means one). Expected: {next, replaced} for the new text, or {error} for the refusal the model reads. Exact text first, then a CRLF file matches LF text, then whole lines match ignoring whitespace at their ends, then at both ends; a CRLF file keeps CRLF.",
+  "cases": [
+    {
+      "name": "exact text is replaced where it stands",
+      "input": {
+        "text": "a b c",
+        "find": "b",
+        "replace": "x",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a x c",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "an exact match inside a line keeps the indent around it",
+      "input": {
+        "text": "    fn go() {}\n",
+        "find": "fn go() {}",
+        "replace": "fn stop() {}",
+        "expected": 1
+      },
+      "expected": {
+        "next": "    fn stop() {}\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "zero expected means one",
+      "input": {
+        "text": "a b c",
+        "find": "b",
+        "replace": "x",
+        "expected": 0
+      },
+      "expected": {
+        "next": "a x c",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "expected two replaces both",
+      "input": {
+        "text": "same\nsame\n",
+        "find": "same",
+        "replace": "x",
+        "expected": 2
+      },
+      "expected": {
+        "next": "x\nx\n",
+        "replaced": 2
+      }
+    },
+    {
+      "name": "repeated exact text is refused with its count",
+      "input": {
+        "text": "a a",
+        "find": "a",
+        "replace": "x",
+        "expected": 1
+      },
+      "expected": {
+        "error": "That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+      }
+    },
+    {
+      "name": "nothing to find is refused",
+      "input": {
+        "text": "abc",
+        "find": "",
+        "replace": "x",
+        "expected": 1
+      },
+      "expected": {
+        "error": "Nothing was given to replace."
+      }
+    },
+    {
+      "name": "missing text is refused",
+      "input": {
+        "text": "abc",
+        "find": "zzz",
+        "replace": "x",
+        "expected": 1
+      },
+      "expected": {
+        "error": "That text is not in the file. Read it again and copy the lines exactly, whitespace included."
+      }
+    },
+    {
+      "name": "a different line is still missing after the whitespace passes",
+      "input": {
+        "text": "let a = 1;\n",
+        "find": "let a = 2;\n",
+        "replace": "let a = 3;\n",
+        "expected": 1
+      },
+      "expected": {
+        "error": "That text is not in the file. Read it again and copy the lines exactly, whitespace included."
+      }
+    },
+    {
+      "name": "a CRLF file matches LF text and keeps CRLF",
+      "input": {
+        "text": "one\r\ntwo\r\nthree\r\n",
+        "find": "one\ntwo",
+        "replace": "uno\ndos",
+        "expected": 1
+      },
+      "expected": {
+        "next": "uno\r\ndos\r\nthree\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "a CRLF replacement in a CRLF file is not doubled",
+      "input": {
+        "text": "one\r\ntwo\r\n",
+        "find": "one\ntwo",
+        "replace": "uno\r\ndos",
+        "expected": 1
+      },
+      "expected": {
+        "next": "uno\r\ndos\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "an LF file matches CRLF text and stays LF",
+      "input": {
+        "text": "one\ntwo\n",
+        "find": "one\r\ntwo",
+        "replace": "uno\r\ndos",
+        "expected": 1
+      },
+      "expected": {
+        "next": "uno\ndos\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "LF text found twice in a CRLF file is refused",
+      "input": {
+        "text": "x = 1\r\ny = 2\r\nx = 1\r\n",
+        "find": "x = 1\n",
+        "replace": "x = 3\n",
+        "expected": 1
+      },
+      "expected": {
+        "error": "That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+      }
+    },
+    {
+      "name": "trailing spaces in the file are ignored on whole lines",
+      "input": {
+        "text": "let a = 1;   \nlet b = 2;\n",
+        "find": "let a = 1;\n",
+        "replace": "let a = 3;\n",
+        "expected": 1
+      },
+      "expected": {
+        "next": "let a = 3;\nlet b = 2;\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "trailing spaces in the find text are ignored on whole lines",
+      "input": {
+        "text": "if ok {\n    go();\n}\n",
+        "find": "if ok {  \n    go();\n",
+        "replace": "if ready {\n    go();\n",
+        "expected": 1
+      },
+      "expected": {
+        "next": "if ready {\n    go();\n}\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "CRLF and trailing spaces together keep CRLF",
+      "input": {
+        "text": "a = 1;  \r\nb = 2;\r\nc = 3;\r\n",
+        "find": "a = 1;\nb = 2;",
+        "replace": "a = 3;\nb = 4;",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a = 3;\r\nb = 4;\r\nc = 3;\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "indent is ignored only when trailing space is not enough",
+      "input": {
+        "text": "    fn go() {}  \n",
+        "find": "fn go() {}\n",
+        "replace": "fn stop() {}\n",
+        "expected": 1
+      },
+      "expected": {
+        "next": "fn stop() {}\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "lines that match twice ignoring trailing space are refused",
+      "input": {
+        "text": "x = 1  \ny = 2\nx = 1\t\n",
+        "find": "x = 1\n",
+        "replace": "x = 3\n",
+        "expected": 1
+      },
+      "expected": {
+        "error": "That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+      }
+    },
+    {
+      "name": "whole-line matches do not overlap, as exact matches do not",
+      "input": {
+        "text": "x\nx\nx\n",
+        "find": "x \nx",
+        "replace": "y",
+        "expected": 1
+      },
+      "expected": {
+        "next": "y\nx\n",
+        "replaced": 1
+      }
+    }
+  ]
+}

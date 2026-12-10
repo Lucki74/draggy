@@ -534,6 +534,40 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(unhosted.metrics?.responseTokens).toBe(15);
   });
 
+  it("stops a child between its tool passes once its spend and the parent's reach the budget", async () => {
+    const requests = scriptModel([
+      { toolCall: { name: "run_subagent", arguments: { task: "Look", tier: "strong", tools: "files" } } },
+      { toolCall: { name: "read_file", arguments: { path: "a.json" } } },
+      { toolCall: { name: "read_file", arguments: { path: "b.json" } } },
+      { content: "Done." },
+    ]);
+    // The cloud model's listing says it calls tools, so the child runs its passes on it.
+    const models = async () => ({ success: true, models: [{ id: "big", contextLength: 32768, capabilities: ["tools"] }] });
+    Object.assign((window as unknown as { draggy: object }).draggy, { providers: { models, list: async () => [] } });
+    forgetModelInfo("@cloud-1/big");
+    const host = makeHost();
+    const asked: string[] = [];
+    // Every pass writes 5 tokens; the limit is reached at 15, the parent's first pass and the child's two.
+    host.host.passBudget = async (model, spent) => {
+      asked.push(`${model} ${spent.map((metrics) => `${metrics.model}:${metrics.responseTokens}`).join(" ")}`);
+      const total = spent.reduce((sum, metrics) => sum + metrics.responseTokens, 0);
+      return total >= 15 ? "Budget reached: $10.00 of $10.00 daily limit spent." : null;
+    };
+    host.host.onChildMetrics = () => undefined;
+    const settings = { ...SETTINGS, subagentModelStrong: "@cloud-1/big" } as AppSettings;
+    await runAgentTurn({ model: MODEL, settings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal }, host.host);
+
+    expect(requests).toHaveLength(4);
+    expect(asked).toEqual([
+      `@cloud-1/big ${MODEL}:5 @cloud-1/big:5`,
+      `@cloud-1/big ${MODEL}:5 @cloud-1/big:10`,
+      `${MODEL} ${MODEL}:5`,
+    ]);
+    const child = host.steps.find((step) => step.type === "subagent");
+    expect(child?.subagent?.status).toBe("failed");
+    expect(child?.subagent?.summary).toContain("Budget reached: $10.00 of $10.00 daily limit spent.");
+  });
+
   it("stops one child from its card while the parent turn carries on", async () => {
     let next = 0;
     let host: ReturnType<typeof makeHost> | null = null;
@@ -795,6 +829,22 @@ describe("a child's own conversation", () => {
     expect(step.subagent?.summary).toMatch(/^First answer\.\n\nThe daily budget is spent\./);
     expect(step.subagent?.steps.find((entry) => entry.type === "steer")?.content).toBe("And the tests?");
     expect(JSON.stringify(requests[2].messages)).toContain("The daily budget is spent.");
+  });
+
+  it("counts unsaved spend before it answers a late message", async () => {
+    const host = makeHost();
+    host.host.passBudget = async (_model, spent) => (spent.reduce((sum, metrics) => sum + metrics.responseTokens, 0) >= 10 ? "The daily budget is spent." : null);
+    const requests = scriptWith(
+      [CALL, { content: "First answer." }, { content: "Done." }],
+      1,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.summary).toContain("The daily budget is spent.");
+    expect(requests.map((request) => JSON.stringify(request.messages)).filter((sent) => sent.includes("First answer.") && sent.includes("And the tests?") && !sent.includes("budget"))).toEqual([]);
   });
 
   it("takes no message once the child has ended", async () => {

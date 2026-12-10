@@ -2162,14 +2162,15 @@
             "tools": {
               "read_file": 2,
               "git_status": 1
-            }
+            },
+            "aborted": false
           }
         ],
         "seen": []
       }
     },
     {
-      "name": "a turn the user stopped is not recorded",
+      "name": "a turn the user stopped is recorded and marked as stopped",
       "input": {
         "model": "qwen3:8b",
         "ops": [
@@ -2237,7 +2238,20 @@
         "running": [],
         "granted": [],
         "answers": {},
-        "recorded": [],
+        "recorded": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "promptTokens": 2000,
+            "responseTokens": 400,
+            "responseMs": 8000,
+            "firstTokenMs": 300,
+            "loadMs": 0,
+            "loops": 3,
+            "tools": {},
+            "aborted": true
+          }
+        ],
         "seen": []
       }
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bucketKey, bucketSpan, buildStatistics, displayName, periodStart, previousSpan, priceGroup, SERIES } from "../stats/statistics";
+import { bucketKey, bucketSpan, buildStatistics, displayName, periodStart, previousSpan, priceGroup, responseTime, SERIES, writingSpeed } from "../stats/statistics";
 import { limitLabel, resetText } from "../stats/format";
 import type { AccountLimit, MetricGroup, MetricSummary } from "../types";
 
@@ -22,6 +22,8 @@ const group = (over: Partial<MetricGroup> = {}): MetricGroup => ({
   costMicros: 9000,
   priced: 3,
   estimated: false,
+  timedReplies: 3,
+  timedTokens: 300,
   responseMs: 6000,
   firstTokenMs: 1200,
   firstTokenCount: 3,
@@ -58,6 +60,14 @@ describe("the buckets the chart draws", () => {
 });
 
 describe("pricing the store's sums", () => {
+  it("counts a stopped turn's tokens and cost but leaves it out of speed and response time", () => {
+    // Four replies, one stopped after writing 50 tokens: the store sums it into spend, never into the timed figures.
+    const figures = priceGroup(group({ replies: 4, responseTokens: 350, outputTokens: 350, costMicros: 12_000, priced: 4 }), {}).figures;
+    expect(figures).toMatchObject({ replies: 4, output: 350, billedMicros: 12_000, timedReplies: 3, timedOutput: 300 });
+    expect(writingSpeed(figures)).toBe(50);
+    expect(responseTime(figures)).toBe(2400);
+  });
+
   it("keeps a recorded cost and counts plan replies as an estimate", () => {
     expect(priceGroup(group(), {}).figures).toMatchObject({ costMicros: 9000, billedMicros: 9000, estimated: false });
     const plan = priceGroup(group({ kind: "account", providerId: "claude" }), {});

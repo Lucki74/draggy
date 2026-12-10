@@ -585,6 +585,7 @@ async function taskCase(input: Json): Promise<unknown> {
       loadMs: row.loadMs,
       loops: row.loops,
       tools: row.tools,
+      aborted: row.aborted ?? false,
     })),
     seen,
   };

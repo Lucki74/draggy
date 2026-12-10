@@ -431,6 +431,9 @@ export interface AgentHost {
   getPlan?: () => PlanItem[] | null;
   /** The budget check, asked again before each child run starts, since a child spends on the same account. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** Why the turn must stop before another pass through `model`, given what it has spent so far and not saved, one
+   * entry per model, or null to go on. */
+  passBudget?: (model: string, spent: readonly GenerationMetrics[]) => Promise<string | null>;
   /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
   onChildMetrics?: (metrics: GenerationMetrics) => void;
   /** A child run starts on this model; the function it returns is called when the child ends. */
@@ -467,6 +470,8 @@ export interface AgentResult {
   providerState?: ProviderState;
   /** This turn's tool output, cut to fit, for the reply to carry into later turns. */
   toolResults?: string[];
+  /** The budget's words when the turn stopped between passes because it reached a limit. */
+  budgetStop?: string;
 }
 
 interface SubagentWaiter {
@@ -1184,6 +1189,7 @@ async function runTurn(
     };
     /** Steps of the child's finished turns, kept above the one running now. */
     let earlier: SearchStep[] = [];
+    const parentBudget = host.passBudget;
     const childHost: AgentHost = {
       t: host.t,
       onPatch: () => undefined,
@@ -1201,6 +1207,8 @@ async function runTurn(
       },
       checkBudget: host.checkBudget,
       takeSteering: () => takeSubagentMessages(stepId),
+      // The child's passes count with the parent's so far; its own spend joins the parent's only once it ends.
+      passBudget: parentBudget && ((sending, spent) => parentBudget(sending, [...(metrics ? [metrics] : []), ...spent.map((own) => ({ ...own, model: childModel }))])),
     };
     let outcome: SubagentOutcome;
     let reply = "";
@@ -1241,7 +1249,7 @@ async function runTurn(
         // The turn's final steps come back on its result, not through onSteps.
         publish({ steps: [...earlier, ...result.steps] });
         // A message sent during the child's last pass arrives after its answer, so the child answers it in one more turn.
-        const late = result.aborted ? [] : takeSubagentMessages(stepId);
+        const late = result.aborted || result.budgetStop ? [] : takeSubagentMessages(stepId);
         if (late.length === 0) break;
         earlier = [
           ...earlier,
@@ -1252,6 +1260,8 @@ async function runTurn(
         publish({ steps: earlier });
         // Each extra turn spends on the same account, so it waits on the budget like the child's first.
         overBudget = await childBudget(childModel);
+        // Spend this turn has not saved yet counts too, since a new child turn does not price its first pass.
+        if (!overBudget && parentBudget && metrics) overBudget = await parentBudget(childModel, [metrics]).catch(swallowed("agent", "an unreadable budget never blocks a child run", null));
         if (overBudget) break;
         conversation = [
           ...conversation,
@@ -1261,8 +1271,9 @@ async function runTurn(
       }
       const text = capSummary(overBudget ? `${reply}\n\n${overBudget} The subagent did not answer the message sent to it.`.trim() : reply);
       // An empty answer means the model call failed or the child stopped before it wrote anything.
-      const status = result.aborted ? "stopped" : text ? "done" : "failed";
-      outcome = { summary: text || "The subagent gave no answer.", toolCount, status };
+      const status = result.aborted ? "stopped" : text && !result.budgetStop ? "done" : "failed";
+      const summary = result.budgetStop ? `The subagent stopped before it finished. ${result.budgetStop}${text ? `\n\n${text}` : ""}` : text || "The subagent gave no answer.";
+      outcome = { summary, toolCount, status };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // A stop mid-request surfaces as the request's abort error, which is a stop, not a failure.
@@ -1689,6 +1700,30 @@ ${report}` });
         toolCalls,
         toolResults: keepToolResults(turnResults),
       };
+    }
+
+    // A tool pass can spend the rest of a budget, so each later pass is priced before it is sent.
+    if (loopCount > 0 && metrics && host.passBudget) {
+      const budgetStop = await host.passBudget(model, [metrics]).catch(swallowed("agent", "an unreadable budget never stops a turn", null));
+      if (signal.aborted) continue;
+      if (budgetStop) {
+        logAgentStep("budget_stop", { loops: loopCount }, correlationId);
+        finishIncompleteSteps();
+        host.onPatch(combine("", ""));
+        return {
+          content: fullFinalContent,
+          textContent: fullFinalTextContent,
+          steps,
+          metrics,
+          outOfContext,
+          loops: loopCount,
+          exhausted: false,
+          aborted: false,
+          toolCalls,
+          toolResults: keepToolResults(turnResults),
+          budgetStop,
+        };
+      }
     }
 
     loopCount++;

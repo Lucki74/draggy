@@ -61,6 +61,15 @@ async fn run_case(file: &str, input: &Value) -> Value {
             json!(guard_with(&input["protected"]).is_readable(Path::new(str_at(&input, "path"))))
         }
         "files-checkpoint-hash.json" => json!(ops::content_hash(str_at(&input, "text").as_bytes())),
+        "files-edit.json" => match ops::apply_edit(
+            str_at(&input, "text"),
+            str_at(&input, "find"),
+            str_at(&input, "replace"),
+            input["expected"].as_i64().unwrap_or(0),
+        ) {
+            Ok(applied) => json!({ "next": applied.next, "replaced": applied.replaced }),
+            Err(error) => json!({ "error": error.to_string() }),
+        },
         "files-ops.json" | "files-search.json" | "files-revert.json" | "files-logs.json" => {
             ops_case(&input, &base)
         }
