@@ -272,6 +272,7 @@ jobs:
           NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/cargo-version.mjs "$VERSION"
           printf '%s\n' "$NOTES" > build/release-notes.md
 
       - name: Build the Tauri app
@@ -436,7 +437,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           BUILD: ${{ needs.prepare.outputs.build }}
-        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/cargo-version.mjs "$VERSION"
 
       # stage-sidecars-mac.sh joins the two into the universal Contents/MacOS/draggy.
       - name: Build the command line tool
@@ -570,7 +573,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           BUILD: ${{ needs.prepare.outputs.build }}
-        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/cargo-version.mjs "$VERSION"
 
       # /usr/bin/draggy in the packages, and in the AppImage.
       - name: Build the command line tool

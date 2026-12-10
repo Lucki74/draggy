@@ -1021,12 +1021,18 @@ async fn a_server_started_during_the_download_keeps_the_build_for_the_next_check
     assert_eq!(left_beside(&llama), Vec::<String>::new());
 }
 
-/// Write-protects the engine folder, so the swap moves it aside but cannot delete the files in it, as a held file does.
+/// Write-protects a nested folder inside the engine directory, so moving the folder aside works on macOS too while deletion fails.
 #[cfg(unix)]
 fn hold_files(dir: &Path, held: bool) {
     use std::os::unix::fs::PermissionsExt;
-    let mode = if held { 0o555 } else { 0o755 };
-    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("set mode");
+    let nested = dir.join("held");
+    if held {
+        fs::create_dir_all(&nested).expect("create held dir");
+        fs::write(nested.join("file"), b"held").expect("write held file");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).expect("set mode");
+    } else {
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("set mode");
+    }
 }
 
 #[cfg(unix)]

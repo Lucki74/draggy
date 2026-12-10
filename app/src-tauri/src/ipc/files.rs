@@ -16,7 +16,7 @@ use draggy_documents::office_files::{is_executable_name, write_generated_file};
 use draggy_storage::{Checkpoint as StoredCheckpoint, CheckpointInput, Storage};
 use draggy_tools::files::{
     Action, Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Query, Recycler,
-    StoreError, content_hash,
+    StoreError, apply_edit, content_hash,
 };
 use draggy_tools::fs_guard::{self, Guard, MAX_READ_BYTES, ResolveOptions};
 use serde_json::{Value, json};
@@ -697,7 +697,7 @@ async fn fs_edit(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(outcome)
 }
 
-/// Replaces text, tolerating CRLF files and whitespace at line ends.
+/// Replaces text with the core's edit, which tolerates CRLF files and whitespace at line ends.
 fn edit_now(
     s: &Services,
     workspace: &str,
@@ -722,13 +722,9 @@ fn edit_now(
         .map_err(|r| r.0)?;
     let current =
         fs_guard::read_editable(&path, MAX_READ_BYTES, "edit").map_err(|e| e.to_string())?;
-    if find.is_empty() {
-        return Err("Nothing was given to replace.".to_owned());
-    }
-    let found = match_edit(&current.text, find, replace, wanted);
-    let Some(next) = found.next else {
-        return Err(miss_message(found.occurrences, wanted));
-    };
+    let applied =
+        apply_edit(&current.text, find, replace, wanted).map_err(|error| error.to_string())?;
+    let next = applied.next;
     let before = s.store.keep(current.text.as_bytes()).map_err(store_text)?;
     fs::write(&path, next.as_bytes()).map_err(|e| format!("could not change the file: {e}"))?;
     let after = s.store.keep(next.as_bytes()).map_err(store_text)?;
@@ -748,7 +744,7 @@ fn edit_now(
         "success": true,
         "path": path_text(&path),
         "checkpointId": id,
-        "replaced": found.occurrences,
+        "replaced": applied.replaced,
         "before": current.text,
         "after": next,
         "bytes": next.len(),
@@ -757,121 +753,6 @@ fn edit_now(
 
 fn store_text(error: StoreError) -> String {
     error.0
-}
-
-fn miss_message(occurrences: usize, wanted: i64) -> String {
-    if occurrences == 0 {
-        return "That text is not in the file. Read it again and copy the lines exactly, whitespace included."
-            .to_owned();
-    }
-    format!(
-        "That text appears {occurrences} times, not {wanted}. Include more of the surrounding lines so it matches once, or say how many to replace."
-    )
-}
-
-/// What an edit found: the new text when exactly the wanted places matched, and how many matched.
-struct Found {
-    next: Option<String>,
-    occurrences: usize,
-}
-
-fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> Found {
-    let exact = text.matches(find).count();
-    if exact as i64 == wanted {
-        return Found {
-            next: Some(text.replace(find, replace)),
-            occurrences: exact,
-        };
-    }
-    if exact != 0 {
-        return Found {
-            next: None,
-            occurrences: exact,
-        };
-    }
-
-    // Line endings first, then whitespace at line ends, then the whole line.
-    let crlf = text.contains("\r\n");
-    let lf_text = text.replace("\r\n", "\n");
-    let lf_find = find.replace("\r\n", "\n");
-    let lf_replace = replace.replace("\r\n", "\n");
-    let loose = lf_text.matches(lf_find.as_str()).count();
-    if loose as i64 == wanted {
-        return Found {
-            next: Some(restore_crlf(lf_text.replace(&lf_find, &lf_replace), crlf)),
-            occurrences: loose,
-        };
-    }
-    if loose != 0 {
-        return Found {
-            next: None,
-            occurrences: loose,
-        };
-    }
-
-    let file_lines: Vec<&str> = lf_text.split('\n').collect();
-    // A trailing newline in the find or replace text ends its last line, not a new empty one.
-    let needle_lines: Vec<&str> = lf_find
-        .strip_suffix('\n')
-        .unwrap_or(&lf_find)
-        .split('\n')
-        .collect();
-    let mut hits = line_hits(&file_lines, &needle_lines, str::trim_end);
-    if hits.is_empty() && needle_lines.iter().any(|line| !line.trim().is_empty()) {
-        hits = line_hits(&file_lines, &needle_lines, str::trim);
-    }
-    if hits.len() as i64 != wanted {
-        return Found {
-            next: None,
-            occurrences: hits.len(),
-        };
-    }
-
-    let replacement: Vec<&str> = lf_replace
-        .strip_suffix('\n')
-        .unwrap_or(&lf_replace)
-        .split('\n')
-        .collect();
-    let mut out: Vec<&str> = Vec::with_capacity(file_lines.len());
-    let mut hit_starts = hits.iter().peekable();
-    let mut i = 0;
-    while i < file_lines.len() {
-        if hit_starts.peek() == Some(&&i) {
-            out.extend(replacement.iter().copied());
-            i += needle_lines.len();
-            hit_starts.next();
-        } else {
-            out.push(file_lines[i]);
-            i += 1;
-        }
-    }
-    Found {
-        next: Some(restore_crlf(out.join("\n"), crlf)),
-        occurrences: hits.len(),
-    }
-}
-
-/// Start indexes of every run of file lines that equals the needle lines under `norm`.
-fn line_hits(file: &[&str], needle: &[&str], norm: fn(&str) -> &str) -> Vec<usize> {
-    if needle.is_empty() || file.len() < needle.len() {
-        return Vec::new();
-    }
-    (0..=file.len() - needle.len())
-        .filter(|&i| {
-            needle
-                .iter()
-                .enumerate()
-                .all(|(j, line)| norm(file[i + j]) == norm(line))
-        })
-        .collect()
-}
-
-fn restore_crlf(text: String, crlf: bool) -> String {
-    if crlf {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    }
 }
 
 async fn fs_move(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1461,57 +1342,6 @@ mod tests {
         assert!(chat_dir(chats, "abc_123-X").is_some());
         assert!(chat_dir(chats, "../x").is_none());
         assert!(chat_dir(chats, "").is_none());
-    }
-
-    #[test]
-    fn exact_edit_replaces_one_match() {
-        let found = match_edit("a b c", "b", "x", 1);
-        assert_eq!(found.next.as_deref(), Some("a x c"));
-        assert_eq!(found.occurrences, 1);
-    }
-
-    #[test]
-    fn edit_counts_must_match() {
-        let found = match_edit("a a", "a", "x", 1);
-        assert!(found.next.is_none());
-        assert_eq!(found.occurrences, 2);
-        assert!(miss_message(2, 1).contains("appears 2 times, not 1"));
-    }
-
-    #[test]
-    fn edit_matches_across_crlf_and_keeps_the_endings() {
-        let found = match_edit("one\r\ntwo\r\n", "one\ntwo", "uno\ndos", 1);
-        assert_eq!(found.next.as_deref(), Some("uno\r\ndos\r\n"));
-    }
-
-    #[test]
-    fn edit_matches_whole_lines_ignoring_trailing_space() {
-        let found = match_edit(
-            "let a = 1;   \nlet b = 2;\n",
-            "let a = 1;\n",
-            "let a = 3;\n",
-            1,
-        );
-        assert_eq!(found.next.as_deref(), Some("let a = 3;\nlet b = 2;\n"));
-    }
-
-    #[test]
-    fn edit_matches_whole_lines_ignoring_indent_when_trim_is_needed() {
-        let found = match_edit("    fn go() {}  \n", "fn go() {}\n", "fn stop() {}\n", 1);
-        assert_eq!(found.next.as_deref(), Some("fn stop() {}\n"));
-    }
-
-    #[test]
-    fn exact_substring_keeps_the_indent_around_it() {
-        let found = match_edit("    fn go() {}\n", "fn go() {}", "fn stop() {}", 1);
-        assert_eq!(found.next.as_deref(), Some("    fn stop() {}\n"));
-    }
-
-    #[test]
-    fn edit_reports_no_match() {
-        let found = match_edit("abc", "zzz", "x", 1);
-        assert!(found.next.is_none());
-        assert!(miss_message(0, 1).contains("not in the file"));
     }
 
     #[test]
