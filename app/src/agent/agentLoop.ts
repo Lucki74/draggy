@@ -1100,6 +1100,9 @@ async function runTurn(
   // Queue state is module-wide, so every chat shares the slots; the limit comes from this turn's settings.
   /** Child runs started by this parent turn, checked against the per-turn cap. */
   let subagentsStarted = 0;
+  /** The budget note that stops a child run, or null to let it run. */
+  const childBudget = async (childModel: string) =>
+    host.checkBudget ? host.checkBudget(childModel).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
   const spawnChild = async (child: SubagentRequest): Promise<SubagentOutcome> => {
     const turnCap = subagentTurnCap(settings.subagentTurnLimit);
     if (subagentsStarted >= turnCap) {
@@ -1112,7 +1115,7 @@ async function runTurn(
       return { summary: `TOOL ERROR (run_subagent): this chat has no ${lacking.join(" or ")} tools enabled right now, so the subagent was not started. Ask again without them.`, toolCount: 0, status: "failed" };
     }
     const childModel = subagentModel(settings, child.tier, model);
-    const overBudget = host.checkBudget ? await host.checkBudget(childModel).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
+    const overBudget = await childBudget(childModel);
     if (overBudget) {
       return { summary: `TOOL ERROR (run_subagent): ${overBudget} The subagent was not started.`, toolCount: 0, status: "failed" };
     }
@@ -1201,6 +1204,8 @@ async function runTurn(
     };
     let outcome: SubagentOutcome;
     let reply = "";
+    /** Set when the budget runs out before the child could answer a message sent to it. */
+    let overBudget: string | null = null;
     try {
       let conversation: Message[] = [{ id: generateId(), role: "user", content: child.task }];
       let toolCount = 0;
@@ -1245,13 +1250,16 @@ async function runTurn(
           ...late.map((note) => ({ id: generateId(), type: "steer" as const, content: note, isComplete: true })),
         ];
         publish({ steps: earlier });
+        // Each extra turn spends on the same account, so it waits on the budget like the child's first.
+        overBudget = await childBudget(childModel);
+        if (overBudget) break;
         conversation = [
           ...conversation,
-          { id: generateId(), role: "assistant", content: result.content, textContent: reply, toolResults: result.toolResults },
+          { id: generateId(), role: "assistant", content: result.content, textContent: reply, toolResults: result.toolResults, steps: result.steps },
           { id: generateId(), role: "user", content: late.join("\n\n") },
         ];
       }
-      const text = capSummary(reply);
+      const text = capSummary(overBudget ? `${reply}\n\n${overBudget} The subagent did not answer the message sent to it.`.trim() : reply);
       // An empty answer means the model call failed or the child stopped before it wrote anything.
       const status = result.aborted ? "stopped" : text ? "done" : "failed";
       outcome = { summary: text || "The subagent gave no answer.", toolCount, status };

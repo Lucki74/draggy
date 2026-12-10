@@ -749,6 +749,54 @@ describe("a child's own conversation", () => {
     expect(JSON.stringify(requests[3].messages)).not.toContain("First answer.");
   });
 
+  it("carries the child's work from its first pass into the turn that answers a late message", async () => {
+    registerTools([{
+      name: "probe_file",
+      group: "files",
+      description: "Reads one file.",
+      parameters: { path: { type: "string", description: "The file." } },
+      required: ["path"],
+      usage: "probe_file(path)",
+      annotations: { readOnlyHint: true },
+      run: async (_args, context) => {
+        context.pushStep({ id: "probe", type: "reading", content: "probe-step-contents", isComplete: true });
+        return "TOOL RESULT (probe_file): read";
+      },
+    }]);
+    const host = makeHost();
+    const requests = scriptWith(
+      [CALL, { toolCall: { name: "probe_file", arguments: { path: "a.json" } } }, { content: "First answer." }, { content: "Second answer." }, { content: "Done." }],
+      2,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    const followUp = JSON.stringify(requests[3].messages);
+    expect(followUp).toContain("And the tests?");
+    expect(followUp).toContain("probe-step-contents");
+  });
+
+  it("does not answer a late message once the budget is spent, and says so", async () => {
+    const host = makeHost();
+    let checks = 0;
+    host.host.checkBudget = async () => (checks++ === 0 ? null : "The daily budget is spent.");
+    const requests = scriptWith(
+      [CALL, { content: "First answer." }, { content: "Done." }],
+      1,
+      (stepId) => expect(messageSubagent(stepId, "And the tests?")).toBe(true),
+      host,
+    );
+    await run(host);
+
+    expect(requests).toHaveLength(3);
+    expect(checks).toBe(2);
+    const step = host.steps.find((entry) => entry.type === "subagent")!;
+    expect(step.subagent?.summary).toMatch(/^First answer\.\n\nThe daily budget is spent\./);
+    expect(step.subagent?.steps.find((entry) => entry.type === "steer")?.content).toBe("And the tests?");
+    expect(JSON.stringify(requests[2].messages)).toContain("The daily budget is spent.");
+  });
+
   it("takes no message once the child has ended", async () => {
     scriptModel([CALL, { content: "Found." }, { content: "Done." }]);
     const host = makeHost();
