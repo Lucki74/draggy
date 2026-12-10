@@ -480,6 +480,9 @@ export interface SearchStepLibraryHit {
   score: number;
 }
 
+/** Why an archive was not imported: a newer format, over the size or file caps, or not a sound session file. */
+export type SessionImportRefusal = "newer" | "too-large" | "invalid";
+
 export interface SubagentStepState {
   task: string;
   label: string;
@@ -2647,6 +2650,8 @@ declare global {
       exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       /** The archive's chat.json for that chat as text, for a copy to the clipboard. */
       sessionJson: (request: { chatId: string }) => Promise<string>;
+      /** Reads a .draggy-session archive the user picks into a new chat. Not imported when the user cancels or the file is refused. */
+      importSession: (request: { workspaceId: string }) => Promise<{ imported: boolean; chat?: ChatSession; reason?: SessionImportRefusal }>;
       logEntry: (entry: LogEntry) => void;
       logBatch: (entries: LogEntry[]) => void;
 

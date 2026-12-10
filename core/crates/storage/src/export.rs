@@ -18,7 +18,8 @@ pub const SESSION_FORMAT: &str = "draggy-session";
 /// Raised whenever a reader of an older version would misread the archive.
 pub const SESSION_VERSION: u32 = 1;
 
-const CHAT_FILE: &str = "chat.json";
+pub(crate) const CHAT_FILE: &str = "chat.json";
+pub(crate) const MANIFEST_FILE: &str = "manifest.json";
 
 /// Message keys kept. Left out on purpose: `provider_state`, which a provider may treat as a credential.
 const MESSAGE_KEYS: &[&str] = &[
@@ -85,7 +86,7 @@ fn pick(source: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
 }
 
 /// A stored message payload cut to the allowlist, with its versions and tails cut the same way.
-fn clean_message(payload: &Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn clean_message(payload: &Map<String, Value>) -> Map<String, Value> {
     let mut message = pick(payload, MESSAGE_KEYS);
     if let Some(Value::Array(versions)) = message.get_mut("versions") {
         for version in versions.iter_mut() {
@@ -131,7 +132,7 @@ fn clean_tail(fields: &mut Map<String, Value>) {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -173,7 +174,7 @@ impl Storage {
             "chat": CHAT_FILE,
             "files": listed,
         });
-        zip.start_file("manifest.json", options)?;
+        zip.start_file(MANIFEST_FILE, options)?;
         zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
         zip.finish()?;
         Ok(Some(summary))

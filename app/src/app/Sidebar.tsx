@@ -40,6 +40,7 @@ export interface SidebarProps {
   onPinChat?: (id: string) => void;
   onExportChat?: (id: string, format: ExportFormat) => void;
   onCopyChat?: (id: string, format: CopyFormat) => void;
+  onImportSession?: () => void;
   onViewTalk?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
@@ -89,6 +90,7 @@ export function Sidebar({
   onPinChat,
   onExportChat,
   onCopyChat,
+  onImportSession,
   onViewTalk,
   onOpenSettings,
   onSelectWorkspace,
@@ -315,6 +317,9 @@ export function Sidebar({
             ...(PDF_EXPORT ? [exportItem(session, onExportChat, "pdf", t("exportPdf"), "download-simple")] : []),
             exportItem(session, onExportChat, "session", t("exportSession"), "archive"),
           ]
+        : []),
+      ...(onImportSession
+        ? [{ id: "import-session", label: t("importSession"), icon: <Icon name="file-arrow-up" size={16} />, onSelect: onImportSession }]
         : []),
       { type: "separator", id: "sep-group" } as MenuEntry,
       { type: "heading", id: "group-heading", label: t("moveToGroup") } as MenuEntry,

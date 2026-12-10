@@ -5,6 +5,7 @@ mod blobs;
 mod chats;
 mod checkpoints;
 mod export;
+mod import;
 mod js;
 mod kv;
 pub use kv::read_value;
@@ -27,6 +28,7 @@ use rusqlite::Connection;
 pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
+pub use import::SessionImportError;
 pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
 pub use research::{
     NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, hash_text, retention_days,
@@ -47,6 +49,8 @@ pub enum StorageError {
     Zip(#[from] zip::result::ZipError),
     #[error("stored JSON could not be read: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    SessionImport(#[from] SessionImportError),
     #[error("A workspace needs an id.")]
     WorkspaceIdMissing,
     #[error("The default workspace cannot be removed.")]
