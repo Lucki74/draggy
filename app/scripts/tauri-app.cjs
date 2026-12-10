@@ -209,13 +209,13 @@ function overlayPane(basePng, panePng, rect, outPng) {
 /** Writes a small demo project with history and uncommitted work, for the project scenes. */
 function writeDemoProject(project) {
   const files = {
-    "package.json": JSON.stringify({ name: "weather-cli", version: "0.3.0", type: "module", scripts: { build: "tsc", test: "node --test" } }, null, 2),
+    "package.json": JSON.stringify({ name: "weather-cli", version: "0.3.0", type: "module", scripts: { start: "node src/cli.js", test: "node --test" } }, null, 2),
     "AGENTS.md": "# weather-cli\n\nA command line forecast tool.\n\n- Run `npm test` before saying a change works.\n- Keep output under 80 columns.\n",
     "README.md": "# weather-cli\n\nPrints a three day forecast for a city.\n\n```\nweather paris\n```\n",
-    "src/cli.ts": 'import { forecast } from "./forecast.js";\nimport { formatDay } from "./format.js";\n\nconst city = process.argv[2];\n\nif (!city) {\n  console.error("usage: weather <city>");\n  process.exit(1);\n}\n\nfor (const day of await forecast(city)) {\n  console.log(formatDay(day));\n}\n',
-    "src/forecast.ts": "export interface Day {\n  date: string;\n  high: number;\n  low: number;\n  summary: string;\n}\n\nexport async function forecast(city: string): Promise<Day[]> {\n  const response = await fetch(`https://api.example.com/forecast?city=${encodeURIComponent(city)}`);\n  if (!response.ok) throw new Error(`No forecast for ${city}`);\n  return (await response.json()).days;\n}\n",
-    "src/format.ts": 'import type { Day } from "./forecast.js";\n\nexport function formatTemperature(celsius: number): string {\n  return String(celsius);\n}\n\nexport function formatDay(day: Day): string {\n  return `${day.date}  ${formatTemperature(day.high)} / ${formatTemperature(day.low)}  ${day.summary}`;\n}\n',
-    "tests/format.test.ts": 'import { describe, it } from "node:test";\nimport assert from "node:assert/strict";\nimport { formatTemperature } from "../src/format.ts";\n\ndescribe("formatTemperature", () => {\n  it("prints whole degrees", () => {\n    assert.equal(formatTemperature(21), "21");\n  });\n});\n',
+    "src/cli.js": 'import { forecast } from "./forecast.js";\nimport { formatDay } from "./format.js";\n\nconst city = process.argv[2];\n\nif (!city) {\n  console.error("usage: weather <city>");\n  process.exit(1);\n}\n\nfor (const day of await forecast(city)) {\n  console.log(formatDay(day));\n}\n',
+    "src/forecast.js": "/** @typedef {{ date: string, high: number, low: number, summary: string }} Day */\n\n/** @returns {Promise<Day[]>} */\nexport async function forecast(city) {\n  const response = await fetch(`https://api.example.com/forecast?city=${encodeURIComponent(city)}`);\n  if (!response.ok) throw new Error(`No forecast for ${city}`);\n  return (await response.json()).days;\n}\n",
+    "src/format.js": 'export function formatTemperature(celsius) {\n  return String(celsius);\n}\n\n/** @param {import("./forecast.js").Day} day */\nexport function formatDay(day) {\n  return `${day.date}  ${formatTemperature(day.high)} / ${formatTemperature(day.low)}  ${day.summary}`;\n}\n',
+    "tests/format.test.js": 'import { describe, it } from "node:test";\nimport assert from "node:assert/strict";\nimport { formatTemperature } from "../src/format.js";\n\ndescribe("formatTemperature", () => {\n  it("prints whole degrees", () => {\n    assert.equal(formatTemperature(21), "21");\n  });\n});\n',
   };
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
@@ -236,7 +236,7 @@ function writeDemoProject(project) {
   git("add", ".");
   git("commit", "-q", "-m", "First forecast");
   fs.appendFileSync(path.join(project, "README.md"), "\nTemperatures are in Celsius.\n");
-  fs.writeFileSync(path.join(project, "src/units.ts"), 'export type Units = "metric" | "imperial";\n');
+  fs.writeFileSync(path.join(project, "src/units.js"), 'export const UNITS = ["metric", "imperial"];\n');
 }
 
 /** Seeds the workspace, chats, settings and a finished setup, then reloads so the app reads them. */

@@ -448,7 +448,7 @@ const PROMPTS = {
   en: {
     hero: "what's new in node 24? check the release notes and give me the highlights",
     research: "how long can I keep a sourdough starter in the fridge without feeding it? link where you read it",
-    code: "formatTemperature in src/format.ts should round to one decimal and add °C. can you change it and update tests/format.test.ts to match?",
+    code: "formatTemperature in src/format.js should round to one decimal and add °C. can you change it and update tests/format.test.js to match?",
     approval: "run the tests and tell me if anything fails",
     image: "can you paint my cat asleep on the windowsill",
     attach: "these are last month's orders. which product got returned the most, and was there a week where returns jumped?",
@@ -460,7 +460,7 @@ const PROMPTS = {
   fr: {
     hero: "quoi de neuf dans node 24 ? regarde les notes de version et résume l'essentiel",
     research: "combien de temps je peux laisser un levain au frigo sans le nourrir ? mets les liens de tes sources",
-    code: "formatTemperature dans src/format.ts devrait arrondir à une décimale et ajouter °C. tu peux le changer et mettre tests/format.test.ts à jour ?",
+    code: "formatTemperature dans src/format.js devrait arrondir à une décimale et ajouter °C. tu peux le changer et mettre tests/format.test.js à jour ?",
     approval: "lance les tests et dis-moi si quelque chose casse",
     image: "tu peux me peindre mon chat qui dort sur le rebord de la fenêtre",
     attach: "voici les commandes du mois dernier. quel produit a été le plus retourné, et y a-t-il une semaine où les retours ont grimpé ?",
@@ -472,7 +472,7 @@ const PROMPTS = {
   es: {
     hero: "¿qué hay de nuevo en node 24? mira las notas de la versión y dime lo más importante",
     research: "¿cuánto aguanta una masa madre en la nevera sin alimentarla? enlaza dónde lo leíste",
-    code: "formatTemperature en src/format.ts debería redondear a un decimal y añadir °C. ¿puedes cambiarlo y actualizar tests/format.test.ts?",
+    code: "formatTemperature en src/format.js debería redondear a un decimal y añadir °C. ¿puedes cambiarlo y actualizar tests/format.test.js?",
     approval: "pasa los tests y dime si algo falla",
     image: "¿me pintas a mi gato dormido en la ventana?",
     attach: "estos son los pedidos del mes pasado. ¿qué producto se devolvió más y hubo alguna semana con un pico de devoluciones?",
@@ -484,7 +484,7 @@ const PROMPTS = {
   ru: {
     hero: "что нового в node 24? посмотри заметки к релизу и перескажи главное",
     research: "сколько закваска может простоять в холодильнике без подкормки? дай ссылки, где ты это прочитал",
-    code: "formatTemperature в src/format.ts должна округлять до одного знака и добавлять °C. поменяешь её и обновишь tests/format.test.ts?",
+    code: "formatTemperature в src/format.js должна округлять до одного знака и добавлять °C. поменяешь её и обновишь tests/format.test.js?",
     approval: "запусти тесты и скажи, если что-то падает",
     image: "нарисуй моего кота, который спит на подоконнике",
     attach: "это заказы за прошлый месяц. какой товар возвращали чаще всего и была ли неделя, когда возвратов стало резко больше?",

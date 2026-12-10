@@ -32,7 +32,7 @@ const stem = (name) => (LANG === "en" ? name : /-(light|dark)$/.test(name) ? nam
 const PROMPTS = {
   en: {
     chat: "the wal file still keeps growing even after a checkpoint runs, what can hold it open?",
-    project: "formatTemperature in src/format.ts should round to one decimal and add °C. can you change it and update tests/format.test.ts to expect 21.0°C?",
+    project: "formatTemperature in src/format.js should round to one decimal and add °C. can you change it and update tests/format.test.js to expect 21.0°C?",
     proof: "/proofreader Their going too the park tomorow, weather permiting, and they has invited Sam.",
     proofProject: "/proofreader The weather-cli prints the forcast for any city, and it round every temperature to one decimal with a °C sign.",
     history1: "how do i handle backpressure in nodejs readable streams with highWaterMark?",
@@ -41,7 +41,7 @@ const PROMPTS = {
   },
   fr: {
     chat: "le fichier wal continue de grossir même après un checkpoint, qu'est-ce qui peut le garder ouvert ?",
-    project: "formatTemperature dans src/format.ts devrait arrondir à une décimale et ajouter °C. tu peux le changer et mettre tests/format.test.ts à jour pour attendre 21.0°C ?",
+    project: "formatTemperature dans src/format.js devrait arrondir à une décimale et ajouter °C. tu peux le changer et mettre tests/format.test.js à jour pour attendre 21.0°C ?",
     proof: "/proofreader Demain ils vont au parc, si le temp le permet, et ils a invité Sam a venir.",
     proofProject: "/proofreader weather-cli affiche la prévision pour n'importe quelle ville, et il arrondi chaque température a une décimale avec le signe °C.",
     history1: "comment gérer la backpressure dans les readable streams de node avec highWaterMark ?",
@@ -50,7 +50,7 @@ const PROMPTS = {
   },
   es: {
     chat: "el archivo wal sigue creciendo incluso después de un checkpoint, ¿qué puede estar manteniéndolo abierto?",
-    project: "formatTemperature en src/format.ts debería redondear a un decimal y añadir °C. ¿puedes cambiarlo y actualizar tests/format.test.ts para que espere 21.0°C?",
+    project: "formatTemperature en src/format.js debería redondear a un decimal y añadir °C. ¿puedes cambiarlo y actualizar tests/format.test.js para que espere 21.0°C?",
     proof: "/proofreader Mañana ban al parque si el tiempo lo permite, y an invitado a Sam a venir.",
     proofProject: "/proofreader weather-cli muestra el pronostico de cualquier ciudad, y redondea cada temperatura a un decimal con el signo °C.",
     history1: "¿cómo manejo la backpressure en los readable streams de node con highWaterMark?",
@@ -59,7 +59,7 @@ const PROMPTS = {
   },
   ru: {
     chat: "wal-файл продолжает расти даже после checkpoint, что может держать его открытым?",
-    project: "formatTemperature в src/format.ts должна округлять до одного знака и добавлять °C. поменяешь её и обновишь tests/format.test.ts, чтобы он ждал 21.0°C?",
+    project: "formatTemperature в src/format.js должна округлять до одного знака и добавлять °C. поменяешь её и обновишь tests/format.test.js, чтобы он ждал 21.0°C?",
     proof: "/proofreader Завтра они пойдут в парк если позволит погода, и они пригласил Сэма тоже.",
     proofProject: "/proofreader weather-cli показывает прогноз для любого города и округлят каждую температуру до одного знака с °C.",
     history1: "как справиться с backpressure в readable stream в node через highWaterMark?",
