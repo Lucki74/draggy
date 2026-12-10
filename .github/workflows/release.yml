@@ -83,7 +83,7 @@ jobs:
           delimiter="notes_$(openssl rand -hex 16)"
           { echo "notes<<$delimiter"; printf '%s\n' "$NOTES"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
 
-  # Each pipeline's files are copied from the previous build release when they match the pins, and built otherwise.
+  # Each pipeline's files are copied from the previous build or dev release when they match the pins, and built otherwise.
   # A copy is uploaded under the artifact name its build would use.
   sandbox-plan:
     needs: prepare
@@ -99,7 +99,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Take the pinned files from the previous build release
+      - name: Take the pinned files from the previous build or dev release
         id: plan
         shell: bash
         env:
@@ -107,12 +107,15 @@ jobs:
           LAST: ${{ needs.prepare.outputs.last }}
         run: |
           mkdir -p "$RUNNER_TEMP/previous"
-          if [ -n "$LAST" ]; then
-            for file in $(node app/scripts/sandbox-files.mjs --names); do
-              gh release download "b-$LAST" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$RUNNER_TEMP/previous" \
-                || echo "::warning::$file could not be downloaded from b-$LAST, so it will be built instead"
+          # The dev release goes second: it holds a changed pin's files before any build release does.
+          releases="${LAST:+b-$LAST} build-latest-dev"
+          for file in $(node app/scripts/sandbox-files.mjs --names); do
+            for release in $releases; do
+              gh release download "$release" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$RUNNER_TEMP/previous" --clobber \
+                2> /dev/null && continue 2
             done
-          fi
+            echo "::warning::$file is in none of $releases, so it will be built instead"
+          done
           node app/scripts/sandbox-files.mjs --plan "$RUNNER_TEMP/previous" "$RUNNER_TEMP/copied" | tee -a "$GITHUB_OUTPUT"
 
       - if: steps.plan.outputs.image == 'copy'
@@ -735,8 +738,8 @@ jobs:
 
       # The dev channel is one prerelease whose files are replaced in place: installers first and feeds last, so a feed
       # never names a file that is not there yet, then the previous build's files go. It never becomes Latest, so the
-      # stable feeds, the bridge feeds and the sandbox fallback keep reading build releases. Dev installs take the
-      # sandbox files from the newest build release, so they are left out here.
+      # stable feeds, the bridge feeds and the sandbox fallback keep reading build releases. Dev installs read their
+      # sandbox files here first, since a pin can change before the next build release; a file already here is kept.
       - name: Replace the dev release files
         if: needs.prepare.outputs.channel == 'dev'
         env:
@@ -745,7 +748,8 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
-          skip="$(node app/scripts/sandbox-files.mjs --names; printf '%s\n' latest.yml latest-linux.yml SHA256SUMS.txt)"
+          skip="$(printf '%s\n' latest.yml latest-linux.yml SHA256SUMS.txt)"
+          sandbox="$(node app/scripts/sandbox-files.mjs --names)"
           mkdir dev
           for file in out/*; do
             grep -qxF "$(basename "$file")" <<< "$skip" || mv "$file" dev/
@@ -757,7 +761,12 @@ jobs:
             gh release create "$TAG" "${repo[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "$TAG" --notes "$NOTES"
           fi
-          gh release upload "$TAG" "${repo[@]}" --clobber $(ls -1 | grep -v '^latest-.*\.json$')
+          present="$(gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[].name')"
+          upload=()
+          for name in $(ls -1 | grep -v '^latest-.*\.json$'); do
+            grep -qxF "$name" <<< "$sandbox" && grep -qxF "$name" <<< "$present" || upload+=("$name")
+          done
+          gh release upload "$TAG" "${repo[@]}" --clobber "${upload[@]}"
           gh release upload "$TAG" "${repo[@]}" --clobber latest-*.json
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
           gh release edit "$TAG" "${repo[@]}" --prerelease --latest=false --title "$TAG ($VERSION)" --notes "$NOTES"
