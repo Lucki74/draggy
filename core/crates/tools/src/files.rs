@@ -263,7 +263,9 @@ pub struct Applied {
     pub replaced: usize,
 }
 
-/// Replaces the exact text `find` with `replace`. `expected` is how many occurrences the caller accepts; zero means one.
+/// Replaces `find` with `replace`. `expected` is how many occurrences the caller accepts; zero means one.
+/// Exact text first; then a CRLF file matches LF text; then whole lines match ignoring whitespace at their ends, and at
+/// last at both ends. A file with CRLF endings keeps them.
 pub fn apply_edit(
     text: &str,
     find: &str,
@@ -273,22 +275,102 @@ pub fn apply_edit(
     if find.is_empty() {
         return Err(refused("Nothing was given to replace."));
     }
-    let occurrences = text.matches(find).count();
-    if occurrences == 0 {
-        return Err(refused(
-            "That text is not in the file. Read it again and copy the lines exactly, whitespace included.",
-        ));
-    }
     let wanted = if expected == 0 { 1 } else { expected };
-    if occurrences as i64 != wanted {
-        return Err(refused(format!(
-            "That text appears {occurrences} times, not {wanted}. Include more of the surrounding lines so it matches once, or say how many to replace."
-        )));
+    let (next, matched) = match_edit(text, find, replace, wanted);
+    match next {
+        Some(next) => Ok(Applied {
+            next,
+            replaced: matched,
+        }),
+        None if matched == 0 => Err(refused(
+            "That text is not in the file. Read it again and copy the lines exactly, whitespace included.",
+        )),
+        None => Err(refused(format!(
+            "That text appears {matched} times, not {wanted}. Include more of the surrounding lines so it matches once, or say how many to replace."
+        ))),
     }
-    Ok(Applied {
-        next: text.replace(find, replace),
-        replaced: occurrences,
-    })
+}
+
+/// The new text when exactly `wanted` places matched, and how many matched.
+fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> (Option<String>, usize) {
+    let exact = text.matches(find).count();
+    if exact as i64 == wanted {
+        return (Some(text.replace(find, replace)), exact);
+    }
+    if exact != 0 {
+        return (None, exact);
+    }
+
+    let crlf = text.contains("\r\n");
+    let lf_text = text.replace("\r\n", "\n");
+    let lf_find = find.replace("\r\n", "\n");
+    let lf_replace = replace.replace("\r\n", "\n");
+    let loose = lf_text.matches(lf_find.as_str()).count();
+    if loose as i64 == wanted {
+        return (
+            Some(restore_crlf(lf_text.replace(&lf_find, &lf_replace), crlf)),
+            loose,
+        );
+    }
+    if loose != 0 {
+        return (None, loose);
+    }
+
+    let file_lines: Vec<&str> = lf_text.split('\n').collect();
+    let needle_lines = lines_of(&lf_find);
+    let mut hits = line_hits(&file_lines, &needle_lines, str::trim_end);
+    if hits.is_empty() && needle_lines.iter().any(|line| !line.trim().is_empty()) {
+        hits = line_hits(&file_lines, &needle_lines, str::trim);
+    }
+    if hits.len() as i64 != wanted {
+        return (None, hits.len());
+    }
+
+    let replacement = lines_of(&lf_replace);
+    let mut out: Vec<&str> = Vec::with_capacity(file_lines.len());
+    let mut i = 0;
+    for &start in &hits {
+        out.extend_from_slice(&file_lines[i..start]);
+        out.extend_from_slice(&replacement);
+        i = start + needle_lines.len();
+    }
+    out.extend_from_slice(&file_lines[i..]);
+    (Some(restore_crlf(out.join("\n"), crlf)), hits.len())
+}
+
+/// A trailing newline ends the last line rather than starting an empty one.
+fn lines_of(text: &str) -> Vec<&str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
+}
+
+/// Start indexes of the runs of file lines equal to the needle lines under `norm`, without overlap, as exact text matches.
+fn line_hits(file: &[&str], needle: &[&str], norm: fn(&str) -> &str) -> Vec<usize> {
+    let mut hits = Vec::new();
+    let mut i = 0;
+    while i + needle.len() <= file.len() {
+        let same = needle
+            .iter()
+            .zip(&file[i..])
+            .all(|(line, held)| norm(held) == norm(line));
+        if same {
+            hits.push(i);
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    hits
+}
+
+fn restore_crlf(text: String, crlf: bool) -> String {
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
 }
 
 /// One entry of a folder listing.

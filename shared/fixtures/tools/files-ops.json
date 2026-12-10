@@ -582,6 +582,40 @@
       }
     },
     {
+      "name": "an edit of a CRLF file matches LF text with trailing spaces and writes CRLF back",
+      "input": {
+        "tree": {
+          "files": {
+            "project/app.ini": "[core]\r\n  name = draggy  \r\n  port = 80\r\n"
+          }
+        },
+        "ops": [
+          {
+            "call": "edit",
+            "path": "app.ini",
+            "find": "  name = draggy\n  port = 80\n",
+            "replace": "  name = draggy\n  port = 8080\n"
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "success": true,
+            "path": "{base}/project/app.ini",
+            "checkpointId": 1,
+            "replaced": 1,
+            "before": "[core]\r\n  name = draggy  \r\n  port = 80\r\n",
+            "after": "[core]\r\n  name = draggy\r\n  port = 8080\r\n",
+            "bytes": 40
+          }
+        ],
+        "state": {
+          "app.ini": "[core]\r\n  name = draggy\r\n  port = 8080\r\n"
+        }
+      }
+    },
+    {
       "name": "an edit that finds nothing changes nothing",
       "input": {
         "tree": {
