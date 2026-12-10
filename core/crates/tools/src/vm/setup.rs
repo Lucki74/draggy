@@ -406,7 +406,14 @@ fn pinned_in(pin: &ImagePin, arch: &str, tier: SandboxTier, kind: ImageKind) -> 
 }
 
 fn sources(version: &str, file: &str, legacy_release: &str) -> Vec<String> {
-    let own = build_number(version).map(|n| format!("{RELEASES}/download/b-{n}/{file}"));
+    // A dev channel build's pins can be newer than the newest build release, so it reads the dev release first.
+    let own = match build_number(version) {
+        Some(n) => Some(format!("{RELEASES}/download/b-{n}/{file}")),
+        None if version.contains("-dev.") => {
+            Some(format!("{RELEASES}/download/build-latest-dev/{file}"))
+        }
+        None => None,
+    };
     own.into_iter()
         .chain([
             format!("{RELEASES}/latest/download/{file}"),
@@ -586,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_build_without_a_number_starts_at_the_newest_build() {
-        for version in ["3.0.0", "dev", "", "3.0.6-dev.12"] {
+        for version in ["3.0.0", "dev", ""] {
             assert_eq!(
                 sources(version, "Image", "sandbox-vz-1"),
                 [
@@ -596,6 +603,18 @@ mod tests {
                 "{version}"
             );
         }
+    }
+
+    #[test]
+    fn a_dev_channel_build_tries_the_dev_release_first() {
+        assert_eq!(
+            sources("3.0.6-dev.12", "Image", "sandbox-vz-1"),
+            [
+                format!("{BASE}/download/build-latest-dev/Image"),
+                format!("{BASE}/latest/download/Image"),
+                format!("{BASE}/download/sandbox-vz-1/Image"),
+            ]
+        );
     }
 
     fn sourced(urls: &[&str], body: &[u8]) -> Download {
