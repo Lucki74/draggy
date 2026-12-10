@@ -348,7 +348,10 @@ async function openClip(page, id, mode) {
 
 const generating = (page) => app.generating(page);
 const buttonStarting = (label) => [...document.querySelectorAll("button")].find((n) => n.textContent.trim().startsWith(label));
-const approving = (page) => app.inPage(page, (label) => [...document.querySelectorAll("button")].some((n) => n.textContent.trim().startsWith(label)), T("allowOnce"));
+// With no sandbox set up, the card offers to run the command on this computer instead of "Allow once".
+const allowLabels = () => [T("allowOnce"), T("sandboxCardRunHere")];
+const allowButton = (labels) => [...document.querySelectorAll("button")].find((n) => labels.some((label) => n.textContent.trim().startsWith(label)));
+const approving = (page) => app.inPage(page, (labels) => [...document.querySelectorAll("button")].some((n) => labels.some((label) => n.textContent.trim().startsWith(label))), allowLabels());
 
 // Types a question like a person and sends it. The clip opens near the end of the typing: the first nine
 // tenths go in at once, out of shot, and the rest is typed on camera.
@@ -537,7 +540,7 @@ const CLIPS = {
         if (!(await approving(page))) break;
         rec.fast = false;
         await app.sleep(900);
-        await rec.clickOn(buttonStarting, T("allowOnce"));
+        await rec.clickOn(allowButton, allowLabels());
       }
       rec.fast = false;
       await app.sleep(2200);
@@ -555,7 +558,7 @@ const CLIPS = {
       await app.sleep(1400);
       await dump(page, "approval");
       for (;;) {
-        await rec.clickOn(buttonStarting, T("allowOnce"));
+        await rec.clickOn(allowButton, allowLabels());
         rec.fast = true;
         await app.waitFor(async () => (await approving(page)) || !(await generating(page)), { timeout: 600_000, every: 400, label: "the reply" });
         rec.fast = false;
