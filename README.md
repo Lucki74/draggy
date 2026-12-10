@@ -1,62 +1,143 @@
+<a href="https://draggy.org">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/media/readme-hero-dark.svg"/>
+    <img width="100%" alt="Draggy. A local AI assistant and coding agent for Windows, macOS and Linux." src=".github/media/readme-hero-light.svg"/>
+  </picture>
+</a>
+
 <div align="center">
 
-<img width="96" height="96" alt="Draggy" src="websites/www/assets/img/draggy-icon-128.png"/>
+<br/>
 
-# Draggy
+[![Stars](https://img.shields.io/github/stars/Lucki74/draggy?style=flat-square&label=stars&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLDk2YTIwLjMzLDIwLjMzLDAsMCwwLTE3Ljc0LTE0bC01Ni41OS00LjU3TDE0Ni44MywyNC42MmEyMC4zNiwyMC4zNiwwLDAsMC0zNy42NiwwTDg3LjM1LDc3LjQ0LDMwLjc2LDgyQTIwLjQ1LDIwLjQ1LDAsMCwwLDE5LjEsMTE3Ljg4bDQzLjE4LDM3LjI0LTEzLjIsNTUuN0EyMC4zNywyMC4zNywwLDAsMCw3OS41NywyMzNMMTI4LDIwMy4xOSwxNzYuNDMsMjMzYTIwLjM5LDIwLjM5LDAsMCwwLDMwLjQ5LTIyLjE1bC0xMy4yLTU1LjcsNDMuMTgtMzcuMjRBMjAuNDMsMjAuNDMsMCwwLDAsMjQzLDk2Wk0xNzIuNTMsMTQxLjdhMTIsMTIsMCwwLDAtMy44NCwxMS44NkwxODEuNTgsMjA4bC00Ny4yOS0yOS4wOGExMiwxMiwwLDAsMC0xMi41OCwwTDc0LjQyLDIwOGwxMi44OS01NC40YTEyLDEyLDAsMCwwLTMuODQtMTEuODZMNDEuMiwxMDUuMjRsNTUuNC00LjQ3YTEyLDEyLDAsMCwwLDEwLjEzLTcuMzhMMTI4LDQxLjg5bDIxLjI3LDUxLjVhMTIsMTIsMCwwLDAsMTAuMTMsNy4zOGw1NS40LDQuNDdaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/stargazers) [![Downloads](https://img.shields.io/github/downloads/Lucki74/draggy/total?style=flat-square&label=downloads&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjI4LDE0NHY2NGExMiwxMiwwLDAsMS0xMiwxMkg0MGExMiwxMiwwLDAsMS0xMi0xMlYxNDRhMTIsMTIsMCwwLDEsMjQsMHY1MkgyMDRWMTQ0YTEyLDEyLDAsMCwxLDI0LDBabS0xMDguNDksOC40OWExMiwxMiwwLDAsMCwxNywwbDQwLTQwYTEyLDEyLDAsMCwwLTE3LTE3TDE0MCwxMTVWMzJhMTIsMTIsMCwwLDAtMjQsMHY4M0w5Ni40OSw5NS41MWExMiwxMiwwLDAsMC0xNywxN1oiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/releases) [![Release](https://img.shields.io/github/v/release/Lucki74/draggy?style=flat-square&label=release&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQ2LjE1LDEzMy4xOCwxNDYuODMsMzMuODZBMTkuODUsMTkuODUsMCwwLDAsMTMyLjY5LDI4SDQwQTEyLDEyLDAsMCwwLDI4LDQwdjkyLjY5YTE5Ljg1LDE5Ljg1LDAsMCwwLDUuODYsMTQuMTRsOTkuMzIsOTkuMzJhMjAsMjAsMCwwLDAsMjguMjgsMGw4NC42OS04NC42OUEyMCwyMCwwLDAsMCwyNDYuMTUsMTMzLjE4Wm0tOTguODMsOTMuMTdMNTIsMTMxVjUyaDc5bDk1LjMyLDk1LjMyWk0xMDQsODhBMTYsMTYsMCwxLDEsODgsNzIsMTYsMTYsMCwwLDEsMTA0LDg4WiIvPjwvc3ZnPg%3D%3D)](https://github.com/Lucki74/draggy/releases/latest) [![Contributors](https://img.shields.io/github/contributors/Lucki74/draggy?style=flat-square&label=contributors&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTY0LjM4LDE4MS4xYTUyLDUyLDAsMSwwLTcyLjc2LDAsNzUuODksNzUuODksMCwwLDAtMzAsMjguODksMTIsMTIsMCwwLDAsMjAuNzgsMTIsNTMsNTMsMCwwLDEsOTEuMjIsMCwxMiwxMiwwLDEsMCwyMC43OC0xMkE3NS44OSw3NS44OSwwLDAsMCwxNjQuMzgsMTgxLjFaTTEwMCwxNDRhMjgsMjgsMCwxLDEsMjgsMjhBMjgsMjgsMCwwLDEsMTAwLDE0NFptMTQ3LjIxLDkuNTlhMTIsMTIsMCwwLDEtMTYuODEtMi4zOWMtOC4zMy0xMS4wOS0xOS44NS0xOS41OS0yOS4zMy0yMS42NGExMiwxMiwwLDAsMS0xLjgyLTIyLjkxLDIwLDIwLDAsMSwwLTI0Ljc4LTI4LjMsMTIsMTIsMCwxLDEtMjEtMTEuNiw0NCw0NCwwLDEsMSw3My4yOCw0OC4zNSw5Mi4xOCw5Mi4xOCwwLDAsMSwyMi44NSwyMS42OUExMiwxMiwwLDAsMSwyNDcuMjEsMTUzLjU5Wm0tMTkyLjI4LTI0Yy05LjQ4LDIuMDUtMjEsMTAuNTUtMjkuMzMsMjEuNjVBMTIsMTIsMCwwLDEsNi40MSwxMzYuNzksOTIuMzcsOTIuMzcsMCwwLDEsMjkuMjYsMTE1LjFhNDQsNDQsMCwxLDEsNzMuMjgtNDguMzUsMTIsMTIsMCwxLDEtMjEsMTEuNiwyMCwyMCwwLDEsMC0yNC43OCwyOC4zLDEyLDEyLDAsMCwxLTEuODIsMjIuOTFaIi8%2BPC9zdmc%2B)](https://github.com/Lucki74/draggy/graphs/contributors) [![Build](https://img.shields.io/github/actions/workflow/status/Lucki74/draggy/ci.yml?style=flat-square&label=build&labelColor=0f1410&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMTc2LjQ5LDk1LjUxYTEyLDEyLDAsMCwxLDAsMTdsLTU2LDU2YTEyLDEyLDAsMCwxLTE3LDBsLTI0LTI0YTEyLDEyLDAsMSwxLDE3LTE3TDExMiwxNDNsNDcuNTEtNDcuNTJBMTIsMTIsMCwwLDEsMTc2LjQ5LDk1LjUxWk0yMzYsMTI4QTEwOCwxMDgsMCwxLDEsMTI4LDIwLDEwOC4xMiwxMDguMTIsMCwwLDEsMjM2LDEyOFptLTI0LDBhODQsODQsMCwxLDAtODQsODRBODQuMDksODQuMDksMCwwLDAsMjEyLDEyOFoiLz48L3N2Zz4%3D)](https://github.com/Lucki74/draggy/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/Lucki74/draggy?style=flat-square&label=license&labelColor=0f1410&color=8db89b&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiBmaWxsPSIjZmZmZmZmIj48cGF0aCBkPSJNMjQzLjE0LDEzMS41NGwtMzItODBoMGExMiwxMiwwLDAsMC0xMy43My03LjI1TDE0MCw1N1Y0MGExMiwxMiwwLDAsMC0yNCwwVjYyLjM3TDUzLjQsNzYuMjlhMTIsMTIsMCwwLDAtOC41NCw3LjI1aDBsMCwwdjBsLTMyLDc5LjkyQTEyLDEyLDAsMCwwLDEyLDE2OGMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOUE1NSw1NSwwLDAsMCw1NiwyMDRhNTUsNTUsMCwwLDAsMjYuNTUtN0M5My44LDE5MC40MywxMDAsMTgwLjEzLDEwMCwxNjhhMTIsMTIsMCwwLDAtLjg2LTQuNDZMNzIuMzgsOTYuNjUsMTE2LDg3VjIwNEgxMDRhMTIsMTIsMCwwLDAsMCwyNGg0OGExMiwxMiwwLDAsMCwwLTI0SDE0MFY4MS42M2w0MC40Mi05LTIzLjU2LDU4LjlBMTIsMTIsMCwwLDAsMTU2LDEzNmMwLDEyLjEzLDYuMiwyMi40MywxNy40NSwyOWE1My43OCw1My43OCwwLDAsMCw1My4xLDBDMjM3LjgsMTU4LjQzLDI0NCwxNDguMTMsMjQ0LDEzNkExMiwxMiwwLDAsMCwyNDMuMTQsMTMxLjU0Wk01NiwxODBjLTMuNzEsMC0xOC0xLjg3LTE5LjgxLTEwLjE4TDU2LDEyMC4zMWwxOS44MSw0OS41MUM3NCwxNzguMTMsNTkuNzEsMTgwLDU2LDE4MFptMTQ0LTMyYy0zLjcxLDAtMTgtMS44Ny0xOS44MS0xMC4xOEwyMDAsODguMzFsMTkuODEsNDkuNTFDMjE4LDE0Ni4xMywyMDMuNzEsMTQ4LDIwMCwxNDhaIi8%2BPC9zdmc%2B)](LICENSE)
 
-A local AI assistant and coding agent for Windows, macOS and Linux. Free, open source, no account.
-
-[![Website](https://img.shields.io/badge/Website-draggy.org-2b2b2b?style=flat&logo=vercel&logoColor=white)](https://draggy.org)
-[![Download](https://img.shields.io/badge/Download-installers-2b2b2b?style=flat&logo=github&logoColor=white)](https://github.com/Lucki74/draggy/releases)
-[![Release](https://img.shields.io/github/v/release/Lucki74/draggy?style=flat&label=release&color=2b2b2b)](https://github.com/Lucki74/draggy/releases/latest)
-[![License](https://img.shields.io/github/license/Lucki74/draggy?style=flat&label=license&color=2b2b2b)](LICENSE)
-
-<img width="880" alt="Draggy in Code mode, working on a sample project" src=".github/media/demo-code.gif"/>
-
-<sub>Code mode on a sample project. Model waits are sped up 6 times.</sub>
+**[Download](https://github.com/Lucki74/draggy/releases/latest)** · [draggy.org](https://draggy.org) · [Docs](https://docs.draggy.org)
 
 </div>
 
+<br/>
+
+<table>
+<tr>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-project-dark.webp"/>
+  <img alt="Code mode: the agent edits two files in a project" src="websites/www/assets/img/app-project-light.webp"/>
+</picture>
+<br/><b>Code</b><br/><sub>The agent reads, edits and runs commands in a project folder</sub>
+</td>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-mode-chat-dark.webp"/>
+  <img alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
+</picture>
+<br/><b>Chat</b><br/><sub>Every chat gets a folder where the model saves files and runs code</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-browser-dark.webp"/>
+  <img alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
+</picture>
+<br/><b>Browser</b><br/><sub>Pages open beside the chat</sub>
+</td>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/docs/assets/img/app-talk-dark.webp"/>
+  <img alt="Talk, the voice mode, listening" src="websites/docs/assets/img/app-talk-light.webp"/>
+</picture>
+<br/><b>Talk</b><br/><sub>Voice chat with a local or cloud voice</sub>
+</td>
+</tr>
+</table>
+
+## About
+
 Draggy is a desktop app that chats, browses the web and works in your project folders. Despite the name, it isn't slow. The core is written in Rust.
 
-There is no account to make and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
+Models run on your computer through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face. You can also add a cloud provider with an API key, sign in with a ChatGPT or Claude plan you already pay for, or use a local server you already run, such as Ollama or LM Studio ([Providers](https://docs.draggy.org/providers)).
 
-Models run on your computer through an embedded `llama.cpp` engine, with GGUF weights from Hugging Face. You can also add a cloud provider with an API key, sign in with a ChatGPT or Claude plan you already pay for, or use a local server you already run, such as Ollama or LM Studio. The full list is in [Providers](https://docs.draggy.org/providers).
+If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It works under one of five permission modes, and in every mode but YOLO its commands run in a sandbox. There is no account and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
 
-Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch. It's the same Tauri 2 app on all three systems.
+## Features
 
-If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. It reads, edits and runs commands in a project folder, and works under one of five permission modes. In every mode but YOLO, its commands run in a sandbox. It can also use colibri, which runs big Mixture-of-Experts models that don't fit in memory straight from your drive.
-
-The full docs are at [docs.draggy.org](https://docs.draggy.org), in English, French, Spanish and Russian. Start with [Installation](https://docs.draggy.org/installation), or [Building and architecture](https://docs.draggy.org/development) if you want to work on the code.
-
-## What it can do
+<details open>
+<summary><b>Models and providers</b></summary>
+<br/>
 
 - Local GGUF models via llama.cpp
 - GPU acceleration with CUDA, Metal, Vulkan or ROCm
+- Large MoE models from disk, through colibri
+- External runtimes, cloud APIs, and ChatGPT or Claude plans
+- A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
+
+</details>
+
+<details>
+<summary><b>Coding agent</b></summary>
+<br/>
+
 - A coding agent with undoable diffs
 - A sandbox for the agent's commands on Windows, macOS and Linux
 - Subagents with their own context
 - Hooks that run your own commands before and after tool calls
+- Separate chat and code workspaces
+
+</details>
+
+<details>
+<summary><b>Chats and research</b></summary>
+<br/>
+
 - Rewind to an earlier message, fork a chat or export a session
 - A folder for every chat, where the model saves files and runs code
-- Separate chat and code workspaces
 - Deep research
 - Document generation
-- MCP servers and 572 built-in skills
-- Skills, instructions and MCP servers imported from Claude Code and Codex
-- Routines that run a saved prompt on a schedule
-- A Telegram bot, with approvals as buttons
 - One prompt sent to two, three or four models, side by side
-- Large MoE models from disk, through colibri
+
+</details>
+
+<details>
+<summary><b>Voice, images and video</b></summary>
+<br/>
+
 - Voice chat, with a local or cloud voice
 - Image generation, local or through a cloud provider
 - Pictures in answers, opened in a viewer
 - Videos in chat, read frame by frame by a vision model
-- A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
-- External runtimes, cloud APIs, and ChatGPT or Claude plans
+
+</details>
+
+<details>
+<summary><b>Skills, MCP and automation</b></summary>
+<br/>
+
+- MCP servers and 572 built-in skills
+- Skills, instructions and MCP servers imported from Claude Code and Codex
+- Routines that run a saved prompt on a schedule
+- A Telegram bot, with approvals as buttons
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
 
-## The sandbox
+</details>
+
+## Install
+
+<details open>
+<summary><b>Installers and the command line tool</b></summary>
+<br/>
+
+You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
+
+Draggy also comes with the `draggy` command line tool. The Windows installer asks whether to add it, the `.deb` and `.rpm` put it in `/usr/bin`, and on macOS and with the AppImage, Settings, General has a Command line tool row that adds it. How to use it is in [Command line](https://docs.draggy.org/cli).
+
+Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch.
+
+</details>
+
+<details>
+<summary><b>The sandbox</b></summary>
+<br/>
 
 In every permission mode but YOLO, the commands the agent runs go to a sandbox that sees only the project folder. The sandbox has no network unless you turn on Network in the sandbox in Code's settings. Even then, commands reach only the public internet, through a proxy Draggy runs on your computer.
 
@@ -66,31 +147,21 @@ In every permission mode but YOLO, the commands the agent runs go to a sandbox t
 
 Draggy downloads the sandbox's disk once and checks it against a hash built into Draggy. Where the sandbox can't start, a line above the message box says why, and every command asks you first. YOLO has no sandbox and reaches the whole computer. The details are in [Permissions](https://docs.draggy.org/permissions#sandbox).
 
-## Installing
+</details>
 
-You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
-
-Draggy also comes with the `draggy` command line tool. The Windows installer asks whether to add it, the `.deb` and `.rpm` put it in `/usr/bin`, and on macOS and with the AppImage, Settings, General has a Command line tool row that adds it. How to use it is in [Command line](https://docs.draggy.org/cli).
+<details>
+<summary><b>Image generation and colibri</b></summary>
+<br/>
 
 Image generation is optional. You install it from Settings, under Models. The engine is its own download, 17 to 900 MB depending on the build. Stable Diffusion 1.5 needs about 2.5 GB of video memory and Z-Image Turbo about 6.5 GB. With less, the weights stay in system memory. You can also pick a cloud image model from a provider you connected, and that one needs no engine at all.
 
 colibri is a local server for large models. Start it, then press Scan in Settings, under Providers, and Draggy lists its models. It reads parts of the model from the drive as it goes, so it is slow.
 
-If Draggy is useful to you, starring the repo helps other people find it.
+</details>
 
-## Building from source
-
-[![Build](https://img.shields.io/github/actions/workflow/status/Lucki74/draggy/ci.yml?style=flat&label=build&logo=githubactions&logoColor=white)](https://github.com/Lucki74/draggy/actions/workflows/ci.yml)
-
-![Tauri](https://img.shields.io/badge/Tauri-24C8DB?style=flat&logo=tauri&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white)
-![React](https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind-06B6D4?style=flat&logo=tailwindcss&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat&logo=sqlite&logoColor=white)
-
-[![M8ven Score](https://m8ven.ai/badge/mcp/lucki74-draggy-1jbywd?v=cb3b9216ec8930f61be77210c1f8a9ce)](https://m8ven.ai/mcp/lucki74-draggy-1jbywd?s=readme)
+<details>
+<summary><b>Building from source</b></summary>
+<br/>
 
 On Windows, macOS or Linux, with Node 24:
 
@@ -100,35 +171,54 @@ npm install
 npm run tauri:dev
 ```
 
-That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests.
+That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests. The repo layout is in [Building and architecture](https://docs.draggy.org/development).
 
-The repo layout is in [Building and architecture](https://docs.draggy.org/development). If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first. [MAINTAINERS.md](MAINTAINERS.md) lists who reviews and merges changes, and how to become one of them. [RELEASING.md](RELEASING.md) explains how builds get out. Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
+![Tauri](https://img.shields.io/badge/Tauri-24C8DB?style=flat-square&logo=tauri&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white)
+[![M8ven Score](https://m8ven.ai/badge/mcp/lucki74-draggy-1jbywd?v=cb3b9216ec8930f61be77210c1f8a9ce)](https://m8ven.ai/mcp/lucki74-draggy-1jbywd?s=readme)
 
-## Logs
+</details>
+
+<details>
+<summary><b>Logs and rough edges</b></summary>
+<br/>
 
 Draggy writes normal events to `app.log` in its data folder and detailed traces to `debug.log`. Prompts and other text are hashed in both, so your chats don't end up in a log. Where to find them on each system is in [Troubleshooting](https://docs.draggy.org/troubleshooting).
-
-## Rough edges
 
 - Answers are only as good as the model you pick, its size and its quantization.
 - Speed depends on how much CPU and GPU memory bandwidth you have.
 - Large models depend on your drive. A hard disk or a USB drive is usually too slow to be useful.
 - Background tasks don't run in the sandbox yet.
 
-## Websites
+</details>
 
-- [websites/www](websites/www): the source of [draggy.org](https://draggy.org)
-- [websites/docs](websites/docs): the source of [docs.draggy.org](https://docs.draggy.org)
+## Stars and contributors
 
-Report a problem with the website or the docs with the Website or Documentation form on the [new issue page](https://github.com/Lucki74/draggy/issues/new/choose).
+If Draggy is useful to you, starring the repo helps other people find it.
+
+<div align="center">
+
+<a href="https://star-history.com/#Lucki74/draggy&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Lucki74/draggy&type=Date&theme=dark"/>
+    <img width="80%" alt="Star history of Draggy" src="https://api.star-history.com/svg?repos=Lucki74/draggy&type=Date"/>
+  </picture>
+</a>
+
+<a href="https://github.com/Lucki74/draggy/graphs/contributors"><img alt="Draggy contributors" src="https://contrib.rocks/image?repo=Lucki74/draggy"/></a>
+
+</div>
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change, [MAINTAINERS.md](MAINTAINERS.md) lists who reviews and merges, [RELEASING.md](RELEASING.md) explains how builds get out, and security problems go through [SECURITY.md](SECURITY.md). Problems with [draggy.org](websites/www) or [docs.draggy.org](websites/docs) go through the Website or Documentation form on the [new issue page](https://github.com/Lucki74/draggy/issues/new/choose).
 
 ## License
 
-Draggy uses the [Apache License 2.0](LICENSE). You can use it, change it, share it and ship it, commercial projects included, as long as you keep the [NOTICE](NOTICE) file.
-
-### Trademarks
-
-The license covers the code, not the Draggy name and logo. Provider logos in the app belong to their owners.
+Draggy uses the [Apache License 2.0](LICENSE). You can use it, change it, share it and ship it, commercial projects included, as long as you keep the [NOTICE](NOTICE) file. The license covers the code, not the Draggy name and logo. Provider logos in the app belong to their owners.
 
 ## AI Disclaimer
 
