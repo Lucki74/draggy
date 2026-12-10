@@ -2,7 +2,7 @@
 
 `build.sh` builds the Debian guest that the command sandbox boots, Debian trixie for amd64 and arm64, in three tiers of pre-loaded tools:
 
-- `minimal`: git, build-essential, python3, Node and npm.
+- `minimal`: git, build-essential, python3, Node and npm. Node is the official build pinned under `node` in the pin, in `/usr/local`, because trixie's own `nodejs` is 20 and cannot run TypeScript files. Debian's `nodejs` and `npm` stay under `/usr/bin` for the packages that depend on them.
 - `standard`: Minimal plus pandoc, ffmpeg, ImageMagick, Tesseract, SQLite and Python libraries for data, charts and documents.
 - `full`: Standard plus LibreOffice without its GUI, Graphviz and more fonts.
 
