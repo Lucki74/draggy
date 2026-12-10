@@ -7,8 +7,8 @@ import { setLockVersion, setManifestVersion } from "../../scripts/cargo-version.
 
 const read = (relative: string) => fs.readFileSync(path.resolve(import.meta.dirname, relative), "utf8");
 const changedLines = (before: string, after: string) => {
-  const old = before.split("\n");
-  return after.split("\n").filter((line, index) => line !== old[index]);
+  const old = before.split(/\r?\n/);
+  return after.split(/\r?\n/).filter((line, index) => line !== old[index]);
 };
 
 const MANIFEST = `[package]
