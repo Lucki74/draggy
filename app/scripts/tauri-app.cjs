@@ -54,7 +54,13 @@ function prepareScratch(prefix, { model = "", realAppData = process.env.APPDATA 
   const realModel = path.join(realDir, "models", path.basename(model));
   if (model && fs.existsSync(realModel)) {
     fs.mkdirSync(path.join(dataDir, "models"), { recursive: true });
-    fs.linkSync(realModel, path.join(dataDir, "models", path.basename(model)));
+    // A split model needs its other parts and its mmproj beside it.
+    const stem = path.basename(model).replace(/(-\d{5}-of-\d{5})?\.gguf$/i, "");
+    for (const name of fs.readdirSync(path.dirname(realModel))) {
+      if (name === path.basename(model) || (name.startsWith(`${stem}-`) && name.endsWith(".gguf"))) {
+        fs.linkSync(path.join(realDir, "models", name), path.join(dataDir, "models", name));
+      }
+    }
   }
   // The image models too, so a picture asked for in a capture is really drawn.
   const realImages = path.join(realDir, "models", "image");

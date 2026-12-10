@@ -17,16 +17,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether the change touches what the jobs below check. A skipped job still counts as passed for the ruleset.
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          # The compare API lists at most 300 files, so a longer list runs everything.
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          code=false
+          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^\.github/workflows/ci\.yml$' | grep -qvE '\.md$'; then code=true; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   check:
-    name: Typecheck, lint, test and Rust checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # No matrix, so a skipped run still reports the exact name the ruleset requires.
+    name: Typecheck, lint, test and Rust checks (windows-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
     defaults:
       run:
         working-directory: app
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,6 +132,8 @@ jobs:
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
     name: Rust checks (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     defaults:
       run:

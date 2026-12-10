@@ -31,6 +31,15 @@ on:
       - '!**/*.md'
       - '!app/src/__tests__/**'
       - '!app/src/ui/gallery/**'
+      - '!app/e2e/**'
+      - '!app/scripts/clips.cjs'
+      - '!app/scripts/screenshots.cjs'
+      - '!app/scripts/tauri-app.cjs'
+      - '!app/scripts/logs.cjs'
+      - '!app/scripts/browser-eval.cjs'
+      - '!app/scripts/bench-engine.cjs'
+      - '!app/scripts/make-video-fixtures.cjs'
+      - '!**/*.test.*'
 
 permissions: {}
 
