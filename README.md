@@ -15,11 +15,11 @@
 
 </div>
 
-Draggy is a desktop app that runs AI models on your own computer and uses them as a coding agent. You open a project folder, ask for a change, and the agent reads the code, edits files and runs commands. Every edit shows up as a diff you can undo. The same app also chats, browses the web, talks and draws images.
-
 <img width="100%" alt="Draggy in Code mode, working on a sample project" src=".github/media/demo-code.gif"/>
 
 <sub>Code mode on a sample project. Model waits are sped up 6 times.</sub>
+
+Draggy is a desktop app that runs AI models on your own computer and uses them as a coding agent. You open a project folder, ask for a change, and the agent reads the code, edits files and runs commands. Every edit shows up as a diff you can undo. The same app also chats, browses the web, talks and draws images.
 
 ## What's different
 
@@ -34,32 +34,33 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 
 ## Screenshots
 
-### Chat
-
-Every chat gets a folder where the model saves files and runs code.
-
+<table>
+<tr>
+<td width="50%" align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-project-dark.webp"/>
+  <img alt="Code mode: the agent edits two files in a project" src="websites/www/assets/img/app-project-light.webp"/>
+</picture>
+<br/><b>Code</b><br/><sub>The agent reads, edits and runs commands in a project folder</sub>
+</td>
+<td width="50%" align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-mode-chat-dark.webp"/>
-  <img width="100%" alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
+  <img alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
 </picture>
-
-### Browser
-
-Web pages open in a panel beside the chat.
-
+<br/><b>Chat</b><br/><sub>Every chat gets a folder where the model saves files and runs code</sub>
+</td>
+</tr>
+<tr>
+<td colspan="2" align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-browser-dark.webp"/>
-  <img width="100%" alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
+  <img alt="A browser panel open beside a Code session" src="websites/www/assets/img/app-browser-light.webp"/>
 </picture>
-
-### Talk
-
-Voice chat with a local or cloud voice.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="websites/docs/assets/img/app-talk-dark.webp"/>
-  <img width="100%" alt="Talk, the voice mode, listening" src="websites/docs/assets/img/app-talk-light.webp"/>
-</picture>
+<br/><b>Browser</b><br/><sub>Pages open beside the chat</sub>
+</td>
+</tr>
+</table>
 
 ## Features
 
