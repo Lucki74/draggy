@@ -960,6 +960,9 @@ export interface MetricGroup {
   costMicros: number | null;
   priced: number;
   estimated: boolean;
+  /** The speed figures below count only turns that ran to the end: a stopped turn spent, but measured nothing. */
+  timedReplies: number;
+  timedTokens: number;
   responseMs: number;
   firstTokenMs: number;
   firstTokenCount: number;
@@ -1005,6 +1008,8 @@ export interface MetricRow {
   costSource?: "reported" | "table" | "estimated" | "unknown" | null;
   /** The price table's `generatedAt` the figure was worked out from. */
   priceUpdatedAt?: string | null;
+  /** The user stopped the turn: it counts toward spend and the budget, never toward speed. */
+  aborted?: boolean;
 }
 
 export type GitChangeKind =

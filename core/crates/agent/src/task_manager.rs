@@ -191,6 +191,9 @@ pub struct MetricRow {
     /// The token split of each request, so the host can price the turn and record the cost columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pass_usage: Vec<TokenUsage>,
+    /// The user stopped the turn: it counts toward spend and the budget, never toward speed.
+    #[serde(default)]
+    pub aborted: bool,
 }
 
 /// What a turn sends and how it was started.
@@ -662,9 +665,8 @@ impl TaskManager {
         match outcome {
             TurnOutcome::Finished(result) => {
                 let result = *result;
-                if !result.aborted
-                    && let Some(metrics) = &result.metrics
-                {
+                // A stopped turn still spent, so it is recorded; its `aborted` keeps it out of the speed figures.
+                if let Some(metrics) = &result.metrics {
                     report.metric = Some(self.metric_row(turn, metrics, &result, now));
                 }
 
@@ -946,6 +948,7 @@ impl TaskManager {
             loops: result.loops,
             tools: result.tool_calls.clone(),
             pass_usage: metrics.pass_usage.clone(),
+            aborted: result.aborted,
         }
     }
 

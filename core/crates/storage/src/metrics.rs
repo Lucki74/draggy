@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 use serde::Deserializer;
 
 use crate::js::{
-    de_entries, de_number, de_optional_number, de_optional_text, de_text, key_order, measure,
-    now_millis, parse_any, ser_number, ser_optional_number, to_number, utf16_prefix,
+    de_entries, de_flag, de_number, de_optional_number, de_optional_text, de_text, key_order,
+    measure, now_millis, parse_any, ser_number, ser_optional_number, to_number, utf16_prefix,
 };
 use crate::{Storage, StorageError};
 
@@ -30,24 +30,29 @@ const INSERT: &str = "INSERT INTO metrics (
     recorded_at, workspace_id, chat_id, model, prompt_tokens, response_tokens,
     response_ms, first_token_ms, load_ms, task_ms, loops, tools,
     provider_id, kind, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-    reasoning_tokens, cost_micros, cost_source, price_updated_at
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)";
+    reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)";
 
 const SELECT: &str =
     "SELECT recorded_at, workspace_id, chat_id, model, prompt_tokens, response_tokens,
         response_ms, first_token_ms, load_ms, task_ms, loops, tools,
         provider_id, kind, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-        reasoning_tokens, cost_micros, cost_source, price_updated_at
+        reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted
    FROM metrics WHERE recorded_at >= ?1 ORDER BY recorded_at DESC LIMIT ?2";
 
 /// Turns summed per local time bucket and model, so a long range never loads every row into the window.
+/// A stopped turn counts in the tokens and the cost but not in the speed sums, which start at `timed`.
 const GROUPS: &str = "SELECT strftime(?3, recorded_at / 1000, 'unixepoch', 'localtime') AS bucket,
         model, provider_id, kind, COUNT(*),
         SUM(prompt_tokens), SUM(response_tokens),
         SUM(COALESCE(input_tokens, prompt_tokens)), SUM(COALESCE(cache_read_tokens, 0)),
         SUM(COALESCE(cache_write_tokens, 0)), SUM(COALESCE(output_tokens, response_tokens)),
         SUM(COALESCE(reasoning_tokens, 0)), SUM(cost_micros), COUNT(cost_micros),
-        MAX(cost_source = 'estimated'), SUM(response_ms), SUM(first_token_ms), COUNT(first_token_ms)
+        MAX(cost_source = 'estimated'),
+        SUM(aborted = 0) AS timed, SUM(CASE WHEN aborted = 0 THEN response_tokens ELSE 0 END),
+        SUM(CASE WHEN aborted = 0 THEN response_ms ELSE 0 END),
+        SUM(CASE WHEN aborted = 0 THEN first_token_ms END),
+        COUNT(CASE WHEN aborted = 0 THEN first_token_ms END)
    FROM metrics WHERE recorded_at >= ?1 AND recorded_at < ?2
   GROUP BY bucket, model, provider_id, kind ORDER BY bucket";
 
@@ -107,6 +112,9 @@ pub struct MetricGroup {
     pub cost_micros: Option<i64>,
     pub priced: i64,
     pub estimated: bool,
+    /// The turns that ran to the end and their written tokens; the speed sums below cover only these.
+    pub timed_replies: i64,
+    pub timed_tokens: f64,
     pub response_ms: f64,
     pub first_token_ms: f64,
     pub first_token_count: i64,
@@ -136,6 +144,9 @@ pub(crate) const COST_COLUMNS: [(&str, &str); 10] = [
     ("cost_source", "TEXT"),
     ("price_updated_at", "TEXT"),
 ];
+
+/// Set on a turn the user stopped: its spend counts toward the budget, its timings stay out of the speed figures.
+pub(crate) const ABORTED_COLUMN: (&str, &str) = ("aborted", "INTEGER NOT NULL DEFAULT 0");
 
 /// A count that was never reported stays none, so "none" and "zero" remain different things.
 fn de_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
@@ -207,6 +218,8 @@ pub struct MetricInput {
     pub cost_source: Option<String>,
     #[serde(deserialize_with = "de_plain_text")]
     pub price_updated_at: Option<String>,
+    #[serde(deserialize_with = "de_flag")]
+    pub aborted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -254,6 +267,9 @@ pub struct Metric {
     pub cost_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_updated_at: Option<String>,
+    /// Left out unless set, so a finished turn reads back as it did before stopped turns were kept.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub aborted: bool,
 }
 
 impl Storage {
@@ -324,6 +340,7 @@ impl Storage {
                 row.cost_micros,
                 source,
                 text(&row.price_updated_at, MAX_PRICE_DATE_UNITS),
+                row.aborted,
             ])?;
             Ok(())
         })
@@ -397,9 +414,11 @@ fn group_from_row(row: &Row<'_>) -> rusqlite::Result<MetricGroup> {
         cost_micros: row.get(12)?,
         priced: row.get(13)?,
         estimated: row.get::<_, Option<i64>>(14)?.unwrap_or(0) == 1,
-        response_ms: row.get(15)?,
-        first_token_ms: row.get::<_, Option<f64>>(16)?.unwrap_or(0.0),
-        first_token_count: row.get(17)?,
+        timed_replies: row.get(15)?,
+        timed_tokens: row.get(16)?,
+        response_ms: row.get(17)?,
+        first_token_ms: row.get::<_, Option<f64>>(18)?.unwrap_or(0.0),
+        first_token_count: row.get(19)?,
     })
 }
 
@@ -435,5 +454,6 @@ fn metric_from_row(row: &Row<'_>) -> rusqlite::Result<Metric> {
         cost_micros: row.get(19)?,
         cost_source: row.get(20)?,
         price_updated_at: row.get(21)?,
+        aborted: row.get(22)?,
     })
 }

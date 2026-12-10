@@ -39,6 +39,8 @@ function group(model: string, over: Partial<MetricGroup> = {}): MetricGroup {
     costMicros: model.startsWith("@") ? 60_000 : null,
     priced: model.startsWith("@") ? 2 : 0,
     estimated: false,
+    timedReplies: 2,
+    timedTokens: 1000,
     responseMs: 20_000,
     firstTokenMs: 2000,
     firstTokenCount: 2,
