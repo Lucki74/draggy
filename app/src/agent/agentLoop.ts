@@ -431,6 +431,8 @@ export interface AgentHost {
   getPlan?: () => PlanItem[] | null;
   /** The budget check, asked again before each child run starts, since a child spends on the same account. */
   checkBudget?: (model: string) => Promise<string | null>;
+  /** Why the turn must stop before another pass, given what it has spent so far, or null to go on. */
+  passBudget?: (spent: GenerationMetrics) => Promise<string | null>;
   /** What a child on another model than this turn's spent, so it is priced and capped as that model. */
   onChildMetrics?: (metrics: GenerationMetrics) => void;
   /** A child run starts on this model; the function it returns is called when the child ends. */
@@ -467,6 +469,8 @@ export interface AgentResult {
   providerState?: ProviderState;
   /** This turn's tool output, cut to fit, for the reply to carry into later turns. */
   toolResults?: string[];
+  /** The budget's words when the turn stopped between passes because it reached a limit. */
+  budgetStop?: string;
 }
 
 interface SubagentWaiter {
@@ -1652,6 +1656,30 @@ ${report}` });
         toolCalls,
         toolResults: keepToolResults(turnResults),
       };
+    }
+
+    // A tool pass can spend the rest of a budget, so each later pass is priced before it is sent.
+    if (loopCount > 0 && metrics && host.passBudget) {
+      const budgetStop = await host.passBudget(metrics).catch(swallowed("agent", "an unreadable budget never stops a turn", null));
+      if (signal.aborted) continue;
+      if (budgetStop) {
+        logAgentStep("budget_stop", { loops: loopCount }, correlationId);
+        finishIncompleteSteps();
+        host.onPatch(combine("", ""));
+        return {
+          content: fullFinalContent,
+          textContent: fullFinalTextContent,
+          steps,
+          metrics,
+          outOfContext,
+          loops: loopCount,
+          exhausted: false,
+          aborted: false,
+          toolCalls,
+          toolResults: keepToolResults(turnResults),
+          budgetStop,
+        };
+      }
     }
 
     loopCount++;

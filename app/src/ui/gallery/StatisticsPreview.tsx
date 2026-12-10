@@ -59,12 +59,14 @@ function summary(models: FakeModel[], from: number, to: number, unit: MetricUnit
       const group = groups.get(key) ?? {
         bucket: bucketKey(at, unit), model: model.model, providerId: model.providerId, kind: model.kind, replies: 0,
         promptTokens: 0, responseTokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
-        reasoningTokens: 0, costMicros: model.kind === "local" ? null : 0, priced: 0, estimated: false, responseMs: 0,
-        firstTokenMs: 0, firstTokenCount: 0,
+        reasoningTokens: 0, costMicros: model.kind === "local" ? null : 0, priced: 0, estimated: false, timedReplies: 0,
+        timedTokens: 0, responseMs: 0, firstTokenMs: 0, firstTokenCount: 0,
       };
       const input = replies * model.input * (0.6 + next() * 0.8);
       const output = replies * model.output * (0.6 + next() * 0.8);
       group.replies += replies;
+      group.timedReplies += replies;
+      group.timedTokens += Math.round(output);
       group.promptTokens += Math.round(input);
       group.responseTokens += Math.round(output);
       group.inputTokens += Math.round(input);

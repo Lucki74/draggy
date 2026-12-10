@@ -39,6 +39,9 @@ export interface Figures {
   cloudMicros: number;
   /** Part of the cost is an estimate: plan replies, or rows priced from their model name. */
   estimated: boolean;
+  /** Replies and written tokens of the turns that ran to the end, the only ones the speed figures use. */
+  timedReplies: number;
+  timedOutput: number;
   responseMs: number;
   firstTokenMs: number;
   firstTokenCount: number;
@@ -53,6 +56,8 @@ export const ZERO: Figures = {
   billedEstimated: false,
   cloudMicros: 0,
   estimated: false,
+  timedReplies: 0,
+  timedOutput: 0,
   responseMs: 0,
   firstTokenMs: 0,
   firstTokenCount: 0,
@@ -68,6 +73,8 @@ function add(into: Figures, more: Figures): Figures {
     billedEstimated: into.billedEstimated || more.billedEstimated,
     cloudMicros: into.cloudMicros + more.cloudMicros,
     estimated: into.estimated || more.estimated,
+    timedReplies: into.timedReplies + more.timedReplies,
+    timedOutput: into.timedOutput + more.timedOutput,
     responseMs: into.responseMs + more.responseMs,
     firstTokenMs: into.firstTokenMs + more.firstTokenMs,
     firstTokenCount: into.firstTokenCount + more.firstTokenCount,
@@ -132,6 +139,8 @@ export function priceGroup(group: MetricGroup, pricers: Pricers): { kind: ModelK
     billedEstimated: kind === "billed" && estimated,
     cloudMicros: local ? (pricers.priceLocal?.(asRow(group))?.micros ?? 0) : 0,
     estimated: kind === "account" || estimated,
+    timedReplies: group.timedReplies,
+    timedOutput: group.timedTokens,
     responseMs: group.responseMs,
     firstTokenMs: group.firstTokenMs,
     firstTokenCount: group.firstTokenCount,
@@ -260,13 +269,13 @@ export function buildStatistics(summary: MetricSummary, period: StatsPeriod, sin
 }
 
 /** Generated tokens over generating time, so a long reply weighs more than a short one. */
-export const writingSpeed = (figures: Figures) => (figures.responseMs > 0 ? (figures.output / figures.responseMs) * 1000 : 0);
+export const writingSpeed = (figures: Figures) => (figures.responseMs > 0 ? (figures.timedOutput / figures.responseMs) * 1000 : 0);
 
 export const firstToken = (figures: Figures) => (figures.firstTokenCount > 0 ? figures.firstTokenMs / figures.firstTokenCount : null);
 
 /** Average time from sending to the last token: the first-token wait plus the writing. */
 export const responseTime = (figures: Figures) =>
-  figures.replies > 0 ? (figures.firstTokenMs + figures.responseMs) / figures.replies : null;
+  figures.timedReplies > 0 ? (figures.firstTokenMs + figures.responseMs) / figures.timedReplies : null;
 
 /** A share as a whole percent, or null when there is nothing to compare with. */
 export function change(now: number, before: number): number | null {

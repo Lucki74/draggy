@@ -96,8 +96,9 @@ export interface TaskHost {
   recordMetrics?: (row: MetricRow) => void;
   /** Who paid for a finished turn and what it cost, from its token split. */
   priceTurn?: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>;
-  /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped. */
-  checkBudget?: (model: string) => Promise<string | null>;
+  /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped.
+   * `runningMicros` is what the turn under way has spent and not yet saved. */
+  checkBudget?: (model: string, runningMicros?: number) => Promise<string | null>;
   /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
   commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
   /** Resolves when the sandbox setup that is running ends. */
@@ -550,6 +551,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     };
   }
 
+  /** Prices what the turn has spent so far as its row will be priced, and asks the budget with that counted. */
+  function passBudget(model: string): ((spent: GenerationMetrics) => Promise<string | null>) | undefined {
+    const { priceTurn, checkBudget } = host;
+    if (!priceTurn || !checkBudget) return undefined;
+    return async (spent) => {
+      const cost = await priceTurn(spent.model || model, spent);
+      return checkBudget(model, cost.costMicros ?? 0);
+    };
+  }
+
   function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -652,7 +663,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       }
 
       // Retry on a reply the budget stopped is the user's "continue anyway", and holds for that one send.
-      if (overBudgetOk.delete(chatId)) {
+      const overridden = overBudgetOk.delete(chatId);
+      if (overridden) {
         logRendererEvent("chat", "INFO", "budget overridden", { chatId, model }, correlationId);
       } else {
         const stopped = host.checkBudget ? await host.checkBudget(model).catch(swallowed("chat", "an unreadable budget never blocks a send", null)) : null;
@@ -780,6 +792,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
         onMetrics: (metrics: TurnMetrics | null) => patch({ metrics }),
         checkBudget: host.checkBudget,
+        passBudget: overridden ? undefined : passBudget(model),
         // A child on another model gets its own row: one row has one model, provider and price.
         onChildMetrics: (child) => {
           const priced = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
@@ -878,8 +891,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         correlationId,
       );
 
-      // A turn the user stopped is not a measurement of anything.
-      if (result.metrics && !result.aborted) {
+      // A stopped turn still spent, so it is saved for the budget; `aborted` keeps it out of the speed figures.
+      if (result.metrics) {
         const priced = result.metrics.model || model;
         // A failed lookup costs the turn its price, never its row.
         const cost = host.priceTurn ? await host.priceTurn(priced, result.metrics).catch(swallowed("chat", "the turn is kept without a price")) : undefined;
@@ -896,10 +909,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           taskMs: Date.now() - startedAt,
           loops: result.loops,
           tools: result.toolCalls ?? {},
+          aborted: Boolean(result.aborted),
           ...cost,
         });
         // The reply shows its children's spend on other models too; only their own rows count toward Stats and the cap.
-        const shown = withChildCosts(cost, await Promise.all(childCosts));
+        const shown = result.aborted ? undefined : withChildCosts(cost, await Promise.all(childCosts));
         if (shown) patch({ metrics: { ...result.metrics, cost: shown } });
       }
 
@@ -919,6 +933,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           { updatedAt: Date.now(), isOutOfContext: result.outOfContext },
         );
       }
+      // The pass that crossed the limit is saved and shown above; the stop reads as the reply's failure, as before a send.
+      if (result.budgetStop) throw new Error(result.budgetStop);
 
       // A long task that worked may be worth keeping as a skill. The offer is a card; nothing is written until the user says so.
       if (

@@ -453,6 +453,41 @@ describe("a model the GGUF engine has to load first", () => {
   });
 });
 
+describe("the budget between tool passes", () => {
+  const search = { toolCalls: [{ function: { name: "search_web", arguments: { query: "capital of France" } } }] };
+
+  it("prices what the turn spent before each later pass and stops once it reaches the limit", async () => {
+    const { requests } = installFetch([search, search, search, { content: ["Paris."] }], ["tools"]);
+    const host = makeHost();
+    const spentTokens: number[] = [];
+    // Each pass writes 40 tokens; the limit is reached once two passes have run.
+    host.host.passBudget = async (spent) => {
+      spentTokens.push(spent.responseTokens);
+      return spent.responseTokens >= 80 ? "Budget reached: $10.00 of $10.00 daily limit spent." : null;
+    };
+
+    const result = await run([userMessage("capital of France?")], undefined, host).promise;
+
+    expect(requests).toHaveLength(2);
+    expect(spentTokens).toEqual([40, 80]);
+    expect(result).toMatchObject({ budgetStop: "Budget reached: $10.00 of $10.00 daily limit spent.", aborted: false, exhausted: false, loops: 2 });
+    expect(result.toolCalls).toEqual({ search_web: 2 });
+    expect(result.metrics?.responseTokens).toBe(80);
+  });
+
+  it("goes on when the budget cannot be read", async () => {
+    const { requests } = installFetch([search, { content: ["Paris."] }], ["tools"]);
+    const host = makeHost();
+    host.host.passBudget = () => Promise.reject(new Error("no metrics"));
+
+    const result = await run([userMessage("capital of France?")], undefined, host).promise;
+
+    expect(requests).toHaveLength(2);
+    expect(result.budgetStop).toBeUndefined();
+    expect(result.textContent).toContain("Paris.");
+  });
+});
+
 describe("a plain answer with no tools", () => {
   it("streams the reply through to the host", async () => {
     installFetch([{ content: ["Hello", " there", "!"] }], []);

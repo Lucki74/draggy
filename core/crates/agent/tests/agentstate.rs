@@ -542,6 +542,7 @@ fn task_manager(input: &Value) -> Value {
                         "loadMs": row.load_ms,
                         "loops": row.loops,
                         "tools": row.tools,
+                        "aborted": row.aborted,
                     }));
                 }
             }

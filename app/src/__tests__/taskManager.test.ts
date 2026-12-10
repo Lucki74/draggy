@@ -45,6 +45,7 @@ import type { MetricRow, ProviderInstance } from "../types";
 import type { PriceTable } from "../stats/cost";
 import { createTurnPricer } from "../stats/pricing";
 import { NO_LIMITS, checkBudget } from "../stats/budget";
+import { budgetStop } from "../stats/budgetGuard";
 import type { TaskHost } from "../agent/taskManager";
 import type { CommandSandbox } from "../tools/registry";
 
@@ -1106,10 +1107,11 @@ describe("recording a finished turn for the statistics page", () => {
     expect(first).not.toBe(second);
   });
 
-  it("records nothing for a turn the user stopped", async () => {
+  it("keeps a turn the user stopped, marked so it counts toward the budget and not toward speed", async () => {
     const { sessions, host } = createHost();
     const recorded: MetricRow[] = [];
     host.recordMetrics = (row) => recorded.push(row);
+    host.priceTurn = async () => ({ providerId: "openai", kind: "billed", costMicros: 4_000_000, costSource: "table" });
     seed(sessions, "a");
 
     const manager = createTaskManager(host);
@@ -1117,9 +1119,71 @@ describe("recording a finished turn for the statistics page", () => {
     await Promise.resolve();
 
     pending[0].resolve(measured({ aborted: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(recorded).toHaveLength(1));
 
-    expect(recorded).toHaveLength(0);
+    expect(recorded[0]).toMatchObject({ chatId: "a", aborted: true, kind: "billed", costMicros: 4_000_000 });
+    const budgets = { enabled: true, global: { dailyMicros: 4_000_000, monthlyMicros: null }, providers: {} };
+    const sources = { rows: async () => recorded, instances: async () => [{ id: "openai", type: "openai", kind: "cloud" }] as ProviderInstance[], now: () => Date.now(), locale: "en-US" };
+    expect(await budgetStop("@openai/gpt-4o", budgets, 0, sources)).toBe("Budget reached: $4.00 of $4.00 daily limit spent.");
+  });
+
+  it("stops a turn between tool passes once what it spent reaches the limit, and keeps the pass that did", async () => {
+    const { sessions, host } = createHost();
+    const recorded: MetricRow[] = [];
+    host.getModel = () => "@openai/gpt-4o";
+    host.recordMetrics = (row) => recorded.push(row);
+    // Each pass of 1000 tokens in and 500 out costs $0.0075, on top of $9.99 the day already spent.
+    const table: PriceTable = { version: 1, generatedAt: "2026-10-01T00:00:00.000Z", providers: { openai: { "gpt-4o": { inputPerM: 2.5, outputPerM: 10 } } } };
+    const instances = [{ id: "openai", type: "openai", kind: "cloud" }] as ProviderInstance[];
+    host.priceTurn = createTurnPricer({ table: async () => table, instances: async () => instances }).price;
+    const budgets = { enabled: true, global: { dailyMicros: 10_000_000, monthlyMicros: null }, providers: {} };
+    const earlier = [{ recordedAt: Date.now(), model: "@openai/gpt-4o", providerId: "openai", kind: "billed", costMicros: 9_990_000 }] as MetricRow[];
+    const sources = { rows: async () => [...earlier, ...recorded], instances: async () => instances, now: () => Date.now(), locale: "en-US" };
+    host.checkBudget = (model, runningMicros) => budgetStop(model, budgets, runningMicros, sources);
+    seed(sessions, "a");
+
+    const manager = createTaskManager(host);
+    manager.send("a", "hello");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+
+    const pass = { input: 1000, cacheRead: 0, cacheWrite: 0, output: 500, reasoning: 0, source: "reported" as const };
+    const spent = (passes: number) => ({ ...measured().metrics!, model: "@openai/gpt-4o", passUsage: Array.from({ length: passes }, () => pass) });
+    expect(await pending[0].host.passBudget?.(spent(1))).toBeNull();
+    const words = await pending[0].host.passBudget?.(spent(2));
+    expect(words).toBe("Budget reached: $10.01 of $10.00 daily limit spent.");
+
+    pending[0].resolve(measured({ metrics: spent(2), budgetStop: words! }));
+    await vi.waitFor(() => expect(sessions.get("a")?.isGenerating).toBe(false));
+
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ kind: "billed", costMicros: 15_000 });
+    expect(recorded[0].aborted).toBe(false);
+    const reply = sessions.get("a")?.messages.at(-1);
+    expect(reply).toMatchObject({ role: "assistant", failed: true, errorKind: "budget", error: words });
+  });
+
+  it("lets a turn the user carried on over budget run all its passes", async () => {
+    const { sessions, host } = createHost();
+    host.priceTurn = async () => ({ providerId: "openai", kind: "billed", costMicros: 1, costSource: "table" });
+    let refuse = true;
+    host.checkBudget = async () => (refuse ? "Budget reached: $10.00 of $10.00 daily limit spent." : null);
+    seed(sessions, "a");
+
+    const manager = createTaskManager(host);
+    manager.send("a", "hello");
+    await vi.waitFor(() => expect(sessions.get("a")?.isGenerating).toBe(false));
+    expect(pending).toHaveLength(0);
+
+    manager.regenerate("a");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0].host.passBudget).toBeUndefined();
+
+    pending[0].resolve(finished());
+    await vi.waitFor(() => expect(sessions.get("a")?.isGenerating).toBe(false));
+    refuse = false;
+    manager.send("a", "again");
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1].host.passBudget).toBeTypeOf("function");
   });
 
   it("records nothing for a turn that produced no measurement", async () => {

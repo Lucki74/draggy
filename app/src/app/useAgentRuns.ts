@@ -136,7 +136,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       void window.draggy?.metrics?.record(row).catch(swallowed("app", "the main process already logged this call"));
     },
     priceTurn: (model, metrics) => turnPricer.price(model, metrics),
-    checkBudget: (model) => budgetStop(model, input.settings.budgets),
+    checkBudget: (model, runningMicros) => budgetStop(model, input.settings.budgets, runningMicros),
     commandPlace,
     sandboxSettled: whenSetUp,
     setUpSandbox,
