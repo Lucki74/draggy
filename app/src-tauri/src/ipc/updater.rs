@@ -626,23 +626,59 @@ fn may_install(status: &str, version: Option<&str>, current: &str) -> bool {
     status == "available" && version.is_some_and(|v| is_newer(v, current))
 }
 
-/// Numeric MAJOR.MINOR.PATCH comparison. Pre-release tags are ignored; unparseable versions are never newer.
+/// Semver order: MAJOR.MINOR.PATCH, then the pre-release tag, so 3.0.20-dev.53 is newer than 3.0.20-dev.46
+/// and 3.0.20 newer than both. Build metadata is ignored; unparseable versions are never newer.
 pub(crate) fn is_newer(candidate: &str, current: &str) -> bool {
-    match (core_version(candidate), core_version(current)) {
-        (Some(a), Some(b)) => a > b,
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(a), Some(b)) => compare_versions(&a, &b) == std::cmp::Ordering::Greater,
         _ => false,
     }
 }
 
-fn core_version(version: &str) -> Option<[u64; 3]> {
-    let core = version
-        .trim()
-        .trim_start_matches('v')
-        .split(['-', '+'])
-        .next()?;
+type Parsed<'a> = ([u64; 3], Option<&'a str>);
+
+fn parse_version(version: &str) -> Option<Parsed<'_>> {
+    let version = version.trim().trim_start_matches('v');
+    let version = version.split('+').next()?;
+    let (core, pre) = match version.split_once('-') {
+        Some((core, pre)) if !pre.is_empty() => (core, Some(pre)),
+        Some(_) => return None,
+        None => (version, None),
+    };
     let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
     let parsed = [parts.next()??, parts.next()??, parts.next()??];
-    parts.next().is_none().then_some(parsed)
+    parts.next().is_none().then_some((parsed, pre))
+}
+
+fn compare_versions(a: &Parsed, b: &Parsed) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    a.0.cmp(&b.0).then_with(|| match (a.1, b.1) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => {
+            let mut xs = x.split('.');
+            let mut ys = y.split('.');
+            loop {
+                match (xs.next(), ys.next()) {
+                    (None, None) => return Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (Some(p), Some(q)) => {
+                        let order = match (p.parse::<u64>(), q.parse::<u64>()) {
+                            (Ok(m), Ok(n)) => m.cmp(&n),
+                            (Ok(_), Err(_)) => Ordering::Less,
+                            (Err(_), Ok(_)) => Ordering::Greater,
+                            (Err(_), Err(_)) => p.cmp(q),
+                        };
+                        if order != Ordering::Equal {
+                            return order;
+                        }
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// Release notes with surrounding whitespace removed; blank notes are no notes.
@@ -696,6 +732,18 @@ mod tests {
         assert!(is_newer("v4.0.0", "3.99.99"));
         assert!(!is_newer("3.0.5", "3.0.5"));
         assert!(!is_newer("3.0.4", "3.0.5"));
+    }
+
+    #[test]
+    fn dev_builds_compare_by_pre_release() {
+        assert!(is_newer("3.0.20-dev.53", "3.0.20-dev.46"));
+        assert!(is_newer("3.0.20-dev.100", "3.0.20-dev.99"));
+        assert!(!is_newer("3.0.20-dev.46", "3.0.20-dev.46"));
+        assert!(!is_newer("3.0.20-dev.46", "3.0.20-dev.53"));
+        assert!(is_newer("3.0.20", "3.0.20-dev.53"));
+        assert!(!is_newer("3.0.20-dev.53", "3.0.20"));
+        assert!(is_newer("3.0.21-dev.1", "3.0.20"));
+        assert!(!is_newer("3.0.19", "3.0.20-dev.46"));
     }
 
     #[test]
