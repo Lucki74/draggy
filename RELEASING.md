@@ -1,6 +1,6 @@
 # Releasing Draggy
 
-Draggy updates itself from GitHub Releases. A build is one run of the Release workflow: it builds the Tauri app for Windows, macOS and Linux, then publishes a release with the installers, the signed Tauri updater feeds, the sandbox files and `SHA256SUMS.txt`.
+Draggy updates itself from GitHub Releases. A build is one run of the Release workflow: it builds the Tauri app for Windows, macOS and Linux, then publishes a release with the installers, the signed Tauri updater feeds, the `draggy-acp` archives, the sandbox files and `SHA256SUMS.txt`.
 
 ## Cutting a build
 
@@ -70,8 +70,18 @@ The Linux job runs on `ubuntu-24.04` in `app/`. `scripts/fetch-sidecars-unix.sh 
 
 Each job builds `draggy` from `core/crates/acp` with `DRAGGY_BUILD` set to N, so `draggy --version` prints `draggy build N`, and runs that check on what it packaged. The staging scripts copy it from `core/target`; a build that is not a release gets an empty stand-in when it is missing.
 
-- Windows does not ship it. Earlier builds put it in `bin\draggy.exe`, added that folder to the user's `Path` and saved the installer's choice as `InstallCli` under `HKCU\Software\The Draggy authors\Draggy`. When an install or the uninstaller finds `bin` or `InstallCli`, it deletes `bin\draggy.exe`, the empty `bin` folder and `InstallCli`, and takes the folder off the `Path`. Windows PowerShell rewrites the `Path` unexpanded and in its own type, since NSIS strings stop at 1024 characters. The job checks that a fresh install leaves a `REG_EXPAND_SZ` `Path` longer than 1024 characters as it was, then puts back what an earlier build left and checks that an update and an uninstall each take it all off without changing the rest of that `Path`.
+- The Windows installer does not ship it. Earlier builds put it in `bin\draggy.exe`, added that folder to the user's `Path` and saved the installer's choice as `InstallCli` under `HKCU\Software\The Draggy authors\Draggy`. When an install or the uninstaller finds `bin` or `InstallCli`, it deletes `bin\draggy.exe`, the empty `bin` folder and `InstallCli`, and takes the folder off the `Path`. Windows PowerShell rewrites the `Path` unexpanded and in its own type, since NSIS strings stop at 1024 characters. The job checks that a fresh install leaves a `REG_EXPAND_SZ` `Path` longer than 1024 characters as it was, then puts back what an earlier build left and checks that an update and an uninstall each take it all off without changing the rest of that `Path`.
 - macOS ships one universal binary at `Contents/MacOS/draggy`, and Linux puts it at `/usr/bin/draggy` in the `.deb`, `.rpm` and AppImage. On macOS and in the AppImage, Settings, General links it into a folder on `PATH`. The job also starts the AppImage's copy the way that link does.
+
+Each job also packs the tool alone into an archive for ACP clients, which unpack it and start `draggy` from the archive root:
+
+| Archive | Holds |
+|---|---|
+| `draggy-acp-darwin-aarch64.tar.gz` | `draggy`, arm64 only |
+| `draggy-acp-linux-x86_64.tar.gz` | `draggy`, x86_64 |
+| `draggy-acp-windows-x86_64.zip` | `draggy.exe`, x86_64 |
+
+The names carry no build number, so `releases/latest/download/<archive>` always gives the newest stable build. On Windows `draggy.exe` links the Visual C++ runtime statically (`+crt-static`) and the job fails if `vcruntime140` still appears in the binary. The macOS job copies the arm64 build out of `core/target`, clears its extended attributes and signs the copy ad hoc without entitlements. Before packing it checks the signature, that the binary is arm64 only, and that `otool -L` lists only libraries under `/usr/lib/` or `/System/Library/`. It packs with `COPYFILE_DISABLE=1`, so the archive has no `._draggy` entry. Every job then checks that the archive holds only the tool, unpacks it into an empty folder and runs `--version` there. On macOS it also checks the signature and that the unpacked file has no `com.apple.quarantine` attribute. The publish job refuses to publish when any of the three is missing. `SHA256SUMS.txt` lists them on `b-N` and on `build-latest-dev`.
 
 The ffmpeg builds for Windows and Linux are BtbN's `lgpl` builds (LGPL, no x264 or x265), pinned to a month-end `autobuild-*` release, which BtbN keeps for two years, and to the SHA-256 of each archive or executable. A later bump takes another month-end release; the daily ones are deleted after 14 days. No LGPL build for macOS is published, so the release job compiles one: the official FFmpeg source tarball with only the containers and filters Draggy uses, every native video decoder those containers can carry, and dav1d for AV1, all pinned by SHA-256 in `scripts/ffmpeg-pin-macos.json` with the build tools. A bump changes the URLs and hashes there and the version named in `NOTICE` and `scripts/main-licenses.mjs`; check the new tarball's signature on ffmpeg.org first.
 
