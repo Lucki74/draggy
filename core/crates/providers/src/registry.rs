@@ -253,8 +253,10 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         }
         let label = args
             .label
+            .as_deref()
+            .map(str::trim)
             .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| entry.name.clone());
+            .map_or_else(|| entry.name.clone(), str::to_owned);
         let mut instance = Instance {
             id,
             provider_type: args.provider_type.clone(),
@@ -293,7 +295,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         let mut instance = instances[index].clone();
         let entry = self.catalog.find(&instance.provider_type).cloned();
         if let Some(label) = patch.label {
-            let cut = slice_units(&label, 80);
+            let cut = slice_units(label.trim(), 80);
             instance.label = if cut.is_empty() {
                 entry
                     .as_ref()

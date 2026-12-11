@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ProvidersPage from "../settings/ProvidersPage";
 import { translations } from "../translations";
+import { fill } from "../onboarding/text";
 import type { DiscoveredServer, ProviderCatalogEntry, ProviderInstance, ScanProgress } from "../types";
 
 const en = (key: string) => translations.en[key];
@@ -212,6 +213,117 @@ describe("the Providers page", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", baseUrl: "http://192.168.64.1:1234/v1" }));
     expect(await screen.findByRole("switch", { name: "custom" })).toBeTruthy();
+  });
+
+  it("names a custom provider as it is added, and leaves a blank name to the catalog's", async () => {
+    const api = stubMain({ catalog: [entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null })] });
+    api.add.mockImplementation(async () => ({ success: true, instance: instance(`custom-${api.add.mock.calls.length}`, { type: "custom", needsKey: false }) }));
+    page();
+    for (const typed of ["  Desk box ", "   "]) {
+      fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+      fireEvent.click(await screen.findByRole("button", { name: "Custom (OpenAI-compatible)" }));
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: en("providerAddress") }));
+      fireEvent.change(screen.getByRole("textbox", { name: en("providerAddress") }), { target: { value: "http://192.168.1.5:18080/v1" } });
+      const name = screen.getByRole("textbox", { name: en("providerName") }) as HTMLInputElement;
+      expect(name.placeholder).toBe("Custom (OpenAI-compatible)");
+      expect(name.maxLength).toBe(80);
+      fireEvent.change(name, { target: { value: typed } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: en("providerName") })).toBeNull());
+    }
+    expect(api.add.mock.calls.map(([input]) => input)).toStrictEqual([
+      { type: "custom", label: "Desk box", baseUrl: "http://192.168.1.5:18080/v1" },
+      { type: "custom", label: undefined, baseUrl: "http://192.168.1.5:18080/v1" },
+    ]);
+  });
+
+  it("forgets a typed name when the custom form is closed", async () => {
+    stubMain({ catalog: [entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null })] });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    fireEvent.click(await screen.findByRole("button", { name: "Custom (OpenAI-compatible)" }));
+    const name = screen.getByRole("textbox", { name: en("providerName") });
+    fireEvent.change(name, { target: { value: "Desk box" } });
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: en("providerName") })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Custom (OpenAI-compatible)" }));
+    expect((screen.getByRole("textbox", { name: en("providerName") }) as HTMLInputElement).value).toBe("");
+  });
+
+  const endpoint = (id: string, label: string, port: number) =>
+    instance(id, { type: id.startsWith("custom") ? "custom" : "openai-compatible", label, name: "Custom (OpenAI-compatible)", needsKey: false, baseUrl: `http://192.168.1.5:${port}/v1` });
+  const nameField = (label: string) => screen.getByRole("textbox", { name: `${en("providerName")} ${label}` }) as HTMLInputElement;
+
+  it("renames a custom provider from its details once, and keeps each provider's own name as the pick moves", async () => {
+    const api = stubMain({ instances: [endpoint("custom", "Custom (OpenAI-compatible)", 18080), endpoint("openai-compatible", "LAN box", 8000)] });
+    page();
+    await expand("Custom (OpenAI-compatible)");
+    const field = nameField("Custom (OpenAI-compatible)");
+    expect(field.maxLength).toBe(80);
+    field.focus();
+    fireEvent.change(field, { target: { value: "  Desk box " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    field.blur();
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { label: "Desk box" }));
+    expect(await screen.findByRole("button", { name: "Desk box" })).toBeTruthy();
+    expect(nameField("Desk box").value).toBe("Desk box");
+    expect(api.update).toHaveBeenCalledTimes(1);
+
+    await expand("LAN box");
+    expect(nameField("LAN box").value).toBe("LAN box");
+    await expand("Desk box");
+    expect(nameField("Desk box").value).toBe("Desk box");
+  });
+
+  it("gives a cleared name back as the catalog's, and saves nothing when the name did not change", async () => {
+    const api = stubMain({ instances: [endpoint("custom", "Desk box", 18080)] });
+    api.update.mockImplementation(async (id: string, patch: Partial<ProviderInstance>) => {
+      const label = patch.label?.trim() || "Custom (OpenAI-compatible)";
+      const changed = endpoint(id, label, 18080);
+      api.list.mockResolvedValue([changed]);
+      return { success: true, instance: changed };
+    });
+    page();
+    await expand("Desk box");
+    fireEvent.blur(nameField("Desk box"));
+    expect(api.update).not.toHaveBeenCalled();
+
+    fireEvent.change(nameField("Desk box"), { target: { value: "   " } });
+    fireEvent.blur(nameField("Desk box"));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { label: "" }));
+    await waitFor(() => expect(nameField("Custom (OpenAI-compatible)").value).toBe("Custom (OpenAI-compatible)"));
+  });
+
+  it("follows a rename made elsewhere, and never writes the old name back", async () => {
+    const api = stubMain({ instances: [endpoint("custom", "Desk box", 18080)] });
+    page();
+    await expand("Desk box");
+    api.list.mockResolvedValue([endpoint("custom", "Bench", 18080)]);
+    fireEvent.click(screen.getByRole("switch", { name: "Desk box" }));
+    await waitFor(() => expect(nameField("Bench").value).toBe("Bench"));
+    fireEvent.blur(nameField("Bench"));
+    expect(api.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("undoes a name being typed on Escape, without saving it", async () => {
+    const api = stubMain({ instances: [endpoint("custom", "Desk box", 18080)] });
+    page();
+    await expand("Desk box");
+    fireEvent.change(nameField("Desk box"), { target: { value: "Lab" } });
+    fireEvent.keyDown(nameField("Desk box"), { key: "Escape" });
+    expect(nameField("Desk box").value).toBe("Desk box");
+    fireEvent.blur(nameField("Desk box"));
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("offers no name field for a provider that is one service, and names the endpoint being removed", async () => {
+    stubMain({ instances: [instance("openai"), endpoint("custom", "Desk box", 18080)] });
+    page();
+    await expand("openai");
+    expect(screen.queryByRole("textbox", { name: new RegExp(`^${en("providerName")} `) })).toBeNull();
+    await expand("Desk box");
+    fireEvent.click(screen.getByRole("button", { name: en("remove") }));
+    expect(screen.getByRole("dialog").textContent).toContain(fill(en("removeProviderTitle"), { name: "Desk box" }));
   });
 
   it("leaves the generic server, which only names found servers, out of the Add list", async () => {
