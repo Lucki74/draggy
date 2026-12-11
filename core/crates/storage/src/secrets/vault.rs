@@ -1,9 +1,9 @@
 //! Chromium's `v10` scheme on Windows: AES-256-GCM, a 12-byte nonce, then ciphertext and the 16-byte tag.
 //! Blobs match what Electron's safeStorage writes, so either shell reads the other's store.
 
+use super::{SecretVault, VaultError};
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
-use draggy_storage::secrets::{SecretVault, VaultError};
 use zeroize::Zeroizing;
 
 const PREFIX: &[u8] = b"v10";

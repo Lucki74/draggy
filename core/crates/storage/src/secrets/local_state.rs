@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use super::dpapi;
+use super::{ReadOnlyError, dpapi};
 
 const FILE: &str = "Local State";
 const PREFIX: &[u8] = b"DPAPI";
@@ -40,6 +40,22 @@ pub fn load_or_create(dir: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     write_root(&path, &root)?;
 
     Ok(fresh)
+}
+
+/// Returns the AES key without writing: a missing file or a file with no key is an error naming it.
+pub fn load(dir: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, ReadOnlyError> {
+    let path = dir.join(FILE);
+    if !path.exists() {
+        return Err(ReadOnlyError::Missing(path));
+    }
+    let unreadable = |reason: String| ReadOnlyError::Unreadable {
+        path: path.clone(),
+        reason,
+    };
+    let wrapped = encrypted_key(&read_root(&path).map_err(unreadable)?)
+        .map_err(unreadable)?
+        .ok_or_else(|| unreadable("Local State holds no os_crypt key".into()))?;
+    unwrap_key(&wrapped).map_err(unreadable)
 }
 
 fn read_root(path: &Path) -> Result<Map<String, Value>, String> {
