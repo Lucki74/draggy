@@ -27,7 +27,6 @@ mod app;
 pub(crate) mod browser;
 mod call_log;
 mod cli_link;
-pub(crate) mod code_runner;
 mod colibri;
 mod commands;
 mod documents;
@@ -103,7 +102,6 @@ impl Registry {
         browser::register_all(&mut registry);
         api_server::register_all(&mut registry);
         mcp::register_all(&mut registry);
-        code_runner::register_all(&mut registry);
         files::register_all(&mut registry);
         git::register_all(&mut registry);
         web::register_all(&mut registry);

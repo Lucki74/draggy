@@ -336,8 +336,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     runner: {
       probe: () => ipc.invoke("runner:probe"),
-      run: (language, source, timeoutMs) =>
-        ipc.invoke("run-code", language, source, timeoutMs),
     },
 
     updater: {
