@@ -35,7 +35,7 @@ cd app
 npm install
 ```
 
-The app ships a pinned `node` as a sidecar. `vendor/` is git-ignored, so before the first run, grab the version listed in the pin file for your system and put it in `app/vendor/node/`. CI downloads the same file and checks its SHA-256.
+The app ships a pinned `node` binary for stdio MCP servers, MCP npm provisioning (`app/src-tauri/src/mcp/`), and the unused `run-code` JavaScript runner (`app/src-tauri/src/ipc/code_runner.rs`). `vendor/` is git-ignored, so before the first run, grab the version listed in the pin file for your system and put it in `app/vendor/node/`. CI downloads the same file and checks its SHA-256.
 
 | System | Pin file | File |
 | --- | --- | --- |
@@ -71,6 +71,8 @@ The folder layout is in the [docs](https://docs.draggy.org/development). Two bou
 - The Content Security Policy in `app/src-tauri/tauri.conf.json` covers the app's own webview. Never loosen it.
 
 Every child process has to start through the hidden-spawn helpers in `core/crates/tools/src/spawn.rs`. Never use `npx` at runtime.
+
+The TypeScript agent loop (`app/src/agent/`) runs in the renderer webview, not in a Node sidecar. It calls Rust tools over IPC and streams model replies through the loopback chat gateway in Rust (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`). Once whole-turn shared fixtures (`shared/fixtures/agentturn/`) land, any behavior change to `app/src/agent/` or `app/src/tools/` must land together with its Rust counterpart in `core/crates/agent` and a shared fixture case, and new agent features go into Rust first.
 
 Pictures come either from a cloud provider the user picked or from stable-diffusion.cpp's `sd-server`, a hidden child process on `127.0.0.1` that the engine crate in `core/crates/engine/` manages. Its tests run against a fake server started as a real child process, so they need no binary and no GPU. Please keep it that way.
 
