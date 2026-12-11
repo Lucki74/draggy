@@ -1,7 +1,8 @@
 //! The ports a turn needs besides the model and the tools: the editor that answers questions, the event log, and
 //! stand-ins for the engine, skills, ids and the clock, which a turn against a provider does not use.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 use std::time::Instant;
@@ -95,8 +96,8 @@ impl TurnHost for Host {
 /// Turns the loop's tool hooks into log lines. The timeline snapshots are the app's, and are dropped.
 pub struct Observer {
     pub sink: Rc<Sink>,
-    /// Set by the tools when a call fails. Taken with each result, so a refusal never inherits an earlier failure.
-    pub failed: Rc<Cell<bool>>,
+    /// Whether each call the tools ran failed, oldest first. A refusal never ran, so it takes none.
+    pub failed: Rc<RefCell<VecDeque<bool>>>,
 }
 
 impl TurnObserver for Observer {
@@ -112,7 +113,7 @@ impl TurnObserver for Observer {
     fn on_tool_result(&mut self, _call: &ToolCall, result: &str) {
         self.sink.emit(&Event::ToolResult {
             output: result.to_owned(),
-            failed: self.failed.take(),
+            failed: self.failed.borrow_mut().pop_front().unwrap_or(false),
         });
     }
 }

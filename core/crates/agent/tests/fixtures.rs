@@ -12,6 +12,9 @@ use draggy_agent::effort::{
 };
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
 use draggy_agent::json::canonical;
+use draggy_agent::parallel_calls::{
+    CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel,
+};
 use draggy_agent::parsing::{
     ParsedToolCall, TOOL_MARKER_OVERLAP, ToolParser, extract_file_streaming_args, extract_thought,
     has_tool_marker, has_tool_marker_across, has_tool_marker_in_overlap, parse_tool_call,
@@ -60,6 +63,7 @@ fn run(file: &str, input: &Value) -> Value {
         "announcement.json" => json!(announces_action(text(input))),
         "commandRules.json" => command_rules(input),
         "permissions.json" => permissions(input),
+        "parallelCalls.json" => parallel_calls(input),
         "prompts.json" => prompts(input),
         "promptProfile.json" => profile(input),
         "effort.json" => effort_rules(input),
@@ -243,6 +247,34 @@ fn decision_name(decision: Decision) -> &'static str {
         Decision::Allow => "allow",
         Decision::Ask => "ask",
         Decision::Deny => "deny",
+    }
+}
+
+fn parallel_calls(input: &Value) -> Value {
+    let parallel = |call: &Value| {
+        runs_in_parallel(
+            call["name"].as_str().unwrap_or_default(),
+            annotations(&call["annotations"]),
+            call["group"].as_str(),
+        )
+    };
+    match op(input) {
+        "limit" => json!(MAX_PARALLEL_TOOLS),
+        "runsInParallel" => json!(parallel(input)),
+        "groups" => {
+            let calls = input["calls"].as_array().cloned().unwrap_or_default();
+            let groups = partition_calls(&calls, parallel);
+            Value::Array(
+                groups
+                    .into_iter()
+                    .map(|group| match group {
+                        CallGroup::Parallel(indexes) => json!({"parallel": true, "calls": indexes}),
+                        CallGroup::Serial(index) => json!({"parallel": false, "calls": [index]}),
+                    })
+                    .collect(),
+            )
+        }
+        other => panic!("unknown parallelCalls op {other}"),
     }
 }
 

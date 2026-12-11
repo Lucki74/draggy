@@ -14,6 +14,7 @@ use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, m
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
 use crate::live_turn::LiveTurn;
+use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel};
 use crate::parsing::{
     ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought,
     has_tool_marker_across, parse_tool_call,
@@ -777,6 +778,25 @@ pub trait ToolRuntime {
     fn loop_limit(&self, base: usize) -> usize {
         base
     }
+    /// The group a tool belongs to; the browser's tools never overlap.
+    fn group(&self, _name: &str) -> Option<&str> {
+        None
+    }
+    /// Runs read-only calls that may overlap, at most `limit` at once, with results in the order given. A call that
+    /// never started because the turn was stopped is `None`. The default runs them one after another.
+    fn run_parallel(
+        &mut self,
+        calls: &[(&str, &Value)],
+        _limit: usize,
+        ctx: &mut ToolContext<'_>,
+    ) -> Vec<Option<String>> {
+        let mut results = Vec::with_capacity(calls.len());
+        for (name, args) in calls {
+            let started = !ctx.cancel.is_aborted();
+            results.push(started.then(|| self.run(name, args, ctx)));
+        }
+        results
+    }
 }
 
 /// What the loop asks of the person driving the turn, and tells them immediately rather than in a batch.
@@ -1506,6 +1526,14 @@ struct Turn<'a> {
     live_ids: Vec<String>,
 }
 
+/// A call's verdict, with what its approval card shows and what "always" would remember.
+struct Checked {
+    verdict: Verdict,
+    target: Option<String>,
+    kind: Option<&'static str>,
+    remembered: Vec<Grant>,
+}
+
 /// The arguments of a call that its tool declares; the permission check reads nothing else. A tool that declares
 /// none, as a schema built on `$ref` or `allOf` does, has every argument read.
 fn declared_args(definitions: &[ToolDefinition], name: &str, args: &Value) -> Value {
@@ -1819,8 +1847,9 @@ impl<'a> Turn<'a> {
             }
         }
 
+        // A call the window cut off mid-way arrives with its arguments lost, so it is not run.
         let has_tool_call = if self.prepared.native_tools {
-            !pass.native_calls.is_empty()
+            !self.out_of_context && !pass.native_calls.is_empty()
         } else {
             pass.tool_match.is_some()
         };
@@ -2272,20 +2301,7 @@ impl<'a> Turn<'a> {
                 tool_calls: calls.clone(),
                 ..WireMessage::default()
             });
-            for call in &calls {
-                if self.ports.cancel.is_aborted() {
-                    break;
-                }
-                self.ports.observer.on_tool_call(call);
-                let result = self.run_guarded(&call.name, &call.arguments);
-                self.ports.observer.on_tool_result(call, &result);
-                if self.ports.cancel.is_aborted() {
-                    break;
-                }
-                self.tools_ran = true;
-                self.last_tool_result = result.clone();
-                self.wire.push(tool_message(call, result));
-            }
+            self.run_native_calls(&calls);
             self.flush_tool_images();
             return;
         }
@@ -2338,14 +2354,144 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// Native calls in the order the model wrote them. Calls that only read and need no answer go out together;
+    /// any other call waits for everything before it, so a write is never reordered past a read.
+    fn run_native_calls(&mut self, calls: &[ToolCall]) {
+        let groups = partition_calls(calls, |call| {
+            runs_in_parallel(
+                &call.name,
+                self.ports.tools.annotations(&call.name),
+                self.ports.tools.group(&call.name),
+            )
+        });
+        for group in groups {
+            if self.ports.cancel.is_aborted() {
+                return;
+            }
+            let indexes = match group {
+                CallGroup::Serial(index) => {
+                    if !self.run_native_call(&calls[index]) {
+                        return;
+                    }
+                    continue;
+                }
+                CallGroup::Parallel(indexes) => indexes,
+            };
+            // A call that needs an answer or is refused holds back the ones after it, as a serial call would.
+            let mut batch: Vec<(&ToolCall, Checked)> = Vec::new();
+            for index in indexes {
+                let call = &calls[index];
+                if self.ports.cancel.is_aborted() {
+                    break;
+                }
+                let checked = self.check_permission(&call.name, &call.arguments);
+                if checked.verdict.decision == Decision::Allow {
+                    batch.push((call, checked));
+                    continue;
+                }
+                if !self.run_batch(std::mem::take(&mut batch)) {
+                    return;
+                }
+                self.ports.observer.on_tool_call(call);
+                let result = self.settle(&call.name, &call.arguments, checked);
+                if !self.take_native_result(call, result) {
+                    return;
+                }
+            }
+            if !self.run_batch(batch) {
+                return;
+            }
+        }
+    }
+
+    /// One native call on its own. False once the turn was stopped.
+    fn run_native_call(&mut self, call: &ToolCall) -> bool {
+        self.ports.observer.on_tool_call(call);
+        let result = self.run_guarded(&call.name, &call.arguments);
+        self.take_native_result(call, result)
+    }
+
+    /// Tells the observer what the model reads back and puts it on the wire. False once the turn was stopped.
+    fn take_native_result(&mut self, call: &ToolCall, result: String) -> bool {
+        self.ports.observer.on_tool_result(call, &result);
+        if self.ports.cancel.is_aborted() {
+            return false;
+        }
+        self.tools_ran = true;
+        self.last_tool_result = result.clone();
+        self.wire.push(tool_message(call, result));
+        true
+    }
+
+    /// Runs allowed calls together and reads their results back in the order written. False once the turn was
+    /// stopped.
+    fn run_batch(&mut self, batch: Vec<(&ToolCall, Checked)>) -> bool {
+        if let [(call, _)] = batch.as_slice() {
+            self.ports.observer.on_tool_call(call);
+            self.count_call(&call.name);
+            let result = self.execute(&call.name, &call.arguments);
+            return self.take_native_result(call, result);
+        }
+        if batch.is_empty() {
+            return true;
+        }
+        for (call, _) in &batch {
+            self.ports.observer.on_tool_call(call);
+        }
+        let pairs: Vec<(&str, &Value)> = batch
+            .iter()
+            .map(|(call, _)| (call.name.as_str(), &call.arguments))
+            .collect();
+        let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
+        let mut ctx = ToolContext {
+            steps: &mut self.steps,
+            ids: &mut *self.ports.ids,
+            cancel: self.ports.cancel,
+            plan: None,
+            images: Vec::with_capacity(room),
+        };
+        let results = self
+            .ports
+            .tools
+            .run_parallel(&pairs, MAX_PARALLEL_TOOLS, &mut ctx);
+        let images = std::mem::take(&mut ctx.images);
+        let plan = ctx.plan.take();
+        self.take_plan(plan);
+        self.sync_steps();
+        self.tool_images.extend(images.into_iter().take(room));
+        for ((call, _), result) in batch.iter().zip(&results) {
+            if result.is_some() {
+                self.count_call(&call.name);
+            }
+        }
+        for ((call, _), result) in batch.iter().zip(results) {
+            let Some(result) = result else {
+                return false;
+            };
+            if !self.take_native_result(call, result) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Every tool call goes through here. A forbidden call returns an ordinary result, because a refused model carries
     /// on and a model handed an error stops.
     fn run_guarded(&mut self, name: &str, args: &Value) -> String {
         if self.ports.cancel.is_aborted() {
             return "Tool execution cancelled.".to_string();
         }
-        *self.tool_calls.entry(name.to_string()).or_insert(0) += 1;
+        let checked = self.check_permission(name, args);
+        self.settle(name, args, checked)
+    }
 
+    /// A call is counted once it starts; a call a stop held back never does.
+    fn count_call(&mut self, name: &str) {
+        *self.tool_calls.entry(name.to_string()).or_insert(0) += 1;
+    }
+
+    /// The verdict on a call, and what an approval would show and remember.
+    fn check_permission(&mut self, name: &str, args: &Value) -> Checked {
         let annotations = self.ports.tools.annotations(name);
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
@@ -2378,9 +2524,24 @@ impl<'a> Turn<'a> {
             paths: &paths,
             host_fallback: false,
         });
-        let kind = annotations.executes.then_some("command");
         let remembered = grants_for(name, target.as_deref(), annotations, shell);
+        Checked {
+            verdict,
+            target,
+            kind: annotations.executes.then_some("command"),
+            remembered,
+        }
+    }
 
+    /// Runs, refuses or asks about a checked call, and counts it.
+    fn settle(&mut self, name: &str, args: &Value, checked: Checked) -> String {
+        self.count_call(name);
+        let Checked {
+            verdict,
+            target,
+            kind,
+            remembered,
+        } = checked;
         match verdict.decision {
             Decision::Allow => self.execute(name, args),
             Decision::Deny => {
@@ -2398,13 +2559,10 @@ impl<'a> Turn<'a> {
                 self.push_step(refused);
                 refusal_for(name, &verdict)
             }
-            Decision::Ask => {
-                self.ask_then_run(name, args, target, &verdict, kind, &remembered, annotations)
-            }
+            Decision::Ask => self.ask_then_run(name, args, target, &verdict, kind, &remembered),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn ask_then_run(
         &mut self,
         name: &str,
@@ -2413,7 +2571,6 @@ impl<'a> Turn<'a> {
         verdict: &Verdict,
         kind: Option<&'static str>,
         remembered: &[Grant],
-        _annotations: ToolAnnotations,
     ) -> String {
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
         if !self.ports.host.can_ask() || self.ports.cancel.is_aborted() {
@@ -2495,14 +2652,18 @@ impl<'a> Turn<'a> {
         let output = self.ports.tools.run(name, args, &mut ctx);
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
-        if let Some(items) = plan {
-            // The model's own update is not the user's edit, so it is remembered as seen.
-            self.last_seen_plan = Some(items.clone());
-            self.ports.host.on_plan(&items);
-        }
+        self.take_plan(plan);
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
+    }
+
+    /// A plan a tool wrote goes to the host. The model's own update is not the user's edit, so it is remembered as seen.
+    fn take_plan(&mut self, plan: Option<Vec<PlanItem>>) {
+        if let Some(items) = plan {
+            self.last_seen_plan = Some(items.clone());
+            self.ports.host.on_plan(&items);
+        }
     }
 
     /// Sends the pictures tools queued in this pass after their results, the way the Windows loop does.

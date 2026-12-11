@@ -11,6 +11,7 @@ pub mod image_reference;
 mod js;
 pub mod json;
 pub mod live_turn;
+pub mod parallel_calls;
 pub mod parsing;
 pub mod partial_args;
 pub mod permissions;

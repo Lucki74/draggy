@@ -42,6 +42,7 @@ import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { toWireMessage } from "../../agent/agentLoop";
+import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
 import type { Message, PermissionRule } from "../../types";
 import type { TrackedImage } from "../../images/imageTracker";
 import {
@@ -327,8 +328,49 @@ function runPartialArgs(input: Fixture): unknown {
   return whole;
 }
 
+type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string };
+
+/** The groups runCalls forms, read off which calls are in flight together. Every call of a group starts at once
+ * when the limit is as wide as the reply. */
+async function callGroups(calls: FixtureCall[]): Promise<{ parallel: boolean; calls: number[] }[]> {
+  const groups: { parallel: boolean; calls: number[] }[] = [];
+  const parallel = (call: FixtureCall) => runsInParallel(call.name, call.annotations ?? {}, call.group);
+  let running = 0;
+  await runCalls(
+    calls.map((call, index) => ({ ...call, index })),
+    {
+      parallel,
+      run: async (call) => {
+        if (running === 0) groups.push({ parallel: parallel(call), calls: [] });
+        groups[groups.length - 1].calls.push(call.index);
+        running += 1;
+        await Promise.resolve();
+        running -= 1;
+      },
+      stopped: () => false,
+      limit: Math.max(1, calls.length),
+    },
+  );
+  return groups;
+}
+
+function runParallelCalls(input: Fixture): unknown {
+  switch (input.op) {
+    case "runsInParallel":
+      return runsInParallel(text(input, "name"), (input.annotations ?? {}) as ToolAnnotations, input.group as string | undefined);
+    case "groups":
+      return callGroups(input.calls as FixtureCall[]);
+    case "limit":
+      return MAX_PARALLEL_TOOLS;
+    default:
+      throw new Error(`unknown parallelCalls op ${input.op}`);
+  }
+}
+
 function run(file: string, input: Fixture): unknown {
   switch (file) {
+    case "parallelCalls":
+      return runParallelCalls(input);
     case "partialArgs":
       return runPartialArgs(input);
     case "imageReference":
@@ -360,8 +402,8 @@ for (const file of fs.readdirSync(FIXTURE_DIR).filter((name) => name.endsWith(".
   const golden = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, file), "utf8")) as Golden;
   describe(`agent fixtures: ${golden.area}/${file}`, () => {
     for (const fixture of golden.cases) {
-      it(fixture.name, () => {
-        expect(run(file.replace(/\.json$/, ""), fixture.input)).toEqual(fixture.expected);
+      it(fixture.name, async () => {
+        expect(await run(file.replace(/\.json$/, ""), fixture.input)).toEqual(fixture.expected);
       });
     }
   });
