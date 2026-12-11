@@ -874,7 +874,7 @@ export default function AppShell({
     (view: TranscriptView) => {
       if (!currentChatId) return;
       setViewRevision((count) => count + 1);
-      store.updateSession(currentChatId, (session) => (session.view === view ? session : { ...session, view }));
+      store.updateSession(currentChatId, (session) => ((session.view ?? "normal") === view ? session : { ...session, view }));
     },
     [currentChatId, store],
   );
