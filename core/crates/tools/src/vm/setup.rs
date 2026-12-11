@@ -784,6 +784,10 @@ mod tests {
                 assert!(!has(0, "ffmpeg") && has(1, "ffmpeg") && has(2, "ffmpeg"));
                 assert!(has(1, "pandoc") && has(1, "python3-pandas"));
                 assert!(!has(1, "libreoffice-writer-nogui") && has(2, "libreoffice-writer-nogui"));
+                // Node comes from the pinned tarball in /usr/local, which would hide Debian's on PATH.
+                for name in ["nodejs", "npm"] {
+                    assert!(!has(1, name) && !has(2, name), "{name}");
+                }
             }
         }
         let nowhere = Catalog::from_pin(&real_pin(), None, ImageKind::Disk);
