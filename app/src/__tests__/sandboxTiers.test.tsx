@@ -138,7 +138,7 @@ describe("the tools line in the prompt", () => {
     expect(vmToolsPrompt(["git", "ffmpeg"])).toBe("Pre-installed in the VM (Debian package names): git, ffmpeg.");
   });
 
-  it("names the Node every tier ships from the pin, which no tier's package list holds", () => {
+  it("names the pinned Node major in the VM note", () => {
     const pin = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../scripts/sandbox-image-pin.json"), "utf8"));
     const major = /^v(\d+)\./.exec(pin.node.version)?.[1];
     expect(prompt({})).toContain(`Node ${major} with npm and npx works there`);
