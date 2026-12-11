@@ -191,6 +191,7 @@ fn annotations(value: &Value) -> ToolAnnotations {
         open_world: flag(&value["openWorld"]),
         sandboxed: flag(&value["sandboxed"]),
         executes: flag(&value["executes"]),
+        outside_sandbox: flag(&value["outsideSandbox"]),
     }
 }
 
@@ -198,6 +199,7 @@ fn mode(value: &Value) -> PermissionMode {
     match value.as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
     }
