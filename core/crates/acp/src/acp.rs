@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
 use draggy_agent::permissions::{Grant, PermissionMode};
@@ -22,7 +22,9 @@ use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError};
 use crate::host::{Asker, STOP_POLL};
-use crate::session::{self, Halt, Outside, Refused, Session};
+use crate::prompt::{self, Prompt};
+use crate::session::{self, Halt, Outside, Refused, Session, Turn};
+use crate::store::{Saved, Store};
 use crate::stream::{Event, Outcome, Report, Sink, printable};
 use crate::tools::{EditorFiles, Tool};
 use crate::{MODES, Options, mode_id, mode_of};
@@ -124,8 +126,8 @@ struct FileAccess {
     write: bool,
 }
 
-/// One session: its setup, the conversation so far, its mode, the grants its "always" answers made, and the running
-/// prompt.
+/// One session: its setup, the conversation so far, its model and mode, the grants its "always" answers made, and the
+/// running prompt.
 struct Slot {
     id: String,
     session: Session,
@@ -136,6 +138,8 @@ struct Slot {
 
 struct State {
     history: Vec<Message>,
+    /// Starts as the session's model; the editor changes it with `session/set_model`, from the next prompt on.
+    model: String,
     /// Starts as `--mode`; the editor changes it with `session/set_mode`, from the next prompt on.
     mode: PermissionMode,
     grants: Vec<Grant>,
@@ -148,8 +152,9 @@ struct Server<'a> {
     peer: Arc<Peer>,
     /// What `initialize` said; `None` until it comes.
     files: Option<FileAccess>,
-    /// Every session since the start; none is ever removed, so the count numbers the next.
+    /// Every session since the start, new or loaded; none is ever removed.
     sessions: HashMap<String, Arc<Slot>>,
+    store: Arc<Store>,
     runs: Vec<JoinHandle<()>>,
 }
 
@@ -178,6 +183,7 @@ pub fn serve(options: &Options) -> ExitCode {
         }),
         files: None,
         sessions: HashMap::new(),
+        store: Arc::new(Store::new(connect::data_dir().as_deref())),
         runs: Vec::new(),
     };
     let mut stdin = io::stdin().lock();
@@ -257,7 +263,9 @@ impl Server<'_> {
             )),
             "authenticate" => self.authenticate(params),
             "session/new" => self.new_session(params),
+            "session/load" => self.load_session(params),
             "session/set_mode" => self.set_mode(params),
+            "session/set_model" => self.set_model(params),
             "session/prompt" => return self.prompt(id, params),
             _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
         };
@@ -304,8 +312,8 @@ impl Server<'_> {
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
-                "loadSession": false,
-                "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false},
+                "loadSession": true,
+                "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
                 "mcpCapabilities": {"http": false, "sse": false},
             },
             "authMethods": auth_methods,
@@ -335,57 +343,105 @@ impl Server<'_> {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let cwd = params["cwd"]
+        let session = self.open(params, "session/new")?;
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        // Unique across processes too, since a later process may load it from the store.
+        let id = format!("sess_{since:x}_{}", self.sessions.len() + 1);
+        let state = State {
+            history: Vec::new(),
+            model: session.model().to_owned(),
+            mode: self.options.mode,
+            grants: Vec::new(),
+            running: None,
+        };
+        let slot = self.add(id, session, state);
+        let mut answer = setup(&slot);
+        answer["sessionId"] = json!(slot.id);
+        Ok(answer)
+    }
+
+    /// Opens a session saved by this process or an earlier one, and replays its conversation before answering.
+    fn load_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let id = params["sessionId"]
             .as_str()
-            .map(Path::new)
-            .filter(|cwd| cwd.is_absolute())
-            .ok_or((
-                INVALID_PARAMS,
-                "session/new needs an absolute cwd.".to_owned(),
-            ))?;
-        if !cwd.is_dir() {
-            return Err((
-                INVALID_PARAMS,
-                format!("session/new: the cwd {} is not a folder.", cwd.display()),
-            ));
+            .filter(|id| !id.is_empty())
+            .ok_or((INVALID_PARAMS, "session/load needs a sessionId.".to_owned()))?
+            .to_owned();
+        folder(params, "session/load")?;
+        let slot = match self.sessions.get(&id) {
+            Some(slot) => Arc::clone(slot),
+            None => {
+                let saved = self
+                    .store
+                    .load(&id)
+                    .map_err(|error| {
+                        (
+                            INTERNAL_ERROR,
+                            format!("The saved sessions could not be read: {error}"),
+                        )
+                    })?
+                    .ok_or_else(|| (RESOURCE_NOT_FOUND, format!("Unknown session `{id}`.")))?;
+                let session = self.open(params, "session/load")?;
+                // A model saved for another provider would not be found there.
+                let model = if saved.provider == session.provider() && !saved.model.is_empty() {
+                    saved.model
+                } else {
+                    session.model().to_owned()
+                };
+                let state = State {
+                    history: saved.history,
+                    model,
+                    mode: saved.mode,
+                    grants: Vec::new(),
+                    running: None,
+                };
+                self.add(id, session, state)
+            }
+        };
+        let history = lock(&slot).history.clone();
+        for message in &history {
+            let kind = match message.role.as_str() {
+                "user" => "user_message_chunk",
+                "assistant" => "agent_message_chunk",
+                _ => continue,
+            };
+            let _ = self.peer.notify(
+                "session/update",
+                json!({"sessionId": slot.id, "update": {
+                    "sessionUpdate": kind,
+                    "content": {"type": "text", "text": message.content},
+                }}),
+            );
         }
+        Ok(setup(&slot))
+    }
+
+    /// Sets up a session in the folder `method` names.
+    fn open(&self, params: &Value, method: &str) -> Result<Session, (i64, String)> {
+        let cwd = folder(params, method)?;
         // The spec has no way to refuse stdio MCP servers, so they are left unused and the log says so.
         let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
         if servers > 0 {
             eprintln!("draggy: MCP servers from the editor are not supported; {servers} ignored.");
         }
-        let session = Session::open(self.options, cwd, self.runtime.clone()).map_err(
-            |refused| match refused {
-                Refused::AuthRequired(message) => (AUTH_REQUIRED, message),
-                Refused::Usage(message) => (INVALID_PARAMS, message),
-                Refused::Failed(message) => (INTERNAL_ERROR, message),
-            },
-        )?;
-        let id = format!("sess_{}", self.sessions.len() + 1);
-        self.sessions.insert(
-            id.clone(),
-            Arc::new(Slot {
-                id: id.clone(),
-                session,
-                state: Mutex::new(State {
-                    history: Vec::new(),
-                    mode: self.options.mode,
-                    grants: Vec::new(),
-                    running: None,
-                }),
-                calls: AtomicU64::new(0),
-            }),
-        );
-        let available: Vec<Value> = MODES
-            .iter()
-            .map(|(id, _, name, description)| {
-                json!({"id": id, "name": name, "description": description})
-            })
-            .collect();
-        Ok(json!({
-            "sessionId": id,
-            "modes": {"currentModeId": mode_id(self.options.mode), "availableModes": available},
-        }))
+        Session::open(self.options, cwd, self.runtime.clone()).map_err(|refused| match refused {
+            Refused::AuthRequired(message) => (AUTH_REQUIRED, message),
+            Refused::Usage(message) => (INVALID_PARAMS, message),
+            Refused::Failed(message) => (INTERNAL_ERROR, message),
+        })
+    }
+
+    fn add(&mut self, id: String, session: Session, state: State) -> Arc<Slot> {
+        let slot = Arc::new(Slot {
+            id: id.clone(),
+            session,
+            state: Mutex::new(state),
+            calls: AtomicU64::new(0),
+        });
+        self.sessions.insert(id, Arc::clone(&slot));
+        slot
     }
 
     /// Switches the session's mode for its next prompts, and tells the editor, as the spec has the agent do.
@@ -394,10 +450,8 @@ impl Server<'_> {
         let wanted = params["modeId"].as_str().unwrap_or_default();
         let mode =
             mode_of(wanted).map_err(|_| (INVALID_PARAMS, format!("Unknown mode `{wanted}`.")))?;
-        slot.state
-            .lock()
-            .map_err(|_| (INTERNAL_ERROR, "poisoned".to_owned()))?
-            .mode = mode;
+        lock(&slot).mode = mode;
+        persist(&self.store, &slot);
         let _ = self.peer.notify(
             "session/update",
             json!({"sessionId": slot.id, "update": {
@@ -405,6 +459,22 @@ impl Server<'_> {
                 "currentModeId": mode_id(mode),
             }}),
         );
+        Ok(json!({}))
+    }
+
+    /// Switches the session's model for its next prompts. Any id goes, since a provider can serve more than it lists.
+    fn set_model(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let slot = self.slot(params)?;
+        let model = params["modelId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .ok_or((
+                INVALID_PARAMS,
+                "session/set_model needs a modelId.".to_owned(),
+            ))?;
+        lock(&slot).model = model.to_owned();
+        persist(&self.store, &slot);
         Ok(json!({}))
     }
 
@@ -419,7 +489,8 @@ impl Server<'_> {
     /// Starts the prompt on its own thread, so cancels and answers keep coming in; that thread answers it.
     fn prompt(&mut self, id: &Value, params: &Value) {
         let started = self.slot(params).and_then(|slot| {
-            let text = prompt_text(&params["prompt"])?;
+            let asked =
+                prompt::parse(&params["prompt"]).map_err(|error| (INVALID_PARAMS, error))?;
             let halt = Arc::new(Halt::new());
             let mut state = slot
                 .state
@@ -432,9 +503,9 @@ impl Server<'_> {
                 ));
             }
             state.running = Some(Arc::clone(&halt));
-            Ok((Arc::clone(&slot), text, halt))
+            Ok((Arc::clone(&slot), asked, halt))
         });
-        let (slot, text, halt) = match started {
+        let (slot, asked, halt) = match started {
             Ok(started) => started,
             Err((code, message)) => {
                 let data =
@@ -449,13 +520,14 @@ impl Server<'_> {
             deadline.stop(Outcome::Timeout);
         });
         let peer = Arc::clone(&self.peer);
+        let store = Arc::clone(&self.store);
         let files = self.files.unwrap_or_default();
         let id = id.clone();
         self.runs.retain(|run| !run.is_finished());
         self.runs.push(std::thread::spawn(move || {
             // A panic would leave the prompt unanswered and the session busy for good, so it ends the prompt instead.
             let answer = catch_unwind(AssertUnwindSafe(|| {
-                run_prompt(&slot, &peer, files, &text, &halt, limit)
+                run_prompt(&slot, &peer, &store, files, asked, &halt, limit)
             }))
             .unwrap_or_else(|_| {
                 let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -492,48 +564,90 @@ impl Server<'_> {
     }
 }
 
-/// The prompt as one text. Links become their URI; other content needs capabilities this agent does not declare.
-fn prompt_text(blocks: &Value) -> Result<String, (i64, String)> {
-    let blocks = blocks.as_array().ok_or((
-        INVALID_PARAMS,
-        "session/prompt needs a prompt array.".to_owned(),
-    ))?;
-    let mut parts = Vec::new();
-    for block in blocks {
-        match block["type"].as_str() {
-            Some("text") => parts.push(block["text"].as_str().unwrap_or_default().to_owned()),
-            Some("resource_link") => {
-                parts.push(block["uri"].as_str().unwrap_or_default().to_owned())
-            }
-            other => {
-                return Err((
-                    INVALID_PARAMS,
-                    format!(
-                        "Content of type {} is not supported; send text.",
-                        other.unwrap_or("(none)")
-                    ),
-                ));
-            }
+/// What `session/new` and `session/load` answer besides the id: the modes and the models, with the current ones.
+fn setup(slot: &Slot) -> Value {
+    let state = lock(slot);
+    let modes: Vec<Value> = MODES
+        .iter()
+        .map(|(id, _, name, description)| {
+            json!({"id": id, "name": name, "description": description})
+        })
+        .collect();
+    let listed = slot.session.models();
+    let current = (!listed.contains(&state.model)).then_some(&state.model);
+    let models: Vec<Value> = current
+        .into_iter()
+        .chain(listed)
+        .map(|id| json!({"modelId": id, "name": id}))
+        .collect();
+    json!({
+        "modes": {"currentModeId": mode_id(state.mode), "availableModes": modes},
+        "models": {"currentModelId": state.model, "availableModels": models},
+    })
+}
+
+fn lock(slot: &Slot) -> std::sync::MutexGuard<'_, State> {
+    slot.state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The absolute folder `method` names in `cwd`.
+fn folder<'a>(params: &'a Value, method: &str) -> Result<&'a Path, (i64, String)> {
+    let cwd = params["cwd"]
+        .as_str()
+        .map(Path::new)
+        .filter(|cwd| cwd.is_absolute())
+        .ok_or((INVALID_PARAMS, format!("{method} needs an absolute cwd.")))?;
+    if !cwd.is_dir() {
+        return Err((
+            INVALID_PARAMS,
+            format!("{method}: the cwd {} is not a folder.", cwd.display()),
+        ));
+    }
+    Ok(cwd)
+}
+
+/// Saves a session that has a conversation, for `session/load`. A failure is logged: the prompt itself went through.
+fn persist(store: &Store, slot: &Slot) {
+    let saved = {
+        let state = lock(slot);
+        if state.history.is_empty() {
+            return;
         }
+        Saved {
+            id: slot.id.clone(),
+            cwd: slot.session.cwd.clone(),
+            provider: slot.session.provider().to_owned(),
+            model: state.model.clone(),
+            mode: state.mode,
+            history: state.history.clone(),
+        }
+    };
+    if let Err(error) = store.save(&saved) {
+        eprintln!("draggy: Could not save session {}: {error}", slot.id);
     }
-    if parts.iter().all(|part| part.trim().is_empty()) {
-        return Err((INVALID_PARAMS, "session/prompt needs some text.".to_owned()));
-    }
-    Ok(parts.join("\n"))
 }
 
 /// Runs one prompt and keeps it in the session's history. Returns the stop reason, or the error that ended it.
 fn run_prompt(
     slot: &Arc<Slot>,
     peer: &Arc<Peer>,
+    store: &Store,
     files: FileAccess,
-    text: &str,
+    asked: Prompt,
     halt: &Halt,
     limit: Duration,
 ) -> Result<&'static str, String> {
-    let (history, mode, grants) = {
-        let state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
-        (state.history.clone(), state.mode, state.grants.clone())
+    let turn = {
+        let state = lock(slot);
+        let mut prompt = session::message("user", &asked.text, state.history.len());
+        prompt.attachments = Some(asked.attachments).filter(|attached| !attached.is_empty());
+        Turn {
+            history: state.history.clone(),
+            prompt,
+            model: state.model.clone(),
+            mode: state.mode,
+            grants: state.grants.clone(),
+        }
     };
     let current = Rc::new(Current::default());
     let editor = Editor {
@@ -560,18 +674,21 @@ fn run_prompt(
     };
     // What opening the session printed, such as where commands run; stderr alone may never reach the user.
     let _ = send_notices(peer, slot);
-    let summary = slot
-        .session
-        .prompt(&history, text, mode, grants, outside, halt);
-    if let Ok(mut state) = slot.state.lock() {
+    let summary = slot.session.prompt(&turn, outside, halt);
+    let kept = summary.stop_reason != Outcome::Failed;
+    {
+        let mut state = lock(slot);
         state.running = None;
-        if summary.stop_reason != Outcome::Failed {
+        if kept {
             let at = state.history.len();
-            state.history.push(session::message("user", text, at));
+            state.history.push(turn.prompt);
             state
                 .history
                 .push(session::message("assistant", &summary.text, at + 1));
         }
+    }
+    if kept {
+        persist(store, slot);
     }
     match summary.stop_reason {
         Outcome::Done => Ok("end_turn"),

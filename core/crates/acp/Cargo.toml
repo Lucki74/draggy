@@ -14,6 +14,8 @@ name = "draggy"
 path = "src/main.rs"
 
 [dependencies]
+# Checks the images an editor attaches before they are sent.
+base64 = "0.22"
 draggy-agent = { path = "../agent" }
 draggy-diagnostics = { path = "../diagnostics" }
 draggy-providers = { path = "../providers" }

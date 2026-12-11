@@ -169,6 +169,15 @@ impl Notices {
     }
 }
 
+/// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
+pub struct Turn {
+    pub history: Vec<Message>,
+    pub prompt: Message,
+    pub model: String,
+    pub mode: PermissionMode,
+    pub grants: Vec<Grant>,
+}
+
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
@@ -238,16 +247,23 @@ impl Session {
         &self.offered
     }
 
-    /// Runs one prompt after `history` in `mode` to its end, or until `halt` stops it, and says how it ended.
-    pub fn prompt(
-        &self,
-        history: &[Message],
-        prompt: &str,
-        mode: PermissionMode,
-        grants: Vec<Grant>,
-        outside: Outside,
-        halt: &Halt,
-    ) -> Summary {
+    /// The model the session was opened with.
+    pub fn model(&self) -> &str {
+        &self.connected.model
+    }
+
+    /// The models the editor may switch to.
+    pub fn models(&self) -> &[String] {
+        &self.connected.models
+    }
+
+    /// The provider the session sends to, as the model profile names it.
+    pub fn provider(&self) -> &str {
+        &self.connected.provider
+    }
+
+    /// Runs one turn to its end, or until `halt` stops it, and says how it ended.
+    pub fn prompt(&self, turn: &Turn, outside: Outside, halt: &Halt) -> Summary {
         let Outside {
             sink,
             asker,
@@ -255,19 +271,19 @@ impl Session {
         } = outside;
         let request = turn_request(
             &self.options,
-            &format!("@{}/{}", self.connected.provider, self.connected.model),
-            mode,
+            &format!("@{}/{}", self.connected.provider, turn.model),
+            turn.mode,
             &self.offered,
             &self.cwd,
-            history,
-            prompt,
-            grants,
+            &turn.history,
+            &turn.prompt,
+            turn.grants.clone(),
             self.rules.clone(),
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
         let mut client = HttpModel {
             target: self.connected.target.clone(),
-            model: self.connected.model.clone(),
+            model: turn.model.clone(),
             sampling: Sampling {
                 max_tokens: self.options.max_tokens,
                 temperature: self.options.temperature,
@@ -397,7 +413,7 @@ fn turn_request(
     offered: &[Tool],
     cwd: &Path,
     history: &[Message],
-    prompt: &str,
+    prompt: &Message,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     vm_tools: Option<&[String]>,
@@ -422,7 +438,8 @@ fn turn_request(
             probed: true,
             has_thinking: false,
             thinking_allowed: true,
-            native_vision: false,
+            // Images go to the model only when the editor attached them.
+            native_vision: true,
             prompt_profile: PromptProfile::Full,
             loop_limit: options.max_turns,
             max_context: None,
@@ -451,11 +468,7 @@ fn turn_request(
         skills: Vec::new(),
         date,
         now,
-        messages: history
-            .iter()
-            .cloned()
-            .chain([message("user", prompt, history.len())])
-            .collect(),
+        messages: history.iter().chain([prompt]).cloned().collect(),
         is_continuation: false,
         seed: None,
         compaction: None,
@@ -591,7 +604,7 @@ mod tests {
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
-                "hi",
+                &message("user", "hi", 0),
                 Vec::new(),
                 Vec::new(),
                 in_vm.then_some(&[][..]),
@@ -627,7 +640,7 @@ mod tests {
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
-                "hi",
+                &message("user", "hi", 0),
                 Vec::new(),
                 Vec::new(),
                 in_vm.then_some(&[][..]),
@@ -668,7 +681,7 @@ mod tests {
             &tools::catalog(),
             Path::new("/p"),
             &[],
-            "hi",
+            &message("user", "hi", 0),
             Vec::new(),
             Vec::new(),
             None,
@@ -742,7 +755,7 @@ mod tests {
             &tools::catalog(),
             Path::new("/p"),
             &[],
-            "hi",
+            &message("user", "hi", 0),
             Vec::new(),
             Vec::new(),
             Some(&tools),

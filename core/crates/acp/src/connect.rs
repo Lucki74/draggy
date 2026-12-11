@@ -67,6 +67,8 @@ pub struct Connected {
     pub provider: String,
     /// The variable that may hold the key, kept from commands on this computer.
     pub key_variable: String,
+    /// What the editor's model picker offers: the chosen model first, then the others this provider is known for.
+    pub models: Vec<String>,
 }
 
 /// What the choice reads besides the flags. Tests put their own data folder, keystore, process check and API in.
@@ -302,6 +304,14 @@ fn direct(
     let label = instance
         .as_ref()
         .map_or_else(|| entry.id.clone(), |instance| instance.id.clone());
+    let pinned = instance
+        .as_ref()
+        .map(|instance| instance.pinned_models.clone())
+        .unwrap_or_default();
+    let models = model_list(
+        &model,
+        pinned.into_iter().chain(entry.default_models.clone()),
+    );
     Ok(Connected {
         target: Target {
             protocol: entry.protocol.clone(),
@@ -318,6 +328,7 @@ fn direct(
         model,
         provider: label,
         key_variable: variable,
+        models,
     })
 }
 
@@ -451,6 +462,11 @@ fn app(
         .or(server.default_model)
         .or_else(|| first_model(&listed))
         .ok_or_else(|| auth(NO_APP_MODEL))?;
+    let others = listed
+        .into_iter()
+        .filter(|listed| listed.id != AGENT_MODEL)
+        .map(|listed| listed.id);
+    let models = model_list(&model, others);
     Ok(Connected {
         target: Target {
             protocol: "openai".to_owned(),
@@ -465,7 +481,19 @@ fn app(
         model,
         provider: APP_PROVIDER.to_owned(),
         key_variable: key_variable(APP_PROVIDER),
+        models,
     })
+}
+
+/// `active` first, then each of `others` once, without blanks.
+fn model_list(active: &str, others: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut models = vec![active.to_owned()];
+    for model in others {
+        if !model.is_empty() && !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    models
 }
 
 /// A local model first, else any other the app lists, never its own agent.
@@ -714,6 +742,7 @@ mod tests {
         ]));
         let connected = run.connect(&data, &[]).expect("connected");
         assert_eq!(connected.model, "qwen");
+        assert_eq!(connected.models, ["qwen", "gpt-x"]);
         assert_eq!(connected.provider, "draggy-app");
         assert_eq!(connected.target.protocol, "openai");
         let connection = &connected.target.connection;
@@ -888,6 +917,12 @@ mod tests {
             )
             .expect("connected");
         assert_eq!(flags.model, "gpt-5");
+        let catalog = Catalog::bundled();
+        let defaults = &catalog.find("openai").expect("openai").default_models;
+        assert_eq!(flags.models[0], "gpt-5");
+        assert!(defaults.iter().all(|model| flags.models.contains(model)));
+        let once: std::collections::HashSet<&String> = flags.models.iter().collect();
+        assert_eq!(once.len(), flags.models.len(), "{:?}", flags.models);
         assert_eq!(flags.target.connection.base_url, "http://other.test/v1");
         let provider = run
             .connect(&data, &["-p", "ollama", "-m", "llama3"])

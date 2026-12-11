@@ -280,7 +280,12 @@ fn a_write_asks_the_editor_then_runs_and_the_prompt_ends() {
     let mut editor = Editor::start(&provider, dir.path());
     let init = editor.init(false);
     assert_eq!(init["result"]["protocolVersion"], 1, "{init}");
-    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], false);
+    let capabilities = &init["result"]["agentCapabilities"];
+    assert_eq!(capabilities["loadSession"], true);
+    assert_eq!(
+        capabilities["promptCapabilities"],
+        json!({"image": true, "audio": false, "embeddedContext": true})
+    );
     // The same build number as `draggy --version`, which the release job sets.
     let version = option_env!("DRAGGY_BUILD")
         .map_or("dev build".to_owned(), |build| format!("build {build}"));
@@ -475,10 +480,7 @@ fn malformed_lines_unknown_methods_and_unknown_sessions_get_errors() {
     assert_eq!(early["error"]["code"], -32600, "{early}");
 
     editor.init(false);
-    let unknown = editor.call(
-        "session/load",
-        json!({"sessionId": "x", "cwd": "/", "mcpServers": []}),
-    );
+    let unknown = editor.call("session/fork", json!({"sessionId": "x"}));
     assert_eq!(unknown["error"]["code"], -32601, "{unknown}");
     // An unknown notification gets no answer: the next line is the answer to the next request.
     editor.notify("$/cancel_request", json!({"requestId": 1}));
@@ -1491,5 +1493,225 @@ fn turbo_without_the_sandbox_asks_for_commands_and_paths_outside_the_folder() {
             .join("outside.txt")
             .exists()
     );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// The user message of a request the provider got: its text and its image URLs.
+fn asked(request: &Value) -> (String, Vec<String>) {
+    let user = request["messages"]
+        .as_array()
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "user")
+        })
+        .expect("a user message");
+    match user["content"].as_array() {
+        None => (
+            user["content"].as_str().unwrap_or_default().to_owned(),
+            Vec::new(),
+        ),
+        Some(parts) => (
+            parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect(),
+            parts
+                .iter()
+                .filter_map(|part| part["image_url"]["url"].as_str().map(str::to_owned))
+                .collect(),
+        ),
+    }
+}
+
+#[test]
+fn the_editor_picks_the_model_of_the_next_prompt() {
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::text("One."), Reply::text("Two.")]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let answer = editor.call("session/new", json!({"cwd": dir.path(), "mcpServers": []}));
+    let models = &answer["result"]["models"];
+    assert_eq!(models["currentModelId"], "mock-model", "{answer}");
+    assert_eq!(
+        models["availableModels"][0],
+        json!({"modelId": "mock-model", "name": "mock-model"})
+    );
+    let session = answer["result"]["sessionId"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let first = editor.prompt(&session, "Hi");
+    assert_eq!(editor.response(first)["result"]["stopReason"], "end_turn");
+
+    let switched = editor.call(
+        "session/set_model",
+        json!({"sessionId": session, "modelId": "other-model"}),
+    );
+    assert_eq!(switched["result"], json!({}), "{switched}");
+    let second = editor.prompt(&session, "Again");
+    assert_eq!(editor.response(second)["result"]["stopReason"], "end_turn");
+    let sent: Vec<Value> = provider
+        .requests()
+        .iter()
+        .map(|request| request["model"].clone())
+        .collect();
+    assert_eq!(sent, [json!("mock-model"), json!("other-model")]);
+
+    let unknown = editor.call(
+        "session/set_model",
+        json!({"sessionId": "sess_9", "modelId": "m"}),
+    );
+    assert_eq!(unknown["error"]["code"], -32002, "{unknown}");
+    let empty = editor.call(
+        "session/set_model",
+        json!({"sessionId": session, "modelId": " "}),
+    );
+    assert_eq!(empty["error"]["code"], INVALID_PARAMS, "{empty}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn a_session_saved_by_one_process_loads_in_the_next_apart_from_the_apps_chats() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let folder = data.path().join("Draggy");
+    let sessions = folder.join("acp-sessions");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::text("First answer."),
+        Reply::text("Second answer."),
+    ]);
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file", "--mode", "plan"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    assert!(!sessions.exists(), "made before any prompt ran");
+    let prompt = editor.prompt(&session, "First question");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    editor.call(
+        "session/set_model",
+        json!({"sessionId": session, "modelId": "saved-model"}),
+    );
+    assert_eq!(editor.finish(), Some(0));
+    assert!(sessions.join("draggy.db").is_file());
+    assert!(
+        !folder.join("draggy.db").exists(),
+        "the app's chats were touched"
+    );
+
+    let mut editor = start();
+    editor.init(false);
+    let unknown = editor.call(
+        "session/load",
+        json!({"sessionId": "sess_missing", "cwd": dir.path(), "mcpServers": []}),
+    );
+    assert_eq!(unknown["error"]["code"], -32002, "{unknown}");
+    let no_cwd = editor.call(
+        "session/load",
+        json!({"sessionId": session, "mcpServers": []}),
+    );
+    assert_eq!(no_cwd["error"]["code"], INVALID_PARAMS, "{no_cwd}");
+    let loaded = editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    assert_eq!(
+        loaded["result"]["modes"]["currentModeId"], "plan",
+        "{loaded}"
+    );
+    assert_eq!(loaded["result"]["models"]["currentModelId"], "saved-model");
+    let replayed: Vec<(String, String)> = editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| {
+            let update = &message["params"]["update"];
+            (
+                update["sessionUpdate"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                update["content"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        replayed,
+        [
+            ("user_message_chunk".to_owned(), "First question".to_owned()),
+            ("agent_message_chunk".to_owned(), "First answer.".to_owned()),
+        ]
+    );
+    let prompt = editor.prompt(&session, "Second question");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let second = &provider.requests()[1];
+    assert_eq!(second["model"], "saved-model");
+    let text = second["messages"].to_string();
+    assert!(
+        text.contains("First question") && text.contains("First answer."),
+        "{text}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+    assert!(!folder.join("draggy.db").exists());
+}
+
+/// A 1x1 PNG.
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+#[test]
+fn images_and_mentioned_files_from_the_editor_reach_the_model() {
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::text("A pixel.")]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let notes = dir.path().join("notes.txt");
+    let notes = notes.to_str().expect("utf-8");
+    let prompt = editor.send(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [
+            {"type": "text", "text": "What is in"},
+            {"type": "image", "mimeType": "image/png", "data": PIXEL},
+            {"type": "resource", "resource": {
+                "uri": format!("file://{notes}"), "mimeType": "text/plain", "text": "remember the milk\n",
+            }},
+            {"type": "resource_link", "uri": "file:///elsewhere/plan.md", "name": "plan.md"},
+        ]}),
+    );
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let (text, images) = asked(&provider.requests()[0]);
+    assert_eq!(images, [format!("data:image/png;base64,{PIXEL}")]);
+    assert!(text.starts_with("What is in\n/elsewhere/plan.md"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "--- ATTACHED FILE: {notes} ---\nremember the milk"
+        )),
+        "{text}"
+    );
+
+    for bad in [
+        json!({"type": "image", "mimeType": "image/png", "data": "not base64!"}),
+        json!({"type": "image", "mimeType": "image/svg+xml", "data": PIXEL}),
+        json!({"type": "audio", "mimeType": "audio/wav", "data": PIXEL}),
+    ] {
+        let refused = editor.call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "hi"}, bad]}),
+        );
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
+    }
+    assert_eq!(provider.requests().len(), 1);
     assert_eq!(editor.finish(), Some(0));
 }
