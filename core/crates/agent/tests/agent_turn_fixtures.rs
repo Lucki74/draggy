@@ -504,6 +504,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
         mode,
         grants,
         rules,
+        host_commands: flag(value, "hostCommands"),
     })
 }
 
