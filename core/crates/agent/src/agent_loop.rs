@@ -2376,6 +2376,7 @@ impl<'a> Turn<'a> {
             shell,
             rules: &self.rules,
             paths: &paths,
+            host_fallback: false,
         });
         let kind = annotations.executes.then_some("command");
         let remembered = grants_for(name, target.as_deref(), annotations, shell);

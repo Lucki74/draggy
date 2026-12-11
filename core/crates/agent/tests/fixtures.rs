@@ -18,8 +18,9 @@ use draggy_agent::parsing::{
 };
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
-    Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant, decide,
-    denied_by_user, grant_covers, grants_for, mode_change_note, refusal_for, target_from_args,
+    Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant,
+    command_read_only, decide, denied_by_user, grant_covers, grants_for, mode_change_note,
+    refusal_for, target_from_args,
 };
 use draggy_agent::prompts::{
     CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory,
@@ -191,6 +192,8 @@ fn annotations(value: &Value) -> ToolAnnotations {
         open_world: flag(&value["openWorld"]),
         sandboxed: flag(&value["sandboxed"]),
         executes: flag(&value["executes"]),
+        outside_sandbox: flag(&value["outsideSandbox"]),
+        server_hints: flag(&value["serverHints"]),
     }
 }
 
@@ -198,6 +201,7 @@ fn mode(value: &Value) -> PermissionMode {
     match value.as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
     }
@@ -260,6 +264,7 @@ fn permissions(input: &Value) -> Value {
                 shell: Some(input["shell"].as_str().unwrap_or("bash")),
                 rules: &rules,
                 paths: &paths,
+                host_fallback: input["hostFallback"] == true,
             });
             json!({ "decision": decision_name(verdict.decision), "reason": verdict.reason })
         }
@@ -290,6 +295,10 @@ fn permissions(input: &Value) -> Value {
             json!(refusal_for(tool, &verdict))
         }
         "denied" => json!(denied_by_user(tool)),
+        "commandReadOnly" => json!(command_read_only(
+            optional(&input["command"]),
+            Some(input["shell"].as_str().unwrap_or("bash"))
+        )),
         "modeNote" => json!(mode_change_note(
             input["previous"].as_str(),
             input["current"].as_str().unwrap_or_default()

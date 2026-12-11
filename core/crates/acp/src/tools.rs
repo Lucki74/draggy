@@ -96,6 +96,7 @@ pub fn catalog() -> Vec<Tool> {
                     open_world: flags.open_world,
                     sandboxed: flags.sandboxed,
                     executes: flags.executes,
+                    ..ToolAnnotations::default()
                 },
                 definition: spec.definition,
                 run: *run,

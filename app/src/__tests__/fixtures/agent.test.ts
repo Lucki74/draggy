@@ -25,6 +25,7 @@ import {
 } from "../../agent/commandRules";
 import {
   addGrant,
+  commandReadOnly,
   decide,
   deniedByUser,
   grantCovers,
@@ -176,6 +177,7 @@ function runPermissions(input: Fixture): unknown {
         shell: (input.shell as string | undefined) ?? "bash",
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
+        hostFallback: input.hostFallback === true,
       });
       return { decision: verdict.decision, reason: verdict.reason };
     }
@@ -196,6 +198,8 @@ function runPermissions(input: Fixture): unknown {
       return refusalFor(tool, input.verdict as Verdict);
     case "denied":
       return deniedByUser(tool);
+    case "commandReadOnly":
+      return commandReadOnly((input.command ?? null) as string | null, (input.shell as string | undefined) ?? "bash");
     case "modeNote":
       return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
     default:
