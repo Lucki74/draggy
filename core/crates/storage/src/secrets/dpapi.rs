@@ -60,6 +60,14 @@ fn call(input: &[u8], protecting: bool) -> io::Result<Zeroizing<Vec<u8>>> {
         if done == 0 {
             return Err(io::Error::last_os_error());
         }
+        if out.pbData.is_null() {
+            if out.cbData != 0 {
+                return Err(io::Error::other(
+                    "DPAPI returned a null buffer with nonzero length",
+                ));
+            }
+            return Ok(Zeroizing::new(Vec::new()));
+        }
         let native = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
         let copied = Zeroizing::new(native.to_vec());
         native.zeroize();
