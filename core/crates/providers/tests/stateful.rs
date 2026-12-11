@@ -733,6 +733,32 @@ fn the_registry_fails_without_a_key_when_a_keyed_provider_is_switched_on() {
 }
 
 #[test]
+fn a_provider_name_is_trimmed_and_a_blank_one_falls_back_to_the_catalog_name() {
+    let mut registry = Registry::new(Kv::default(), Vault::default(), Catalog::bundled());
+    let add = |label: &str| AddArgs {
+        provider_type: "custom".to_owned(),
+        label: Some(label.to_owned()),
+        base_url: Some("http://192.168.1.5:18080/v1".to_owned()),
+        ..AddArgs::default()
+    };
+    let named = registry.add(add("  Desk box  ")).expect("a custom server");
+    assert_eq!(named.label, "Desk box");
+    let blank = registry.add(add("   ")).expect("a custom server");
+    assert_eq!(blank.label, "Custom (OpenAI-compatible)");
+
+    let rename = |label: &str| draggy_providers::registry::Patch {
+        label: Some(label.to_owned()),
+        ..Default::default()
+    };
+    let renamed = registry
+        .update(&named.id, rename("\tLab server \n"))
+        .expect("a rename");
+    assert_eq!(renamed.label, "Lab server");
+    let cleared = registry.update(&named.id, rename("  ")).expect("a rename");
+    assert_eq!(cleared.label, "Custom (OpenAI-compatible)");
+}
+
+#[test]
 fn a_bundled_entry_is_checked_on_the_same_bar_as_a_remote_one() {
     for entry in Catalog::bundled().entries() {
         let value = serde_json::to_value(entry).expect("an entry is JSON");

@@ -37,6 +37,8 @@ const CAPABILITIES: { flag: ProviderCapability; label: string }[] = [
 ];
 /** The catalog entry a found server with no known signature is named after. */
 const GENERIC = "openai-compatible";
+/** Servers that can repeat at other addresses under one catalog name, so the user may name each. */
+const NAMEABLE = new Set(["custom", GENERIC]);
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const hostOf = (baseUrl: string) => {
@@ -478,8 +480,10 @@ export function InstanceRow({
   };
   const hasKeyField = instance.needsKey || entry?.id === "custom";
   const failureText = failure && engineFailure(failureOf({ ...failure, provider: instance.label }));
+  const nameable = NAMEABLE.has(instance.type);
   const body = (
     <>
+      {nameable && <NameField instance={instance} providers={providers} onSaved={saved} t={t} />}
       {hasKeyField && <KeyField instance={instance} entry={entry} providers={providers} onSaved={saved} t={t} />}
       {hasKeyField && instance.hasKey && <KeyList instance={instance} providers={providers} onSaved={saved} t={t} />}
 
@@ -571,6 +575,7 @@ export function InstanceRow({
             </>
           }
         >
+          {nameable && <NameField instance={instance} providers={providers} onSaved={saved} row t={t} />}
           {hasKeyField && <KeyField instance={instance} entry={entry} providers={providers} onSaved={saved} row t={t} />}
           {hasKeyField && instance.hasKey && <KeyList instance={instance} providers={providers} onSaved={saved} t={t} />}
           {!hasKeyField && (
@@ -890,6 +895,74 @@ export function AccountRow({
       </RowHead>
       {signInBlock && <div className="px-4 pb-3 ps-[68px]">{signInBlock}</div>}
       {open && body && <div className="px-4 pb-4 ps-[68px] flex flex-col gap-4">{body}</div>}
+    </div>
+  );
+}
+
+/** The name the provider goes by everywhere, saved when the field is left; a blank one takes the catalog's name back. */
+function NameField({
+  instance,
+  providers,
+  onSaved,
+  row = false,
+  t,
+}: {
+  instance: ProviderInstance;
+  providers: Providers;
+  onSaved: (result: { ok: boolean }) => void;
+  row?: boolean;
+  t: Translate;
+}) {
+  const [draft, setDraft] = useState(instance.label);
+  const [shown, setShown] = useState(instance.label);
+  if (shown !== instance.label) {
+    setShown(instance.label);
+    setDraft(instance.label);
+  }
+  const save = () => {
+    const name = draft.trim();
+    if (name === instance.label) {
+      setDraft(name);
+      return;
+    }
+    void providers.update(instance.id, { label: name }).then((result) => {
+      onSaved(result);
+      setDraft(result.ok && result.instance ? result.instance.label : instance.label);
+    });
+  };
+  const input = (
+    <input
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={save}
+      onKeyDown={(event) => {
+        if (composing(event)) return;
+        // Enter saves through the blur, so the two never save twice.
+        if (event.key === "Enter") event.currentTarget.blur();
+        else if (event.key === "Escape") {
+          // Onboarding takes Escape as a step back; here it only undoes the edit.
+          event.stopPropagation();
+          setDraft(instance.label);
+        }
+      }}
+      maxLength={80}
+      aria-label={`${t("providerName")} ${instance.label}`}
+      className={row ? FIELD.replace("sm:w-52", "") : FIELD}
+      spellCheck={false}
+      autoComplete="off"
+    />
+  );
+  if (row) {
+    return (
+      <FieldRow label={t("providerName")}>
+        <span className="w-[260px] max-w-full">{input}</span>
+      </FieldRow>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium text-text-secondary w-24 flex-shrink-0">{t("providerName")}</span>
+      {input}
     </div>
   );
 }
@@ -1307,7 +1380,7 @@ function RemoveProvider({ instance, providers, t }: { instance: ProviderInstance
     </Button>
     {confirmingRemove && (
       <ConfirmDialog
-        title={fill(t("removeProviderTitle"), { name: instance.name })}
+        title={fill(t("removeProviderTitle"), { name: instance.label })}
         body={t("removeProviderBody")}
         confirmLabel={t("remove")}
         cancelLabel={t("cancel")}
@@ -1367,6 +1440,7 @@ export function AddProvider({
   const [choosing, setChoosing] = useState<{ key: ProviderCatalogEntry; plan: ProviderCatalogEntry } | null>(null);
   const [addressing, setAddressing] = useState<ProviderCatalogEntry | null>(null);
   const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
   const [refused, setRefused] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const refusalRef = useRef<HTMLParagraphElement>(null);
@@ -1398,6 +1472,7 @@ export function AddProvider({
     const plan = planOf(entry);
     setConfirming(null);
     setAddressing(null);
+    setName("");
     setRefused(false);
     if (plan) setChoosing({ key: entry, plan });
     else byKey(entry);
@@ -1412,10 +1487,10 @@ export function AddProvider({
     setRefused(false);
   };
 
-  const add = async (entry: ProviderCatalogEntry, baseUrl?: string) => {
+  const add = async (entry: ProviderCatalogEntry, baseUrl?: string, label?: string) => {
     setBusy(true);
     setRefused(false);
-    const added = await providers.add({ type: entry.id, baseUrl });
+    const added = await providers.add({ type: entry.id, label, baseUrl });
     setBusy(false);
     setConfirming(null);
     if (added.ok && added.instance) {
@@ -1427,11 +1502,20 @@ export function AddProvider({
     }
   };
   // Enter reaches this while an add is still on its way, and a second one would add twice.
-  const addAddressed = () => !busy && addressing && address.trim() && void add(addressing, address.trim());
+  const addAddressed = () => !busy && addressing && address.trim() && void add(addressing, address.trim(), name.trim() || undefined);
   const dismiss = () => {
     setAddressing(null);
     setRefused(false);
     searchRef.current?.focus();
+  };
+  const addressKeys = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (composing(event)) return;
+    if (event.key === "Enter") addAddressed();
+    else if (event.key === "Escape") {
+      // Onboarding takes Escape as a step back; here it only closes the field.
+      event.stopPropagation();
+      dismiss();
+    }
   };
 
   if (!open) {
@@ -1526,16 +1610,21 @@ export function AddProvider({
               autoFocus
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              onKeyDown={(event) => {
-                if (composing(event)) return;
-                if (event.key === "Enter") addAddressed();
-                else if (event.key === "Escape") {
-                  // Onboarding takes Escape as a step back; here it only closes the field.
-                  event.stopPropagation();
-                  dismiss();
-                }
-              }}
+              onKeyDown={addressKeys}
               dir="ltr"
+              className="h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-text-secondary">{t("providerName")}</span>
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={addressKeys}
+              maxLength={80}
+              placeholder={addressing.name}
               className="h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
               spellCheck={false}
               autoComplete="off"

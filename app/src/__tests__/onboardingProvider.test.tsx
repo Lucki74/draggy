@@ -363,6 +363,52 @@ describe("a plan on the provider step", () => {
     await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", baseUrl: "http://192.168.64.1:1234/v1" }));
   });
 
+  it("names a custom provider as it is added on the step, with Enter from the name field", async () => {
+    const custom: ProviderCatalogEntry = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: null, needsKey: false, baseUrl: null, editableBaseUrl: true };
+    const { api } = withPlan();
+    api.catalog.mockResolvedValue([custom]);
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+    fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom (OpenAI-compatible)" }));
+    fireEvent.change(screen.getByRole("textbox", { name: en("providerAddress") }), { target: { value: "http://192.168.1.5:18080/v1" } });
+    const name = screen.getByRole("textbox", { name: en("providerName") });
+    fireEvent.change(name, { target: { value: " Desk box " } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", label: "Desk box", baseUrl: "http://192.168.1.5:18080/v1" }));
+  });
+
+  it("renames a custom provider from its card, where Escape undoes the edit and not the step", async () => {
+    const custom: ProviderCatalogEntry = { ...entry(), id: "custom", name: "Custom (OpenAI-compatible)", vendor: null, needsKey: false, baseUrl: null, editableBaseUrl: true };
+    const named = (label: string) =>
+      openai({ id: "custom", type: "custom", label, name: custom.name, baseUrl: "http://192.168.1.5:18080/v1", hasKey: false, keyHint: "", needsKey: false });
+    const { api } = withPlan();
+    let kept = [named(custom.name)];
+    api.catalog.mockResolvedValue([custom]);
+    api.list.mockImplementation(async () => kept);
+    api.update.mockImplementation(async (_id: string, patch: Partial<ProviderInstance>) => {
+      kept = [named(patch.label?.trim() || custom.name)];
+      return { success: true, instance: kept[0] };
+    });
+    render(<Harness onFinish={() => {}} />);
+    await toProvider("onbSourceProvider");
+    fireEvent.click(await screen.findByRole("button", { name: custom.name }));
+    const field = () => screen.getByRole("textbox", { name: new RegExp(`^${en("providerName")} `) }) as HTMLInputElement;
+    expect(field().value).toBe(custom.name);
+
+    fireEvent.change(field(), { target: { value: "Lab" } });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(field().value).toBe(custom.name);
+    expect(screen.getByRole("heading", { name: en("onbProviderTitle") })).toBeTruthy();
+
+    field().focus();
+    fireEvent.change(field(), { target: { value: "Desk box" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { label: "Desk box" }));
+    expect(await screen.findByRole("switch", { name: "Desk box" })).toBeTruthy();
+    expect(api.update).toHaveBeenCalledTimes(1);
+  });
+
   it("switches nothing on when the sign-in is cancelled", async () => {
     const { api, settle } = withPlan();
     render(<Harness onFinish={() => {}} />);
