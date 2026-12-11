@@ -1,0 +1,1628 @@
+{
+  "area": "agentturn",
+  "description": "Whole turns that call tools: native and text channels, repair, unknown tools and the slow model's loop cap",
+  "cases": [
+    {
+      "name": "a native tool call runs and the model answers from its result",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nParis.",
+          "textContent": "Paris.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a tool loop runs two tools over three passes",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): https://example.com/france"
+            ]
+          },
+          {
+            "name": "read_page",
+            "description": "Read a web page.",
+            "usage": "{\"url\": \"...\"} -> page text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page address."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (read_page): France's capital is Paris."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "read_page",
+                "arguments": {
+                  "url": "https://example.com/france"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Paris, ",
+              "per the page."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_page"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_page"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): https://example.com/france",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_page"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): https://example.com/france",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "read_page",
+                    "arguments": {
+                      "url": "https://example.com/france"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_page): France's capital is Paris.",
+                "toolCallId": "call_1",
+                "toolName": "read_page"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nParis, per the page.",
+          "textContent": "Paris, per the page.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1,
+            "read_page": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            },
+            {
+              "name": "read_page",
+              "args": {
+                "url": "https://example.com/france"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_page",
+            "args": {
+              "url": "https://example.com/france"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris, per the page.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "a text channel call runs and its result returns as a user message",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "text",
+          "probed": false
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "content": [
+              "<tool>\n{\"name\": \"search_web\", ",
+              "\"args\": {\"query\": \"capital of France\"}}\n</tool>"
+            ]
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": null,
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": null,
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "<tool>\n{\"name\": \"search_web\", \"args\": {\"query\": \"capital of France\"}}\n</tool>"
+              },
+              {
+                "role": "user",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France."
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "<tool>\n{\"name\": \"search_web\", \"args\": {\"query\": \"capital of France\"}}\n</tool>\nParis.",
+          "textContent": "Paris.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 2658,
+            "responseTokens": 42
+          }
+        ]
+      }
+    },
+    {
+      "name": "a malformed text channel call is repaired once",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "text",
+          "probed": false
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "repairs": [
+          "{\"name\": \"search_web\", \"args\": {\"query\": \"capital of France\"}}"
+        ],
+        "passes": [
+          {
+            "content": [
+              "I will call search_web now: {\"name\": \"search_web\", query = capital of France"
+            ]
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": null,
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": null,
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "I will call search_web now: {\"name\": \"search_web\", query = capital of France"
+              },
+              {
+                "role": "user",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France."
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "I will call search_web now: {\"name\": \"search_web\", query = capital of France\nParis.",
+          "textContent": "Paris.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1
+          },
+          "steps": [
+            {
+              "type": "text",
+              "content": "I will call search_web now: {\"name\": \"search_web\", query = capital of France",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "text"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "text"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown tool is reported back and the model recovers",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_images",
+                "arguments": {
+                  "query": "Paris"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_images",
+                    "arguments": {
+                      "query": "Paris"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL ERROR: There is no tool called \"search_images\". Available tools: search_web.",
+                "toolCallId": "call_0",
+                "toolName": "search_images"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_images",
+                    "arguments": {
+                      "query": "Paris"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL ERROR: There is no tool called \"search_images\". Available tools: search_web.",
+                "toolCallId": "call_0",
+                "toolName": "search_images"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_1",
+                "toolName": "search_web"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nParis.",
+          "textContent": "Paris.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_images": 1,
+            "search_web": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "a slow model stops at its loop cap",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "slow": true
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France.",
+              "TOOL RESULT (search_web): Paris is the capital of France.",
+              "TOOL RESULT (search_web): Paris is the capital of France.",
+              "TOOL RESULT (search_web): Paris is the capital of France.",
+              "TOOL RESULT (search_web): Paris is the capital of France.",
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 0"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 1"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_2",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 2"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_3",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 3"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_4",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 4"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_5",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France 5"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 0"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 0"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 1"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_1",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 0"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 1"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_1",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_2",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 2"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_2",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 0"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 1"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_1",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_2",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 2"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_2",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_3",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 3"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_3",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 0"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 1"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_1",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_2",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 2"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_2",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_3",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 3"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_3",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_4",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France 4"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_4",
+                "toolName": "search_web"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\n\n\n\n\n",
+          "textContent": "I apologize, but I reached the maximum number of search steps without finding a definitive final answer.",
+          "loops": 6,
+          "exhausted": true,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 6
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 0"
+              }
+            },
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 1"
+              }
+            },
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 2"
+              }
+            },
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 3"
+              }
+            },
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 4"
+              }
+            },
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France 5"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 0"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 1"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 2"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 3"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 4"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France 5"
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "I apologize, but I reached the maximum number of search steps without finding a definitive final answer.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 240
+          }
+        ]
+      }
+    }
+  ]
+}

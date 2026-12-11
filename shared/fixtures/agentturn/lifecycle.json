@@ -1,0 +1,373 @@
+{
+  "area": "agentturn",
+  "description": "How a whole turn ends early: a model error, a stop before it starts, mid-stream and mid-tool, and a continuation",
+  "cases": [
+    {
+      "name": "a model error mid-stream fails the turn",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris "
+            ],
+            "error": "The model stopped responding."
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "events": [],
+        "errorContains": "The model stopped responding."
+      }
+    },
+    {
+      "name": "a stop before the turn starts sends nothing",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "abortBeforeStart": true,
+        "passes": []
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [],
+        "result": {
+          "content": "",
+          "textContent": "",
+          "loops": 0,
+          "exhausted": false,
+          "aborted": true,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stop mid-stream keeps the partial answer",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris ",
+              "is the ",
+              "capital."
+            ],
+            "abortAfterChunks": 2
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the ",
+          "textContent": "Paris is the",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": true,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "Paris is the",
+            "stepTypes": [
+              "thinking"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stop during a tool ends the turn before the next pass",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ],
+            "abortOnCall": true
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n",
+          "textContent": "",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": true,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a continuation joins the seed without a separator",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Paris is the cap"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": true,
+        "seed": {
+          "content": "Paris is the cap",
+          "textContent": "Paris is the cap",
+          "steps": []
+        },
+        "passes": [
+          {
+            "content": [
+              "ital of France."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?"
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "Paris is the cap"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the capital of France.",
+          "textContent": "Paris is the capital of France.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris is the capital of France.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    }
+  ]
+}
