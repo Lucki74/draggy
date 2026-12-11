@@ -260,6 +260,7 @@ fn permissions(input: &Value) -> Value {
                 shell: Some(input["shell"].as_str().unwrap_or("bash")),
                 rules: &rules,
                 paths: &paths,
+                host_fallback: input["hostFallback"] == true,
             });
             json!({ "decision": decision_name(verdict.decision), "reason": verdict.reason })
         }

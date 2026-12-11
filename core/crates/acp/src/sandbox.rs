@@ -68,7 +68,7 @@ impl Vm {
     }
 }
 
-/// `DRAGGY_SANDBOX_LAUNCHER`, else the launcher that ships with this program.
+/// `DRAGGY_SANDBOX_LAUNCHER`, else the launcher that ships with this program or with the installed app.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher() -> Option<PathBuf> {
     if let Some(path) =
@@ -76,22 +76,27 @@ fn launcher() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(path));
     }
-    launcher_for(&std::env::current_exe().ok()?)
+    launcher_for(&std::env::current_exe().ok()?, &installed())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn launcher_for(program: &Path) -> Option<PathBuf> {
-    Some(sandbox_dir(program)?.join("draggy-sandbox"))
+fn launcher_for(program: &Path, installed: &[PathBuf]) -> Option<PathBuf> {
+    Some(sandbox_dir(program, installed)?.join("draggy-sandbox"))
 }
 
-/// The launcher's folder, found from the program's real path so a link in /usr/local/bin works too: next to the
-/// program, else Draggy.app's Contents/Resources/sandbox, else lib/Draggy/sandbox beside the packages' /usr/bin.
+/// The launcher's folder: next to the program, else in the app resources found from the program's real path, so a
+/// link in /usr/local/bin works too, else in the app installed in its usual place, for a draggy downloaded on its own
+/// as an editor's agent registry does. Without a launcher anywhere, the program's own folder, which the error names.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn sandbox_dir(program: &Path) -> Option<PathBuf> {
+fn sandbox_dir(program: &Path, installed: &[PathBuf]) -> Option<PathBuf> {
     let here = program.canonicalize().ok()?.parent()?.to_path_buf();
-    let packaged = ["../Resources/sandbox", "../lib/Draggy/sandbox"].map(|dir| here.join(dir));
     let found = std::iter::once(here.clone())
-        .chain(packaged)
+        .chain(
+            beside(&here)
+                .into_iter()
+                .chain(installed.iter().cloned())
+                .map(|resources| resources.join("sandbox")),
+        )
         .find(|dir| dir.join("draggy-sandbox").exists());
     Some(found.unwrap_or(here))
 }
@@ -102,30 +107,62 @@ fn lib_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    Some(sandbox_dir(&std::env::current_exe().ok()?)?.join("krun"))
+    Some(launcher()?.parent()?.join("krun"))
 }
 
-/// Draggy's documentation the app ships beside this program, which the VM mounts read-only; None without the app.
-fn docs() -> Option<PathBuf> {
-    docs_for(&std::env::current_exe().ok()?)
-}
-
-/// From the program's real path: the app's resources are Contents/Resources on macOS, lib/Draggy beside the packages'
-/// /usr/bin on Linux, and the folder above bin on Windows.
-fn docs_for(program: &Path) -> Option<PathBuf> {
-    let install = program
-        .canonicalize()
-        .ok()?
-        .parent()?
-        .parent()?
-        .to_path_buf();
-    #[cfg(target_os = "macos")]
-    let docs = install.join("Resources").join("docs");
-    #[cfg(target_os = "linux")]
-    let docs = install.join("lib").join("Draggy").join("docs");
+/// The app's resource folders a program in `here` ships in: Draggy.app's Contents/Resources on macOS, lib/Draggy
+/// beside the packages' /usr/bin on Linux, the install folder above bin on Windows.
+fn beside(here: &Path) -> Vec<PathBuf> {
+    let Some(install) = here.parent() else {
+        return Vec::new();
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let resources = vec![
+        install.join("Resources"),
+        install.join("lib").join("Draggy"),
+    ];
     #[cfg(windows)]
-    let docs = install.join("docs");
-    docs.is_dir().then_some(docs)
+    let resources = vec![install.to_path_buf()];
+    resources
+}
+
+/// The resource folders of the app installed in its usual places.
+fn installed() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let places = {
+        let bundle = Path::new("Applications/Draggy.app/Contents/Resources");
+        let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+        std::iter::once(Path::new("/").join(bundle))
+            .chain(home.map(|home| PathBuf::from(home).join(bundle)))
+            .collect()
+    };
+    #[cfg(target_os = "linux")]
+    let places = vec![
+        PathBuf::from("/usr/lib/Draggy"),
+        PathBuf::from("/usr/local/lib/Draggy"),
+    ];
+    #[cfg(windows)]
+    let places = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(|local| PathBuf::from(local).join("Draggy"))
+        .into_iter()
+        .collect();
+    places
+}
+
+/// Draggy's documentation the app ships, which the VM mounts read-only; None without the app.
+fn docs() -> Option<PathBuf> {
+    docs_for(&std::env::current_exe().ok()?, &installed())
+}
+
+/// From the program's real path, the docs in the app resources it ships in, else in the installed app's.
+fn docs_for(program: &Path, installed: &[PathBuf]) -> Option<PathBuf> {
+    let here = program.canonicalize().ok()?.parent()?.to_path_buf();
+    beside(&here)
+        .into_iter()
+        .chain(installed.iter().cloned())
+        .map(|resources| resources.join("docs"))
+        .find(|docs| docs.is_dir())
 }
 
 fn setup() -> Result<Setup, String> {
@@ -189,10 +226,10 @@ fn unavailable(reason: Unavailable) -> String {
             "macOS did not let draggy-sandbox start; run draggy again to try once more".to_owned()
         }
         Unavailable::NoLauncher => {
-            "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
+            "draggy-sandbox is neither next to draggy nor in an installed Draggy app; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
         }
         Unavailable::NoLibkrun => {
-            "libkrun is not in a krun folder next to draggy; set DRAGGY_KRUN_LIB_DIR to its folder"
+            "libkrun is not in a krun folder beside draggy-sandbox; set DRAGGY_KRUN_LIB_DIR to its folder"
                 .to_owned()
         }
         Unavailable::NoZstd => {
@@ -279,7 +316,7 @@ mod tests {
         }
         let link = dir.path().join("draggy");
         std::os::unix::fs::symlink(&program, &link).expect("link");
-        let found = launcher_for(&link).expect("found");
+        let found = launcher_for(&link, &[]).expect("found");
         assert_eq!(
             found.canonicalize().expect("exists"),
             bundled.canonicalize().expect("exists")
@@ -288,7 +325,7 @@ mod tests {
         let beside = contents.join("MacOS/draggy-sandbox");
         std::fs::write(&beside, "").expect("writes");
         assert_eq!(
-            launcher_for(&link).expect("found"),
+            launcher_for(&link, &[]).expect("found"),
             beside.canonicalize().expect("exists")
         );
     }
@@ -308,7 +345,7 @@ mod tests {
         let link = dir.path().join("draggy");
         std::os::unix::fs::symlink(&program, &link).expect("link");
         for started in [&program, &link] {
-            let found = sandbox_dir(started).expect("found");
+            let found = sandbox_dir(started, &[]).expect("found");
             assert_eq!(
                 found.canonicalize().expect("exists"),
                 sandbox.canonicalize().expect("exists")
@@ -317,7 +354,7 @@ mod tests {
         // Without a launcher anywhere, the error names the program's own folder.
         std::fs::remove_file(sandbox.join("draggy-sandbox")).expect("rm");
         assert_eq!(
-            sandbox_dir(&link).expect("found"),
+            sandbox_dir(&link, &[]).expect("found"),
             usr.join("bin").canonicalize().expect("exists")
         );
     }
@@ -336,9 +373,58 @@ mod tests {
         let link = dir.path().join("draggy");
         std::os::unix::fs::symlink(&program, &link).expect("link");
         let real = docs.canonicalize().expect("exists");
-        assert_eq!(docs_for(&program), Some(real.clone()));
-        assert_eq!(docs_for(&link), Some(real));
+        assert_eq!(docs_for(&program, &[]), Some(real.clone()));
+        assert_eq!(docs_for(&link, &[]), Some(real));
         std::fs::remove_dir_all(&docs).expect("rm");
-        assert_eq!(docs_for(&link), None);
+        assert_eq!(docs_for(&link, &[]), None);
+    }
+    /// A draggy an editor downloaded into a folder of its own uses the launcher, libkrun and docs of the installed app,
+    /// unless a launcher ships next to it.
+    #[test]
+    fn a_downloaded_cli_uses_the_installed_apps_launcher_and_docs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let program = dir.path().join("editor/agents/draggy/draggy");
+        let app = dir.path().join("lib/Draggy");
+        let launcher = app.join("sandbox/draggy-sandbox");
+        for file in [&program, &launcher] {
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("mkdir");
+            std::fs::write(file, "").expect("writes");
+        }
+        std::fs::create_dir_all(app.join("docs/en")).expect("mkdir");
+        let installed = [dir.path().join("missing"), app.clone()];
+        assert_eq!(launcher_for(&program, &installed).expect("found"), launcher);
+        assert_eq!(docs_for(&program, &installed), Some(app.join("docs")));
+        // Without the app the error names the program's own folder, and the VM gets no docs.
+        let here = program
+            .parent()
+            .expect("folder")
+            .canonicalize()
+            .expect("exists");
+        assert_eq!(sandbox_dir(&program, &[]), Some(here.clone()));
+        assert_eq!(docs_for(&program, &[]), None);
+        // A launcher next to the program comes before the installed app's.
+        std::fs::write(here.join("draggy-sandbox"), "").expect("writes");
+        assert_eq!(sandbox_dir(&program, &installed), Some(here));
+    }
+
+    /// The places the app installs to: Draggy.app in /Applications or ~/Applications, lib/Draggy from the packages.
+    #[test]
+    fn the_installed_app_is_looked_for_where_it_installs() {
+        let places = installed();
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            places,
+            [
+                PathBuf::from("/usr/lib/Draggy"),
+                PathBuf::from("/usr/local/lib/Draggy")
+            ]
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            places.first(),
+            Some(&PathBuf::from(
+                "/Applications/Draggy.app/Contents/Resources"
+            ))
+        );
     }
 }
