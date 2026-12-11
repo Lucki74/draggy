@@ -41,8 +41,7 @@
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
       "../skills-library/": "skills-library/",
-      "../../websites/docs/src/": "docs/",
-      "binaries/draggy.exe": "bin/draggy.exe"
+      "../../websites/docs/src/": "docs/"
     },
     "publisher": "The Draggy authors",
     "copyright": "Copyright © 2026 The Draggy authors",

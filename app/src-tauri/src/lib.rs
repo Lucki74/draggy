@@ -6,8 +6,6 @@ pub mod appimage;
 pub mod browser;
 pub mod chat_gateway;
 pub mod child_job;
-#[cfg(any(windows, test))]
-pub mod cli_path;
 pub mod draggy_scheme;
 pub mod engines;
 pub mod gateway;
@@ -550,7 +548,6 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     terminals::stop_all();
     tauri::async_runtime::block_on(terminals::vm::stop_all());
     tauri::async_runtime::block_on(state.mcp.stop_all());
-    ipc::code_runner::stop_all();
     state.diag.end_session(true);
 }
 

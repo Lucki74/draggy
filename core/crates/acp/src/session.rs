@@ -1,8 +1,8 @@
-//! One headless turn: the request, the ports, the stop signals, and the summary that ends the output.
+//! One session of `draggy acp`: the provider, the tools and the folder, and each prompt's turn, its stop signals and
+//! how it ended.
 
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,38 +13,32 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
+use draggy_agent::permissions::{Grant, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
 use draggy_agent::task_manager::{CancelSignal, Message};
-use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
-use draggy_providers::types::{FinishReason, TokenUsage, UsageSource};
+use draggy_providers::catalog::Catalog;
+use draggy_providers::types::FinishReason;
 use draggy_tools::vm::git_guard::{GitGuard, Notice};
 
 use tokio::runtime::Handle;
 
-use crate::host::{
-    Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs, Terminal,
-};
+use crate::host::{Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
 use crate::model::{self, HttpModel, Sampling, Target};
-use crate::stream::{
-    Event, Format, Outcome, Printer, RunCost, SCHEMA_VERSION, Sink, Summary, printable,
-};
+use crate::stream::{Outcome, Sink, Summary, printable};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
-use crate::{RunOptions, USAGE_EXIT, sandbox};
+use crate::{Options, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run and offers background tasks.
-const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder and cannot run in the background.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
-/// The CLI finds no shell on a stock Windows, so there commands run only in the sandbox.
+/// draggy acp finds no shell on a stock Windows, so there commands run only in the sandbox.
 const NO_HOST_COMMANDS: &str =
-    "commands are left out: on Windows the CLI runs them only in the sandbox";
-const YOLO_NETWORK: &str = "--network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
+    "commands are left out: on Windows draggy acp runs them only in the sandbox";
 
-/// Why a run was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
+/// Why a turn was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
     pub cancel: CancelSignal,
     reason: Mutex<Option<Outcome>>,
@@ -70,77 +64,6 @@ impl Halt {
     }
 }
 
-/// Runs the turn and prints it. Returns the exit code.
-pub fn run(options: &RunOptions) -> u8 {
-    let limit = Duration::from_secs(options.timeout_secs);
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!(
-                "draggy: Could not start the runtime: {}",
-                model::chain(&error)
-            );
-            return Outcome::Failed.code();
-        }
-    };
-    let session = match Session::open(options, options.cwd.as_deref(), runtime.handle().clone()) {
-        Ok(session) => session,
-        Err(Refused::Usage(message)) => {
-            eprintln!("draggy: {message}");
-            return USAGE_EXIT;
-        }
-        Err(Refused::Failed(message)) => {
-            eprintln!("draggy: {message}");
-            return Outcome::Failed.code();
-        }
-    };
-    let halt = Arc::new(Halt::new());
-    watch(Arc::clone(&halt), limit, &runtime);
-
-    let sink = Rc::new(Sink::new(
-        Box::new(Printer::new(options.format, Box::new(io::stdout()))),
-        halt.cancel.clone(),
-    ));
-    sink.emit(&Event::Start {
-        version: SCHEMA_VERSION,
-        provider: options.provider.clone(),
-        model: options.model.clone(),
-        mode: options.mode_name(),
-        cwd: session.cwd.display().to_string(),
-        tools: session.tool_names(),
-    });
-    let summary = session.prompt(
-        &[],
-        &options.prompt,
-        Vec::new(),
-        Outside {
-            sink: Rc::clone(&sink),
-            asker: Box::new(Terminal::new(halt.cancel.clone())),
-            editor: None,
-        },
-        &halt,
-    );
-    if options.format == Format::Text {
-        if let Some(error) = &summary.error {
-            eprintln!("draggy: {error}");
-        }
-        if let Some(notice) = &summary.notice {
-            eprintln!("draggy: {notice}");
-        }
-    }
-    sink.emit(&Event::Result(summary.clone()));
-    // A closed stdout cannot carry the result, so stderr is the only place left to say why.
-    if sink.is_broken() {
-        eprintln!("draggy: Stopped: stdout was closed.");
-        return Outcome::Failed.code();
-    }
-    summary.exit_code
-}
-
 /// Why a session could not be set up: a mistake in what was asked, or a failure to start.
 pub enum Refused {
     Usage(String),
@@ -149,7 +72,7 @@ pub enum Refused {
 
 /// What every prompt of a session shares: the provider, the model, the tools and the folder they work in.
 pub struct Session {
-    options: RunOptions,
+    options: Options,
     target: Target,
     client: reqwest::blocking::Client,
     pub cwd: PathBuf,
@@ -165,7 +88,7 @@ pub struct Session {
 /// Repositories named one by one in a notice; past this, a count stands for the rest.
 const NAMED: usize = 5;
 
-/// What a session tells the user besides the answer: printed to stderr, and kept for the editor to show over ACP.
+/// What a session tells the user besides the answer: printed to stderr, and kept for the editor to show.
 #[derive(Clone, Default)]
 pub struct Notices(Arc<Mutex<NoticeLines>>);
 
@@ -235,11 +158,6 @@ impl Notices {
     }
 }
 
-/// YOLO keeps the host, as in the app; every other mode sends commands to the VM when one is set up.
-fn wants_vm(mode: PermissionMode, offered: &[Tool]) -> bool {
-    mode != PermissionMode::Auto && offered.iter().any(|tool| tool.annotations.executes)
-}
-
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
@@ -249,11 +167,7 @@ pub struct Outside {
 
 impl Session {
     /// Resolves the provider, the folder and the tools. Nothing is sent until the first prompt.
-    pub fn open(
-        options: &RunOptions,
-        cwd: Option<&Path>,
-        runtime: Handle,
-    ) -> Result<Self, Refused> {
+    pub fn open(options: &Options, cwd: &Path, runtime: Handle) -> Result<Self, Refused> {
         let env = |name: &str| std::env::var(name).ok();
         let target = model::resolve(
             &options.provider,
@@ -270,12 +184,9 @@ impl Session {
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
         let notices = Notices::default();
-        // On Windows the line below about commands says it instead.
-        if options.network && options.mode == PermissionMode::Auto && !cfg!(windows) {
-            notices.line(YOLO_NETWORK);
-        }
         notices.git(&GitGuard::global().notice(&cwd));
-        let vm = if wants_vm(options.mode, &offered) {
+        // Every mode, YOLO too, sends commands to the VM when one is set up.
+        let vm = if offered.iter().any(|tool| tool.annotations.executes) {
             match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
@@ -286,16 +197,13 @@ impl Session {
                 Err(reason) => {
                     if !reason.is_empty() {
                         notices.line(&format!(
-                            "commands run on this computer, not in the sandbox: {reason}."
+                            "commands run on this computer, not in the sandbox, and each one asks first: {reason}."
                         ));
                     }
                     None
                 }
             }
         } else {
-            if cfg!(windows) && offered.iter().any(|tool| tool.annotations.executes) {
-                notices.line(&format!("{NO_HOST_COMMANDS}, and yolo runs none there."));
-            }
             None
         };
         let offered = if cfg!(windows) && vm.is_none() {
@@ -322,13 +230,6 @@ impl Session {
 
     pub fn tools(&self) -> &[Tool] {
         &self.offered
-    }
-
-    pub fn tool_names(&self) -> Vec<String> {
-        self.offered
-            .iter()
-            .map(|tool| tool.name().to_owned())
-            .collect()
     }
 
     /// Runs one prompt after `history` to its end, or until `halt` stops it, and says how it ended.
@@ -408,27 +309,16 @@ impl Session {
                 cancel: &halt.cancel,
             },
         );
-        // A price tier applies per request, so the summary is priced from every request's own usage.
-        let cost = run_cost(
-            self.target.connection.entry.as_ref(),
-            &self.options.model,
-            &sink.usages(),
-        );
-        summarize(result, halt, &sink, &self.options, cost)
+        summarize(result, halt, &sink)
     }
 }
 
-/// The folder the tools work in: `--cwd`, or the current one. It has to exist.
-fn project_folder(asked: Option<&Path>) -> Result<PathBuf, String> {
-    let folder = match asked {
-        Some(folder) => folder.to_path_buf(),
-        None => std::env::current_dir()
-            .map_err(|error| format!("Could not read the current folder: {error}"))?,
-    };
-    let folder = std::fs::canonicalize(&folder)
-        .map_err(|error| format!("--cwd {}: {error}", folder.display()))?;
+/// The folder the editor named for the session, without links. It has to exist.
+fn project_folder(asked: &Path) -> Result<PathBuf, String> {
+    let folder = std::fs::canonicalize(asked)
+        .map_err(|error| format!("The folder {}: {error}", asked.display()))?;
     if !folder.is_dir() {
-        return Err(format!("--cwd {} is not a folder.", folder.display()));
+        return Err(format!("{} is not a folder.", folder.display()));
     }
     Ok(strip_verbatim(folder))
 }
@@ -492,7 +382,7 @@ fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
 /// The turn as the app would start it for a provider's model in a project folder.
 #[allow(clippy::too_many_arguments)]
 fn turn_request(
-    options: &RunOptions,
+    options: &Options,
     offered: &[Tool],
     cwd: &Path,
     history: &[Message],
@@ -562,6 +452,7 @@ fn turn_request(
             mode: options.mode,
             grants,
             rules,
+            host_commands: !in_vm,
         }),
         context_base: None,
     }
@@ -588,7 +479,7 @@ pub fn message(role: &str, content: &str, index: usize) -> Message {
     }
 }
 
-/// Today's date and the time in UTC, as `2026-12-01` and `09:30 UTC`. The CLI has no locale to format for.
+/// Today's date and the time in UTC, as `2026-12-01` and `09:30 UTC`. draggy acp has no locale to format for.
 fn utc_now() -> (String, String) {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -611,19 +502,13 @@ fn utc_now() -> (String, String) {
     )
 }
 
-/// The last line: how the run ended, and what it cost in tokens.
-fn summarize(
-    result: Result<AgentResult, TurnError>,
-    halt: &Halt,
-    sink: &Sink,
-    options: &RunOptions,
-    cost: Option<RunCost>,
-) -> Summary {
-    // A closed stdout stops the turn too, and that is a failure rather than a Ctrl-C.
+/// How the turn ended, with its answer or its error.
+fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -> Summary {
+    // A closed stdout stops the turn too, and that is a failure rather than a cancel.
     let stopped = halt
         .reason()
         .or_else(|| sink.is_broken().then_some(Outcome::Failed));
-    let (outcome, text, error) = match result {
+    let (stop_reason, text, error) = match result {
         Err(error) => (
             stopped.unwrap_or(Outcome::Failed),
             String::new(),
@@ -642,89 +527,10 @@ fn summarize(
             (outcome, result.text_content, None)
         }
     };
-    let error = match outcome {
-        Outcome::Failed => error,
-        _ => None,
-    };
-    let notice = match outcome {
-        Outcome::Timeout => Some(format!(
-            "Stopped after {} s (--timeout).",
-            options.timeout_secs
-        )),
-        Outcome::MaxTurns => Some(format!(
-            "Stopped after {} model requests (--max-turns).",
-            options.max_turns.unwrap_or_default()
-        )),
-        Outcome::Cancelled => Some("Stopped by Ctrl-C.".to_owned()),
-        Outcome::Length => sink
-            .notice()
-            .or_else(|| Some("Stopped: an answer hit the length limit.".to_owned())),
-        Outcome::Done | Outcome::Failed => sink.notice(),
-    };
     Summary {
-        stop_reason: outcome,
-        exit_code: outcome.code(),
-        turns: sink.passes(),
-        usage: sink.tokens(),
-        cost,
+        stop_reason,
         text,
-        error,
-        notice,
-    }
-}
-
-/// Prices the run as the app prices a turn, from the bundled rate card only. A local engine carries no cost.
-fn run_cost(entry: Option<&CatalogEntry>, model: &str, passes: &[TokenUsage]) -> Option<RunCost> {
-    let entry = entry.filter(|entry| entry.kind == "cloud")?;
-    let table = PriceTable::bundled();
-    // A custom server can be anything, so only a figure it reports itself can price it.
-    let price = match (&table, entry.id.as_str()) {
-        (Some(table), id) if id != "custom" => table.lookup(id, model),
-        _ => None,
-    };
-    let cost = cost_of_passes(passes, price);
-    let estimated = cost.source == CostSource::Table
-        && passes
-            .iter()
-            .any(|pass| pass.source == UsageSource::Estimated);
-    Some(RunCost {
-        micros: cost.micros?,
-        currency: "USD",
-        source: match cost.source {
-            _ if estimated => "estimated",
-            CostSource::Reported => "reported",
-            _ => "table",
-        },
-    })
-}
-
-/// Stops the run at the deadline, or on Ctrl-C, SIGTERM or SIGHUP. A failed hookup leaves the default, which ends the process.
-fn watch(halt: Arc<Halt>, limit: Duration, runtime: &tokio::runtime::Runtime) {
-    let on_deadline = Arc::clone(&halt);
-    runtime.spawn(async move {
-        tokio::time::sleep(limit).await;
-        on_deadline.stop(Outcome::Timeout);
-    });
-    let on_ctrl_c = Arc::clone(&halt);
-    runtime.spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            on_ctrl_c.stop(Outcome::Cancelled);
-        }
-    });
-    // Ending through the run, not the signal, is what stops the sandbox VM and deletes its root copy.
-    #[cfg(unix)]
-    for kind in [
-        tokio::signal::unix::SignalKind::terminate(),
-        tokio::signal::unix::SignalKind::hangup(),
-    ] {
-        let on_signal = Arc::clone(&halt);
-        runtime.spawn(async move {
-            if let Ok(mut signal) = tokio::signal::unix::signal(kind)
-                && signal.recv().await.is_some()
-            {
-                on_signal.stop(Outcome::Cancelled);
-            }
-        });
+        error: error.filter(|_| stop_reason == Outcome::Failed),
     }
 }
 
@@ -733,7 +539,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_cli_keeps_the_never_allow_rules_for_every_project() {
+    fn acp_keeps_the_never_allow_rules_for_every_project() {
         let settings = r#"{"permissionRules":[
             {"id":"a","effect":"deny","kind":"command","value":"curl"},
             {"id":"b","effect":"allow","kind":"command","value":"npm"},
@@ -758,11 +564,32 @@ mod tests {
     }
 
     #[test]
-    fn in_yolo_a_command_goes_to_the_host_not_the_vm_and_in_ask_mode_with_a_vm_available_it_goes_to_the_vm()
-     {
-        let tools = tools::catalog();
-        assert!(!wants_vm(PermissionMode::Auto, &tools));
-        assert!(wants_vm(PermissionMode::Ask, &tools));
+    fn only_commands_outside_the_vm_ask_each_time() {
+        let args: Vec<String> = ["acp", "-m", "q", "--mode", "yolo"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+            panic!("expected acp");
+        };
+        for (in_vm, asks) in [(false, true), (true, false)] {
+            let request = turn_request(
+                &options,
+                &tools::catalog(),
+                Path::new("/p"),
+                &[],
+                "hi",
+                Vec::new(),
+                Vec::new(),
+                in_vm.then_some(&[][..]),
+            );
+            let permission = request.permission.expect("a permission");
+            assert_eq!(
+                permission.mode,
+                draggy_agent::permissions::PermissionMode::Auto
+            );
+            assert_eq!(permission.host_commands, asks, "in VM {in_vm}");
+        }
     }
 
     #[test]
@@ -772,15 +599,13 @@ mod tests {
             (false, true, false),
             (true, false, false),
         ] {
-            let mut args = vec!["run", "hi", "-m", "q"];
+            let mut args = vec!["acp", "-m", "q"];
             if network {
                 args.push("--network");
             }
             let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
-            let Ok(crate::Command::Run(options)) =
-                crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
-            else {
-                panic!("expected a run");
+            let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+                panic!("expected acp");
             };
             let request = turn_request(
                 &options,
@@ -817,14 +642,9 @@ mod tests {
             })
             .and_then(|case| case["expected"].as_str())
             .expect("a mac case");
-        let args: Vec<String> = ["run", "hi", "-m", "q"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let Ok(crate::Command::Run(options)) =
-            crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
-        else {
-            panic!("expected a run");
+        let args: Vec<String> = ["acp", "-m", "q"].into_iter().map(str::to_owned).collect();
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+            panic!("expected acp");
         };
         let request = turn_request(
             &options,
@@ -891,14 +711,12 @@ mod tests {
             .iter()
             .filter_map(|name| name.as_str().map(str::to_owned))
             .collect();
-        let args: Vec<String> = ["run", "hi", "-m", "q", "--network"]
+        let args: Vec<String> = ["acp", "-m", "q", "--network"]
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let Ok(crate::Command::Run(options)) =
-            crate::parse_args(&args, &|_| None, &mut || Ok(String::new()))
-        else {
-            panic!("expected a run");
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+            panic!("expected acp");
         };
         let request = turn_request(
             &options,

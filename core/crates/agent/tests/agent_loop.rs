@@ -1848,6 +1848,7 @@ fn guarded_request(mode: PermissionMode, grants: Vec<Grant>) -> TurnRequest {
         mode,
         grants,
         rules: Vec::new(),
+        host_commands: false,
     });
     turn
 }
@@ -2103,6 +2104,43 @@ fn a_grant_does_not_cover_a_command_with_no_shell_that_another_grammar_splits() 
 
     assert_eq!(h.host.approvals.len(), 1);
     assert!(h.tools.calls.is_empty());
+}
+
+#[test]
+fn a_command_on_this_computer_asks_each_time_in_yolo_and_leaves_no_grant() {
+    let call = || native_call("run_command", json!({"command": "npm test"}));
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        call(),
+        call(),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    harness
+        .host
+        .answers
+        .push_back(Some(ApprovalAnswer::Workspace));
+    harness.host.answers.push_back(Some(ApprovalAnswer::Once));
+    let grants = vec![Grant {
+        tool: "run_command".to_string(),
+        target: Some("npm test".to_string()),
+    }];
+    let mut turn = guarded_request(PermissionMode::Auto, grants);
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    if let Some(permission) = turn.permission.as_mut() {
+        permission.host_commands = true;
+    }
+    run_ok(&mut harness, &turn);
+
+    assert_eq!(harness.host.approvals.len(), 2);
+    assert_eq!(harness.tools.calls.len(), 2);
+    assert!(harness.host.grants.is_empty());
 }
 
 #[test]

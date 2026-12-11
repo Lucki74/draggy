@@ -4,6 +4,7 @@ import { SandboxGitNotice, SandboxNotice } from "./SandboxNotice";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
 import ModelChoices from "../providers/ModelChoices";
+import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
@@ -901,6 +902,10 @@ export function Composer({
                                                 onSelectModel(name);
                                                 close();
                                             }}
+                                            favorites={settings.favoriteModels}
+                                            onToggleFavorite={(name) =>
+                                                onPatchSettings({ favoriteModels: toggleFavoriteModel(settings.favoriteModels, name) })
+                                            }
                                             t={t}
                                         />
                                         <div className="border-t border-rule -mx-2" />

@@ -87,6 +87,9 @@ pub struct PermissionQuery<'a> {
     pub rules: &'a [PermissionRule],
     /// Every path the call names, each checked against path rules.
     pub paths: &'a [String],
+    /// A command that runs on this computer because no sandbox is ready: the user agrees to each one, whatever was
+    /// allowed before and in every mode but plan.
+    pub host_fallback: bool,
 }
 
 const RULE_REFUSAL: &str =
@@ -128,6 +131,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     }
     if query.mode == PermissionMode::Plan {
         return verdict(Decision::Deny, PLAN_REFUSAL);
+    }
+    if query.host_fallback {
+        return verdict(
+            Decision::Ask,
+            "This runs a command on the user's computer, so the user is asked for this one command.",
+        );
     }
     if query.mode == PermissionMode::Auto {
         return verdict(Decision::Allow, "This workspace runs tools without asking.");

@@ -25,7 +25,7 @@
     },
     "standard": {
       "packages": [
-        "ca-certificates", "git", "build-essential", "python3", "nodejs", "npm",
+        "ca-certificates", "git", "build-essential", "python3",
         "curl", "jq", "ripgrep", "pandoc", "poppler-utils", "ffmpeg", "imagemagick", "sqlite3", "tesseract-ocr",
         "python3-numpy", "python3-pandas", "python3-scipy", "python3-matplotlib", "python3-pil", "python3-openpyxl",
         "python3-docx", "python3-pypdf", "python3-reportlab"
@@ -35,7 +35,7 @@
     },
     "full": {
       "packages": [
-        "ca-certificates", "git", "build-essential", "python3", "nodejs", "npm",
+        "ca-certificates", "git", "build-essential", "python3",
         "curl", "jq", "ripgrep", "pandoc", "poppler-utils", "ffmpeg", "imagemagick", "sqlite3", "tesseract-ocr",
         "python3-numpy", "python3-pandas", "python3-scipy", "python3-matplotlib", "python3-pil", "python3-openpyxl",
         "python3-docx", "python3-pypdf", "python3-reportlab",

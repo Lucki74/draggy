@@ -176,6 +176,7 @@ function runPermissions(input: Fixture): unknown {
         shell: (input.shell as string | undefined) ?? "bash",
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
+        hostFallback: input.hostFallback === true,
       });
       return { decision: verdict.decision, reason: verdict.reason };
     }

@@ -14,7 +14,7 @@ import ApprovalCard from "./ApprovalCard";
 import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
-import { useTranscriptView } from "./transcriptView";
+import { useTranscriptView, useViewOverride } from "./transcriptView";
 import { OpenFileContext, OpenOutsideContext, ProjectRootContext } from "./openFileContext";
 import { relativePath } from "../files/tree";
 import DiffBlock from "./DiffBlock";
@@ -72,11 +72,24 @@ function LibraryHits({
 // A diff git printed, folded until the user wants it.
 function GitDiffOutput({ diff, t }: { diff: string; t: (key: string) => string }) {
   const verbose = useTranscriptView() === "verbose";
+  const [clicked, setClicked] = useViewOverride();
+  const open = clicked ?? verbose;
   const { added, removed } = diffStats(diff);
 
   return (
-    <details open={verbose}>
-      <summary className="cursor-pointer text-[0.75rem] text-text-secondary hover:text-text-primary">
+    <details
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) setClicked(event.currentTarget.open);
+      }}
+    >
+      <summary
+        className="cursor-pointer text-[0.75rem] text-text-secondary hover:text-text-primary"
+        onClick={(event) => {
+          event.preventDefault();
+          setClicked(!open);
+        }}
+      >
         {t("gitShowDiff")}{" "}
         <span className="text-ok tabular-nums">+{added}</span>{" "}
         <span className="text-danger tabular-nums">-{removed}</span>
@@ -169,7 +182,7 @@ function EditCard({
   t: (key: string) => string;
 }) {
   const verbose = useTranscriptView() === "verbose";
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  const [clicked, setClicked] = useViewOverride();
   const expanded = clicked ?? verbose;
   const totals = active ? null : stepTotals(step);
   const root = useContext(ProjectRootContext);
@@ -394,8 +407,8 @@ export function WorkBlock({
   const openOutside = useContext(OpenOutsideContext);
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
-  // null follows the step: details show while it runs and fold once it is done. A click overrides it.
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  // null follows the step: details show while it runs and fold once it is done. A click overrides it until the view changes.
+  const [clicked, setClicked] = useViewOverride();
   if (step.type === "results" && step.results && step.results.length > 0) {
     const resultsView = stepView(step, t);
     const query = resultsView?.args[0]?.[1];

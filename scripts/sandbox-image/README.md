@@ -2,11 +2,11 @@
 
 `build.sh` builds the Debian guest that the command sandbox boots, Debian trixie for amd64 and arm64, in three tiers of pre-loaded tools:
 
-- `minimal`: git, build-essential, python3, Node and npm. Node is the official build pinned under `node` in the pin, in `/usr/local`, because trixie's own `nodejs` is 20 and cannot run TypeScript files. Debian's `nodejs` and `npm` stay under `/usr/bin` for the packages that depend on them.
+- `minimal`: git, build-essential, python3, Node and npm. Node is the official build pinned under `node` in the pin, in `/usr/local`, because trixie's own `nodejs` is 20 and cannot run TypeScript files. Every tier gets it. Minimal still lists Debian's `nodejs` and `npm`, which stay because dropping them would change Minimal's pinned files. Standard and Full leave them out, because `/usr/local/bin` comes first on PATH and they would go unused.
 - `standard`: Minimal plus pandoc, ffmpeg, ImageMagick, Tesseract, SQLite and Python libraries for data, charts and documents.
 - `full`: Standard plus LibreOffice without its GUI, Graphviz and more fonts.
 
-The user picks a tier in Setup, in Settings or with `draggy sandbox tier <tier>`, and the app downloads only that tier. A tier whose files are not pinned yet shows as not published and cannot be picked.
+The user picks a tier in Setup or in Settings, and the app downloads only that tier. A tier whose files are not pinned yet shows as not published and cannot be picked.
 
 The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261209-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261209-amd64.ext4.zst`. Standard and Full put the tier in the name, as in `draggy-sandbox-standard-trixie-20261209-amd64.ext4.zst`; Minimal keeps the name it had before tiers. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
 
@@ -65,7 +65,7 @@ To publish Standard or Full for the first time, do steps 3 and 4 for that tier a
 
 ## Publish
 
-The Release workflow attaches the tarballs and disks of every pinned tier to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and set a sandbox up from them with `draggy sandbox install --from <folder>`. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
+The Release workflow attaches the tarballs and disks of every pinned tier to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and boot them with the VM tests; see "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
 
 ## Boot it with libkrun (Linux)
 

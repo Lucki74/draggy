@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { Icon } from "../ui";
 import { RailContext } from "./railContext";
+import { useViewOverride } from "./transcriptView";
 
 export type RailState = "live" | "done" | "failed";
 export type RailKind = "think" | "step" | "card" | "prose";
@@ -28,7 +28,9 @@ interface RailProps {
 
 /** A turn's steps on one hairline, a node per step, and only the live node in the accent. */
 export function Rail({ entries, focus = false, pinFirst = false, running = false, t }: RailProps) {
-  const [showAll, setShowAll] = useState(false);
+  // A click on the counter shows every step until the view or focus changes.
+  const [showAllOverride, setShowAllOverride] = useViewOverride(focus);
+  const showAll = showAllOverride ?? false;
   const pinned = pinFirst ? 1 : 0;
   const hidden = focus && !showAll ? Math.max(0, entries.length - pinned - FOCUS_KEEP) : 0;
   if (entries.length === 0) return null;
@@ -44,7 +46,7 @@ export function Rail({ entries, focus = false, pinFirst = false, running = false
         <div className="rail-pad">
           <button
             type="button"
-            onClick={() => setShowAll(true)}
+            onClick={() => setShowAllOverride(true)}
             className="flex min-h-6 items-center rounded-xs px-2 -ms-2 text-[0.8125rem] text-text-tertiary hover:bg-surface-raised hover:text-text-secondary"
           >
             {t(hidden === 1 ? "earlierSteps_one" : "earlierSteps_other").replace("{n}", String(hidden))}
