@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
@@ -134,6 +136,12 @@ describe("the tools line in the prompt", () => {
   it("names every pre-loaded package when commands run in the VM", () => {
     expect(prompt({ sandboxTools: STANDARD })).toContain(vmToolsPrompt(STANDARD));
     expect(vmToolsPrompt(["git", "ffmpeg"])).toBe("Pre-installed in the VM (Debian package names): git, ffmpeg.");
+  });
+
+  it("names the Node every tier ships from the pin, which no tier's package list holds", () => {
+    const pin = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../scripts/sandbox-image-pin.json"), "utf8"));
+    const major = /^v(\d+)\./.exec(pin.node.version)?.[1];
+    expect(prompt({})).toContain(`Node ${major} with npm and npx works there`);
   });
 
   it("says nothing of tools when commands do not run in the VM or the tier is unknown", () => {
