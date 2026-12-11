@@ -1,21 +1,11 @@
-//! Provider keys and other secrets at rest.
-//! Reads and writes Electron's `secrets.bin` in the same `v10` AES-GCM layout. On Windows the key sits in
-//! `Local State` under DPAPI, so an Electron rollback still reads what this wrote. On macOS and Linux it
-//! comes from `secrets.key` and the machine id (see `key_file`), with no system keystore needed.
-
-#[cfg(windows)]
-mod dpapi;
-#[cfg(windows)]
-mod local_state;
-mod vault;
+//! Provider keys and other secrets at rest, kept by `draggy_storage::secrets` in Electron's `secrets.bin` layout.
+//! The key comes from `Local State` under DPAPI on Windows and from `secrets.key` and the machine id elsewhere.
 
 use std::fmt;
 use std::path::Path;
 
-use draggy_storage::secrets::SecretStore;
+use draggy_storage::secrets::{SecretStore, WindowsVault, key_file, load_or_create_key};
 use serde_json::{Map, Value};
-
-pub use vault::WindowsVault;
 
 /// Why the keystore could not open or save. Names the owner or field at most, never a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,26 +26,18 @@ pub struct Keystore {
 }
 
 impl Keystore {
-    /// Opens the store in `user_data`, creating the `Local State` key on first use. `register` receives every
-    /// stored value so the log scrubber can drop it.
-    #[cfg(windows)]
+    /// Opens the store in `user_data`, creating its key on first use. `register` receives every stored value so
+    /// the log scrubber can drop it.
     pub fn open(
         user_data: &Path,
         register: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self, KeystoreError> {
-        let key = local_state::load_or_create(user_data).map_err(KeystoreError)?;
-        let store = SecretStore::new(user_data, WindowsVault::new(key)).with_registrar(register);
-        Ok(Self { store })
-    }
-
-    /// Opens the store in `user_data` under the key from `secrets.key` and this machine's id.
-    #[cfg(not(windows))]
-    pub fn open(
-        user_data: &Path,
-        register: impl Fn(&str) + Send + Sync + 'static,
-    ) -> Result<Self, KeystoreError> {
-        let key = crate::key_file::load_or_create(user_data).map_err(KeystoreError)?;
-        Ok(Self::with_key(user_data, key, register))
+        let key = load_or_create_key(user_data).map_err(KeystoreError)?;
+        Ok(Self::with_vault(
+            user_data,
+            WindowsVault::new(key),
+            register,
+        ))
     }
 
     /// Opens the store under the `secrets.key` key for the machine named `machine`.
@@ -65,16 +47,20 @@ impl Keystore {
         machine: &str,
         register: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self, KeystoreError> {
-        let key = crate::key_file::load_or_create_for(user_data, machine).map_err(KeystoreError)?;
-        Ok(Self::with_key(user_data, key, register))
+        let key = key_file::load_or_create_for(user_data, machine).map_err(KeystoreError)?;
+        Ok(Self::with_vault(
+            user_data,
+            WindowsVault::new(key),
+            register,
+        ))
     }
 
-    fn with_key(
+    fn with_vault(
         user_data: &Path,
-        key: zeroize::Zeroizing<[u8; 32]>,
+        vault: WindowsVault,
         register: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
-        let store = SecretStore::new(user_data, WindowsVault::new(key)).with_registrar(register);
+        let store = SecretStore::new(user_data, vault).with_registrar(register);
         Self { store }
     }
 
@@ -151,6 +137,7 @@ mod tests {
 
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
+    use draggy_storage::secrets::dpapi;
 
     /// Made with Node's aes-256-gcm under the key 00..1f: `{"github":{"GITHUB_TOKEN":"ghp_test"}}`.
     const ELECTRON_SECRETS_BIN: &str = "7631300102030405060708090a0b0c7ec83dbc98fc85e46e981865575abe601701beaad826158b8365db43f6c629b1e197effd13c881570622b564422aa835a49c03ddee51";
@@ -315,5 +302,26 @@ mod file_key_tests {
         }
         let mut store = Keystore::open_keyed(dir.path(), "mac-2", |_: &str| {}).expect("reopen");
         assert_eq!(store.get("openai", "apiKey"), None);
+    }
+
+    #[test]
+    fn a_read_only_open_reads_what_the_keystore_saved_and_writes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        {
+            let mut store = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+            store.set("openai", "apiKey", "sk-test-value").expect("set");
+        }
+        let before = std::fs::read(dir.path().join("secrets.bin")).expect("file");
+
+        let key = key_file::load_for(dir.path(), "mac-1").expect("key");
+        let keys = draggy_storage::secrets::read_saved_keys(dir.path(), WindowsVault::new(key))
+            .expect("read");
+
+        assert_eq!(
+            keys.field("openai", "apiKey").as_deref(),
+            Some("sk-test-value")
+        );
+        let after = std::fs::read(dir.path().join("secrets.bin")).expect("file");
+        assert_eq!(after, before);
     }
 }

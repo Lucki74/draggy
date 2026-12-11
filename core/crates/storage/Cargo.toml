@@ -6,12 +6,19 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-[lints]
-workspace = true
+# secrets/dpapi.rs calls Windows DPAPI through FFI, so only that file allows unsafe code.
+# Every other lint matches the workspace, which forbids unsafe code outright.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [dependencies]
 aes = "0.8"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 cbc = { version = "0.1", features = ["alloc"] }
+getrandom = "0.4"
 hex = "0.4"
 pbkdf2 = "0.12"
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -24,7 +31,17 @@ serde_stacker = "0.1"
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
+zeroize = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# DPAPI wraps the Local State key. windows-sys 0.61 is already in the tree through tokio.
+[target.'cfg(windows)'.dependencies]
+base64 = "0.22"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+# Runs ioreg for the Mac's hardware UUID through the hidden-spawn helpers.
+[target.'cfg(target_os = "macos")'.dependencies]
+draggy-tools = { path = "../tools" }
 
 [dev-dependencies]
 base64 = "0.22"

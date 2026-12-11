@@ -9,12 +9,13 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use super::ReadOnlyError;
+
 const FILE: &str = "secrets.key";
 const SECRET_LEN: usize = 32;
 const CONTEXT: &[u8] = b"draggy secrets.bin key v1";
 
 /// The 32-byte key for `user_data`, creating `secrets.key` on first use.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn load_or_create(user_data: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     load_or_create_for(user_data, &machine_id()?)
 }
@@ -23,6 +24,21 @@ pub fn load_or_create(user_data: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
 pub fn load_or_create_for(user_data: &Path, machine: &str) -> Result<Zeroizing<[u8; 32]>, String> {
     let secret = read_or_create_secret(user_data)?;
     Ok(derive(&secret, machine))
+}
+
+/// The key for `user_data` without creating anything, for callers that only read the saved keys.
+pub fn load(user_data: &Path) -> Result<Zeroizing<[u8; 32]>, ReadOnlyError> {
+    let secret = read_existing_secret(user_data)?;
+    let machine = machine_id().map_err(|reason| ReadOnlyError::Unreadable {
+        path: user_data.join(FILE),
+        reason,
+    })?;
+    Ok(derive(&secret, &machine))
+}
+
+/// The key for `user_data` on the machine named `machine`, without creating anything.
+pub fn load_for(user_data: &Path, machine: &str) -> Result<Zeroizing<[u8; 32]>, ReadOnlyError> {
+    Ok(derive(&read_existing_secret(user_data)?, machine))
 }
 
 /// The key from the stored secret and the machine id.
@@ -35,14 +51,30 @@ pub fn derive(secret: &[u8], machine: &str) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(hash.finalize().into())
 }
 
+/// The stored secret, or `None` when `secrets.key` does not exist yet.
+fn read_secret(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    match fs::read(path) {
+        Ok(bytes) if bytes.len() == SECRET_LEN => Ok(Some(Zeroizing::new(bytes))),
+        // Never replace a damaged secret: what secrets.bin holds would be lost with it.
+        Ok(_) => Err(format!("{FILE} is damaged")),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{FILE} could not be read: {}", error.kind())),
+    }
+}
+
+fn read_existing_secret(user_data: &Path) -> Result<Zeroizing<Vec<u8>>, ReadOnlyError> {
+    let path = user_data.join(FILE);
+    match read_secret(&path) {
+        Ok(Some(secret)) => Ok(secret),
+        Ok(None) => Err(ReadOnlyError::Missing(path)),
+        Err(reason) => Err(ReadOnlyError::Unreadable { path, reason }),
+    }
+}
+
 fn read_or_create_secret(user_data: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     let path = user_data.join(FILE);
-    match fs::read(&path) {
-        Ok(bytes) if bytes.len() == SECRET_LEN => return Ok(Zeroizing::new(bytes)),
-        // Never replace a damaged secret: what secrets.bin holds would be lost with it.
-        Ok(_) => return Err(format!("{FILE} is damaged")),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("{FILE} could not be read: {}", error.kind())),
+    if let Some(secret) = read_secret(&path)? {
+        return Ok(secret);
     }
     fs::create_dir_all(user_data).map_err(|e| format!("data folder: {}", e.kind()))?;
     let mut secret = Zeroizing::new(vec![0u8; SECRET_LEN]);
@@ -70,9 +102,8 @@ fn read_or_create_secret(user_data: &Path) -> Result<Zeroizing<Vec<u8>>, String>
 /// The hardware UUID that macOS gives every Mac.
 #[cfg(target_os = "macos")]
 fn machine_id() -> Result<String, String> {
-    let output = std::process::Command::new("/usr/sbin/ioreg")
-        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
-        .output()
+    let args = ["-rd1", "-c", "IOPlatformExpertDevice"].map(str::to_owned);
+    let output = draggy_tools::spawn::output_blocking("/usr/sbin/ioreg", &args)
         .map_err(|e| format!("ioreg could not run: {}", e.kind()))?;
     platform_uuid(&String::from_utf8_lossy(&output.stdout))
         .ok_or_else(|| "this Mac reports no hardware UUID".to_owned())
@@ -88,7 +119,6 @@ fn machine_id() -> Result<String, String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-#[cfg_attr(windows, allow(dead_code))]
 fn machine_id() -> Result<String, String> {
     Err("Saving keys is not available on this system yet".to_owned())
 }

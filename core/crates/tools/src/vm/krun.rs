@@ -1,5 +1,5 @@
 //! The Linux backend: a libkrun VM booting the sandbox image. libkrun takes over the process that enters the VM,
-//! so the launcher (`draggy-sandbox --krun`, app/sandbox) runs it as a child and core holds no unsafe code.
+//! so the launcher (`draggy-sandbox --krun`, app/sandbox) runs it as a child and this crate forbids unsafe code.
 
 use std::io;
 use std::path::PathBuf;
