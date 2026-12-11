@@ -287,6 +287,20 @@ impl Server<'_> {
             read: fs["readTextFile"].as_bool() == Some(true),
             write: fs["writeTextFile"].as_bool() == Some(true),
         });
+        // ACP lets an agent offer a terminal auth method only to a client that says it can run one.
+        let auth_methods = if params["clientCapabilities"]["auth"]["terminal"].as_bool()
+            == Some(true)
+        {
+            json!([{
+                "id": AUTH_METHOD_ID,
+                "name": "Configure Draggy",
+                "description": "Choose the Draggy app's local models or a provider and save its API key.",
+                "type": "terminal",
+                "args": ["--setup"],
+            }])
+        } else {
+            json!([])
+        };
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
@@ -294,13 +308,7 @@ impl Server<'_> {
                 "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false},
                 "mcpCapabilities": {"http": false, "sse": false},
             },
-            "authMethods": [{
-                "id": AUTH_METHOD_ID,
-                "name": "Configure Draggy",
-                "description": "Choose the Draggy app's local models or a provider and save its API key.",
-                "type": "terminal",
-                "args": ["acp", "--setup"],
-            }],
+            "authMethods": auth_methods,
             "agentInfo": {"name": "draggy", "title": "Draggy", "version": crate::version()},
         })
     }

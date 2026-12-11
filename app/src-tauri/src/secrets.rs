@@ -97,6 +97,9 @@ impl Keystore {
         let _lock = lock_store(folder)
             .map_err(|error| KeystoreError(format!("could not lock the keystore: {error}")))?;
         self.store.close();
+        self.store
+            .load_checked()
+            .map_err(|error| KeystoreError(format!("could not read the keystore: {error}")))?;
         let written = change(&mut self.store);
         self.seen = self.stamp();
         if written {
@@ -346,6 +349,23 @@ mod file_key_tests {
         }
         let mut store = Keystore::open_keyed(dir.path(), "mac-2", |_: &str| {}).expect("reopen");
         assert_eq!(store.get("openai", "apiKey"), None);
+    }
+
+    /// A store that is there but cannot be read, here a link to a folder, fails the save and stays as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_over_a_store_it_cannot_read_fails_and_leaves_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+        let target = dir.path().join("elsewhere");
+        std::fs::create_dir(&target).expect("target");
+        std::os::unix::fs::symlink(&target, dir.path().join("secrets.bin")).expect("link");
+        let error = store
+            .set("openai", "apiKey", "sk-test-value")
+            .expect_err("refused");
+        assert!(error.0.contains("could not read"), "{error}");
+        let link = std::fs::symlink_metadata(dir.path().join("secrets.bin")).expect("store");
+        assert!(link.file_type().is_symlink());
     }
 
     /// What `draggy acp --setup` does: one field saved through the shared lock, from another handle.

@@ -174,12 +174,13 @@ impl Editor {
     }
 
     fn init(&mut self, fs: bool) -> Value {
+        self.init_with(json!({"fs": {"readTextFile": fs, "writeTextFile": fs}, "terminal": false}))
+    }
+
+    fn init_with(&mut self, capabilities: Value) -> Value {
         self.call(
             "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {"fs": {"readTextFile": fs, "writeTextFile": fs}, "terminal": false},
-            }),
+            json!({"protocolVersion": 1, "clientCapabilities": capabilities}),
         )
     }
 
@@ -1171,15 +1172,36 @@ struct SetupRun {
     stderr: String,
 }
 
+/// The editor's configured `draggy acp` command, which it also runs the auth method from.
+const CONFIGURED: [&str; 3] = ["acp", "--tools", "read_file"];
+
+/// The auth method's command as an ACP client runs it: the configured command with the method's `args` appended.
+fn setup_command(editor: &mut Editor) -> Vec<String> {
+    let init = editor.init_with(json!({"auth": {"terminal": true}}));
+    let args = init["result"]["authMethods"][0]["args"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no terminal auth method: {init}"))
+        .iter()
+        .map(|arg| arg.as_str().expect("text arg").to_owned());
+    CONFIGURED
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .chain(args)
+        .collect()
+}
+
 /// `draggy acp --setup` with its answers piped in, as a script runs it.
 fn setup(appdata: &str, answers: &str) -> SetupRun {
-    let args = ["acp".to_owned(), "--setup".to_owned()];
+    setup_with(&["acp".to_owned(), "--setup".to_owned()], appdata, answers)
+}
+
+fn setup_with(args: &[String], appdata: &str, answers: &str) -> SetupRun {
     let env = from_data(appdata)
         .into_iter()
         .map(|(name, value)| (name.into(), value.into()));
     let mut child = spawn_task_blocking(
         Path::new(env!("CARGO_BIN_EXE_draggy")),
-        &args,
+        args,
         Path::new("."),
         std::env::vars_os().chain(env),
     )
@@ -1199,14 +1221,21 @@ fn authenticate(editor: &mut Editor) -> Value {
     editor.call("authenticate", json!({"methodId": "draggy-setup"}))
 }
 
-/// The editor is offered `draggy acp --setup` as a terminal auth method, and `authenticate` says whether it worked.
+/// An editor that can run terminal auth is offered `--setup`, one that cannot is offered nothing, and `authenticate`
+/// says whether setup worked.
 #[test]
 fn initialize_offers_terminal_setup_and_authenticate_checks_it() {
     let data = tempfile::tempdir().expect("temp dir");
     let dir = project();
     let appdata = data.path().to_str().expect("utf-8");
-    let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &from_data(appdata));
-    let init = editor.init(false);
+    for capabilities in [json!({}), json!({"auth": {"terminal": false}})] {
+        let mut plain = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+        let init = plain.init_with(capabilities.clone());
+        assert_eq!(init["result"]["authMethods"], json!([]), "{capabilities}");
+        assert_eq!(plain.finish(), Some(0));
+    }
+    let mut editor = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+    let init = editor.init_with(json!({"auth": {"terminal": true}}));
     assert_eq!(
         init["result"]["authMethods"],
         json!([{
@@ -1214,7 +1243,7 @@ fn initialize_offers_terminal_setup_and_authenticate_checks_it() {
             "name": "Configure Draggy",
             "description": "Choose the Draggy app's local models or a provider and save its API key.",
             "type": "terminal",
-            "args": ["acp", "--setup"],
+            "args": ["--setup"],
         }])
     );
     for params in [
@@ -1266,8 +1295,18 @@ fn setup_saves_a_key_the_next_session_sends_and_keeps_the_others() {
     }
     let appdata = data.path().to_str().expect("utf-8");
     let answers = format!("2\ncustom\n{}\nsk-setup-key\nmock-model\n", provider.url());
-    let ran = setup(appdata, &answers);
-    assert_eq!(ran.code, Some(0), "{}{}", ran.stdout, ran.stderr);
+    let dir = project();
+    let mut offered = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+    let command = setup_command(&mut offered);
+    assert_eq!(offered.finish(), Some(0));
+    let ran = setup_with(&command, appdata, &answers);
+    assert_eq!(
+        ran.code,
+        Some(0),
+        "{command:?}: {}{}",
+        ran.stdout,
+        ran.stderr
+    );
     assert!(!ran.stdout.contains("sk-setup-key"), "{}", ran.stdout);
     assert!(!ran.stderr.contains("sk-setup-key"), "{}", ran.stderr);
     let config: Value =
@@ -1289,8 +1328,7 @@ fn setup_saves_a_key_the_next_session_sends_and_keeps_the_others() {
     let raw = std::fs::read(folder.join("secrets.bin")).expect("secrets.bin");
     assert!(!String::from_utf8_lossy(&raw).contains("sk-setup-key"));
 
-    let dir = project();
-    let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &from_data(appdata));
+    let mut editor = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
     editor.init(false);
     assert_eq!(authenticate(&mut editor)["result"], json!({}));
     let session = editor.session(dir.path());

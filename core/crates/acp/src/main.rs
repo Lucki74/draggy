@@ -268,12 +268,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         index += 1;
     }
 
+    // An editor runs the auth method by appending `--setup` to the command it already has, session options included.
     if setup {
-        return if args.len() == 2 {
-            Ok(Command::Setup)
-        } else {
-            Err("--setup takes no other options.".to_owned())
-        };
+        return Ok(Command::Setup);
     }
 
     let tools = match tools {
@@ -504,21 +501,28 @@ mod tests {
     }
 
     #[test]
-    fn setup_stands_alone_and_help_still_wins() {
-        assert_eq!(parse(&["acp", "--setup"]), Ok(Command::Setup));
+    fn setup_follows_the_session_options_and_help_still_wins() {
+        for with_options in [
+            &["acp", "--setup"][..],
+            &["acp", "--tools", "read_file", "--setup"],
+            &[
+                "acp", "-p", "openai", "-m", "x", "--mode", "turbo", "--setup",
+            ],
+            &["acp", "--setup", "--network"],
+        ] {
+            assert_eq!(parse(with_options), Ok(Command::Setup), "{with_options:?}");
+        }
         assert_eq!(parse(&["acp", "--setup", "--help"]), Ok(Command::Help));
         assert_eq!(
             parse(&["acp", "--version", "--setup"]),
             Ok(Command::Version)
         );
-        for mixed in [
-            &["acp", "--setup", "-m", "x"][..],
-            &["acp", "-p", "openai", "--setup"],
-            &["acp", "--setup", "--setup"],
-            &["acp", "--setup", "--network"],
+        for wrong in [
+            &["acp", "--bogus", "--setup"][..],
+            &["acp", "--tools", "nope", "--setup"],
+            &["acp", "acp", "--setup"],
         ] {
-            let error = parse(mixed).unwrap_err();
-            assert!(error.contains("--setup takes no other options"), "{error}");
+            assert!(parse(wrong).is_err(), "{wrong:?}");
         }
         assert!(parse(&["setup"]).is_err());
         let help = usage();

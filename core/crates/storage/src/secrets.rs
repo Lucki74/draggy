@@ -302,27 +302,40 @@ impl<V: SecretVault> SecretStore<V> {
         self.cache = None;
     }
 
+    /// Reads the file into the cache, as the first use does, but fails when the file is there and cannot be read, so
+    /// a save that follows never writes over credentials it could not see.
+    pub fn load_checked(&mut self) -> io::Result<()> {
+        if self.cache.is_none() {
+            self.cache = Some(self.load()?);
+        }
+        Ok(())
+    }
+
     /// The cache, read from the file on first use.
     fn cache_mut(&mut self) -> &mut Cache {
         if self.cache.is_none() {
-            let loaded = self.load();
+            let loaded = self.load().unwrap_or_default();
             self.cache = Some(loaded);
         }
         self.cache.get_or_insert_with(Cache::default)
     }
 
-    /// The stored map, or an empty one when there is no file, no keystore, or nothing readable in the file.
-    fn load(&self) -> Cache {
+    /// The stored map, or an empty one when there is no file, no keystore, or a file that holds nothing readable.
+    /// A file that could not be read at all is an error and stays where it is.
+    fn load(&self) -> io::Result<Cache> {
         if !self.path.exists() || !self.available() {
-            return Cache::default();
+            return Ok(Cache::default());
         }
         // A store written by another machine or install is lost, not fatal: its credentials are entered again.
-        self.read().unwrap_or_else(|failure| {
+        self.read().or_else(|failure| {
             tracing::warn!(target: "storage.secrets", stage = failure.stage(), "could not read the store");
-            if !matches!(failure, ReadFailure::Read(_)) {
-                self.set_aside();
+            match failure {
+                ReadFailure::Read(error) => Err(error),
+                ReadFailure::Decrypt(_) | ReadFailure::Parse => {
+                    self.set_aside();
+                    Ok(Cache::default())
+                }
             }
-            Cache::default()
         })
     }
 
@@ -684,6 +697,9 @@ fn save_field<V: SecretVault>(
     if !store.available() {
         return Err("The keystore is not available, so no key can be saved.".to_owned());
     }
+    store
+        .load_checked()
+        .map_err(|error| format!("Could not read {}: {error}", store.path().display()))?;
     let mut fields = match store.get(owner) {
         Value::Object(fields) => fields,
         _ => Map::new(),

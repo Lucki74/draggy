@@ -869,6 +869,28 @@ fn a_saved_field_creates_the_folder_and_never_names_the_value_in_an_error() {
     );
 }
 
+/// A store that is there but cannot be read, here a link to a folder, fails the save and stays as it was.
+#[cfg(unix)]
+#[test]
+fn a_save_over_a_store_it_cannot_read_fails_and_leaves_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target = dir.path().join("elsewhere");
+    fs::create_dir(&target).expect("target");
+    std::os::unix::fs::symlink(&target, dir.path().join(STORE)).expect("link");
+    let error = set_saved_field_with_vault(
+        dir.path(),
+        FakeVault::working(),
+        "provider:openai",
+        "apiKey",
+        "sk-9999",
+    )
+    .expect_err("refused");
+    assert!(error.contains("Could not read"), "{error}");
+    assert!(!error.contains("sk-9999"), "{error}");
+    let link = fs::symlink_metadata(dir.path().join(STORE)).expect("store");
+    assert!(link.file_type().is_symlink());
+}
+
 #[test]
 fn saves_from_many_threads_at_once_lose_no_key() {
     let dir = tempfile::tempdir().expect("temp dir");
