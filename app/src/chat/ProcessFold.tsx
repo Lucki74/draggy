@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../ui";
 import { editTotals, isWorkStep, stepTotals, summarizeWork } from "./workSummary";
 import Rail, { type RailEntry } from "./Rail";
-import type { TranscriptView } from "./transcriptView";
+import { useViewOverride, type TranscriptView } from "./transcriptView";
 import type { SearchStep } from "../types";
 
 interface ProcessFoldProps {
@@ -52,8 +52,8 @@ function useRunningFor(running: boolean, turnId: string) {
 /** A turn's reasoning and tool calls on one rail under a single header line.
  * Open while it runs; once done the normal view folds it and the other views keep it open. */
 export function ProcessFold({ steps, entries, live, durationMs, turnId, view, language, joinsNext = false, t }: ProcessFoldProps) {
-  // null follows the turn and the view. A click overrides it.
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  // null follows the turn and the view. A click overrides it until the view changes.
+  const [clicked, setClicked] = useViewOverride(view);
   const open = clicked ?? (live || view !== "normal");
   const totals = useMemo(() => editTotals(steps), [steps]);
   // A folded turn keeps its line counts in the header, since the cards are out of sight.

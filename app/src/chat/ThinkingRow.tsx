@@ -5,7 +5,7 @@ import { normalizeMath } from "../utils";
 import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
 import { Icon, Spark } from "../ui";
 import type { SearchStep } from "../types";
-import { useTranscriptView } from "./transcriptView";
+import { useTranscriptView, useViewOverride } from "./transcriptView";
 
 export interface ThinkingRowProps {
   step: SearchStep;
@@ -54,6 +54,7 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
   const [mountedAt] = useState(() => step.startedAt ?? Date.now());
   const elapsed = useElapsed(mountedAt, thinking && isGenerating);
   const view = useTranscriptView();
+  const [clicked, setClicked] = useViewOverride();
 
   // Normal view shows reasoning only while it happens.
   if (!step.content || (!inline && !thinking && view === "normal")) return null;
@@ -83,9 +84,24 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
       ? t("thoughtForAMoment")
       : `${t("thoughtFor")} ${Math.round(step.thoughtTime ?? elapsed)}s`;
 
+  const open = clicked ?? (thinking || view === "verbose");
+
   return (
-    <details key={step.id} className="step-rise mb-3.5 group/think" open={thinking || view === "verbose"}>
-      <summary className="inline-flex items-center gap-2 h-7 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden text-[0.8125rem] text-text-secondary hover:text-text-primary rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2">
+    <details
+      key={step.id}
+      className="step-rise mb-3.5 group/think"
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) setClicked(event.currentTarget.open);
+      }}
+    >
+      <summary
+        className="inline-flex items-center gap-2 h-7 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden text-[0.8125rem] text-text-secondary hover:text-text-primary rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+        onClick={(event) => {
+          event.preventDefault();
+          setClicked(!open);
+        }}
+      >
         {thinking ? (
           <>
             <Spark />
