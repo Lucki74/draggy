@@ -334,21 +334,18 @@ jobs:
           $json = $feed | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path $out 'latest-windows.json'), $json + "`n", (New-Object System.Text.UTF8Encoding $false))
 
-      # The installer's choice to install draggy, against a user Path longer than NSIS's 1024-character strings:
-      # left out with /NOCLI and through an update, then the default, an update and an uninstall that restores the Path.
-      - name: Install, update and uninstall the command line tool
+      # Earlier builds put draggy.exe in bin\, that folder on the user's Path and the choice in InstallCli. A fresh install
+      # leaves the Path alone; an update and an uninstall take all three off a REG_EXPAND_SZ Path longer than 1024 characters.
+      - name: Install, update and uninstall over an earlier command line tool
         shell: pwsh
         env:
-          N: ${{ needs.prepare.outputs.n }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          BUILD: ${{ needs.prepare.outputs.build }}
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = (Resolve-Path "dist-tauri/draggy_$($env:VERSION)_setup.exe").Path
           $dir = Join-Path $env:LOCALAPPDATA 'Draggy'
           $bin = Join-Path $dir 'bin'
-          $choice = 'HKCU:\Software\The Draggy authors\Draggy'
+          $choice = 'Software\The Draggy authors\Draggy'
           $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
           function Run([string]$file, [string[]]$arguments) {
             $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
@@ -358,37 +355,31 @@ jobs:
             $path = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
             if ($path -cne $expected) { throw "after $step the user Path is`n$path`ninstead of`n$expected" }
             if ($key.GetValueKind('Path') -ne 'ExpandString') { throw "after $step the user Path is not REG_EXPAND_SZ" }
+            if (Test-Path -LiteralPath $bin) { throw "after $step $bin is there" }
+            $saved = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($choice)
+            if ($saved -and $null -ne $saved.GetValue('InstallCli')) { throw "after $step InstallCli is there" }
           }
-          function Saved { (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).InstallCli }
-          $seed = (1..60 | ForEach-Object { "%USERPROFILE%\draggy-seed-$_" }) -join ';'
+          # What an earlier build left: draggy.exe, InstallCli and bin\ mid-Path, written in other case with a trailing \.
+          function Leave {
+            New-Item -ItemType Directory -Force -Path $bin | Out-Null
+            Set-Content -LiteralPath "$bin\draggy.exe" -Value 'an earlier draggy.exe'
+            [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($choice).SetValue('InstallCli', 1, 'DWord')
+            $key.SetValue('Path', "$first;$($bin.ToUpperInvariant())\;$last", 'ExpandString')
+          }
+          $first = (1..30 | ForEach-Object { "%USERPROFILE%\draggy-seed-$_" }) -join ';'
+          $last = (31..60 | ForEach-Object { "%USERPROFILE%\draggy-seed-$_" }) -join ';'
+          $seed = "$first;$last"
           if ($seed.Length -le 1024) { throw 'the seeded Path is not longer than 1024 characters' }
           $key.SetValue('Path', $seed, 'ExpandString')
 
-          Run $setup '/S', '/NOCLI'
-          if (Test-Path "$bin\draggy.exe") { throw '/NOCLI installed draggy.exe' }
-          if ((Saved) -ne 0) { throw '/NOCLI did not save the choice' }
-          Check $seed '/S /NOCLI'
-          Run $setup '/S', '/UPDATE'
-          if (Test-Path "$bin\draggy.exe") { throw 'an update installed draggy.exe after /NOCLI' }
-          Check $seed '/S /UPDATE after /NOCLI'
-          Run "$dir\uninstall.exe" '/S', "_?=$dir"
-          Check $seed 'the uninstall after /NOCLI'
-          if ($null -ne (Saved)) { throw 'the uninstall kept the saved choice' }
-
           Run $setup '/S'
-          $with = "$seed;$bin"
-          Check $with '/S'
-          # A new terminal reads the Path from the registry, not from this step's environment.
-          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          $found = (Get-Command draggy -CommandType Application | Select-Object -First 1).Source
-          if ($found -ne "$bin\draggy.exe") { throw "draggy resolves to $found" }
-          $version = (& draggy --version | Out-String).Trim()
-          if ($version -cne "draggy build $env:BUILD") { throw "draggy --version printed '$version'" }
+          Check $seed 'a fresh /S'
+          Leave
           Run $setup '/S', '/UPDATE'
-          Check $with '/S /UPDATE'
+          Check $seed '/S /UPDATE'
+          Leave
           Run "$dir\uninstall.exe" '/S', "_?=$dir"
           Check $seed 'the uninstall'
-          if (Test-Path "$bin\draggy.exe") { throw 'the uninstall left draggy.exe' }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
