@@ -939,8 +939,8 @@ function NameField({
         if (composing(event)) return;
         // Enter saves through the blur, so the two never save twice.
         if (event.key === "Enter") event.currentTarget.blur();
-        else if (event.key === "Escape") {
-          // Onboarding takes Escape as a step back; here it only undoes the edit.
+        else if (event.key === "Escape" && draft !== instance.label) {
+          // Onboarding takes Escape as a step back; here it only undoes an in-progress edit.
           event.stopPropagation();
           setDraft(instance.label);
         }
