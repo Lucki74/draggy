@@ -11,10 +11,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use draggy_storage::secrets::{
     SafeStorageScheme, SecretStore, SecretVault, VaultError, decrypt_safe_storage_v10,
+    read_saved_keys,
 };
 use draggy_testkit::{cases, files};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
 
 const STORE: &str = "secrets.bin";
 const SECRET: &str = "fixture-secret-0001";
@@ -153,6 +155,11 @@ fn run_case(input: &Value) -> Result<Value, String> {
         );
     }
 
+    run_store_ops(input).map(|(results, _dir, _vault)| results)
+}
+
+/// Runs a store case's ops and hands back the folder and vault, so a test can look at what they left.
+fn run_store_ops(input: &Value) -> Result<(Value, TempDir, FakeVault), String> {
     let dir = tempfile::tempdir().map_err(text)?;
     let vault = fake_vault(input.get("vault").unwrap_or(&Value::Null));
     if let Some(container) = input.get("container").and_then(Value::as_str) {
@@ -173,7 +180,75 @@ fn run_case(input: &Value) -> Result<Value, String> {
             .unwrap_or_default();
         results.push(run_op(&mut store, dir.path(), &vault, call, &args)?);
     }
-    Ok(Value::Array(results))
+    drop(store);
+    Ok((Value::Array(results), dir, vault))
+}
+
+#[test]
+fn the_read_only_open_reads_every_fixture_store_as_the_store_does() {
+    let mut failures = Vec::new();
+    let mut read = 0;
+    for file in files("secrets") {
+        for case in cases("secrets", &file) {
+            let input = &case["input"];
+            if input.get("blob").is_some() {
+                continue;
+            }
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            let outcome = run_store_ops(input)
+                .and_then(|(_, dir, vault)| read_only_agrees(dir.path(), &vault));
+            match outcome {
+                Ok(true) => read += 1,
+                Ok(false) => {}
+                Err(error) => failures.push(format!("{file} :: {name}: {error}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(read > 10, "only {read} fixture stores held keys to read");
+}
+
+/// Whether the read-only open saw keys. It must see what a fresh store sees and leave the folder as it was.
+fn read_only_agrees(dir: &Path, vault: &FakeVault) -> Result<bool, String> {
+    let before = folder_listing(dir);
+    let opened = read_saved_keys(dir, vault.clone());
+    if folder_listing(dir) != before {
+        return Err("the read-only open changed the folder".into());
+    }
+    let mut store = open_store(dir, vault);
+    let owners = store.owners();
+    let Ok(keys) = opened else {
+        if owners.is_empty() {
+            return Ok(false);
+        }
+        return Err(format!("read-only refused a store holding {owners:?}"));
+    };
+    if keys.owners() != owners {
+        return Err(format!("owners {:?}, store has {owners:?}", keys.owners()));
+    }
+    for owner in &owners {
+        if keys.get(owner) != store.get(owner) {
+            return Err(format!("{owner} reads differently"));
+        }
+    }
+    Ok(!owners.is_empty())
+}
+
+/// Each file in the folder with its bytes, sorted by name.
+fn folder_listing(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut listing: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    (name, fs::read(entry.path()).unwrap_or_default())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    listing.sort();
+    listing
 }
 
 /// One op of a case. `reopen` is a close and a new store over the same file, as the reference's init does.

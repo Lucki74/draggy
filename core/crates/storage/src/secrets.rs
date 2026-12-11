@@ -1,8 +1,16 @@
 //! The credential store behind `secrets.bin`: credentials encrypted by the OS keystore, never plain text on disk.
 //! The shells supply the keystore through `SecretVault`, and the migration reads the `v10` blobs Electron-era builds wrote with safeStorage.
 
+#[cfg(windows)]
+pub mod dpapi;
+pub mod key_file;
+#[cfg(windows)]
+mod local_state;
+mod read_only;
+mod vault;
+
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use aes::Aes128;
@@ -14,6 +22,9 @@ use serde_json::{Map, Value};
 use sha1::Sha1;
 
 use crate::js::{is_truthy, js_text, key_order, parse_any};
+
+pub use read_only::{ReadOnlyError, SavedKeys, open_saved_keys, read_saved_keys};
+pub use vault::WindowsVault;
 
 const STORE_FILE: &str = "secrets.bin";
 const BASIC_TEXT: &str = "basic_text";
@@ -98,6 +109,40 @@ impl SafeStorageScheme {
     }
 }
 
+/// The AES key for `secrets.bin`, created on first use. On Windows it sits in `Local State` under DPAPI, so an
+/// Electron rollback still reads it; elsewhere it comes from `secrets.key` and the machine id.
+pub fn load_or_create_key(user_data: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    #[cfg(windows)]
+    {
+        local_state::load_or_create(user_data)
+    }
+    #[cfg(not(windows))]
+    {
+        key_file::load_or_create(user_data)
+    }
+}
+
+/// Why the store file could not be read. Only the first leaves the file where it is.
+#[derive(Debug, thiserror::Error)]
+enum ReadFailure {
+    #[error("the file could not be read: {0}")]
+    Read(io::Error),
+    #[error("{0}")]
+    Decrypt(VaultError),
+    #[error("the decrypted store is not JSON")]
+    Parse,
+}
+
+impl ReadFailure {
+    fn stage(&self) -> &'static str {
+        match self {
+            Self::Read(_) => "read",
+            Self::Decrypt(_) => "decrypt",
+            Self::Parse => "parse",
+        }
+    }
+}
+
 /// What `adopt` returns: how many credentials moved, and the records with those fields taken out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Adopted {
@@ -154,12 +199,7 @@ impl<V: SecretVault> SecretStore<V> {
 
     /// Everything held for one owner, as the reference reads it: the stored value, or an empty object when none is held.
     pub fn get(&mut self, owner: &str) -> Value {
-        let cache = self.cache_mut();
-        match cache.owners.get(owner) {
-            Some(Value::Null) => empty_object(),
-            Some(value) => value.clone(),
-            None => cache.unowned(owner),
-        }
+        self.cache_mut().get(owner)
     }
 
     /// Replaces an owner's values. Null and empty values are dropped, and an owner left with none is forgotten.
@@ -181,10 +221,7 @@ impl<V: SecretVault> SecretStore<V> {
     }
 
     pub fn owners(&mut self) -> Vec<String> {
-        key_order(&self.cache_mut().owners)
-            .into_iter()
-            .map(|(owner, _)| owner.clone())
-            .collect()
+        self.cache_mut().owners()
     }
 
     /// The env a server starts with: its configured env, with its stored secrets laid over it.
@@ -277,22 +314,20 @@ impl<V: SecretVault> SecretStore<V> {
         if !self.path.exists() || !self.available() {
             return Cache::default();
         }
-        let blob = match fs::read(&self.path) {
-            Ok(blob) => blob,
-            Err(_) => {
-                tracing::warn!(target: "storage.secrets", stage = "read", "could not read the store");
-                return Cache::default();
-            }
-        };
-        let plain = match self.vault.decrypt(&blob) {
-            Ok(plain) => plain,
-            Err(_) => {
-                tracing::warn!(target: "storage.secrets", stage = "decrypt", "could not read the store");
-                self.set_aside();
-                return Cache::default();
-            }
-        };
         // A store written by another machine or install is lost, not fatal: its credentials are entered again.
+        self.read().unwrap_or_else(|failure| {
+            tracing::warn!(target: "storage.secrets", stage = failure.stage(), "could not read the store");
+            if !matches!(failure, ReadFailure::Read(_)) {
+                self.set_aside();
+            }
+            Cache::default()
+        })
+    }
+
+    /// Reads, decrypts and parses the file, changing nothing on disk.
+    fn read(&self) -> Result<Cache, ReadFailure> {
+        let blob = fs::read(&self.path).map_err(ReadFailure::Read)?;
+        let plain = self.vault.decrypt(&blob).map_err(ReadFailure::Decrypt)?;
         // Electron-era safeStorage hands back text, so bytes that are not UTF-8 read as replacement characters.
         let text = String::from_utf8_lossy(&plain);
         match parse_any::<Value>(&text) {
@@ -300,14 +335,10 @@ impl<V: SecretVault> SecretStore<V> {
                 for owner_values in js_values(&parsed) {
                     self.register_strings(js_values(owner_values));
                 }
-                Cache::from_value(parsed)
+                Ok(Cache::from_value(parsed))
             }
-            Ok(_) => Cache::default(),
-            Err(_) => {
-                tracing::warn!(target: "storage.secrets", stage = "parse", "could not read the store");
-                self.set_aside();
-                Cache::default()
-            }
+            Ok(_) => Ok(Cache::default()),
+            Err(_) => Err(ReadFailure::Parse),
         }
     }
 
@@ -372,6 +403,21 @@ impl<V: SecretVault> SecretStore<V> {
 }
 
 impl Cache {
+    fn get(&self, owner: &str) -> Value {
+        match self.owners.get(owner) {
+            Some(Value::Null) => empty_object(),
+            Some(value) => value.clone(),
+            None => self.unowned(owner),
+        }
+    }
+
+    fn owners(&self) -> Vec<String> {
+        key_order(&self.owners)
+            .into_iter()
+            .map(|(owner, _)| owner.clone())
+            .collect()
+    }
+
     fn from_value(value: Value) -> Self {
         match value {
             Value::Object(owners) => Self {

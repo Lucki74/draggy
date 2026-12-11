@@ -13,7 +13,6 @@ pub mod engines;
 pub mod gateway;
 pub mod images;
 pub mod ipc;
-pub mod key_file;
 pub mod legacy_local_storage;
 pub mod mcp;
 pub mod models;
