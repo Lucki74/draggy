@@ -444,7 +444,7 @@ fn translate_escape(
             let name_len = match chars.get(*i..) {
                 Some(['{', rest @ ..]) => rest
                     .iter()
-                    .position(|&c| c == '}')
+                    .position(|&brace| brace == '}')
                     .map_or(0, |close| close + 2),
                 _ => 0,
             };
