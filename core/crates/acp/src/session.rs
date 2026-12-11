@@ -190,8 +190,9 @@ impl Session {
         )
         .map_err(Refused::Usage)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
-        let client =
-            model::client(Duration::from_secs(options.timeout_secs)).map_err(Refused::Failed)?;
+        let no_proxy = model::is_loopback(&connected.target.connection.base_url);
+        let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)
+            .map_err(Refused::Failed)?;
         let offered: Vec<Tool> = tools::catalog()
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))

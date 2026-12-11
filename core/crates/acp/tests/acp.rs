@@ -21,6 +21,8 @@ struct Editor {
     next: u64,
     /// Every message the agent sent, in order.
     seen: Vec<Value>,
+    /// Keeps the default empty data folder alive until the child exits.
+    _data: Option<tempfile::TempDir>,
 }
 
 impl Editor {
@@ -56,14 +58,24 @@ impl Editor {
             .chain(flags)
             .map(|arg| (*arg).to_owned())
             .collect();
-        let env = env
+        let sets_data = env
             .iter()
-            .map(|(name, value)| ((*name).into(), (*value).into()));
+            .any(|(name, _)| *name == "APPDATA" || *name == "XDG_DATA_HOME");
+        let default_data = (!sets_data).then(|| tempfile::tempdir().expect("temp data dir"));
+        let extra: Vec<(std::ffi::OsString, std::ffi::OsString)> = default_data
+            .as_ref()
+            .map(|temp| ("APPDATA".into(), temp.path().as_os_str().to_os_string()))
+            .into_iter()
+            .chain(
+                env.iter()
+                    .map(|(name, value)| ((*name).into(), (*value).into())),
+            )
+            .collect();
         let mut child = spawn_task_blocking(
             Path::new(env!("CARGO_BIN_EXE_draggy")),
             &args,
             dir,
-            std::env::vars_os().chain(env),
+            std::env::vars_os().chain(extra),
         )
         .expect("start draggy acp");
         let stdin = child.stdin.take();
@@ -82,6 +94,7 @@ impl Editor {
             lines,
             next: 0,
             seen: Vec::new(),
+            _data: default_data,
         }
     }
 
@@ -1030,7 +1043,11 @@ fn without_a_provider_the_running_apps_local_api_answers() {
     let env: Vec<(&str, &str)> = NO_CHOICE
         .iter()
         .copied()
-        .chain([("APPDATA", appdata)])
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
         .collect();
     let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &env);
     editor.init(false);
@@ -1080,7 +1097,11 @@ fn a_provider_added_in_the_app_is_reached_with_its_saved_key() {
     let env: Vec<(&str, &str)> = NO_CHOICE
         .iter()
         .copied()
-        .chain([("APPDATA", appdata)])
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
         .collect();
     let mut editor = Editor::bare(
         dir.path(),
@@ -1106,7 +1127,11 @@ fn without_a_provider_or_the_app_the_session_says_what_to_do() {
     let env: Vec<(&str, &str)> = NO_CHOICE
         .iter()
         .copied()
-        .chain([("APPDATA", appdata)])
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
         .collect();
     let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &env);
     editor.init(false);
