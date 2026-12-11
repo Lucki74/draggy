@@ -64,8 +64,8 @@ function hookCommand(): { exe: string; args: string } {
   const [, exe, escaped] = match;
   const args = escaped.replaceAll("$$", "$");
   expect(count(args, OPEN_KEY), "the key the hook opens").toBe(1);
-  // NSIS strings stop at 1024 characters; $SYSDIR is SysWOW64 for the 32-bit installer.
-  expect(`"C:\\Windows\\SysWOW64\\${exe}" ${args}`.length).toBeLessThan(1024);
+  // NSIS strings stop at 1024 characters; $SYSDIR is System32 (WOW64 redirects file access later).
+  expect(`"C:\\Windows\\System32\\${exe}" ${args}`.length).toBeLessThan(1024);
   return { exe, args: args.replace(OPEN_KEY, FAKE_KEY) };
 }
 

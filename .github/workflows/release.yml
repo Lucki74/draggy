@@ -261,7 +261,7 @@ jobs:
 
       - run: npm run fetch:python
 
-      # The draggy command line tool, which the installer puts in bin\ and adds to the user's Path.
+      # The draggy binary (no longer bundled in the Windows installer).
       - name: Build the command line tool
         working-directory: core
         env:
