@@ -29,16 +29,3 @@ foreach ($tool in 'ffmpeg', 'ffprobe') {
   Copy-Item -LiteralPath $src -Destination (Join-Path $dir "$tool-x86_64-pc-windows-msvc.exe") -Force
 }
 Write-Output "staged ffmpeg $($ffpin.version)"
-# The draggy command line tool from core/ (cargo build --release -p draggy-acp), which the installer puts in bin\.
-# Only a release needs the real one; other builds get an empty stand-in until it is built.
-$cli = Join-Path $PSScriptRoot '..\..\core\target\release\draggy.exe'
-$staged = Join-Path $dir 'draggy.exe'
-if (Test-Path -LiteralPath $cli) {
-  Copy-Item -LiteralPath $cli -Destination $staged -Force
-  Write-Output 'staged draggy'
-} elseif ($env:TAURI_ENV_DEBUG -eq 'false') {
-  throw "draggy.exe missing at $cli; run cargo build --release -p draggy-acp in core"
-} else {
-  [System.IO.File]::WriteAllBytes($staged, [byte[]]@())
-  Write-Output 'draggy.exe is not built; staged an empty stand-in'
-}

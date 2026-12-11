@@ -16,19 +16,21 @@ One repository, one shipping app and a shared core:
 
 | Folder | What | Check |
 | --- | --- | --- |
-| `app/` | The Draggy app for Windows, macOS and Linux: Tauri 2 shell in Rust (`app/src-tauri/`, crate `draggy-win`) and React renderer (`app/src/`, TypeScript). The TypeScript agent loop runs in a pinned `node` sidecar | `npm run check` from `app/`, and the Rust checks in `app/src-tauri/` |
-| `core/` | Shared Rust workspace (engine, providers, tools, documents, MCP, storage). The Windows shell uses these crates too | `cargo test` in `core/` |
+| `app/` | The Draggy app for Windows, macOS and Linux: Tauri 2 shell in Rust (`app/src-tauri/`, crate `draggy-win`) and React renderer (`app/src/`, TypeScript, including the TypeScript agent loop in `app/src/agent/`). Bundled `node` runs stdio MCP servers, MCP npm installs, and the unused `run-code` JavaScript runner | `npm run check` from `app/`, and the Rust checks in `app/src-tauri/` |
+| `core/` | Shared Rust workspace (agent, engine, providers, tools, documents, MCP, storage). The app shell uses these crates too | `cargo test` in `core/` |
 | `shared/fixtures/` | Golden fixtures read by both vitest and cargo | both suites |
 
 Every path below that starts with `src/`, `src-tauri/` or `scripts/` is relative to `app/`.
 
 Platform code in `app/src-tauri/` comes in `#[cfg(windows)]` and `#[cfg(not(windows))]` pairs, or `target_os = "macos"` where only the Mac differs, and a non-Windows branch leaves Windows behaviour unchanged. The Linux and macOS jobs in `ci.yml` run clippy and the Rust tests on the non-Windows side, so dead code there fails CI. A fixture change must keep the TypeScript and Rust sides passing.
 
+Once whole-turn shared fixtures (`shared/fixtures/agentturn/`) land, any behavior change to `app/src/agent/` or `app/src/tools/` must land together with its Rust counterpart in `core/crates/agent` and a shared fixture case. New agent features go into Rust first.
+
 ## What Draggy is
 
 A local-first desktop assistant running an embedded native GGUF engine (`llama-server`) with open models from Hugging Face. Mixture-of-Experts models too big for memory run on a second engine, colibri. Pictures come from stable-diffusion.cpp's `sd-server` or from a cloud image model the user picked. No account, no telemetry, and nothing leaves the machine without explicit user action, with the standing exceptions described under Network below. Any change weakening those guarantees is unacceptable.
 
-The Windows app is a Tauri 2 application. The Rust shell is in `app/src-tauri/` (`src/main.rs` is the entry point, `src/lib.rs` sets up the app). The React renderer is in `app/src/`. The TypeScript agent loop runs in the `node.exe` sidecar that ships as `binaries/node`.
+The desktop app is a Tauri 2 application. The Rust shell is in `app/src-tauri/` (`src/main.rs` is the entry point, `src/lib.rs` sets up the app). The React renderer is in `app/src/`, and the TypeScript agent loop (`app/src/agent/`) runs there in the renderer webview, calling Rust tools over IPC and streaming model replies through the loopback chat gateway in Rust (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`). The bundled `node` binary (`binaries/node` on Windows, `Contents/Resources/node/node` on macOS, `/usr/lib/Draggy/bin/node` on Linux) runs stdio MCP servers and npm provisioning for MCP servers (`app/src-tauri/src/mcp/`), plus the unused `run-code` JavaScript runner (`app/src-tauri/src/ipc/code_runner.rs`).
 
 ## Commands
 
@@ -44,7 +46,7 @@ Typecheck, lint, and run the test suite (`tsc -b`, `eslint .`, `vitest run`). Ru
 npm run tauri:dev
 ```
 
-Runs `tauri dev`. It stages the node.exe sidecar, then starts Vite on port 5173 with hot reload inside the Tauri window. Terminate any stale Vite process holding the port before retrying.
+Runs `tauri dev`. It stages the sidecars, then starts Vite on port 5173 with hot reload inside the Tauri window. Terminate any stale Vite process holding the port before retrying.
 
 ```bash
 npm run tauri:build
@@ -110,7 +112,7 @@ Every child process must be started through the hidden-spawn helpers in `core/cr
 
 Outbound HTTP requests on behalf of models must pass through the URL policy in `core/crates/web/src/policy.rs`. Only `http:` and `https:` schemes are permitted, and private network addresses are blocked.
 
-A cloud or hosted model request is routed through the `draggy-ai` protocol handled in `app/src-tauri/src/chat_gateway.rs`. Provider API keys stay encrypted in `secrets.bin` (`app/src-tauri/src/secrets.rs`; on macOS and Linux the key comes from `app/src-tauri/src/key_file.rs`) and are never returned to the renderer or written to logs. Cloud image and voice requests are the exception to the gateway: `app/src-tauri/src/images/cloud/` and `app/src-tauri/src/tts/cloud/` send them from the Rust process to the provider the user picked, with the key from that store, and hand the renderer only picture bytes or PCM frames.
+A cloud or hosted model request is routed through the `draggy-ai` protocol handled in `app/src-tauri/src/chat_gateway.rs`. Provider API keys stay encrypted in `secrets.bin` (`app/src-tauri/src/secrets.rs` over `core/crates/storage/src/secrets.rs`; on macOS and Linux the key comes from `core/crates/storage/src/secrets/key_file.rs`) and are never returned to the renderer or written to logs. Cloud image and voice requests are the exception to the gateway: `app/src-tauri/src/images/cloud/` and `app/src-tauri/src/tts/cloud/` send them from the Rust process to the provider the user picked, with the key from that store, and hand the renderer only picture bytes or PCM frames.
 
 Four languages remain in parity: English (`en`), French (`fr`), Spanish (`es`), and Russian (`ru`). `src/__tests__/translations.test.ts` enforces identical key sets across all four. Do not use machine translation; each table maintains its own register.
 
@@ -157,7 +159,7 @@ Compact system prompts: `buildSystemPrompt` defaults to the `compact` profile fo
 Old Electron installs still exist, so a few formats and feeds must stay as they are. Do not change them without a migration plan.
 
 - The database: the storage schema in `core/crates/storage/src/schema.rs` is additive, so the last Electron release can still open a database the Tauri build wrote. `app/src-tauri/tests/rollback.rs` opens a v1.2.7 fixture to check this.
-- Secrets: `app/src-tauri/src/secrets.rs` reads and writes Electron's `secrets.bin` in the same `v10` AES-GCM layout and key location, so saved keys survive the move.
+- Secrets: `core/crates/storage/src/secrets.rs` reads and writes Electron's `secrets.bin` in the same `v10` AES-GCM layout and key location, so saved keys survive the move.
 - Updates: the release job also writes a bridge `latest.yml` into the `b-N` release, which Electron installs read. See [RELEASING.md](RELEASING.md).
 
 ## House style
