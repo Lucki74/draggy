@@ -1799,6 +1799,8 @@ export interface AppSettings {
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
+  /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
+  favoriteModels?: string[];
 }
 
 declare global {

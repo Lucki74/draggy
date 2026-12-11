@@ -9,6 +9,7 @@ import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
 import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
+import { sanitizeFavoriteModels } from "../providers/favoriteModels";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
@@ -83,6 +84,7 @@ export const defaultSettings: AppSettings = {
   priceRefresh: true,
   autoUpdate: true,
   displayCurrency: "USD",
+  favoriteModels: [],
 };
 
 const DEFAULT_TEXT_SIZE = 13;
@@ -247,6 +249,11 @@ export function loadSettings(): AppSettings {
   if ("hookTrust" in parsed && (typeof parsed.hookTrust !== "object" || parsed.hookTrust === null)) {
     delete parsed.hookTrust;
     migrated = true;
+  }
+  if ("favoriteModels" in parsed) {
+    const favorites = sanitizeFavoriteModels(parsed.favoriteModels);
+    if (JSON.stringify(favorites) !== JSON.stringify(parsed.favoriteModels)) migrated = true;
+    parsed.favoriteModels = favorites;
   }
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
