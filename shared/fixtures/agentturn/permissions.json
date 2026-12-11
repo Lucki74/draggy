@@ -1,0 +1,1798 @@
+{
+  "area": "agentturn",
+  "description": "Whole turns under each permission mode: refusals, the approval answers and grants",
+  "cases": [
+    {
+      "name": "auto mode runs a mutating tool without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "plan mode refuses a mutating tool",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "plan",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Not allowed. This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask mode with nobody to ask refuses",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": [],
+          "canAsk": false
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Not allowed. This changes something outside Draggy, so the user is asked first.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask mode asks again after a once answer",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md.",
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once",
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_1",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            },
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            },
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            },
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval",
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask mode remembers a task answer for the turn without a grant",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md.",
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "task"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_1",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "task",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            },
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask mode keeps a workspace answer as a grant",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md.",
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "workspace"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_1",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "workspace",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            },
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md"
+            }
+          ]
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "grant",
+            "tool": "write_note",
+            "target": "notes/paris.md"
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask mode feeds a refusal back when the user says no",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "I did not save it."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nI did not save it.",
+          "textContent": "I did not save it.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "I did not save it.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a workspace grant from before allows without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md"
+            }
+          ],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    }
+  ]
+}

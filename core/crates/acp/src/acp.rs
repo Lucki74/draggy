@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path};
+use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -19,10 +20,10 @@ use draggy_agent::task_manager::{CancelSignal, Message};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::RunOptions;
+use crate::Options;
 use crate::host::{Asker, STOP_POLL};
-use crate::run::{self, Halt, Outside, Refused, Session};
-use crate::stream::{Decision, Event, Outcome, Report, Sink, printable};
+use crate::session::{self, Halt, Outside, Refused, Session};
+use crate::stream::{Event, Outcome, Report, Sink, printable};
 use crate::tools::{EditorFiles, Tool};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
@@ -135,7 +136,7 @@ struct State {
 }
 
 struct Server<'a> {
-    options: &'a RunOptions,
+    options: &'a Options,
     runtime: Handle,
     peer: Arc<Peer>,
     /// What `initialize` said; `None` until it comes.
@@ -145,8 +146,8 @@ struct Server<'a> {
     runs: Vec<JoinHandle<()>>,
 }
 
-/// Serves the editor until stdin ends. Returns the exit code.
-pub fn serve(options: &RunOptions) -> u8 {
+/// Serves the editor until stdin ends.
+pub fn serve(options: &Options) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -155,7 +156,7 @@ pub fn serve(options: &RunOptions) -> u8 {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("draggy: Could not start the runtime: {error}");
-            return Outcome::Failed.code();
+            return ExitCode::FAILURE;
         }
     };
     let (lines, outgoing) = mpsc::channel::<String>();
@@ -183,7 +184,7 @@ pub fn serve(options: &RunOptions) -> u8 {
     }
     server.shutdown();
     let _ = writer.join();
-    0
+    ExitCode::SUCCESS
 }
 
 /// The only writer of stdout: one message per line, flushed, so nothing else can land between them.
@@ -309,13 +310,12 @@ impl Server<'_> {
         if servers > 0 {
             eprintln!("draggy: MCP servers from the editor are not supported; {servers} ignored.");
         }
-        let session =
-            Session::open(self.options, Some(cwd), self.runtime.clone()).map_err(|refused| {
-                match refused {
-                    Refused::Usage(message) => (INVALID_PARAMS, message),
-                    Refused::Failed(message) => (INTERNAL_ERROR, message),
-                }
-            })?;
+        let session = Session::open(self.options, cwd, self.runtime.clone()).map_err(
+            |refused| match refused {
+                Refused::Usage(message) => (INVALID_PARAMS, message),
+                Refused::Failed(message) => (INTERNAL_ERROR, message),
+            },
+        )?;
         let id = format!("sess_{}", self.sessions.len() + 1);
         self.sessions.insert(
             id.clone(),
@@ -376,7 +376,7 @@ impl Server<'_> {
         self.runs.push(std::thread::spawn(move || {
             // A panic would leave the prompt unanswered and the session busy for good, so it ends the prompt instead.
             let answer = catch_unwind(AssertUnwindSafe(|| {
-                run_prompt(&slot, &peer, files, &text, &halt)
+                run_prompt(&slot, &peer, files, &text, &halt, limit)
             }))
             .unwrap_or_else(|_| {
                 let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -450,6 +450,7 @@ fn run_prompt(
     files: FileAccess,
     text: &str,
     halt: &Halt,
+    limit: Duration,
 ) -> Result<&'static str, String> {
     let (history, grants) = match slot.state.lock() {
         Ok(state) => (state.history.clone(), state.grants.clone()),
@@ -485,10 +486,10 @@ fn run_prompt(
         state.running = None;
         if summary.stop_reason != Outcome::Failed {
             let at = state.history.len();
-            state.history.push(run::message("user", text, at));
+            state.history.push(session::message("user", text, at));
             state
                 .history
-                .push(run::message("assistant", &summary.text, at + 1));
+                .push(session::message("assistant", &summary.text, at + 1));
         }
     }
     match summary.stop_reason {
@@ -496,7 +497,7 @@ fn run_prompt(
         Outcome::Length => Ok("max_tokens"),
         Outcome::MaxTurns => Ok("max_turn_requests"),
         Outcome::Cancelled => Ok("cancelled"),
-        Outcome::Timeout => Err(summary.notice.unwrap_or_else(|| "Timed out.".to_owned())),
+        Outcome::Timeout => Err(format!("Stopped after {} s (--timeout).", limit.as_secs())),
         Outcome::Failed => Err(summary
             .error
             .unwrap_or_else(|| "The turn failed.".to_owned())),
@@ -590,13 +591,8 @@ impl Report for Updates {
                 "sessionUpdate": "agent_thought_chunk",
                 "content": {"type": "text", "text": text},
             }),
-            Event::ToolCall {
-                name, arguments, ..
-            } => self.tool_call(name, arguments),
-            Event::PermissionRequest {
-                decision: Decision::Deny,
-                ..
-            } => {
+            Event::ToolCall { name, arguments } => self.tool_call(name, arguments),
+            Event::PermissionRequest { allowed: false } => {
                 self.current.denied.set(true);
                 return Ok(());
             }
@@ -605,7 +601,7 @@ impl Report for Updates {
                 "toolCallId": *self.current.id.borrow(),
                 "status": "in_progress",
             }),
-            Event::ToolResult { output, failed, .. } => json!({
+            Event::ToolResult { output, failed } => json!({
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": *self.current.id.borrow(),
                 "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },

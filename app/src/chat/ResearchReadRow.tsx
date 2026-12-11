@@ -1,14 +1,14 @@
-import { useState } from "react";
 import SiteBadge from "./SiteBadge";
 import { StepLine } from "./StepLine";
 import { stepView } from "./stepView";
+import { useViewOverride } from "./transcriptView";
 import { hostnameOf } from "../utils";
 import type { ResearchRunView } from "../research/runView";
 import type { SearchStep } from "../types";
 
 /** A page read during research: how many notes it gave, the question they answer, and in verbose the quotes. */
 export function ResearchReadRow({ step, run, verbose, t }: { step: SearchStep; run: ResearchRunView; verbose: boolean; t: (key: string) => string }) {
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  const [clicked, setClicked] = useViewOverride(verbose);
   const url = step.retryUrl ?? "";
   const host = hostnameOf(url).replace(/^www\./i, "");
   const source = run.sources.find((entry) => entry.url === url);

@@ -1,9 +1,12 @@
-//! Handlers for the hardware and runner channels: system specs, the machine report, the disk benchmark and the code
-//! runner's probe. Ports of main.cjs (`get-system-specs`, `hardware:*`), hardwareProbe.cjs and runner.cjs `probe`.
+//! Handlers for the hardware and runner channels: system specs, the machine report, the disk benchmark and the Python
+//! probe. Ports of main.cjs (`get-system-specs`, `hardware:*`), hardwareProbe.cjs and runner.cjs `probe`.
 
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use draggy_engine::command::{ProcessRunner, run_text};
 use draggy_engine::hardware_probe::{BenchContext, BenchRun, FileBench, Progress};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -151,9 +154,55 @@ async fn cancel_benchmark(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ip
     Ok(Value::Bool(engines_of(&app).probe.cancel_benchmark()))
 }
 
-/// Whether Python can run here, found the same way the code runner finds it.
+/// The bundled Python, then real installs on PATH. Windows Store aliases in WindowsApps are never tried.
+fn python_candidates(resource_dir: Option<&Path>, path_var: &OsStr) -> Vec<PathBuf> {
+    let (python, py) = if cfg!(windows) {
+        ("python.exe", "py.exe")
+    } else {
+        ("python3", "python")
+    };
+    let mut found: Vec<PathBuf> = resource_dir
+        .map(|dir| dir.join("python").join(python))
+        .filter(|path| path.is_file())
+        .into_iter()
+        .collect();
+    let dirs: Vec<PathBuf> = std::env::split_paths(path_var)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|dir| {
+            !dir.to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("windowsapps")
+        })
+        .collect();
+    for name in [python, py] {
+        found.extend(
+            dirs.iter()
+                .map(|dir| dir.join(name))
+                .filter(|path| path.is_file()),
+        );
+    }
+    found
+}
+
+/// The first candidate that answers to `--version`, as the runner probe finds it.
+async fn python_program(app: &AppHandle) -> Option<String> {
+    let resource = app.path().resource_dir().ok();
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    for candidate in python_candidates(resource.as_deref(), &path_var) {
+        let program = candidate.to_string_lossy().into_owned();
+        if run_text(&ProcessRunner, &program, &["--version"], 5000)
+            .await
+            .is_some()
+        {
+            return Some(program);
+        }
+    }
+    None
+}
+
+/// Whether Python can run here.
 async fn runner_probe(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let found = super::code_runner::python_program(&app).await;
+    let found = python_program(&app).await;
     Ok(json!({
         "success": true,
         "python": found.is_some(),
@@ -192,6 +241,36 @@ mod tests {
             "linux "
         };
         assert!(runner_platform().starts_with(os), "{}", runner_platform());
+    }
+
+    #[test]
+    fn python_candidates_skip_store_aliases_and_prefer_the_bundle() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let bundle = root.path().join("res");
+        std::fs::create_dir_all(bundle.join("python")).expect("bundle dir");
+        let bundled = bundle.join("python").join(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python3"
+        });
+        std::fs::write(&bundled, "").expect("bundled");
+        let store = root.path().join("Microsoft").join("WindowsApps");
+        let real = root.path().join("Python");
+        for dir in [&store, &real] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        let name = if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python3"
+        };
+        std::fs::write(store.join(name), "").expect("stub");
+        std::fs::write(real.join(name), "").expect("real");
+        let path = std::env::join_paths([store.clone(), real.clone()]).expect("path");
+        let found = python_candidates(Some(&bundle), &path);
+        assert_eq!(found[0], bundled);
+        assert_eq!(found[1], real.join(name));
+        assert!(found.iter().all(|path| !path.starts_with(&store)));
     }
 
     #[test]

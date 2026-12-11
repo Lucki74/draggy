@@ -29,7 +29,7 @@ use crate::prompts::{
     describe_skills, describe_tools_for_prompt, render_memory,
 };
 use crate::repetition::detect_repetition;
-use crate::resume::{SearchStep, build_resume_message, join_continuation};
+use crate::resume::{SearchStep, StepApproval, build_resume_message, join_continuation};
 use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
@@ -891,6 +891,8 @@ pub struct Permission {
     pub grants: Vec<Grant>,
     /// The "Never allow" rules from the Permissions page that hold for this turn.
     pub rules: Vec<PermissionRule>,
+    /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
+    pub host_commands: bool,
 }
 
 /// The context the last pass ended at, as the model counted it. The meter starts from it.
@@ -1473,6 +1475,7 @@ struct Turn<'a> {
     mode: PermissionMode,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
+    host_commands: bool,
     wire: Vec<WireMessage>,
     steps: Vec<SearchStep>,
     events: Batcher,
@@ -1535,13 +1538,14 @@ impl<'a> Turn<'a> {
         parser: ToolParser,
         ports: Ports<'a>,
     ) -> Self {
-        let (mode, grants, rules) = match &request.permission {
+        let (mode, grants, rules, host_commands) = match &request.permission {
             Some(permission) => (
                 permission.mode,
                 permission.grants.clone(),
                 permission.rules.clone(),
+                permission.host_commands,
             ),
-            None => (PermissionMode::Auto, Vec::new(), Vec::new()),
+            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false),
         };
         let steps = request
             .seed
@@ -1569,6 +1573,7 @@ impl<'a> Turn<'a> {
             mode,
             grants,
             rules,
+            host_commands,
             steps,
             events: Batcher::new(BATCH_INTERVAL_MS),
             is_continuation: request.is_continuation,
@@ -1967,6 +1972,13 @@ impl<'a> Turn<'a> {
             }
             if let Some(calls) = chunk.streaming_calls.as_ref() {
                 self.show_live_calls(pass, calls);
+            } else if !self.prepared.native_tools
+                && pass.maybe_tool_call
+                && pass.file_step_id.is_none()
+                && pass.live_calls.first().is_none_or(Option::is_none)
+            {
+                // A call written as text has no stream of its own to read, so it shows as pending.
+                self.show_live_calls(pass, &[StreamingCall::default()]);
             }
 
             if !self.prepared.native_tools && pass.maybe_tool_call {
@@ -2047,10 +2059,7 @@ impl<'a> Turn<'a> {
                 let mut file = step(&id, "create_file", &content, false);
                 file.filename = Some(parsed.filename.unwrap_or_default());
                 file.filepath = Some(String::new());
-                file.extra.insert(
-                    "fileContent".into(),
-                    json!(parsed.content.unwrap_or_default()),
-                );
+                file.file_content = Some(parsed.content.unwrap_or_default());
                 self.push_step(file);
             }
             Some(id) => {
@@ -2059,7 +2068,7 @@ impl<'a> Turn<'a> {
                 self.patch_step(&id, "filename,content,fileContent", |file| {
                     file.filename = Some(filename.clone());
                     file.content = Some(content.clone());
-                    file.extra.insert("fileContent".into(), json!(file_content));
+                    file.file_content = Some(file_content.clone());
                 });
             }
         }
@@ -2363,6 +2372,7 @@ impl<'a> Turn<'a> {
         } else {
             paths_from_args(args)
         };
+        let host_fallback = self.host_commands && annotations.executes;
         let verdict = decide(&PermissionQuery {
             mode: self.mode,
             tool: name,
@@ -2372,20 +2382,30 @@ impl<'a> Turn<'a> {
             shell,
             rules: &self.rules,
             paths: &paths,
+            host_fallback,
         });
         let kind = annotations.executes.then_some("command");
-        let remembered = grants_for(name, target.as_deref(), annotations, shell);
+        // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
+        let remembered = if host_fallback {
+            Vec::new()
+        } else {
+            grants_for(name, target.as_deref(), annotations, shell)
+        };
 
         match verdict.decision {
             Decision::Allow => self.execute(name, args),
             Decision::Deny => {
                 let id = self.next_id();
                 let mut refused = step(&id, "approval", &self.ports.host.text("toolRefused"), true);
-                refused.extra.insert("answer".into(), json!("no"));
-                refused.extra.insert(
-                    "approval".into(),
-                    approval_json(&id, name, target.as_deref(), &verdict, kind, None),
-                );
+                refused.answer = Some("no".into());
+                refused.approval = Some(step_approval(
+                    &id,
+                    name,
+                    target.as_deref(),
+                    &verdict,
+                    kind,
+                    None,
+                ));
                 self.push_step(refused);
                 refusal_for(name, &verdict)
             }
@@ -2423,17 +2443,14 @@ impl<'a> Turn<'a> {
             &self.ports.host.text("approvalNeeded"),
             false,
         );
-        pending.extra.insert(
-            "approval".into(),
-            approval_json(
-                &id,
-                name,
-                target.as_deref(),
-                verdict,
-                kind,
-                kind.map(|_| allows.clone()),
-            ),
-        );
+        pending.approval = Some(step_approval(
+            &id,
+            name,
+            target.as_deref(),
+            verdict,
+            kind,
+            kind.map(|_| allows.clone()),
+        ));
         self.push_step(pending);
         // The card has to be on screen before the answer is awaited.
         let now = self.ports.clock.now_ms();
@@ -2452,7 +2469,7 @@ impl<'a> Turn<'a> {
             return refusal_for(name, verdict);
         };
         self.patch_step(&id, "answer,isComplete", |step| {
-            step.extra.insert("answer".into(), json!(answer.as_str()));
+            step.answer = Some(answer.as_str().into());
             step.is_complete = Some(true);
         });
         self.sync_steps();
@@ -2924,22 +2941,25 @@ fn step(id: &str, kind: &str, content: &str, complete: bool) -> SearchStep {
     }
 }
 
-fn approval_json(
+fn step_approval(
     id: &str,
     tool: &str,
     target: Option<&str>,
     verdict: &Verdict,
     kind: Option<&str>,
     allows: Option<Vec<String>>,
-) -> Value {
-    json!({
+) -> StepApproval {
+    let extra = json!({
         "id": id,
-        "tool": tool,
-        "target": target,
         "reason": verdict.reason,
         "kind": kind,
         "allows": allows,
-    })
+    });
+    StepApproval {
+        tool: tool.to_string(),
+        target: target.map(str::to_string),
+        extra: extra.as_object().cloned().unwrap_or_default(),
+    }
 }
 
 fn non_empty(value: Option<&str>) -> bool {

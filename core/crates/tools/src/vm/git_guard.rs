@@ -997,7 +997,7 @@ mod tests {
     /// Set in the processes `processes_saving_at_once_lose_no_project` starts: the state file and one project.
     const CHILD: &str = "DRAGGY_GIT_STATE_CHILD";
 
-    /// In those processes: five sessions, each planting a repository, as `draggy run` in one project would.
+    /// In those processes: five sessions, each planting a repository, as `draggy acp` sessions in one project would.
     #[test]
     fn one_process_of_many() {
         let Some(paths) = std::env::var_os(CHILD) else {

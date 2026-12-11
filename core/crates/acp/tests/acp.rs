@@ -646,6 +646,123 @@ fn a_command_titled_by_a_path_beside_it_shows_the_command() {
     assert_eq!(editor.finish(), Some(0));
 }
 
+/// The output of each command the agent ran in a prompt, in order.
+#[cfg(not(windows))]
+fn outputs(editor: &Editor) -> Vec<String> {
+    editor
+        .updates("tool_call_update")
+        .iter()
+        .filter_map(|update| {
+            update["content"][0]["content"]["text"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// Without the sandbox every command asks the editor, in every mode but plan, yolo too, and one answer covers one
+/// command. The data folder is empty, so no VM starts whatever this computer has installed.
+#[cfg(not(windows))]
+#[test]
+fn without_the_sandbox_every_command_asks_in_every_mode_but_plan() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    for mode in ["ask", "accept-edits", "yolo"] {
+        let dir = project();
+        let provider = MockProvider::start(vec![
+            Reply::tool_call("run_command", json!({"command": "echo first-ran"})),
+            Reply::tool_call("run_command", json!({"command": "echo second-ran"})),
+            Reply::text("Done."),
+        ]);
+        let mut editor = Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "run_command", "--mode", mode],
+            &[("APPDATA", appdata)],
+        );
+        editor.init(false);
+        let session = editor.session(dir.path());
+        let prompt = editor.prompt(&session, "Run them");
+        let first = editor.until(is_request("session/request_permission"));
+        assert_eq!(kinds(&first), ["allow_once", "reject_once"], "{mode}");
+        editor.answer(&first, select("allow_once"));
+        let second = editor.until(is_request("session/request_permission"));
+        assert_eq!(kinds(&second), ["allow_once", "reject_once"], "{mode}");
+        editor.answer(&second, select("reject_once"));
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+        let ran = outputs(&editor);
+        assert!(ran[0].contains("first-ran"), "{mode}: {ran:?}");
+        assert!(!ran[1].contains("second-ran"), "{mode}: {ran:?}");
+        // Every mode looked for the VM first, and says why commands run on this computer.
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            let told: String = editor
+                .updates("agent_message_chunk")
+                .iter()
+                .filter_map(|update| update["content"]["text"].as_str().map(str::to_owned))
+                .collect();
+            assert!(told.contains("not in the sandbox"), "{mode}: {told}");
+        }
+        assert_eq!(editor.finish(), Some(0));
+    }
+
+    // Plan mode refuses the command without asking: any request from the agent fails `response`.
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "echo ran"})),
+        Reply::text("Understood."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "run_command", "--mode", "plan"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(outputs(&editor)[0].contains("plan mode"));
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// A "Never allow" rule saved in the app refuses a command without the sandbox in yolo, without asking.
+#[cfg(not(windows))]
+#[test]
+fn a_never_allow_rule_refuses_a_command_without_asking_in_yolo() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    let settings = json!({"permissionRules": [
+        {"id": "r", "effect": "deny", "kind": "command", "value": "echo"}
+    ]});
+    draggy_storage::Storage::open(&folder)
+        .expect("storage")
+        .set_value("draggy_settings", &settings.to_string())
+        .expect("settings");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "echo ran"})),
+        Reply::text("Understood."),
+    ]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "run_command", "--mode", "yolo"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(
+        outputs(&editor)[0].contains("blocked"),
+        "{:?}",
+        outputs(&editor)
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
 #[test]
 fn text_from_the_editor_gets_the_checks_a_disk_read_gets() {
     let dir = project();
@@ -714,11 +831,38 @@ fn vm_files_and_launcher() -> Option<(String, String)> {
     found
 }
 
+/// Sets the sandbox up in the data folder `data` from `files`, local copies of the pinned files, as the app would.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn install_from(files: &str, launcher: &str, data: &Path) {
+    use draggy_tools::vm::setup::Download;
+    let dir = data.join("Draggy").join("sandbox").join("vm");
+    #[cfg(target_os = "linux")]
+    let setup = draggy_tools::vm::linux::Setup::new(
+        dir,
+        Some(launcher.into()),
+        std::env::var_os("DRAGGY_KRUN_LIB_DIR").map(Into::into),
+    );
+    #[cfg(target_os = "macos")]
+    let setup = draggy_tools::vm::macos::Setup::new(dir, Some(launcher.into()));
+    let copy = |download: Download, dest: std::path::PathBuf| {
+        let source = Path::new(files).join(&download.file);
+        async move {
+            std::fs::copy(&source, &dest)
+                .map(|_| ())
+                .map_err(|error| format!("{}: {error}", source.display()))
+        }
+    };
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(setup.install(copy))
+        .expect("the sandbox installs");
+}
+
 /// Sets the sandbox up from local copies of the pinned files, then runs one command per mode: the editor allows it in
-/// ask mode and it runs in the VM; in yolo it runs on this computer. Runs only when the VM variables are set.
+/// ask mode, yolo runs it without asking, and both run it in the VM. Runs only when the VM variables are set.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn once_installed_commands_run_in_the_vm_except_in_yolo() {
+fn once_installed_commands_run_in_the_vm_in_every_mode() {
     let Some((files, launcher)) = vm_files_and_launcher() else {
         return;
     };
@@ -728,23 +872,7 @@ fn once_installed_commands_run_in_the_vm_except_in_yolo() {
         (DATA_HOME, data.as_str()),
         ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
     ];
-    let install = spawn_task_blocking(
-        Path::new(env!("CARGO_BIN_EXE_draggy")),
-        &["sandbox".into(), "install".into(), "--from".into(), files],
-        Path::new("."),
-        std::env::vars_os().chain(
-            env.iter()
-                .map(|(name, value)| ((*name).into(), (*value).into())),
-        ),
-    )
-    .expect("start draggy")
-    .wait_with_output()
-    .expect("draggy ran");
-    assert!(
-        install.status.success(),
-        "{}",
-        String::from_utf8_lossy(&install.stderr)
-    );
+    install_from(&files, &launcher, Path::new(&data));
 
     let outside = tempfile::tempdir().expect("temp dir");
     let secret = outside.path().join("secret.txt");
@@ -783,16 +911,17 @@ fn once_installed_commands_run_in_the_vm_except_in_yolo() {
         (output, system)
     };
 
-    let (output, system) = run("ask");
-    assert!(output.contains("Debian GNU/Linux"), "{output}");
-    assert!(output.contains("remember the milk"), "{output}");
-    assert!(output.contains("No such file or directory"), "{output}");
-    assert!(!output.contains("host-only-text"), "{output}");
-    assert!(system.contains("/mnt/project"));
-
-    let (output, system) = run("yolo");
-    assert!(output.contains("host-only-text"), "{output}");
-    assert!(system.contains("not in a sandbox"));
+    for mode in ["ask", "yolo"] {
+        let (output, system) = run(mode);
+        assert!(output.contains("Debian GNU/Linux"), "{mode}: {output}");
+        assert!(output.contains("remember the milk"), "{mode}: {output}");
+        assert!(
+            output.contains("No such file or directory"),
+            "{mode}: {output}"
+        );
+        assert!(!output.contains("host-only-text"), "{mode}: {output}");
+        assert!(system.contains("/mnt/project"), "{mode}");
+    }
 }
 
 #[test]

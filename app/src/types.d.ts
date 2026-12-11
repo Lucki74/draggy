@@ -263,20 +263,6 @@ export interface IndexResult {
   files?: number;
 }
 
-export interface RunCodeResult {
-  success: boolean;
-  error?: string;
-  language?: string;
-  exitCode?: number | null;
-  signal?: string | null;
-  timedOut?: boolean;
-  stdout?: string;
-  stderr?: string;
-  truncated?: boolean;
-  durationMs?: number;
-  files?: string[];
-}
-
 export interface CommandResult {
   success: boolean;
   error?: string;
@@ -1799,6 +1785,8 @@ export interface AppSettings {
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
+  /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
+  favoriteModels?: string[];
 }
 
 declare global {
@@ -2450,11 +2438,6 @@ declare global {
 
       runner: {
         probe: () => Promise<RunnerProbe>;
-        run: (
-          language: string,
-          source: string,
-          timeoutMs?: number,
-        ) => Promise<RunCodeResult>;
       };
 
       updater: {

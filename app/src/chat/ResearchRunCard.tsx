@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "../ui";
 import SiteBadge from "./SiteBadge";
 import { StepLine, linkClass } from "./StepLine";
+import { useViewOverride } from "./transcriptView";
 import { fillComposer } from "./mentions";
 import { hostnameOf } from "../utils";
 import { stopRun } from "../research/session";
@@ -159,7 +160,7 @@ function Coverage({ run }: { run: ResearchRunView }) {
 export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const run = step.researchRun;
   const [now, setNow] = useState(() => Date.now());
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  const [clicked, setClicked] = useViewOverride();
   const live = Boolean(run) && !step.isComplete && run!.endedAt === undefined;
 
   useEffect(() => {

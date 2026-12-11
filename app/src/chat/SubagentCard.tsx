@@ -4,6 +4,7 @@ import { RailContext } from "./railContext";
 import WorkBlock from "./WorkBlock";
 import SubagentChat from "./SubagentChat";
 import { OpenSubagentContext } from "./turnSettings";
+import { useTranscriptView, useViewOverride } from "./transcriptView";
 import { isSubagentRunning, stopSubagent } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
@@ -17,15 +18,16 @@ const VERB_KEY: Record<string, string> = {
 
 const ACTION = "text-[0.75rem] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline";
 
-/** A child agent run as one rail row. Its own steps and summary open on a click, the rest stays folded. */
+/** A child agent run as one rail row. Its own steps and summary open on a click or in Verbose, the rest stays folded. */
 export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
-  const [clicked, setClicked] = useState<boolean | null>(null);
+  const verbose = useTranscriptView() === "verbose";
+  const [clicked, setClicked] = useViewOverride();
   const [viewing, setViewing] = useState(false);
   const openInTurn = useContext(OpenSubagentContext);
   const run = step.subagent;
   if (!run) return null;
   const active = run.status === "running" || run.status === "queued";
-  const open = clicked ?? false;
+  const open = clicked ?? verbose;
   const count = t(run.toolCount === 1 ? "subagentToolCountOne" : "subagentToolCount").replace("{n}", String(run.toolCount));
   const meta = run.readOnly ? `${count} · ${t("subagentReadOnly")}` : `${count} · ${t("subagentCanEdit")}`;
 

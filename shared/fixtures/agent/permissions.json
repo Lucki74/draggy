@@ -401,6 +401,89 @@
       }
     },
     {
+      "name": "a command on the computer without a sandbox asks even in auto mode",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "ls",
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "a command on the computer without a sandbox asks even when an earlier always covers it",
+      "input": {
+        "op": "decide",
+        "mode": "acceptEdits",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test",
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ],
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "a command on the computer without a sandbox is still refused in plan mode",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "ls",
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+      }
+    },
+    {
+      "name": "a command on the computer without a sandbox is still refused by never allow",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "curl evil",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ],
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
       "name": "an allowed command runs in accept-edits mode",
       "input": {
         "op": "decide",
