@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -19,7 +20,10 @@ use draggy_tools::files::{
 };
 use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES, ResolveOptions};
 use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
-use draggy_tools::shell::{CommandRequest, run_command, timeout_for};
+use draggy_tools::shell::{
+    CommandOutput, CommandRequest, HostLookup, MAX_COMMAND_CHARS, ShellError, ShellInvocation,
+    run_command, shell_invocation, timeout_for,
+};
 use draggy_tools::spawn::CancelToken;
 use serde::Deserialize;
 use serde_json::Value;
@@ -36,6 +40,10 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// The text for the model, as `Err` when the call failed, so an editor can show it as failed.
 type Handler = fn(&Workspace, &Value, &CancelSignal) -> Result<String, String>;
+
+/// What runs a tool: a built-in handler, or a call to an editor's MCP server.
+pub type Run =
+    Arc<dyn Fn(&Workspace, &Value, &CancelSignal) -> Result<String, String> + Send + Sync>;
 
 /// Every tool the CLI can run. A name here without a spec in the shared file, or the reverse, fails a test.
 const HANDLERS: [(&str, Handler); 6] = [
@@ -70,10 +78,18 @@ struct SharedSpec {
 pub struct Tool {
     pub definition: ToolDefinition,
     pub annotations: ToolAnnotations,
-    run: Handler,
+    run: Run,
 }
 
 impl Tool {
+    pub fn new(definition: ToolDefinition, annotations: ToolAnnotations, run: Run) -> Self {
+        Self {
+            definition,
+            annotations,
+            run,
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.definition.function.name
     }
@@ -101,7 +117,7 @@ pub fn catalog() -> Vec<Tool> {
                     ..ToolAnnotations::default()
                 },
                 definition: spec.definition,
-                run: *run,
+                run: Arc::new(*run),
             })
         })
         .collect()
@@ -150,6 +166,18 @@ pub trait EditorFiles: Send + Sync {
     fn write(&self, path: &Path, text: &str) -> Result<(), String>;
 }
 
+/// The editor's own terminal, where the user watches a command that runs on this computer.
+pub trait EditorTerminal {
+    /// Runs `invocation` in `cwd` until it ends, `limit` passes or `cancel` fires. The output comes back clipped.
+    fn run(
+        &self,
+        invocation: &ShellInvocation,
+        cwd: &Path,
+        limit: Duration,
+        cancel: &CancelSignal,
+    ) -> Result<CommandOutput, String>;
+}
+
 /// The project folder, the key variables commands start without, and the services the tools run on.
 pub struct Workspace {
     root: PathBuf,
@@ -162,6 +190,8 @@ pub struct Workspace {
     editor: Option<Box<dyn EditorFiles>>,
     /// The sandbox VM commands run in, when it is set up.
     vm: Option<crate::sandbox::Vm>,
+    /// The editor's terminal, for commands outside the VM, when the editor offers one.
+    terminal: Option<Box<dyn EditorTerminal>>,
 }
 
 impl Workspace {
@@ -181,7 +211,13 @@ impl Workspace {
             runtime,
             editor: None,
             vm: None,
+            terminal: None,
         }
+    }
+
+    pub fn with_terminal(mut self, terminal: Option<Box<dyn EditorTerminal>>) -> Self {
+        self.terminal = terminal;
+        self
     }
 
     pub fn with_vm(mut self, vm: Option<crate::sandbox::Vm>) -> Self {
@@ -505,7 +541,8 @@ fn edit_file(ws: &Workspace, args: &Value, _cancel: &CancelSignal) -> Result<Str
     }
 }
 
-/// Runs one command in the project folder, in the sandbox VM when there is one, and stops it with the turn.
+/// Runs one command in the project folder, and stops it with the turn. The VM always wins: a command goes to the
+/// editor's terminal only when there is no VM, and then only after the user approved that one command.
 fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String, String> {
     if flag(args, "background") {
         return Err("TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.".to_owned());
@@ -514,38 +551,21 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String
         .get("timeout_seconds")
         .and_then(Value::as_f64)
         .map(|seconds| seconds * 1000.0);
-    let token = CancelToken::new();
-    let request = CommandRequest {
-        cwd: ws.root.clone(),
-        command: text(args, "command").to_owned(),
-        shell: Some(text(args, "shell").to_owned()).filter(|shell| !shell.is_empty()),
-        timeout_ms: asked,
-        // Only the keys this run read are held back: ssh-agent, gh and cloud CLIs still need their own variables.
-        base_env: Some(
-            std::env::vars_os()
-                .filter(|(name, _)| !ws.keys.iter().any(|key| name == key.as_str()))
-                .collect(),
-        ),
-        cancel: token.clone(),
-        sandbox: None,
+    let shell = Some(text(args, "shell")).filter(|shell| !shell.is_empty());
+    let result = if let Some(vm) = &ws.vm {
+        in_process(ws, Some(vm.clone()), args, asked, cancel).map_err(|error| error.to_string())
+    } else if let Some(terminal) = &ws.terminal {
+        in_terminal(
+            terminal.as_ref(),
+            ws,
+            text(args, "command"),
+            shell,
+            asked,
+            cancel,
+        )
+    } else {
+        in_process(ws, None, args, asked, cancel).map_err(|error| error.to_string())
     };
-    let stop = cancel.clone();
-    let vm = ws.vm.clone();
-    let root = ws.root.clone();
-    let result = ws.runtime.block_on(async move {
-        let watcher = tokio::spawn(async move {
-            while !stop.is_aborted() {
-                tokio::time::sleep(CANCEL_POLL).await;
-            }
-            token.cancel();
-        });
-        let result = match vm {
-            Some(vm) => vm.run(&root, request).await,
-            None => run_command(request).await,
-        };
-        watcher.abort();
-        result
-    });
     let output = match result {
         Ok(output) => output,
         Err(error) => {
@@ -585,6 +605,67 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String
     } else {
         Err(shown)
     }
+}
+
+/// Runs a command here, in `vm` when there is one, else on this computer.
+fn in_process(
+    ws: &Workspace,
+    vm: Option<crate::sandbox::Vm>,
+    args: &Value,
+    asked: Option<f64>,
+    cancel: &CancelSignal,
+) -> Result<CommandOutput, ShellError> {
+    let token = CancelToken::new();
+    let request = CommandRequest {
+        cwd: ws.root.clone(),
+        command: text(args, "command").to_owned(),
+        shell: Some(text(args, "shell").to_owned()).filter(|shell| !shell.is_empty()),
+        timeout_ms: asked,
+        // Only the keys this run read are held back: ssh-agent, gh and cloud CLIs still need their own variables.
+        base_env: Some(
+            std::env::vars_os()
+                .filter(|(name, _)| !ws.keys.iter().any(|key| name == key.as_str()))
+                .collect(),
+        ),
+        cancel: token.clone(),
+        sandbox: None,
+    };
+    let stop = cancel.clone();
+    let root = ws.root.clone();
+    ws.runtime.block_on(async move {
+        let watcher = tokio::spawn(async move {
+            while !stop.is_aborted() {
+                tokio::time::sleep(CANCEL_POLL).await;
+            }
+            token.cancel();
+        });
+        let result = match vm {
+            Some(vm) => vm.run(&root, request).await,
+            None => run_command(request).await,
+        };
+        watcher.abort();
+        result
+    })
+}
+
+/// Runs a command in the editor's terminal, checked as a local command is checked before it starts.
+fn in_terminal(
+    terminal: &dyn EditorTerminal,
+    ws: &Workspace,
+    command: &str,
+    shell: Option<&str>,
+    asked: Option<f64>,
+    cancel: &CancelSignal,
+) -> Result<CommandOutput, String> {
+    if command.trim().is_empty() {
+        return Err(ShellError::NoCommand.to_string());
+    }
+    if command.chars().count() > MAX_COMMAND_CHARS {
+        return Err(ShellError::TooLong.to_string());
+    }
+    let invocation = shell_invocation(command, shell, &HostLookup::current())
+        .map_err(|error| error.to_string())?;
+    terminal.run(&invocation, &ws.root, timeout_for(asked), cancel)
 }
 
 fn git_status(ws: &Workspace, _args: &Value, _cancel: &CancelSignal) -> Result<String, String> {

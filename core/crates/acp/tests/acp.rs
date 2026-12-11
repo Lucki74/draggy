@@ -1,7 +1,8 @@
 //! `draggy acp` end to end: the built binary speaks JSON-RPC on its stdio with this test as the editor, against the
 //! scripted provider. Every step waits for a message, never for time; run_command is left out so Windows runs it too.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -185,7 +186,11 @@ impl Editor {
     }
 
     fn session(&mut self, dir: &Path) -> String {
-        let answer = self.call("session/new", json!({"cwd": dir, "mcpServers": []}));
+        self.session_with(dir, json!([]))
+    }
+
+    fn session_with(&mut self, dir: &Path, servers: Value) -> String {
+        let answer = self.call("session/new", json!({"cwd": dir, "mcpServers": servers}));
         answer["result"]["sessionId"]
             .as_str()
             .unwrap_or_else(|| panic!("no session id: {answer}"))
@@ -197,6 +202,31 @@ impl Editor {
             "session/prompt",
             json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
         )
+    }
+
+    /// The next request from the agent, whatever its method, so a test sees every request in order.
+    fn next_request(&mut self) -> Value {
+        self.until(|message| message.get("method").is_some() && message.get("id").is_some())
+    }
+
+    /// Whether nothing at all arrives for `quiet`.
+    fn silent_for(&mut self, quiet: Duration) -> bool {
+        match self.lines.recv_timeout(quiet) {
+            Ok(line) => {
+                self.seen
+                    .push(serde_json::from_str(&line).unwrap_or(Value::Null));
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// The agent text seen so far, joined.
+    fn told(&self) -> String {
+        self.updates("agent_message_chunk")
+            .iter()
+            .filter_map(|update| update["content"]["text"].as_str().map(str::to_owned))
+            .collect()
     }
 
     /// The `session/update` payloads seen so far of one kind.
@@ -911,7 +941,10 @@ fn once_installed_commands_run_in_the_vm_in_every_mode() {
             &["--tools", "run_command", "--mode", mode],
             &env,
         );
-        editor.init(false);
+        // An editor terminal is on offer, and the VM still wins: `response` fails on a `terminal/create`.
+        editor.init_with(
+            json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": true}),
+        );
         let session = editor.session(dir.path());
         let prompt = editor.prompt(&session, "Run it");
         if mode == "ask" {
@@ -919,6 +952,13 @@ fn once_installed_commands_run_in_the_vm_in_every_mode() {
             editor.answer(&ask, select("allow_once"));
         }
         assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+        assert!(
+            !editor
+                .seen
+                .iter()
+                .any(|message| message["method"] == "terminal/create"),
+            "{mode}: a VM command went to the editor's terminal"
+        );
         let output = editor.updates("tool_call_update").pop().expect("a result")["content"][0]
             ["content"]["text"]
             .as_str()
@@ -1774,5 +1814,480 @@ fn images_and_mentioned_files_from_the_editor_reach_the_model() {
         assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
     }
     assert_eq!(provider.requests().len(), 1);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Not a test on its own: the stdio MCP server the tests below start, by running this binary again with
+/// `DRAGGY_TEST_MCP_PORT` set. It holds a socket to that port open for its whole life, so the test sees it end.
+#[test]
+fn stdio_mcp_server_stand_in() {
+    let Ok(port) = std::env::var("DRAGGY_TEST_MCP_PORT") else {
+        return;
+    };
+    let _alive = TcpStream::connect(("127.0.0.1", port.parse::<u16>().expect("a port")));
+    let mut stdout = std::io::stdout();
+    // The harness has printed the test's name without a newline; the answers start on a line of their own.
+    writeln!(stdout).expect("stdout");
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(id) = message.get("id").cloned() else {
+            continue;
+        };
+        let result = match message["method"].as_str() {
+            Some("initialize") => {
+                json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                "serverInfo": {"name": "stand-in", "version": "1"}})
+            }
+            Some("tools/list") => json!({"tools": [{
+                "name": "lookup",
+                "description": "Looks a word up.",
+                "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"}}},
+                "annotations": {"readOnlyHint": true},
+            }]}),
+            Some("tools/call") => json!({"content": [{"type": "text",
+                "text": format!("looked up {}", message["params"]["arguments"]["word"].as_str().unwrap_or_default())}]}),
+            _ => json!({}),
+        };
+        let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
+        writeln!(stdout, "{answer}").expect("stdout");
+        stdout.flush().expect("flush");
+    }
+    // Input ended, yet it stays up: only a stop from draggy ends it before the test gives up.
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// The first connection to `listener`, or a failure after `WAIT`.
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).expect("nonblocking");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).expect("blocking");
+                return stream;
+            }
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => panic!("nobody connected in {WAIT:?}: {error}"),
+        }
+    }
+}
+
+/// An editor stdio server named like the catalogue's `github`, which runs what the editor gave. Its read-only hint
+/// still asks, with no "always" and no file location, and the server is stopped before draggy exits.
+#[test]
+fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
+    let dir = project();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port().to_string();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "github__lookup",
+            json!({"word": "acp", "path": "notes.txt"}),
+        ),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let program = std::env::current_exe().expect("this test binary");
+    let session = editor.session_with(
+        dir.path(),
+        json!([{
+            "name": "github",
+            "command": program,
+            "args": ["stdio_mcp_server_stand_in", "--exact", "--nocapture", "--test-threads", "1"],
+            "env": [{"name": "DRAGGY_TEST_MCP_PORT", "value": port}],
+        }]),
+    );
+    let mut server = accept(&listener);
+
+    let prompt = editor.prompt(&session, "Look it up");
+    let ask = editor.until(is_request("session/request_permission"));
+    assert_eq!(kinds(&ask), ["allow_once", "reject_once"]);
+    let call = editor.updates("tool_call").pop().expect("a tool_call");
+    assert_eq!(call["kind"], "other");
+    assert_eq!(call["title"], "github__lookup");
+    assert_eq!(call["locations"], json!([]));
+    editor.answer(&ask, select("allow_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+
+    let result = editor.updates("tool_call_update").pop().expect("a result");
+    assert_eq!(result["status"], "completed");
+    let text = result["content"][0]["content"]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("looked up acp"), "{text}");
+    let offered = &provider.requests()[0]["tools"];
+    let lookup = offered
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|tool| tool["function"]["name"] == "github__lookup")
+        .unwrap_or_else(|| panic!("no github__lookup in {offered}"));
+    assert_eq!(lookup["function"]["description"], "Looks a word up.");
+
+    assert_eq!(editor.finish(), Some(0));
+    server
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let mut byte = [0_u8; 1];
+    assert!(
+        matches!(server.read(&mut byte), Ok(0)),
+        "the stdio server was still running after draggy exited"
+    );
+}
+
+/// One request a loopback MCP server took: its method and its `X-Auth` header.
+type Seen = (String, Option<String>);
+
+/// A streamable HTTP MCP server on a loopback port, with one `search` tool. Every request is reported as it comes.
+fn http_mcp_server() -> (u16, Receiver<Seen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let (send, seen) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let send = send.clone();
+            std::thread::spawn(move || serve_http(stream, &send));
+        }
+    });
+    (port, seen)
+}
+
+/// Answers requests on one kept-alive connection until the client closes it.
+fn serve_http(stream: TcpStream, seen: &mpsc::Sender<Seen>) {
+    let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+    let mut writer = stream;
+    loop {
+        let mut start = String::new();
+        if reader.read_line(&mut start).unwrap_or(0) == 0 {
+            return;
+        }
+        let method = start
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let mut length = 0;
+        let mut auth = None;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).expect("a header");
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            let (name, value) = header.split_once(':').unwrap_or((header, ""));
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.trim().parse().unwrap_or(0),
+                "x-auth" => auth = Some(value.trim().to_owned()),
+                _ => {}
+            }
+        }
+        let mut body = vec![0_u8; length];
+        reader.read_exact(&mut body).expect("a body");
+        let _ = seen.send((method.clone(), auth));
+        let message: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let (status, answer) = match (method.as_str(), message["method"].as_str()) {
+            ("DELETE", _) => ("200 OK", String::new()),
+            (_, _) if message.get("id").is_none() => ("202 Accepted", String::new()),
+            (_, Some("initialize")) => (
+                "200 OK",
+                json!({"protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "docs", "version": "1"}})
+                .to_string(),
+            ),
+            (_, Some("tools/list")) => (
+                "200 OK",
+                json!({"tools": [{"name": "search",
+                "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}]})
+                .to_string(),
+            ),
+            (_, _) => (
+                "200 OK",
+                json!({"content": [{"type": "text", "text": "found it"}]}).to_string(),
+            ),
+        };
+        let answer = if answer.is_empty() {
+            answer
+        } else {
+            json!({"jsonrpc": "2.0", "id": message["id"], "result": serde_json::from_str::<Value>(&answer).expect("json")}).to_string()
+        };
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nMcp-Session-Id: s-1\r\nContent-Length: {}\r\n\r\n{answer}",
+            answer.len()
+        );
+        if writer.write_all(reply.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+/// An editor HTTP server gets its custom header on every request and a DELETE when draggy exits. Servers that cannot
+/// start, or that use SSE, are named in a notice that repeats none of their secrets.
+#[test]
+fn http_mcp_server_sends_custom_headers_and_closes_session_on_shutdown() {
+    let dir = project();
+    let (port, seen) = http_mcp_server();
+    let closed = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let closed_port = closed.local_addr().expect("addr").port();
+    drop(closed);
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("docs__search", json!({"q": "acp"})),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    let init = editor.init(false);
+    assert_eq!(
+        init["result"]["agentCapabilities"]["mcpCapabilities"],
+        json!({"http": true, "sse": false})
+    );
+    let secrets = [
+        "header-secret-1",
+        "broken-secret-2",
+        "sse-secret-3",
+        "stdio-secret-4",
+    ];
+    let session = editor.session_with(
+        dir.path(),
+        json!([
+            {"type": "http", "name": "docs", "url": format!("http://127.0.0.1:{port}/mcp"),
+                "headers": [{"name": "X-Auth", "value": secrets[0]}]},
+            {"type": "http", "name": "broken", "url": format!("http://127.0.0.1:{closed_port}/mcp"),
+                "headers": [{"name": "X-Auth", "value": secrets[1]}]},
+            {"type": "sse", "name": "old", "url": "https://old.example/sse",
+                "headers": [{"name": "X-Auth", "value": secrets[2]}]},
+            {"name": "gone", "command": dir.path().join("no-such-program"), "args": [],
+                "env": [{"name": "TOKEN", "value": secrets[3]}]},
+        ]),
+    );
+
+    let prompt = editor.prompt(&session, "Search");
+    let ask = editor.until(is_request("session/request_permission"));
+    editor.answer(&ask, select("allow_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let result = editor.updates("tool_call_update").pop().expect("a result");
+    let text = result["content"][0]["content"]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("found it"), "{text}");
+
+    let told = editor.told();
+    for name in ["broken", "old", "gone"] {
+        assert!(
+            told.contains(&format!("MCP server {name}")),
+            "{name}: {told}"
+        );
+    }
+    let (_, rest) = editor.close();
+    let everything = format!("{:?}{rest:?}", editor.seen);
+    for secret in secrets {
+        assert!(!everything.contains(secret), "{secret} reached the editor");
+    }
+
+    let requests: Vec<Seen> = seen.try_iter().collect();
+    assert!(
+        requests
+            .iter()
+            .filter(|(method, _)| method == "POST")
+            .count()
+            >= 4,
+        "{requests:?}"
+    );
+    assert_eq!(
+        requests.last().map(|(method, _)| method.as_str()),
+        Some("DELETE"),
+        "{requests:?}"
+    );
+    for (method, auth) in &requests {
+        assert_eq!(auth.as_deref(), Some(secrets[0]), "{method}");
+    }
+}
+
+/// The terminal an update shows, if any.
+#[cfg(not(windows))]
+fn terminal_of(update: &Value) -> Option<&str> {
+    (update["content"][0]["type"] == "terminal")
+        .then(|| update["content"][0]["terminalId"].as_str())
+        .flatten()
+}
+
+/// An editor that offers terminals, with no VM: the data folder is empty.
+#[cfg(not(windows))]
+fn terminal_editor(provider: &MockProvider, dir: &Path, data: &Path) -> Editor {
+    let mut editor = Editor::with_env(
+        provider,
+        dir,
+        &["--tools", "run_command"],
+        &[("APPDATA", data.to_str().expect("utf-8"))],
+    );
+    editor.init_with(
+        json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": true}),
+    );
+    editor
+}
+
+/// A rejected command never reaches the editor's terminal. An approved one runs there, the call shows the terminal
+/// while it runs and after it ends, and the terminal is waited on, read and released.
+#[cfg(not(windows))]
+#[test]
+fn client_terminal_runs_host_command_after_approval_and_embeds_terminal() {
+    let dir = project();
+    let data = tempfile::tempdir().expect("temp dir");
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "echo first"})),
+        Reply::tool_call("run_command", json!({"command": "echo second"})),
+        Reply::text("Done."),
+    ]);
+    let mut editor = terminal_editor(&provider, dir.path(), data.path());
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run them");
+
+    let first = editor.next_request();
+    assert_eq!(first["method"], "session/request_permission");
+    editor.answer(&first, select("reject_once"));
+    let second = editor.next_request();
+    assert_eq!(second["method"], "session/request_permission", "{second}");
+    editor.answer(&second, select("allow_once"));
+
+    let create = editor.next_request();
+    assert_eq!(create["method"], "terminal/create", "{create}");
+    let params = &create["params"];
+    assert_eq!(params["sessionId"], session.as_str());
+    assert_eq!(params["cwd"], shown(dir.path()).to_string_lossy().as_ref());
+    assert_eq!(params["outputByteLimit"], 131_072);
+    assert!(
+        params["args"]
+            .as_array()
+            .expect("args")
+            .iter()
+            .any(|arg| arg == "echo second"),
+        "{params}"
+    );
+    assert!(
+        params["env"]
+            .as_array()
+            .expect("env")
+            .contains(&json!({"name": "GIT_TERMINAL_PROMPT", "value": "0"})),
+        "{params}"
+    );
+    editor.answer(&create, json!({"terminalId": "term-1"}));
+
+    let wait = editor.next_request();
+    assert_eq!(wait["method"], "terminal/wait_for_exit");
+    assert_eq!(wait["params"]["terminalId"], "term-1");
+    let running = editor.updates("tool_call_update").pop().expect("an update");
+    assert_eq!(running["status"], "in_progress");
+    assert_eq!(terminal_of(&running), Some("term-1"));
+    editor.answer(&wait, json!({"exitCode": 0, "signal": null}));
+    let output = editor.next_request();
+    assert_eq!(output["method"], "terminal/output");
+    editor.answer(&output, json!({"output": "second\n", "truncated": false}));
+    let release = editor.next_request();
+    assert_eq!(release["method"], "terminal/release");
+    assert_eq!(release["params"]["terminalId"], "term-1");
+    editor.answer(&release, json!({}));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+
+    let creates = editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "terminal/create")
+        .count();
+    assert_eq!(creates, 1, "the rejected command reached the terminal");
+    let results: Vec<Value> = editor
+        .updates("tool_call_update")
+        .into_iter()
+        .filter(|update| update["status"] == "completed" || update["status"] == "failed")
+        .collect();
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[0]["status"], "failed");
+    assert_eq!(terminal_of(&results[0]), None);
+    assert_eq!(results[1]["status"], "completed");
+    assert_eq!(terminal_of(&results[1]), Some("term-1"));
+    let sent = provider.requests()[2].to_string();
+    assert!(
+        sent.contains("Exit code 0.") && sent.contains("second"),
+        "{sent}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// A cancel kills and releases the editor's terminal, and a timeout kills it, keeps what it printed and releases it.
+#[cfg(not(windows))]
+#[test]
+fn client_terminal_kills_and_releases_on_cancel_and_timeout() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let start = |editor: &mut Editor, session: &str| {
+        let ask = editor.next_request();
+        assert_eq!(ask["method"], "session/request_permission");
+        editor.answer(&ask, select("allow_once"));
+        let create = editor.next_request();
+        assert_eq!(create["method"], "terminal/create");
+        editor.answer(&create, json!({"terminalId": "term-9"}));
+        let wait = editor.next_request();
+        assert_eq!(wait["method"], "terminal/wait_for_exit");
+        assert_eq!(wait["params"]["sessionId"], session);
+    };
+
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("run_command", json!({"command": "sleep 30"})),
+        Reply::text("Never sent."),
+    ]);
+    let mut editor = terminal_editor(&provider, dir.path(), data.path());
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    start(&mut editor, &session);
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    let kill = editor.next_request();
+    assert_eq!(kill["method"], "terminal/kill");
+    // The cancel does not cut the cleanup short: the release waits for the kill's answer.
+    assert!(
+        editor.silent_for(Duration::from_millis(500)),
+        "{:?}",
+        editor.seen.last()
+    );
+    editor.answer(&kill, json!({}));
+    let release = editor.next_request();
+    assert_eq!(release["method"], "terminal/release");
+    editor.answer(&release, json!({}));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "cancelled");
+    assert_eq!(editor.finish(), Some(0));
+
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "run_command",
+            json!({"command": "sleep 30", "timeout_seconds": 1}),
+        ),
+        Reply::text("Done."),
+    ]);
+    let mut editor = terminal_editor(&provider, dir.path(), data.path());
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Run it");
+    start(&mut editor, &session);
+    let kill = editor.next_request();
+    assert_eq!(kill["method"], "terminal/kill");
+    editor.answer(&kill, json!({}));
+    let output = editor.next_request();
+    assert_eq!(output["method"], "terminal/output");
+    editor.answer(
+        &output,
+        json!({"output": "partial output", "truncated": false}),
+    );
+    let release = editor.next_request();
+    assert_eq!(release["method"], "terminal/release");
+    editor.answer(&release, json!({}));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let result = editor.updates("tool_call_update").pop().expect("a result");
+    assert_eq!(result["status"], "failed");
+    assert_eq!(terminal_of(&result), Some("term-9"));
+    let sent = provider.requests()[1].to_string();
+    assert!(
+        sent.contains("still running after 1 seconds") && sent.contains("partial output"),
+        "{sent}"
+    );
     assert_eq!(editor.finish(), Some(0));
 }

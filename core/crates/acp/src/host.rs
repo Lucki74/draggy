@@ -35,6 +35,8 @@ pub struct Host {
     asker: Box<dyn Asker>,
     /// Tools that run commands. Their questions offer no "always", since command prefixes cannot be read safely yet.
     commands: Vec<String>,
+    /// Tools of the editor's MCP servers. No "always" either: what such a tool does is only the server's word.
+    server_tools: Vec<String>,
     /// Where those commands run, for their questions: the engine's reason says the user's computer either way.
     place: &'static str,
 }
@@ -44,12 +46,14 @@ impl Host {
         sink: Rc<Sink>,
         asker: Box<dyn Asker>,
         commands: Vec<String>,
+        server_tools: Vec<String>,
         place: &'static str,
     ) -> Self {
         Self {
             sink,
             asker,
             commands,
+            server_tools,
             place,
         }
     }
@@ -66,9 +70,10 @@ impl TurnHost for Host {
     }
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
-        let remembers = !self.commands.contains(&request.tool);
+        let command = self.commands.contains(&request.tool);
+        let remembers = !command && !self.server_tools.contains(&request.tool);
         let mut request = request.clone();
-        if !remembers {
+        if command {
             request.reason = format!(
                 "This runs a command {}, so you are asked first.",
                 self.place

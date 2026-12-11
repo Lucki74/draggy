@@ -18,6 +18,7 @@ path = "src/main.rs"
 base64 = "0.22"
 draggy-agent = { path = "../agent" }
 draggy-diagnostics = { path = "../diagnostics" }
+draggy-mcp = { path = "../mcp" }
 draggy-providers = { path = "../providers" }
 draggy-storage = { path = "../storage" }
 draggy-tools = { path = "../tools" }
@@ -27,8 +28,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Commands and git are async in draggy-tools.
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+# Commands and git are async in draggy-tools; an MCP call races the turn's stop.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # Turns editor file:// URIs into local paths on every OS.
 url = "2"
 zeroize = "1"

@@ -34,9 +34,11 @@ pub struct ServerConfig {
     /// A program on this machine, started as is, for a server that is not an npm package.
     pub command: Option<String>,
     pub cwd: Option<String>,
+    /// Sent on every request to a remote server, such as an editor's own auth header.
+    pub headers: Vec<(String, String)>,
 }
 
-/// The environment values are credentials, so only their names are printed.
+/// The environment and header values are credentials, so only their names are printed.
 impl fmt::Debug for ServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerConfig")
@@ -52,6 +54,14 @@ impl fmt::Debug for ServerConfig {
             .field("arguments", &self.arguments)
             .field("command", &self.command)
             .field("cwd", &self.cwd)
+            .field(
+                "headers",
+                &self
+                    .headers
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -168,6 +178,11 @@ pub fn definition_for(id: &str, config: &ServerConfig) -> Option<Definition> {
     package_definition(id, config)
         .or_else(|| local_definition(id, config))
         .or_else(|| remote_definition(id, config))
+}
+
+/// The definition for a server an editor hands over: a program or a URL, never a catalogue entry of the same name.
+pub fn direct_definition(id: &str, config: &ServerConfig) -> Option<Definition> {
+    local_definition(id, config).or_else(|| remote_definition(id, config))
 }
 
 /// Whether a server is one Draggy reaches over the network.
@@ -375,13 +390,16 @@ mod tests {
         let config: ServerConfig = serde_json::from_value(json!({
             "url": "https://tools.example/mcp",
             "env": {"API_KEY": "sk-live-never-printed"},
+            "headers": [["X-Auth", "header-never-printed"]],
         }))
         .unwrap_or_default();
 
         let printed = format!("{config:?}");
 
         assert!(printed.contains("API_KEY"), "{printed}");
+        assert!(printed.contains("X-Auth"), "{printed}");
         assert!(!printed.contains("sk-live-never-printed"), "{printed}");
+        assert!(!printed.contains("header-never-printed"), "{printed}");
     }
 
     #[test]

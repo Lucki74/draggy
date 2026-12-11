@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::catalogue::{Config as CatalogueConfig, Entry, command_for, missing_requirements};
 use crate::definition::{
     Definition, LocalDefinition, RemoteCredentials, ServerConfig, api_key_headers, definition_for,
+    direct_definition,
 };
 use crate::http::{PROTOCOL_VERSION, Transport, TransportError};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
@@ -532,7 +533,28 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         let Some(definition) = definition_for(id, config) else {
             return failed(id, format!("There is no server called \"{id}\"."));
         };
+        self.launch(id, &definition, config).await
+    }
 
+    /// Starts a server an editor defined, by its program or URL alone, so an id such as `github` never picks up the
+    /// catalogue's server of that name.
+    pub async fn start_direct(&mut self, id: &str, config: &ServerConfig) -> ServerState {
+        self.purge();
+        if let Some(index) = self.position(id) {
+            return self.state_at(index);
+        }
+        let Some(definition) = direct_definition(id, config) else {
+            return failed(id, "The server names no program and no URL.".to_owned());
+        };
+        self.launch(id, &definition, config).await
+    }
+
+    async fn launch(
+        &mut self,
+        id: &str,
+        definition: &Definition,
+        config: &ServerConfig,
+    ) -> ServerState {
         let requirements = definition.requirements();
         let catalogue_config = config.catalogue_config();
         let missing = missing_requirements(Some(&requirements), &catalogue_config);
@@ -541,10 +563,10 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         }
 
         if requirements.transport.as_deref() == Some("http") {
-            return self.start_remote(id, &definition, config).await;
+            return self.start_remote(id, definition, config).await;
         }
 
-        if let Definition::Local(local) = &definition {
+        if let Definition::Local(local) = definition {
             return self.start_local(id, local, &catalogue_config).await;
         }
 
@@ -626,13 +648,15 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         config: &ServerConfig,
     ) -> ServerState {
         let url = definition.url().unwrap_or_default();
+        let mut headers = api_key_headers(&config.env);
+        headers.extend(config.headers.iter().cloned());
         let credentials = RemoteCredentials::new(
             self.http.clone(),
             self.ports.clone(),
             self.log.clone(),
             id,
             &url,
-            api_key_headers(&config.env),
+            headers,
         );
         let transport = Transport::new(self.http.clone(), url, credentials);
 

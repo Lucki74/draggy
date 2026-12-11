@@ -25,9 +25,10 @@ use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
 use crate::host::{Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
+use crate::mcp::{self, McpSession};
 use crate::model::{self, HttpModel, Sampling};
 use crate::stream::{Outcome, Sink, Summary, printable};
-use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
+use crate::tools::{self, CliTools, EditorFiles, EditorTerminal, Tool, Workspace};
 use crate::{Options, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run and offers background tasks.
@@ -178,17 +179,24 @@ pub struct Turn {
     pub grants: Vec<Grant>,
 }
 
-/// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
+/// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files and
+/// terminal.
 pub struct Outside {
     pub sink: Rc<Sink>,
     pub asker: Box<dyn Asker>,
     pub editor: Option<Box<dyn EditorFiles>>,
+    pub terminal: Option<Box<dyn EditorTerminal>>,
 }
 
 impl Session {
-    /// Resolves the provider, the folder and the tools. Only the running app's local API is asked anything before
-    /// the first prompt: which models it has.
-    pub fn open(options: &Options, cwd: &Path, runtime: Handle) -> Result<Self, Refused> {
+    /// Resolves the provider, the folder and the tools, and starts the editor's MCP servers. Only the running app's
+    /// local API is asked anything else before the first prompt: which models it has.
+    pub fn open(
+        options: &Options,
+        cwd: &Path,
+        runtime: Handle,
+        servers: mcp::Asked,
+    ) -> Result<Self, Refused> {
         let connected = connect::connect_default(options)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
         let no_proxy = model::is_loopback(&connected.target.connection.base_url);
@@ -221,7 +229,7 @@ impl Session {
         } else {
             None
         };
-        let offered = if cfg!(windows) && vm.is_none() {
+        let mut offered: Vec<Tool> = if cfg!(windows) && vm.is_none() {
             offered
                 .into_iter()
                 .filter(|tool| !tool.annotations.executes)
@@ -229,6 +237,9 @@ impl Session {
         } else {
             offered
         };
+        // Last, since nothing after it can refuse the session and leave the servers running for nothing.
+        let from_servers = McpSession::start(&runtime, &cwd, servers, &offered, &notices);
+        offered.extend(from_servers);
         let rules = never_allow_rules(&cwd);
         Ok(Self {
             options: options.clone(),
@@ -268,6 +279,7 @@ impl Session {
             sink,
             asker,
             editor,
+            terminal,
         } = outside;
         let native_vision =
             supports_vision(self.connected.target.connection.entry.as_ref(), &turn.model);
@@ -301,13 +313,17 @@ impl Session {
         ];
         let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone())
             .with_editor(editor)
+            .with_terminal(terminal)
             .with_vm(self.vm.clone());
-        let commands = self
-            .offered
-            .iter()
-            .filter(|tool| tool.annotations.executes)
-            .map(|tool| tool.name().to_owned())
-            .collect();
+        let named = |wanted: fn(&Tool) -> bool| {
+            self.offered
+                .iter()
+                .filter(|tool| wanted(tool))
+                .map(|tool| tool.name().to_owned())
+                .collect()
+        };
+        let commands = named(|tool| tool.annotations.executes);
+        let server_tools = named(|tool| tool.annotations.server_hints);
         let failed = Rc::new(RefCell::new(VecDeque::new()));
         let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
         let place = if self.vm.is_some() {
@@ -315,7 +331,7 @@ impl Session {
         } else {
             "on this computer"
         };
-        let mut host = Host::new(Rc::clone(&sink), asker, commands, place);
+        let mut host = Host::new(Rc::clone(&sink), asker, commands, server_tools, place);
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,

@@ -18,6 +18,38 @@
       }
     },
     {
+      "name": "a server's read-only hint asks in plan mode",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "a_tool",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The server says this tool only reads, so the user confirms it first."
+      }
+    },
+    {
+      "name": "a server's read-only hint does not allow on its word in ask mode",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "a_tool",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
+    },
+    {
       "name": "reading the web is allowed in every mode",
       "input": {
         "op": "decide",

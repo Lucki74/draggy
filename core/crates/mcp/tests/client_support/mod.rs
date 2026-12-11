@@ -501,11 +501,11 @@ fn json_response(body: &Value, extra: Vec<(String, String)>) -> Response {
     response(200, headers, body.to_string())
 }
 
-/// The API-key headers and the bearer header, under lowercase names whatever case the client used. Other headers are not recorded.
+/// The API-key headers, the bearer header and an editor's `X-Auth`, under lowercase names whatever case the client used. Other headers are not recorded.
 fn key_headers(headers: &[(String, String)]) -> Value {
     let mut object = Map::new();
     // The bearer header only appears when a token is held, which no fixture does.
-    for name in ["x-consumer-api-key", "x-api-key", "authorization"] {
+    for name in ["x-consumer-api-key", "x-api-key", "authorization", "x-auth"] {
         if let Some((_, value)) = headers
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))

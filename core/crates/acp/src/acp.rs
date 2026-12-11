@@ -8,15 +8,16 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
 use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_tools::shell::{CommandOutput, NON_INTERACTIVE_ENV, ShellInvocation, clip};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
@@ -26,8 +27,8 @@ use crate::prompt::{self, Prompt};
 use crate::session::{self, Halt, Outside, Refused, Session, Turn};
 use crate::store::{Saved, Store};
 use crate::stream::{Event, Outcome, Report, Sink, printable};
-use crate::tools::{EditorFiles, Tool};
-use crate::{MODES, Options, mode_id, mode_of};
+use crate::tools::{EditorFiles, EditorTerminal, Tool};
+use crate::{MODES, Options, mcp, mode_id, mode_of};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -42,6 +43,10 @@ const RESOURCE_NOT_FOUND: i64 = -32002;
 const AUTH_REQUIRED: i64 = -32000;
 /// The one auth method: the editor runs `draggy acp --setup` in a terminal, then calls `authenticate`.
 const AUTH_METHOD_ID: &str = "draggy-setup";
+/// How long killing or releasing an editor terminal may take. A cancel does not cut it short, so nothing is left behind.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How much of a command's output the editor keeps for us, about four times what the model is shown.
+const OUTPUT_BYTE_LIMIT: u64 = 131_072;
 
 /// What the editor sent back for one of our requests: its result, or its error object.
 type Answer = Result<Value, Value>;
@@ -50,7 +55,17 @@ type Answer = Result<Value, Value>;
 struct Peer {
     out: Mutex<Option<Sender<String>>>,
     pending: Mutex<HashMap<u64, Sender<Answer>>>,
+    /// Set when stdin ends, under the `pending` lock, so no request waits on an editor that is gone.
+    closed: AtomicBool,
     next: AtomicU64,
+}
+
+/// Why a request ended without an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unanswered {
+    Cancelled,
+    TimedOut,
+    Closed,
 }
 
 impl Peer {
@@ -81,12 +96,48 @@ impl Peer {
 
     /// Asks the editor and waits. `None` when the turn stopped first or the editor went away.
     fn request(&self, method: &str, params: Value, cancel: &CancelSignal) -> Option<Answer> {
+        self.ask(method, params, Some(cancel), None).ok()
+    }
+
+    /// Asks the editor and waits until it answers, the turn stops, or `deadline` passes.
+    fn request_until(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: &CancelSignal,
+        deadline: Instant,
+    ) -> Result<Answer, Unanswered> {
+        self.ask(method, params, Some(cancel), Some(deadline))
+    }
+
+    /// Asks the editor to clean up and waits a short while, through a cancel, since that is when cleanup matters.
+    fn request_cleanup(&self, method: &str, params: Value) -> Option<Answer> {
+        self.ask(method, params, None, Some(Instant::now() + CLEANUP_TIMEOUT))
+            .ok()
+    }
+
+    fn ask(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: Option<&CancelSignal>,
+        deadline: Option<Instant>,
+    ) -> Result<Answer, Unanswered> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, answer) = mpsc::channel();
-        self.pending.lock().ok()?.insert(id, send);
+        {
+            let mut pending = self.pending.lock().map_err(|_| Unanswered::Closed)?;
+            if self.closed.load(Ordering::Relaxed) {
+                return Err(Unanswered::Closed);
+            }
+            pending.insert(id, send);
+        }
         let sent =
             self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        let answer = sent.ok().and_then(|()| wait(&answer, cancel));
+        let answer = match sent {
+            Ok(()) => wait(&answer, cancel, deadline),
+            Err(_) => Err(Unanswered::Closed),
+        };
         if let Ok(mut pending) = self.pending.lock() {
             pending.remove(&id);
         }
@@ -101,29 +152,42 @@ impl Peer {
         }
     }
 
-    /// Stdin ended: nothing more will be answered, so every wait ends now.
+    /// Stdin ended: nothing more will be answered, so every wait ends now and no new one starts.
     fn close(&self) {
         if let Ok(mut pending) = self.pending.lock() {
+            self.closed.store(true, Ordering::Relaxed);
             pending.clear();
         }
     }
 }
 
-fn wait(answer: &Receiver<Answer>, cancel: &CancelSignal) -> Option<Answer> {
+fn wait(
+    answer: &Receiver<Answer>,
+    cancel: Option<&CancelSignal>,
+    deadline: Option<Instant>,
+) -> Result<Answer, Unanswered> {
     loop {
         match answer.recv_timeout(STOP_POLL) {
-            Ok(answer) => return Some(answer),
-            Err(RecvTimeoutError::Timeout) if !cancel.is_aborted() => {}
-            Err(_) => return None,
+            Ok(answer) => return Ok(answer),
+            Err(RecvTimeoutError::Disconnected) => return Err(Unanswered::Closed),
+            Err(RecvTimeoutError::Timeout) => {
+                if cancel.is_some_and(CancelSignal::is_aborted) {
+                    return Err(Unanswered::Cancelled);
+                }
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    return Err(Unanswered::TimedOut);
+                }
+            }
         }
     }
 }
 
-/// Which file methods the editor said it serves in `initialize`.
+/// What the editor said in `initialize` that it can do for us.
 #[derive(Debug, Clone, Copy, Default)]
-struct FileAccess {
-    read: bool,
-    write: bool,
+struct ClientCaps {
+    read_file: bool,
+    write_file: bool,
+    terminal: bool,
 }
 
 /// One session: its setup, the conversation so far, its model and mode, the grants its "always" answers made, and the
@@ -151,7 +215,7 @@ struct Server<'a> {
     runtime: Handle,
     peer: Arc<Peer>,
     /// What `initialize` said; `None` until it comes.
-    files: Option<FileAccess>,
+    caps: Option<ClientCaps>,
     /// Every session since the start, new or loaded; none is ever removed.
     sessions: HashMap<String, Arc<Slot>>,
     store: Arc<Store>,
@@ -179,9 +243,10 @@ pub fn serve(options: &Options) -> ExitCode {
         peer: Arc::new(Peer {
             out: Mutex::new(Some(lines)),
             pending: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
             next: AtomicU64::new(1),
         }),
-        files: None,
+        caps: None,
         sessions: HashMap::new(),
         store: Arc::new(Store::new(connect::data_dir().as_deref())),
         runs: Vec::new(),
@@ -257,7 +322,7 @@ impl Server<'_> {
     fn request(&mut self, id: &Value, method: &str, params: &Value) {
         let answered = match method {
             "initialize" => Ok(self.initialize(params)),
-            _ if self.files.is_none() => Err((
+            _ if self.caps.is_none() => Err((
                 INVALID_REQUEST,
                 "Send initialize before anything else.".to_owned(),
             )),
@@ -290,10 +355,11 @@ impl Server<'_> {
     }
 
     fn initialize(&mut self, params: &Value) -> Value {
-        let fs = &params["clientCapabilities"]["fs"];
-        self.files = Some(FileAccess {
-            read: fs["readTextFile"].as_bool() == Some(true),
-            write: fs["writeTextFile"].as_bool() == Some(true),
+        let client = &params["clientCapabilities"];
+        self.caps = Some(ClientCaps {
+            read_file: client["fs"]["readTextFile"].as_bool() == Some(true),
+            write_file: client["fs"]["writeTextFile"].as_bool() == Some(true),
+            terminal: client["terminal"].as_bool() == Some(true),
         });
         // ACP lets an agent offer a terminal auth method only to a client that says it can run one.
         let auth_methods = if params["clientCapabilities"]["auth"]["terminal"].as_bool()
@@ -314,7 +380,7 @@ impl Server<'_> {
             "agentCapabilities": {
                 "loadSession": true,
                 "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
-                "mcpCapabilities": {"http": false, "sse": false},
+                "mcpCapabilities": {"http": true, "sse": false},
             },
             "authMethods": auth_methods,
             "agentInfo": {"name": "draggy", "title": "Draggy", "version": crate::version()},
@@ -421,15 +487,13 @@ impl Server<'_> {
     /// Sets up a session in the folder `method` names.
     fn open(&self, params: &Value, method: &str) -> Result<Session, (i64, String)> {
         let cwd = folder(params, method)?;
-        // The spec has no way to refuse stdio MCP servers, so they are left unused and the log says so.
-        let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
-        if servers > 0 {
-            eprintln!("draggy: MCP servers from the editor are not supported; {servers} ignored.");
-        }
-        Session::open(self.options, cwd, self.runtime.clone()).map_err(|refused| match refused {
-            Refused::AuthRequired(message) => (AUTH_REQUIRED, message),
-            Refused::Usage(message) => (INVALID_PARAMS, message),
-            Refused::Failed(message) => (INTERNAL_ERROR, message),
+        let servers = mcp::parse(&params["mcpServers"]).map_err(|error| (INVALID_PARAMS, error))?;
+        Session::open(self.options, cwd, self.runtime.clone(), servers).map_err(|refused| {
+            match refused {
+                Refused::AuthRequired(message) => (AUTH_REQUIRED, message),
+                Refused::Usage(message) => (INVALID_PARAMS, message),
+                Refused::Failed(message) => (INTERNAL_ERROR, message),
+            }
         })
     }
 
@@ -521,13 +585,13 @@ impl Server<'_> {
         });
         let peer = Arc::clone(&self.peer);
         let store = Arc::clone(&self.store);
-        let files = self.files.unwrap_or_default();
+        let caps = self.caps.unwrap_or_default();
         let id = id.clone();
         self.runs.retain(|run| !run.is_finished());
         self.runs.push(std::thread::spawn(move || {
             // A panic would leave the prompt unanswered and the session busy for good, so it ends the prompt instead.
             let answer = catch_unwind(AssertUnwindSafe(|| {
-                run_prompt(&slot, &peer, &store, files, asked, &halt, limit)
+                run_prompt(&slot, &peer, &store, caps, asked, &halt, limit)
             }))
             .unwrap_or_else(|_| {
                 let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -542,7 +606,7 @@ impl Server<'_> {
         }));
     }
 
-    /// Stdin ended: every run stops, every wait on the editor ends, and the writer drains.
+    /// Stdin ended: every run stops, every wait on the editor ends, the editor's MCP servers stop, and the writer drains.
     fn shutdown(&mut self) {
         for slot in self.sessions.values() {
             let running = slot
@@ -558,6 +622,8 @@ impl Server<'_> {
         for run in self.runs.drain(..) {
             let _ = run.join();
         }
+        // Each session's MCP servers stop as it drops: stdio children end and HTTP sessions are closed.
+        self.sessions.clear();
         if let Ok(mut out) = self.peer.out.lock() {
             out.take();
         }
@@ -632,7 +698,7 @@ fn run_prompt(
     slot: &Arc<Slot>,
     peer: &Arc<Peer>,
     store: &Store,
-    files: FileAccess,
+    caps: ClientCaps,
     asked: Prompt,
     halt: &Halt,
     limit: Duration,
@@ -653,7 +719,7 @@ fn run_prompt(
     let editor = Editor {
         peer: Arc::clone(peer),
         session: slot.id.clone(),
-        files,
+        caps,
         cancel: halt.cancel.clone(),
     };
     let outside = Outside {
@@ -668,9 +734,16 @@ fn run_prompt(
         asker: Box::new(Permissions {
             editor: editor.clone(),
             slot: Arc::clone(slot),
-            current,
+            current: Rc::clone(&current),
         }),
-        editor: (files.read || files.write).then(|| Box::new(editor) as Box<dyn EditorFiles>),
+        terminal: caps.terminal.then(|| {
+            Box::new(Terminal {
+                editor: editor.clone(),
+                current,
+            }) as Box<dyn EditorTerminal>
+        }),
+        editor: (caps.read_file || caps.write_file)
+            .then(|| Box::new(editor) as Box<dyn EditorFiles>),
     };
     // What opening the session printed, such as where commands run; stderr alone may never reach the user.
     let _ = send_notices(peer, slot);
@@ -722,6 +795,8 @@ fn send_notices(peer: &Peer, slot: &Slot) -> io::Result<()> {
 struct Current {
     ids: RefCell<VecDeque<String>>,
     denied: Cell<bool>,
+    /// The editor terminal the call ran in, which its updates keep showing after it is released.
+    terminal: RefCell<Option<String>>,
 }
 
 /// Sends a turn's events to the editor as `session/update` notifications.
@@ -747,18 +822,23 @@ impl Updates {
         );
         self.current.ids.borrow_mut().push_back(id.clone());
         self.current.denied.set(false);
+        self.current.terminal.replace(None);
         let kind = match self.tool(name).map(|tool| tool.annotations) {
+            Some(flags) if flags.server_hints => "other",
             Some(flags) if flags.executes => "execute",
             Some(flags) if flags.read_only => "read",
             Some(_) => "edit",
             None => "other",
         };
-        // A command runs `command`, so a `path` beside it must not title or locate the call.
-        let path = (kind != "execute")
+        // Only a file tool is about its `path`: a command runs `command`, and a server tool's arguments are its own.
+        let path = matches!(kind, "read" | "edit")
             .then(|| arguments["path"].as_str())
             .flatten()
             .filter(|path| !path.is_empty());
-        let target = path.or_else(|| arguments["command"].as_str());
+        let command = (kind == "execute")
+            .then(|| arguments["command"].as_str())
+            .flatten();
+        let target = path.or(command);
         let title = target.map_or_else(
             || name.to_owned(),
             |target| format!("{name} {}", printable(target)),
@@ -800,12 +880,21 @@ impl Report for Updates {
                 "toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default(),
                 "status": "in_progress",
             }),
-            Event::ToolResult { output, failed } => json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": self.current.ids.borrow_mut().pop_front().unwrap_or_default(),
-                "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },
-                "content": [{"type": "content", "content": {"type": "text", "text": output}}],
-            }),
+            Event::ToolResult { output, failed } => {
+                // A command that ran in the editor's terminal keeps showing it there.
+                let content = match self.current.terminal.borrow().as_deref() {
+                    Some(terminal) => json!([{"type": "terminal", "terminalId": terminal}]),
+                    None => {
+                        json!([{"type": "content", "content": {"type": "text", "text": output}}])
+                    }
+                };
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": self.current.ids.borrow_mut().pop_front().unwrap_or_default(),
+                    "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },
+                    "content": content,
+                })
+            }
             _ => return Ok(()),
         };
         self.peer.notify(
@@ -899,30 +988,33 @@ fn inside(folder: &Path, target: &str) -> bool {
 struct Editor {
     peer: Arc<Peer>,
     session: String,
-    files: FileAccess,
+    caps: ClientCaps,
     cancel: CancelSignal,
 }
 
 impl Editor {
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         match self.peer.request(method, params, &self.cancel) {
-            Some(Ok(result)) => Ok(result),
-            Some(Err(error)) => Err(format!(
-                "The editor refused: {}",
-                error["message"].as_str().unwrap_or("no reason given")
-            )),
+            Some(answer) => answer.map_err(|error| refused(&error)),
             None => Err("The turn was stopped before the editor answered.".to_owned()),
         }
     }
 }
 
+fn refused(error: &Value) -> String {
+    format!(
+        "The editor refused: {}",
+        error["message"].as_str().unwrap_or("no reason given")
+    )
+}
+
 impl EditorFiles for Editor {
     fn can_read(&self) -> bool {
-        self.files.read
+        self.caps.read_file
     }
 
     fn can_write(&self) -> bool {
-        self.files.write
+        self.caps.write_file
     }
 
     fn read(&self, path: &Path) -> Result<String, String> {
@@ -942,5 +1034,114 @@ impl EditorFiles for Editor {
             json!({"sessionId": self.session, "path": path.to_string_lossy(), "content": text}),
         )
         .map(|_| ())
+    }
+}
+
+/// The editor's terminal, used only for commands outside the VM that the user approved one by one.
+struct Terminal {
+    editor: Editor,
+    current: Rc<Current>,
+}
+
+impl EditorTerminal for Terminal {
+    /// Creates the terminal, shows it on the call at once, waits for the exit, and always releases it. A timeout or a
+    /// cancel kills the command first.
+    fn run(
+        &self,
+        invocation: &ShellInvocation,
+        cwd: &Path,
+        limit: Duration,
+        cancel: &CancelSignal,
+    ) -> Result<CommandOutput, String> {
+        let started = Instant::now();
+        let peer = &self.editor.peer;
+        let session = &self.editor.session;
+        let env: Vec<Value> = NON_INTERACTIVE_ENV
+            .iter()
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect();
+        let created = self.editor.call(
+            "terminal/create",
+            json!({
+                "sessionId": session,
+                "command": invocation.file.to_string_lossy(),
+                "args": invocation.args,
+                "cwd": cwd.to_string_lossy(),
+                "env": env,
+                "outputByteLimit": OUTPUT_BYTE_LIMIT,
+            }),
+        )?;
+        let id = created["terminalId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("The editor sent no terminal id.")?
+            .to_owned();
+        self.current.terminal.replace(Some(id.clone()));
+        let _ = peer.notify(
+            "session/update",
+            json!({"sessionId": session, "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default(),
+                "status": "in_progress",
+                "content": [{"type": "terminal", "terminalId": id}],
+            }}),
+        );
+        let terminal = json!({"sessionId": session, "terminalId": id});
+        let waited = peer.request_until(
+            "terminal/wait_for_exit",
+            terminal.clone(),
+            cancel,
+            started + limit,
+        );
+        let ended = match waited {
+            Ok(Ok(exit)) => Ok((exit, false)),
+            Ok(Err(error)) => Err(refused(&error)),
+            Err(Unanswered::TimedOut) => {
+                peer.request_cleanup("terminal/kill", terminal.clone());
+                Ok((Value::Null, true))
+            }
+            Err(Unanswered::Cancelled | Unanswered::Closed) => {
+                peer.request_cleanup("terminal/kill", terminal.clone());
+                peer.request_cleanup("terminal/release", terminal);
+                return Ok(stopped(invocation, started));
+            }
+        };
+        let printed = match &ended {
+            Ok(_) => peer.request_cleanup("terminal/output", terminal.clone()),
+            Err(_) => None,
+        };
+        peer.request_cleanup("terminal/release", terminal);
+        let (exit, timed_out) = ended?;
+        let printed = printed.and_then(Result::ok).unwrap_or(Value::Null);
+        let shown = clip(printed["output"].as_str().unwrap_or_default());
+        let exit_code = exit["exitCode"]
+            .as_i64()
+            .and_then(|code| i32::try_from(code).ok());
+        Ok(CommandOutput {
+            success: exit_code == Some(0) && !timed_out,
+            exit_code: exit_code.filter(|_| !timed_out),
+            signal: exit["signal"].as_str().map(str::to_owned),
+            timed_out,
+            cancelled: false,
+            output: shown.text,
+            truncated: shown.truncated || printed["truncated"].as_bool() == Some(true),
+            shell: invocation.shell.clone(),
+            duration: started.elapsed(),
+        })
+    }
+}
+
+/// A command the turn stopped before it ended.
+fn stopped(invocation: &ShellInvocation, started: Instant) -> CommandOutput {
+    CommandOutput {
+        success: false,
+        exit_code: None,
+        signal: None,
+        timed_out: false,
+        cancelled: true,
+        output: String::new(),
+        truncated: false,
+        shell: invocation.shell.clone(),
+        duration: started.elapsed(),
     }
 }
