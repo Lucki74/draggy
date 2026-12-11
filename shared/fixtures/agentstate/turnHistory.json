@@ -1,0 +1,2967 @@
+{
+  "area": "turnHistory",
+  "cases": [
+    {
+      "name": "the shown slot is the newest unless a kept version is picked",
+      "input": {
+        "op": "shownSlot",
+        "messages": [
+          {
+            "id": "u",
+            "role": "user",
+            "content": "plain"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 5,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 1,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ]
+      },
+      "expected": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "an older reply shows its own fields and drops the newest one's flags",
+      "input": {
+        "op": "shownMessage",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "old reply",
+          "textContent": "old reply",
+          "steps": [],
+          "versions": [
+            {
+              "content": "old reply",
+              "textContent": "old reply",
+              "steps": [],
+              "failed": true,
+              "error": "boom",
+              "tail": [
+                {
+                  "id": "t1",
+                  "role": "user",
+                  "content": "old follow up"
+                },
+                {
+                  "id": "t2",
+                  "role": "assistant",
+                  "content": "old answer",
+                  "textContent": "old answer",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 0,
+          "tail": [
+            {
+              "id": "n1",
+              "role": "user",
+              "content": "new follow up"
+            }
+          ],
+          "failed": true,
+          "error": "boom"
+        }
+      ]
+    },
+    {
+      "name": "an older user version shows its files or keeps the message's",
+      "input": {
+        "op": "shownMessage",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "edited",
+            "attachments": [
+              {
+                "name": "b.txt",
+                "type": "text",
+                "content": "B"
+              }
+            ],
+            "versions": [
+              {
+                "content": "original",
+                "attachments": [
+                  {
+                    "name": "a.txt",
+                    "type": "text",
+                    "content": "A"
+                  }
+                ],
+                "tail": [
+                  {
+                    "id": "x",
+                    "role": "assistant",
+                    "content": "x",
+                    "textContent": "x",
+                    "steps": []
+                  }
+                ]
+              },
+              {
+                "content": "middle",
+                "tail": []
+              }
+            ],
+            "currentVersionIndex": 1
+          },
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "edited",
+            "attachments": [
+              {
+                "name": "b.txt",
+                "type": "text",
+                "content": "B"
+              }
+            ],
+            "versions": [
+              {
+                "content": "original",
+                "attachments": [
+                  {
+                    "name": "a.txt",
+                    "type": "text",
+                    "content": "A"
+                  }
+                ],
+                "tail": [
+                  {
+                    "id": "x",
+                    "role": "assistant",
+                    "content": "x",
+                    "textContent": "x",
+                    "steps": []
+                  }
+                ]
+              },
+              {
+                "content": "middle",
+                "tail": []
+              }
+            ],
+            "currentVersionIndex": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "middle",
+          "attachments": [
+            {
+              "name": "b.txt",
+              "type": "text",
+              "content": "B"
+            }
+          ],
+          "versions": [
+            {
+              "content": "original",
+              "attachments": [
+                {
+                  "name": "a.txt",
+                  "type": "text",
+                  "content": "A"
+                }
+              ],
+              "tail": [
+                {
+                  "id": "x",
+                  "role": "assistant",
+                  "content": "x",
+                  "textContent": "x",
+                  "steps": []
+                }
+              ]
+            },
+            {
+              "content": "middle",
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 1
+        },
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "original",
+          "attachments": [
+            {
+              "name": "a.txt",
+              "type": "text",
+              "content": "A"
+            }
+          ],
+          "versions": [
+            {
+              "content": "original",
+              "attachments": [
+                {
+                  "name": "a.txt",
+                  "type": "text",
+                  "content": "A"
+                }
+              ],
+              "tail": [
+                {
+                  "id": "x",
+                  "role": "assistant",
+                  "content": "x",
+                  "textContent": "x",
+                  "steps": []
+                }
+              ]
+            },
+            {
+              "content": "middle",
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 0
+        }
+      ]
+    },
+    {
+      "name": "retrying a user message gives nothing",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "retrying past the end gives nothing",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 9
+      },
+      "expected": null
+    },
+    {
+      "name": "retrying the last reply keeps it as a version and starts blank",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 3
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "one",
+          "textContent": "one",
+          "steps": [],
+          "thinkingContent": "hmm",
+          "thoughtTime": 2,
+          "metrics": {
+            "tokens": 5
+          },
+          "provider_state": {
+            "thread": "t1"
+          },
+          "toolResults": [
+            "r"
+          ]
+        },
+        {
+          "id": "u2",
+          "role": "user",
+          "content": "second"
+        },
+        {
+          "id": "a2",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "two",
+              "textContent": "two",
+              "steps": [],
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "retrying an earlier reply stashes what followed with it",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "one",
+              "thinkingContent": "hmm",
+              "textContent": "one",
+              "thoughtTime": 2,
+              "steps": [],
+              "metrics": {
+                "tokens": 5
+              },
+              "provider_state": {
+                "thread": "t1"
+              },
+              "toolResults": [
+                "r"
+              ],
+              "tail": [
+                {
+                  "id": "u2",
+                  "role": "user",
+                  "content": "second"
+                },
+                {
+                  "id": "a2",
+                  "role": "assistant",
+                  "content": "two",
+                  "textContent": "two",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "a failed reply that wrote nothing is not kept as a version",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "",
+            "textContent": "",
+            "steps": [],
+            "failed": true,
+            "error": "network down",
+            "errorKind": "network"
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [],
+          "currentVersionIndex": 0
+        }
+      ]
+    },
+    {
+      "name": "a stopped reply with steps is kept",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s-tool_result",
+                "type": "tool_result",
+                "content": "tool_result",
+                "isComplete": true
+              }
+            ],
+            "stopped": true
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "",
+              "textContent": "",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true
+                }
+              ],
+              "stopped": true,
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "the oldest of too many versions goes",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "newest",
+            "textContent": "newest",
+            "steps": [],
+            "versions": [
+              {
+                "content": "v0",
+                "textContent": "v0",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v1",
+                "textContent": "v1",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v2",
+                "textContent": "v2",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v3",
+                "textContent": "v3",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v4",
+                "textContent": "v4",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v5",
+                "textContent": "v5",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v6",
+                "textContent": "v6",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v7",
+                "textContent": "v7",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v8",
+                "textContent": "v8",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v9",
+                "textContent": "v9",
+                "steps": [],
+                "tail": []
+              }
+            ],
+            "currentVersionIndex": 10
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "v1",
+              "textContent": "v1",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v2",
+              "textContent": "v2",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v3",
+              "textContent": "v3",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v4",
+              "textContent": "v4",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v5",
+              "textContent": "v5",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v6",
+              "textContent": "v6",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v7",
+              "textContent": "v7",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v8",
+              "textContent": "v8",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "v9",
+              "textContent": "v9",
+              "steps": [],
+              "tail": []
+            },
+            {
+              "content": "newest",
+              "textContent": "newest",
+              "steps": [],
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 10
+        }
+      ]
+    },
+    {
+      "name": "retrying while an older version is shown keeps the newest's tail",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "old reply",
+              "textContent": "old reply",
+              "steps": [],
+              "failed": true,
+              "error": "boom",
+              "tail": []
+            },
+            {
+              "content": "new reply",
+              "textContent": "new reply",
+              "steps": [],
+              "stopped": true,
+              "cut": true,
+              "tail": [
+                {
+                  "id": "n1",
+                  "role": "user",
+                  "content": "new follow up"
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 2
+        }
+      ]
+    },
+    {
+      "name": "editing a reply gives nothing",
+      "input": {
+        "op": "editAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 1,
+        "content": "x"
+      },
+      "expected": null
+    },
+    {
+      "name": "editing the first question keeps the old wording and what followed",
+      "input": {
+        "op": "editAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 0,
+        "content": "first, reworded"
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first, reworded",
+          "versions": [
+            {
+              "content": "first",
+              "tail": [
+                {
+                  "id": "a1",
+                  "role": "assistant",
+                  "content": "one",
+                  "textContent": "one",
+                  "steps": [],
+                  "thinkingContent": "hmm",
+                  "thoughtTime": 2,
+                  "metrics": {
+                    "tokens": 5
+                  },
+                  "provider_state": {
+                    "thread": "t1"
+                  },
+                  "toolResults": [
+                    "r"
+                  ]
+                },
+                {
+                  "id": "u2",
+                  "role": "user",
+                  "content": "second"
+                },
+                {
+                  "id": "a2",
+                  "role": "assistant",
+                  "content": "two",
+                  "textContent": "two",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "editing a question with files keeps its files in the version",
+      "input": {
+        "op": "editAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "see file",
+            "attachments": [
+              {
+                "name": "a.txt",
+                "type": "text",
+                "content": "A"
+              }
+            ]
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "ok",
+            "textContent": "ok",
+            "steps": []
+          }
+        ],
+        "index": 0,
+        "content": "see this file"
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "see this file",
+          "attachments": [
+            {
+              "name": "a.txt",
+              "type": "text",
+              "content": "A"
+            }
+          ],
+          "versions": [
+            {
+              "content": "see file",
+              "attachments": [
+                {
+                  "name": "a.txt",
+                  "type": "text",
+                  "content": "A"
+                }
+              ],
+              "tail": [
+                {
+                  "id": "a1",
+                  "role": "assistant",
+                  "content": "ok",
+                  "textContent": "ok",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "switching to an older reply brings back its conversation",
+      "input": {
+        "op": "switchAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          },
+          {
+            "id": "n1",
+            "role": "user",
+            "content": "new follow up"
+          }
+        ],
+        "index": 1,
+        "slot": 0
+      },
+      "expected": {
+        "changed": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          },
+          {
+            "id": "n1",
+            "role": "user",
+            "content": "new follow up"
+          }
+        ]
+      }
+    },
+    {
+      "name": "switching back to the newest brings back the newest conversation",
+      "input": {
+        "op": "switchAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "tail": []
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              },
+              {
+                "id": "n2",
+                "role": "assistant",
+                "content": "new answer",
+                "textContent": "new answer",
+                "steps": []
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "role": "user",
+            "content": "old follow up"
+          }
+        ],
+        "index": 1,
+        "slot": 1
+      },
+      "expected": {
+        "changed": true,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 1
+          },
+          {
+            "id": "n1",
+            "role": "user",
+            "content": "new follow up"
+          },
+          {
+            "id": "n2",
+            "role": "assistant",
+            "content": "new answer",
+            "textContent": "new answer",
+            "steps": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "switching to the slot on screen changes nothing",
+      "input": {
+        "op": "switchAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ],
+        "index": 1,
+        "slot": 0
+      },
+      "expected": {
+        "changed": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "switching to a slot that does not exist changes nothing",
+      "input": {
+        "op": "switchAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ],
+        "index": 1,
+        "slot": 3
+      },
+      "expected": {
+        "changed": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "switching a message that does not exist changes nothing",
+      "input": {
+        "op": "switchAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ],
+        "index": 7,
+        "slot": 0
+      },
+      "expected": {
+        "changed": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "new reply",
+            "textContent": "new reply",
+            "steps": [],
+            "versions": [
+              {
+                "content": "old reply",
+                "textContent": "old reply",
+                "steps": [],
+                "failed": true,
+                "error": "boom",
+                "tail": [
+                  {
+                    "id": "t1",
+                    "role": "user",
+                    "content": "old follow up"
+                  },
+                  {
+                    "id": "t2",
+                    "role": "assistant",
+                    "content": "old answer",
+                    "textContent": "old answer",
+                    "steps": []
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": [
+              {
+                "id": "n1",
+                "role": "user",
+                "content": "new follow up"
+              }
+            ],
+            "interrupted": true,
+            "stopped": true,
+            "cut": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "rewinding to a reply gives nothing",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 1
+      },
+      "expected": null
+    },
+    {
+      "name": "rewinding to a question with no reply keeps the chat",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          }
+        ],
+        "index": 0
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        }
+      ]
+    },
+    {
+      "name": "rewinding to a question followed by a question gives nothing",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "q2"
+          }
+        ],
+        "index": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "rewinding blanks the reply as stopped with the old one behind its arrows",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 0
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "one",
+              "thinkingContent": "hmm",
+              "textContent": "one",
+              "thoughtTime": 2,
+              "steps": [],
+              "metrics": {
+                "tokens": 5
+              },
+              "provider_state": {
+                "thread": "t1"
+              },
+              "toolResults": [
+                "r"
+              ],
+              "tail": [
+                {
+                  "id": "u2",
+                  "role": "user",
+                  "content": "second"
+                },
+                {
+                  "id": "a2",
+                  "role": "assistant",
+                  "content": "two",
+                  "textContent": "two",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 1,
+          "stopped": true
+        }
+      ]
+    },
+    {
+      "name": "rewinding again onto a blank stop adds no version",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "",
+            "textContent": "",
+            "steps": [],
+            "stopped": true,
+            "versions": [
+              {
+                "content": "old",
+                "textContent": "old",
+                "steps": [],
+                "tail": [
+                  {
+                    "id": "u2",
+                    "role": "user",
+                    "content": "later"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "index": 0
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "stopped": true,
+          "versions": [
+            {
+              "content": "old",
+              "textContent": "old",
+              "steps": [],
+              "tail": [
+                {
+                  "id": "u2",
+                  "role": "user",
+                  "content": "later"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rewinding onto a blank stop while an older version is shown shows the blank again",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "",
+            "textContent": "",
+            "steps": [],
+            "stopped": true,
+            "versions": [
+              {
+                "content": "old",
+                "textContent": "old",
+                "steps": [],
+                "tail": [
+                  {
+                    "id": "u2",
+                    "role": "user",
+                    "content": "later"
+                  }
+                ]
+              }
+            ],
+            "currentVersionIndex": 0,
+            "tail": []
+          }
+        ],
+        "index": 0
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "stopped": true,
+          "versions": [
+            {
+              "content": "old",
+              "textContent": "old",
+              "steps": [],
+              "tail": []
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
+      "name": "rewinding a reply that already holds every version gives nothing",
+      "input": {
+        "op": "rewindCut",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "q"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "newest",
+            "textContent": "newest",
+            "steps": [],
+            "versions": [
+              {
+                "content": "v0",
+                "textContent": "v0",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v1",
+                "textContent": "v1",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v2",
+                "textContent": "v2",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v3",
+                "textContent": "v3",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v4",
+                "textContent": "v4",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v5",
+                "textContent": "v5",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v6",
+                "textContent": "v6",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v7",
+                "textContent": "v7",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v8",
+                "textContent": "v8",
+                "steps": [],
+                "tail": []
+              },
+              {
+                "content": "v9",
+                "textContent": "v9",
+                "steps": [],
+                "tail": []
+              }
+            ]
+          }
+        ],
+        "index": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "forking at a reply copies through it with new ids and no checkpoints",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 1
+      },
+      "expected": {
+        "session": {
+          "id": "fork",
+          "title": "Fork title",
+          "messages": [
+            {
+              "id": "copy-1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "copy-2",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "isGenerating": false,
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "forking at a question ends before it and hands back its wording",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 2
+      },
+      "expected": {
+        "session": {
+          "id": "fork",
+          "title": "Fork title",
+          "messages": [
+            {
+              "id": "copy-1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "copy-2",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "isGenerating": false,
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          }
+        },
+        "draft": "second"
+      }
+    },
+    {
+      "name": "forking at the first question leaves nothing",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "forking past the end gives nothing",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 9
+      },
+      "expected": null
+    },
+    {
+      "name": "forking at a notice gives nothing",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            },
+            {
+              "id": "n",
+              "role": "user",
+              "content": "",
+              "notice": "skill_draft"
+            }
+          ]
+        },
+        "index": 4
+      },
+      "expected": null
+    },
+    {
+      "name": "forking keeps notes that reach no further than the copy",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true,
+                  "checkpointId": "cp1"
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true,
+                        "checkpointId": "cp2"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "provider_state": {
+                "thread": "t"
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 3
+      },
+      "expected": {
+        "session": {
+          "id": "fork",
+          "title": "Fork title",
+          "messages": [
+            {
+              "id": "copy-1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "copy-2",
+              "role": "assistant",
+              "content": "one",
+              "textContent": "one",
+              "steps": [
+                {
+                  "id": "s-tool_result",
+                  "type": "tool_result",
+                  "content": "tool_result",
+                  "isComplete": true
+                },
+                {
+                  "id": "s-subagent",
+                  "type": "subagent",
+                  "content": "subagent",
+                  "isComplete": true,
+                  "subagent": {
+                    "name": "helper",
+                    "steps": [
+                      {
+                        "id": "s-tool_result",
+                        "type": "tool_result",
+                        "content": "tool_result",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "id": "copy-3",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "copy-4",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ],
+          "isGenerating": false,
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "forking a branched chat flattens the versions on screen and drops the notes",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "chat",
+          "title": "Chat",
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          },
+          "updatedAt": 5,
+          "isGenerating": true,
+          "compaction": {
+            "throughIndex": 2,
+            "summary": "notes",
+            "updatedAt": 1
+          },
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "new reply",
+              "textContent": "new reply",
+              "steps": [],
+              "versions": [
+                {
+                  "content": "old reply",
+                  "textContent": "old reply",
+                  "steps": [],
+                  "failed": true,
+                  "error": "boom",
+                  "tail": [
+                    {
+                      "id": "t1",
+                      "role": "user",
+                      "content": "old follow up"
+                    },
+                    {
+                      "id": "t2",
+                      "role": "assistant",
+                      "content": "old answer",
+                      "textContent": "old answer",
+                      "steps": []
+                    }
+                  ]
+                }
+              ],
+              "currentVersionIndex": 0,
+              "tail": [
+                {
+                  "id": "n1",
+                  "role": "user",
+                  "content": "new follow up"
+                }
+              ],
+              "interrupted": true,
+              "stopped": true,
+              "cut": true
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "second"
+            },
+            {
+              "id": "a2",
+              "role": "assistant",
+              "content": "two",
+              "textContent": "two",
+              "steps": []
+            }
+          ]
+        },
+        "index": 1
+      },
+      "expected": {
+        "session": {
+          "id": "fork",
+          "title": "Fork title",
+          "messages": [
+            {
+              "id": "copy-1",
+              "role": "user",
+              "content": "first"
+            },
+            {
+              "id": "copy-2",
+              "role": "assistant",
+              "content": "old reply",
+              "textContent": "old reply",
+              "steps": [],
+              "failed": true,
+              "error": "boom"
+            }
+          ],
+          "isGenerating": false,
+          "workspaceId": "proj",
+          "generation": {
+            "model": "m"
+          }
+        }
+      }
+    },
+    {
+      "name": "forking drops notes that reach past the copy and an empty workspace",
+      "input": {
+        "op": "forkAt",
+        "session": {
+          "id": "c2",
+          "title": "t",
+          "updatedAt": 1,
+          "isGenerating": false,
+          "workspaceId": "",
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "q"
+            },
+            {
+              "id": "a1",
+              "role": "assistant",
+              "content": "r",
+              "textContent": "r",
+              "steps": []
+            }
+          ],
+          "compaction": {
+            "throughIndex": 5,
+            "summary": "s",
+            "updatedAt": 1
+          }
+        },
+        "index": 1
+      },
+      "expected": {
+        "session": {
+          "id": "fork",
+          "title": "Fork title",
+          "messages": [
+            {
+              "id": "copy-1",
+              "role": "user",
+              "content": "q"
+            },
+            {
+              "id": "copy-2",
+              "role": "assistant",
+              "content": "r",
+              "textContent": "r",
+              "steps": []
+            }
+          ],
+          "isGenerating": false
+        }
+      }
+    }
+  ]
+}

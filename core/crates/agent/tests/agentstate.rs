@@ -1,6 +1,7 @@
 //! Runs the golden fixtures in `shared/fixtures/agentstate` through the Rust port. The vitest runner in
 //! `src/__tests__/fixtures/agentstate.test.ts` drives the TypeScript reference on the same files, so both must agree.
-//! Each fixture file names its area; a `taskManager` case is an op list over one manager, then its final state.
+//! Each fixture file names its area; a `taskManager` or `turnQueue` case is an op list over one manager, then its
+//! final state.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +41,8 @@ use draggy_testkit::{cases, files, load};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+mod machines;
+
 #[test]
 fn fixtures_match_the_typescript_reference() {
     for file in files("agentstate") {
@@ -67,9 +70,10 @@ fn drive(area: &str, input: &Value) -> Value {
         "resume" => resume(input),
         "toolChannel" => tool_channel(input),
         "liveTurn" => live_turn(input),
-        "taskManager" => task_manager(input),
+        "taskManager" => task_manager(input, false),
+        "turnQueue" => task_manager(input, true),
         "agentLoop" => agent_loop(input),
-        other => panic!("no runner for {other}"),
+        other => machines::drive(other, input),
     }
 }
 
@@ -459,7 +463,25 @@ fn kinds(steps: Option<&[SearchStep]>) -> Value {
     }
 }
 
-fn task_manager(input: &Value) -> Value {
+/// The turn started on `chat` most recently.
+fn latest_turn<'a>(started: &'a [Started], chat: &str) -> &'a Turn {
+    &started
+        .iter()
+        .rev()
+        .find(|item| item.turn.chat_id == chat)
+        .unwrap_or_else(|| panic!("no turn for {chat}"))
+        .turn
+}
+
+/// Queued ids are made up by the run, so an op names a queued message by its place in the chat's queue.
+fn queued_id(manager: &TaskManager, chat: &str, op: &Value) -> String {
+    usize_field(op, "at")
+        .and_then(|at| manager.queue(chat).get(at))
+        .map_or_else(|| "missing".to_string(), |item| item.id.clone())
+}
+
+/// A `turnQueue` case is a task manager case that also pins the queues, the steering notes and what ops returned.
+fn task_manager(input: &Value, with_queue: bool) -> Value {
     let mut manager = TaskManager::new(input["workspaceId"].as_str().unwrap_or("default"));
     manager.set_model(input["model"].as_str().map(str::to_string));
     for session in input["sessions"].as_array().into_iter().flatten() {
@@ -477,6 +499,8 @@ fn task_manager(input: &Value) -> Value {
     let mut answers: BTreeMap<String, String> = BTreeMap::new();
     let mut seen: Vec<Value> = Vec::new();
     let mut recorded: Vec<Value> = Vec::new();
+    let mut returned: Vec<Value> = Vec::new();
+    let mut steered: Vec<Value> = Vec::new();
     for op in input["ops"].as_array().into_iter().flatten() {
         let chat = op["chatId"].as_str().unwrap_or_default();
         match op["op"].as_str().unwrap_or_default() {
@@ -545,6 +569,7 @@ fn task_manager(input: &Value) -> Value {
                         "aborted": row.aborted,
                     }));
                 }
+                record_turn(report.next, &mut started);
             }
             "fail" => {
                 let Some(position) = started
@@ -555,7 +580,8 @@ fn task_manager(input: &Value) -> Value {
                 };
                 started[position].finished = true;
                 let turn = started[position].turn.clone();
-                manager.finish_turn(&turn, outcome_of(op), now, &mut ids);
+                let report = manager.finish_turn(&turn, outcome_of(op), now, &mut ids);
+                record_turn(report.next, &mut started);
             }
             "ask" => {
                 let approval = op["approvalId"].as_str().unwrap_or_default();
@@ -572,13 +598,7 @@ fn task_manager(input: &Value) -> Value {
             }
             "grant" => manager.grant(grant_of(&op["grant"])),
             "seen" => {
-                let turn = started
-                    .iter()
-                    .rev()
-                    .find(|item| item.turn.chat_id == chat)
-                    .unwrap_or_else(|| panic!("no turn for {chat}"));
-                let contents: Vec<String> = turn
-                    .turn
+                let contents: Vec<String> = latest_turn(&started, chat)
                     .context
                     .iter()
                     .map(|message| message.content.clone())
@@ -595,6 +615,73 @@ fn task_manager(input: &Value) -> Value {
                     answers.insert(delivery.approval_id, delivery.answer);
                 }
             }
+            "forget" => {
+                for delivery in manager.forget(chat) {
+                    answers.insert(delivery.approval_id, delivery.answer);
+                }
+            }
+            "enqueue" => {
+                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
+                let content = op["content"].as_str().unwrap_or("");
+                let turn = manager.enqueue(chat, content, attachments, "title", now, &mut ids);
+                record_turn(turn, &mut started);
+            }
+            "editQueued" => {
+                let id = queued_id(&manager, chat, op);
+                manager.edit_queued(chat, &id, op["content"].as_str().unwrap_or(""));
+            }
+            "removeQueued" => {
+                let id = queued_id(&manager, chat, op);
+                manager.remove_queued(chat, &id);
+            }
+            "moveQueued" => {
+                let id = queued_id(&manager, chat, op);
+                manager.move_queued(chat, &id, op["offset"].as_i64().unwrap_or(0));
+            }
+            "sendQueuedNow" => {
+                let id = queued_id(&manager, chat, op);
+                let (delivered, turn) = manager.send_queued_now(chat, &id, "title", now, &mut ids);
+                for delivery in delivered {
+                    answers.insert(delivery.approval_id, delivery.answer);
+                }
+                record_turn(turn, &mut started);
+            }
+            "sendNow" => {
+                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
+                let content = op["content"].as_str().unwrap_or("");
+                let (delivered, turn) =
+                    manager.send_now(chat, content, attachments, "title", now, &mut ids);
+                for delivery in delivered {
+                    answers.insert(delivery.approval_id, delivery.answer);
+                }
+                record_turn(turn, &mut started);
+            }
+            "steer" => {
+                let content = op["content"].as_str().unwrap_or("");
+                let turn = manager.steer(chat, content, "title", now, &mut ids);
+                record_turn(turn, &mut started);
+            }
+            "unsteer" => {
+                let index = usize_field(op, "index").unwrap_or(usize::MAX);
+                returned.push(json!(manager.unsteer(chat, index)));
+            }
+            "takeSteering" => {
+                // `oldest` reads through the chat's first turn, which a later send may have replaced.
+                let turn = if op["oldest"].as_bool().unwrap_or(false) {
+                    started
+                        .iter()
+                        .find(|item| item.turn.chat_id == chat)
+                        .map(|item| item.turn.clone())
+                        .unwrap_or_else(|| panic!("no turn for {chat}"))
+                } else {
+                    latest_turn(&started, chat).clone()
+                };
+                steered.push(json!({"chatId": chat, "notes": manager.take_steering(&turn)}));
+            }
+            "rewindTo" => {
+                let index = usize_field(op, "index").unwrap_or(usize::MAX);
+                returned.push(json!(manager.rewind_to(chat, index)));
+            }
             other => panic!("no task op {other}"),
         }
     }
@@ -606,14 +693,36 @@ fn task_manager(input: &Value) -> Value {
         .map(|grant| json!({"tool": grant.tool, "target": grant.target}))
         .collect();
 
-    json!({
+    let mut state = json!({
         "sessions": sessions,
         "running": manager.running(),
         "granted": granted,
         "answers": answers,
         "recorded": recorded,
         "seen": seen,
-    })
+    });
+    if with_queue {
+        let queues: BTreeMap<&String, Value> = manager
+            .queues()
+            .iter()
+            .map(|(chat, queue)| {
+                let items: Vec<Value> = queue
+                    .iter()
+                    .map(|item| {
+                        let mut written = to_value(item);
+                        written.as_object_mut().map(|fields| fields.remove("id"));
+                        written
+                    })
+                    .collect();
+                (chat, json!(items))
+            })
+            .collect();
+        state["queues"] = json!(queues);
+        state["steers"] = to_value(manager.pending_steers());
+        state["steered"] = json!(steered);
+        state["returned"] = json!(returned);
+    }
+    state
 }
 
 // -- agentLoop: the pure helpers of the turn loop. A case is told apart by its input's shape. --------------------

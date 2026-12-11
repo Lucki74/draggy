@@ -18,6 +18,9 @@ use crate::js::utf16_len;
 use crate::live_turn::{LiveTurn, LiveTurns};
 use crate::permissions::Grant;
 use crate::resume::SearchStep;
+use crate::turn_history::{edit_at, rewind_cut, switch_at};
+
+mod queue;
 
 /// A file the user attached to a message.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -52,6 +55,9 @@ pub struct MessageVersion {
         skip_serializing_if = "Option::is_none"
     )]
     pub provider_state: Option<Value>,
+    /// Every other key the version was kept with, such as the conversation that followed it in `tail`.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// Whether a fold is still being written or has been written.
@@ -266,12 +272,24 @@ pub enum TurnOutcome {
 }
 
 /// What finishing a turn leaves for the caller to do.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct FinishReport {
     /// Set when the turn is worth recording for the statistics page.
     pub metric: Option<MetricRow>,
-    /// Set when this turn was the chat's current one and was not stopped, so folding may run.
+    /// Set when this turn was the chat's current one, was not stopped and nothing queued started, so folding may run.
     pub finished_idle: bool,
+    /// The chat's next queued message, started as a turn of its own.
+    pub next: Option<Turn>,
+}
+
+/// A message waiting for the chat's running turn to end.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessage {
+    pub id: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Attachment>>,
 }
 
 /// An approval answer delivered to the turn that was waiting for it.
@@ -335,6 +353,9 @@ pub struct TaskManager {
     granted: Vec<Grant>,
     live: LiveTurns,
     generation: u64,
+    queues: BTreeMap<String, Vec<QueuedMessage>>,
+    /// Notes the user added while a turn runs, read by the loop between passes.
+    steers: BTreeMap<String, Vec<String>>,
 }
 
 impl TaskManager {
@@ -502,7 +523,8 @@ impl TaskManager {
         )
     }
 
-    /// Rewrites a user message and sends the conversation from there. Its old text is kept as a version.
+    /// Rewrites a user message and sends the conversation from there. Its old text and the conversation that followed
+    /// are kept as a version. Refused while the chat's turn runs, since saving an edit rewinds files first.
     pub fn edit_message(
         &mut self,
         chat_id: &str,
@@ -511,28 +533,18 @@ impl TaskManager {
         now: f64,
         ids: &mut dyn FnMut() -> String,
     ) -> Option<Turn> {
-        let session = self.sessions.get(chat_id)?;
-        let target = session.messages.get(index)?.clone();
-        if target.role != "user" {
-            tracing::warn!(target: "agent.task", role = %target.role, "edit target not a user message");
+        if self.is_running(chat_id) {
             return None;
         }
-
-        let mut versions = target.versions.clone().unwrap_or_default();
-        versions.push(MessageVersion {
-            content: target.content.clone(),
-            ..MessageVersion::default()
-        });
-        let version_count = versions.len();
-
-        let mut messages: Vec<Message> = session.messages[..index].to_vec();
-        messages.push(Message {
-            content: content.to_string(),
-            versions: Some(versions),
-            current_version_index: Some(version_count),
-            ..target
-        });
-
+        let session = self.sessions.get(chat_id)?;
+        let Some(messages) = edit_at(&session.messages, index, content) else {
+            let role = session
+                .messages
+                .get(index)
+                .map_or("missing", |message| message.role.as_str());
+            tracing::warn!(target: "agent.task", role = %role, "edit target not a user message");
+            return None;
+        };
         let survived =
             compaction_survives(session.compaction.as_ref(), &messages, Some(index)).cloned();
 
@@ -543,15 +555,40 @@ impl TaskManager {
         self.begin_turn(chat_id, messages, TurnOptions::default(), now, ids)
     }
 
-    /// Shows a different version of a message. The index is not checked against the versions kept.
+    /// Shows another version of a message with the conversation that followed it. Refused during a turn for any
+    /// message but the last, since swapping an earlier branch would take the reply being written off screen.
     pub fn switch_version(&mut self, chat_id: &str, index: usize, version: usize) {
-        if let Some(message) = self
-            .sessions
-            .get_mut(chat_id)
-            .and_then(|session| session.messages.get_mut(index))
-        {
-            message.current_version_index = Some(version);
+        let running = self.is_running(chat_id);
+        let Some(session) = self.sessions.get_mut(chat_id) else {
+            return;
+        };
+        if running && index + 1 < session.messages.len() {
+            tracing::warn!(target: "agent.task", index, "version switch refused during a turn");
+            return;
         }
+        if let Some(messages) = switch_at(&session.messages, index, version) {
+            session.compaction =
+                compaction_survives(session.compaction.as_ref(), &messages, Some(index)).cloned();
+            session.messages = messages;
+        }
+    }
+
+    /// Rewinds the chat to the user message at `index`, its reply left blank and stopped with the old one behind its
+    /// version arrows. False while the chat runs, or when the cut would drop a version.
+    pub fn rewind_to(&mut self, chat_id: &str, index: usize) -> bool {
+        if self.is_running(chat_id) {
+            return false;
+        }
+        let Some(session) = self.sessions.get_mut(chat_id) else {
+            return false;
+        };
+        let Some(messages) = rewind_cut(&session.messages, index) else {
+            return false;
+        };
+        session.compaction =
+            compaction_survives(session.compaction.as_ref(), &messages, Some(index + 1)).cloned();
+        session.messages = messages;
+        true
     }
 
     /// Carries on from a reply that ran out of room.
@@ -661,6 +698,7 @@ impl TaskManager {
     ) -> FinishReport {
         let mut report = FinishReport::default();
         let chat_id = turn.chat_id.as_str();
+        let failed = matches!(outcome, TurnOutcome::Failed(_));
 
         match outcome {
             TurnOutcome::Finished(result) => {
@@ -719,7 +757,26 @@ impl TaskManager {
             if let Some(session) = self.sessions.get_mut(chat_id) {
                 session.is_generating = false;
             }
-            report.finished_idle = !turn.signal.is_aborted();
+
+            // Notes the turn ended before reading wait at the front of the queue.
+            if let Some(unread) = self.steers.remove(chat_id) {
+                let mut queue: Vec<QueuedMessage> = unread
+                    .into_iter()
+                    .map(|content| QueuedMessage {
+                        id: ids(),
+                        content,
+                        attachments: None,
+                    })
+                    .collect();
+                queue.extend(self.queue(chat_id).iter().cloned());
+                self.set_queue(chat_id, queue);
+            }
+
+            let stopped = turn.signal.is_aborted();
+            if !stopped && !failed {
+                report.next = self.dispatch_next(chat_id, now, ids);
+            }
+            report.finished_idle = !stopped && report.next.is_none();
         }
 
         report
@@ -728,6 +785,7 @@ impl TaskManager {
     /// Stops a chat's turn and fold, and refuses any call waiting on the user in it. Its session stops generating.
     pub fn stop(&mut self, chat_id: &str) -> Vec<ApprovalDelivery> {
         let delivered = self.refuse_waiting(chat_id);
+        self.steers.remove(chat_id);
 
         if let Some(position) = self.runs.iter().position(|run| run.chat_id == chat_id) {
             let run = self.runs.remove(position);
@@ -743,6 +801,13 @@ impl TaskManager {
             session.is_generating = false;
         }
 
+        delivered
+    }
+
+    /// Stops the chat and drops what it had queued, for a chat that is being deleted.
+    pub fn forget(&mut self, chat_id: &str) -> Vec<ApprovalDelivery> {
+        let delivered = self.stop(chat_id);
+        self.set_queue(chat_id, Vec::new());
         delivered
     }
 
@@ -855,6 +920,7 @@ impl TaskManager {
                         steps: last.steps.clone(),
                         metrics: last.metrics.clone(),
                         provider_state: last.provider_state.clone(),
+                        extra: Map::new(),
                     };
                     let mut versions = last.versions.clone().unwrap_or_default();
                     versions.push(old);
