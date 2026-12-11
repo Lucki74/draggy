@@ -2,7 +2,7 @@
 //! Only a missing key is written; an existing key is never replaced, or every stored secret would be lost.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -101,13 +101,12 @@ fn unwrap_key(encoded: &str) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     Ok(Zeroizing::new(key))
 }
 
-/// Writes through a temp file so a crash cannot leave a half-written Local State behind.
+/// Writes through a uniquely named temp file so a crash or a second writer cannot leave a half-written Local State.
 fn write_root(path: &Path, root: &Map<String, Value>) -> Result<(), String> {
     let text =
         serde_json::to_string(root).map_err(|_| "Local State could not be encoded".to_string())?;
-    let tmp: PathBuf = path.with_extension("tmp");
-    fs::write(&tmp, text).map_err(|e| format!("Local State could not be written: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("Local State could not be replaced: {e}"))
+    super::write_private_atomic(path, text.as_bytes())
+        .map_err(|error| format!("Local State could not be written: {error}"))
 }
 
 #[cfg(test)]

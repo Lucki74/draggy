@@ -2,9 +2,13 @@
 //! The key comes from `Local State` under DPAPI on Windows and from `secrets.key` and the machine id elsewhere.
 
 use std::fmt;
+use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
 
-use draggy_storage::secrets::{SecretStore, WindowsVault, key_file, load_or_create_key};
+use draggy_storage::secrets::{
+    SecretStore, WindowsVault, key_file, load_or_create_key, lock_store,
+};
 use serde_json::{Map, Value};
 
 /// Why the keystore could not open or save. Names the owner or field at most, never a value.
@@ -23,6 +27,9 @@ impl std::error::Error for KeystoreError {}
 /// holds named fields. Dropping it wipes the AES key it holds.
 pub struct Keystore {
     store: SecretStore<WindowsVault>,
+    /// `secrets.bin`'s modified time and length as this store last read or wrote it, so a save by
+    /// `draggy acp --setup` is seen.
+    seen: Option<(Option<SystemTime>, u64)>,
 }
 
 impl Keystore {
@@ -61,7 +68,42 @@ impl Keystore {
         register: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
         let store = SecretStore::new(user_data, vault).with_registrar(register);
-        Self { store }
+        let mut keystore = Self { store, seen: None };
+        keystore.seen = keystore.stamp();
+        keystore
+    }
+
+    fn stamp(&self) -> Option<(Option<SystemTime>, u64)> {
+        let metadata = fs::metadata(self.store.path()).ok()?;
+        Some((metadata.modified().ok(), metadata.len()))
+    }
+
+    /// Drops the cache when another process rewrote the file since this store last touched it.
+    fn refresh(&mut self) {
+        let now = self.stamp();
+        if now != self.seen {
+            self.store.close();
+            self.seen = now;
+        }
+    }
+
+    /// Runs a change under the writers' lock on the file as it is now, so no other writer's save is lost.
+    fn write(
+        &mut self,
+        change: impl FnOnce(&mut SecretStore<WindowsVault>) -> bool,
+        failed: impl FnOnce() -> String,
+    ) -> Result<(), KeystoreError> {
+        let folder = self.store.path().parent().unwrap_or(Path::new("."));
+        let _lock = lock_store(folder)
+            .map_err(|error| KeystoreError(format!("could not lock the keystore: {error}")))?;
+        self.store.close();
+        let written = change(&mut self.store);
+        self.seen = self.stamp();
+        if written {
+            Ok(())
+        } else {
+            Err(KeystoreError(failed()))
+        }
     }
 
     pub fn available(&self) -> bool {
@@ -70,6 +112,7 @@ impl Keystore {
 
     /// The value of `field` under `owner`, if one is stored.
     pub fn get(&mut self, owner: &str, field: &str) -> Option<String> {
+        self.refresh();
         match self.store.get(owner) {
             Value::Object(fields) => fields.get(field)?.as_str().map(str::to_owned),
             _ => None,
@@ -78,29 +121,30 @@ impl Keystore {
 
     /// Stores `value` under `field`, keeping the owner's other fields. An empty value removes the field.
     pub fn set(&mut self, owner: &str, field: &str, value: &str) -> Result<(), KeystoreError> {
-        let mut fields = match self.store.get(owner) {
-            Value::Object(fields) => fields,
-            _ => Map::new(),
-        };
-        fields.insert(field.to_owned(), Value::String(value.to_owned()));
-        if self.store.set(owner, &fields) {
-            Ok(())
-        } else {
-            Err(KeystoreError(format!("could not save {owner}.{field}")))
-        }
+        self.write(
+            |store| {
+                let mut fields = match store.get(owner) {
+                    Value::Object(fields) => fields,
+                    _ => Map::new(),
+                };
+                fields.insert(field.to_owned(), Value::String(value.to_owned()));
+                store.set(owner, &fields)
+            },
+            || format!("could not save {owner}.{field}"),
+        )
     }
 
     /// Forgets every field of `owner`. Returns an error only when the file could not be rewritten.
     pub fn delete(&mut self, owner: &str) -> Result<(), KeystoreError> {
-        if self.store.remove(owner) {
-            Ok(())
-        } else {
-            Err(KeystoreError(format!("could not remove {owner}")))
-        }
+        self.write(
+            |store| store.remove(owner),
+            || format!("could not remove {owner}"),
+        )
     }
 
     /// Every field stored under `owner`. Empty when none is.
     pub fn fields(&mut self, owner: &str) -> Map<String, Value> {
+        self.refresh();
         match self.store.get(owner) {
             Value::Object(fields) => fields,
             _ => Map::new(),
@@ -116,15 +160,15 @@ impl Keystore {
         if fields.is_empty() {
             return self.delete(owner);
         }
-        if self.store.set(owner, fields) {
-            Ok(())
-        } else {
-            Err(KeystoreError(format!("could not save {owner}")))
-        }
+        self.write(
+            |store| store.set(owner, fields),
+            || format!("could not save {owner}"),
+        )
     }
 
     /// The owners that hold at least one stored field, in file order.
     pub fn list_names(&mut self) -> Vec<String> {
+        self.refresh();
         self.store.owners()
     }
 }
@@ -302,6 +346,100 @@ mod file_key_tests {
         }
         let mut store = Keystore::open_keyed(dir.path(), "mac-2", |_: &str| {}).expect("reopen");
         assert_eq!(store.get("openai", "apiKey"), None);
+    }
+
+    /// What `draggy acp --setup` does: one field saved through the shared lock, from another handle.
+    fn save_from_setup(dir: &Path, owner: &str, value: &str) {
+        let key = key_file::load_or_create_for(dir, "mac-1").expect("key");
+        draggy_storage::secrets::set_saved_field_with_vault(
+            dir,
+            WindowsVault::new(key),
+            owner,
+            "apiKey",
+            value,
+        )
+        .expect("saved");
+    }
+
+    #[test]
+    fn an_open_keystore_sees_a_key_setup_saved_at_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+        store.set("github", "token", "ghp-first").expect("set");
+        assert_eq!(store.get("provider:openai", "apiKey"), None);
+
+        save_from_setup(dir.path(), "provider:openai", "sk-from-setup");
+
+        assert_eq!(
+            store.get("provider:openai", "apiKey").as_deref(),
+            Some("sk-from-setup")
+        );
+        assert_eq!(store.list_names(), ["github", "provider:openai"]);
+        assert_eq!(
+            store.fields("provider:openai")["apiKey"],
+            Value::String("sk-from-setup".to_owned())
+        );
+    }
+
+    #[test]
+    fn app_and_setup_saves_in_turn_lose_no_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+        store.set("github", "token", "ghp-first").expect("set");
+        save_from_setup(dir.path(), "provider:openai", "sk-from-setup");
+        store.set("gitlab", "token", "glpat-second").expect("set");
+        save_from_setup(dir.path(), "provider:anthropic", "sk-ant-setup");
+        store.delete("github").expect("delete");
+        let mut fields = Map::new();
+        fields.insert("apiKey".to_owned(), Value::String("sk-mistral".to_owned()));
+        store.replace("provider:mistral", &fields).expect("replace");
+
+        let mut fresh = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("reopen");
+        assert_eq!(
+            fresh.list_names(),
+            [
+                "provider:openai",
+                "gitlab",
+                "provider:anthropic",
+                "provider:mistral"
+            ]
+        );
+        assert_eq!(
+            fresh.get("provider:openai", "apiKey").as_deref(),
+            Some("sk-from-setup")
+        );
+    }
+
+    #[test]
+    fn app_and_setup_saving_at_the_same_time_lose_no_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folder = dir.path().to_path_buf();
+        let setup = std::thread::spawn(move || {
+            for round in 0..20 {
+                save_from_setup(&folder, &format!("provider:setup{round}"), "sk-setup-key");
+            }
+        });
+        let mut store = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+        for round in 0..20 {
+            store
+                .set(&format!("app{round}"), "token", "app-token-value")
+                .expect("set");
+        }
+        setup.join().expect("setup thread");
+
+        let mut fresh = Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("reopen");
+        for round in 0..20 {
+            assert!(
+                fresh.get(&format!("app{round}"), "token").is_some(),
+                "app{round}"
+            );
+            assert!(
+                fresh
+                    .get(&format!("provider:setup{round}"), "apiKey")
+                    .is_some(),
+                "setup{round}"
+            );
+        }
     }
 
     #[test]

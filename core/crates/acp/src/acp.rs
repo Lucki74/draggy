@@ -20,6 +20,7 @@ use draggy_agent::task_manager::{CancelSignal, Message};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use crate::connect::{self, ConnectError};
 use crate::host::{Asker, STOP_POLL};
 use crate::session::{self, Halt, Outside, Refused, Session};
 use crate::stream::{Event, Outcome, Report, Sink, printable};
@@ -35,6 +36,10 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
+/// ACP's code for a session that needs one of the advertised auth methods first.
+const AUTH_REQUIRED: i64 = -32000;
+/// The one auth method: the editor runs `draggy acp --setup` in a terminal, then calls `authenticate`.
+const AUTH_METHOD_ID: &str = "draggy-setup";
 
 /// What the editor sent back for one of our requests: its result, or its error object.
 type Answer = Result<Value, Value>;
@@ -250,6 +255,7 @@ impl Server<'_> {
                 INVALID_REQUEST,
                 "Send initialize before anything else.".to_owned(),
             )),
+            "authenticate" => self.authenticate(params),
             "session/new" => self.new_session(params),
             "session/set_mode" => self.set_mode(params),
             "session/prompt" => return self.prompt(id, params),
@@ -288,9 +294,36 @@ impl Server<'_> {
                 "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false},
                 "mcpCapabilities": {"http": false, "sse": false},
             },
-            "authMethods": [],
+            "authMethods": [{
+                "id": AUTH_METHOD_ID,
+                "name": "Configure Draggy",
+                "description": "Choose the Draggy app's local models or a provider and save its API key.",
+                "type": "terminal",
+                "args": ["acp", "--setup"],
+            }],
             "agentInfo": {"name": "draggy", "title": "Draggy", "version": crate::version()},
         })
+    }
+
+    /// Checks that a session could start now, as after the editor ran `draggy acp --setup`. Nothing is kept.
+    fn authenticate(&self, params: &Value) -> Result<Value, (i64, String)> {
+        match params["methodId"].as_str() {
+            Some(AUTH_METHOD_ID) => {}
+            Some(other) => {
+                return Err((
+                    INVALID_PARAMS,
+                    format!("Unknown auth method `{other}`. Use `{AUTH_METHOD_ID}`."),
+                ));
+            }
+            None => {
+                return Err((INVALID_PARAMS, "authenticate needs a methodId.".to_owned()));
+            }
+        }
+        match connect::connect_default(self.options) {
+            Ok(_) => Ok(json!({})),
+            Err(ConnectError::AuthRequired(message)) => Err((AUTH_REQUIRED, message)),
+            Err(ConnectError::Usage(message)) => Err((INVALID_PARAMS, message)),
+        }
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -315,6 +348,7 @@ impl Server<'_> {
         }
         let session = Session::open(self.options, cwd, self.runtime.clone()).map_err(
             |refused| match refused {
+                Refused::AuthRequired(message) => (AUTH_REQUIRED, message),
                 Refused::Usage(message) => (INVALID_PARAMS, message),
                 Refused::Failed(message) => (INTERNAL_ERROR, message),
             },
