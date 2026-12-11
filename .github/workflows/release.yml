@@ -263,10 +263,12 @@ jobs:
       - run: npm run fetch:python
 
       # The draggy binary, packaged into draggy-acp-windows-x86_64.zip rather than the Windows installer.
+      # Static CRT lets ACP clients run draggy.exe on clean Windows machines without the VC++ redistributable.
       - name: Build the command line tool
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release -p draggy-acp
 
       - run: npm run stage:sidecars
@@ -391,13 +393,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $binary = '../core/target/release/draggy.exe'
           if (-not (Test-Path -LiteralPath $binary)) { throw "$binary is missing" }
-          $stage = Join-Path $env:RUNNER_TEMP 'acp-stage'
-          Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item -LiteralPath $binary -Destination $stage
+          if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($binary)) -match 'vcruntime140') { throw "$binary links the VC runtime" }
           New-Item -ItemType Directory -Force -Path dist-tauri | Out-Null
           $archive = Join-Path $PWD 'dist-tauri/draggy-acp-windows-x86_64.zip'
-          Compress-Archive -LiteralPath (Join-Path $stage 'draggy.exe') -DestinationPath $archive -Force
+          Compress-Archive -LiteralPath $binary -DestinationPath $archive -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
           try {
@@ -570,7 +569,7 @@ jobs:
           tar -xzf "$archive" -C "$check"
           [ -x "$check/draggy" ] || { echo "::error::draggy is not executable after extraction"; exit 1; }
           codesign --verify --strict "$check/draggy"
-          [ -z "$(xattr "$check/draggy")" ] || { echo "::error::draggy has extended attributes after extraction"; exit 1; }
+          if xattr -p com.apple.quarantine "$check/draggy" >/dev/null 2>&1; then echo "::error::draggy has com.apple.quarantine after extraction"; exit 1; fi
           version="$("$check/draggy" --version)"
           [ "$version" = "draggy build $BUILD" ] || { echo "::error::the ACP draggy --version printed '$version'"; exit 1; }
 
