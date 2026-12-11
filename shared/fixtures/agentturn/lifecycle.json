@@ -368,6 +368,127 @@
           }
         ]
       }
+    },
+    {
+      "name": "a continuation recaps a refused approval from before the cut",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Paris is the cap"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": true,
+        "seed": {
+          "content": "Paris is the cap",
+          "textContent": "Paris is the cap",
+          "steps": [
+            {
+              "id": "seed-approval",
+              "type": "approval",
+              "content": "Tool call refused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "id": "seed-approval",
+                "tool": "search_web",
+                "target": "capital of France",
+                "reason": "needs approval"
+              }
+            }
+          ]
+        },
+        "passes": [
+          {
+            "content": [
+              "ital of France."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?"
+              },
+              {
+                "role": "user",
+                "content": "You were part-way through this reply when it was cut short. This is what you had already done:\n\n- Approval to use search_web (capital of France) was not given, so it did not run.\n\nEverything above has really happened. Carry on from there rather than starting again."
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "Paris is the cap"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the capital of France.",
+          "textContent": "Paris is the capital of France.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "approval",
+              "content": "Tool call refused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "search_web",
+                "target": "capital of France",
+                "reason": "needs approval"
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris is the capital of France.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
     }
   ]
 }

@@ -88,7 +88,7 @@ pub struct StepImage {
 pub struct StepApproval {
     #[serde(default)]
     pub tool: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
