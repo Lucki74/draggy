@@ -18,6 +18,7 @@ pub mod permissions;
 pub mod prompts;
 pub mod repetition;
 pub mod resume;
+pub mod retry;
 pub mod skills;
 pub mod task_manager;
 pub mod tool_channel;

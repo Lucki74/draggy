@@ -43,7 +43,8 @@ import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { toWireMessage } from "../../agent/agentLoop";
 import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
-import type { Message, PermissionRule } from "../../types";
+import { classifyTurnError, isTransient } from "../../agent/turnHistory";
+import type { Message, PermissionRule, TurnErrorKind } from "../../types";
 import type { TrackedImage } from "../../images/imageTracker";
 import {
   allowedEfforts,
@@ -367,8 +368,21 @@ function runParallelCalls(input: Fixture): unknown {
   }
 }
 
+function runRetry(input: Fixture): unknown {
+  switch (input.op) {
+    case "classify":
+      return classifyTurnError(text(input, "text"));
+    case "isTransient":
+      return isTransient(input.kind as TurnErrorKind);
+    default:
+      throw new Error(`unknown retry op ${input.op}`);
+  }
+}
+
 function run(file: string, input: Fixture): unknown {
   switch (file) {
+    case "retry":
+      return runRetry(input);
     case "parallelCalls":
       return runParallelCalls(input);
     case "partialArgs":

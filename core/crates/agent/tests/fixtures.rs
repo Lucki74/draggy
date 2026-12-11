@@ -32,6 +32,7 @@ use draggy_agent::prompts::{
     current_time_note, prompt_profile_for, voice_search_query,
 };
 use draggy_agent::repetition::detect_repetition;
+use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
 use draggy_agent::task_manager::Message;
 use draggy_agent::video_handle::{
     Segments, TrackedVideo, VideoMeta, track_videos, video_handle_line,
@@ -64,6 +65,7 @@ fn run(file: &str, input: &Value) -> Value {
         "commandRules.json" => command_rules(input),
         "permissions.json" => permissions(input),
         "parallelCalls.json" => parallel_calls(input),
+        "retry.json" => retry(input),
         "prompts.json" => prompts(input),
         "promptProfile.json" => profile(input),
         "effort.json" => effort_rules(input),
@@ -665,4 +667,20 @@ fn partial_args(input: &Value) -> Value {
         );
     }
     partial_json(&whole)
+}
+
+fn field<'a>(input: &'a Value, key: &str) -> &'a str {
+    input[key].as_str().unwrap_or_default()
+}
+
+fn retry(input: &Value) -> Value {
+    match op(input) {
+        "classify" => json!(classify_turn_error(field(input, "text")).name()),
+        "isTransient" => {
+            let kind: TurnErrorKind =
+                serde_json::from_value(input["kind"].clone()).expect("a known kind");
+            json!(is_transient(kind))
+        }
+        other => panic!("unknown retry op {other}"),
+    }
 }
