@@ -1100,6 +1100,193 @@
       "expected": "First part. Second part."
     },
     {
+      "name": "a refused approval says the tool did not run",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "approval",
+            "content": "approvalNeeded",
+            "answer": "no",
+            "approval": {
+              "id": "1",
+              "tool": "write_note",
+              "reason": "This changes something outside Draggy, so the user is asked first.",
+              "target": "notes/paris.md"
+            }
+          }
+        ]
+      },
+      "expected": "- Approval to use write_note (notes/paris.md) was not given, so it did not run."
+    },
+    {
+      "name": "a refused approval without a target names only the tool",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "approval",
+            "content": "toolRefused",
+            "answer": "no",
+            "approval": {
+              "id": "1",
+              "tool": "write_note",
+              "reason": "This changes something outside Draggy, so the user is asked first.",
+              "target": null
+            }
+          }
+        ]
+      },
+      "expected": "- Approval to use write_note was not given, so it did not run."
+    },
+    {
+      "name": "an accepted approval contributes nothing",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "approval",
+            "content": "approvalNeeded",
+            "answer": "once",
+            "approval": {
+              "id": "1",
+              "tool": "write_note",
+              "reason": "This changes something outside Draggy, so the user is asked first.",
+              "target": "notes/paris.md"
+            }
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a dismissed question is reported",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "question",
+            "content": "question",
+            "question": {
+              "id": "q1",
+              "text": "Which folder should the notes go in?",
+              "options": []
+            },
+            "reply": "cancelled"
+          }
+        ]
+      },
+      "expected": "- The user did not answer \"Which folder should the notes go in?\". Carry on with your best judgment, or say what you still need."
+    },
+    {
+      "name": "a dismissed question with follow-ups names each one",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "question",
+            "content": "question",
+            "question": {
+              "id": "q1",
+              "text": "Which folder should the notes go in?",
+              "options": [],
+              "more": [
+                {
+                  "text": "Should they be dated?",
+                  "options": []
+                }
+              ]
+            },
+            "reply": "cancelled"
+          }
+        ]
+      },
+      "expected": "- The user did not answer \"Which folder should the notes go in?\" and \"Should they be dated?\". Carry on with your best judgment, or say what you still need."
+    },
+    {
+      "name": "an answered question contributes nothing",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "question",
+            "content": "question",
+            "question": {
+              "id": "q1",
+              "text": "Which folder should the notes go in?",
+              "options": []
+            },
+            "reply": {
+              "choices": [],
+              "text": "notes"
+            }
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a file cut off mid-write asks for it again whole",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "create_file",
+            "content": "fileCutOff **plan.md**",
+            "filename": "plan.md",
+            "fileContent": "# Plan\n\n1. Gather the   notes\n2. Write",
+            "cut": true
+          }
+        ]
+      },
+      "expected": "- Was cut off while writing the file plan.md; nothing was saved. What was written so far ends: # Plan 1. Gather the notes 2. Write Write the whole file again from the start with create_file under the same name, in one call. Do not put its content in the reply."
+    },
+    {
+      "name": "a watched video reports the range seen",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "video",
+            "content": "Watched **clip.mp4**",
+            "videoSeen": "Watched clip.mp4 from 0:00 to 0:30."
+          }
+        ]
+      },
+      "expected": "- Watched clip.mp4 from 0:00 to 0:30."
+    },
+    {
+      "name": "a video with nothing seen contributes nothing",
+      "input": {
+        "op": "describeCompletedWork",
+        "steps": [
+          {
+            "id": "1",
+            "isComplete": true,
+            "type": "video",
+            "content": "Watched **clip.mp4**"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
       "name": "the resume budget",
       "input": {
         "op": "constants"
