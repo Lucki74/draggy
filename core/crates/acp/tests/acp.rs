@@ -665,8 +665,7 @@ fn a_command_titled_by_a_path_beside_it_shows_the_command() {
     assert_eq!(editor.finish(), Some(0));
 }
 
-/// The output of each command the agent ran in a prompt, in order.
-#[cfg(not(windows))]
+/// The output of each tool call the agent ran in a prompt, in order.
 fn outputs(editor: &Editor) -> Vec<String> {
     editor
         .updates("tool_call_update")
