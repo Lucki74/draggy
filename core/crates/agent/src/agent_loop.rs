@@ -1967,6 +1967,13 @@ impl<'a> Turn<'a> {
             }
             if let Some(calls) = chunk.streaming_calls.as_ref() {
                 self.show_live_calls(pass, calls);
+            } else if !self.prepared.native_tools
+                && pass.maybe_tool_call
+                && pass.file_step_id.is_none()
+                && pass.live_calls.first().is_none_or(Option::is_none)
+            {
+                // A call written as text has no stream of its own to read, so it shows as pending.
+                self.show_live_calls(pass, &[StreamingCall::default()]);
             }
 
             if !self.prepared.native_tools && pass.maybe_tool_call {
