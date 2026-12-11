@@ -89,7 +89,7 @@ import {
 import { writeLocalStorage } from "../utils";
 import type { FollowUp } from "../research/libraryView";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
-import { nextView, type TranscriptView } from "../chat/transcriptView";
+import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend } from "../chat/agentPolicy";
@@ -868,9 +868,13 @@ export default function AppShell({
   const panesUsable = viewMode === "chat";
   const codePanes = panesUsable && mode === "code";
   const canChangeView = Boolean(currentSession) && viewMode === "chat";
+  // Every pick of a view counts, the one already shown included, so open rows follow it again.
+  const [viewRevision, setViewRevision] = useState(0);
   const setTranscriptView = useCallback(
     (view: TranscriptView) => {
-      if (currentChatId) store.updateSession(currentChatId, (s) => ({ ...s, view }));
+      if (!currentChatId) return;
+      setViewRevision((count) => count + 1);
+      store.updateSession(currentChatId, (session) => (session.view === view ? session : { ...session, view }));
     },
     [currentChatId, store],
   );
@@ -1355,6 +1359,7 @@ export default function AppShell({
   return (
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
+    <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
@@ -1710,6 +1715,7 @@ export default function AppShell({
         t={t}
       />
     </div>
+    </TranscriptViewRevisionContext.Provider>
     </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
   );
