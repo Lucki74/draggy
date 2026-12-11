@@ -44,7 +44,7 @@ Options:
 Tools: {tools}. {commands}
 
 Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
-nothing and runs commands on this computer, never in the VM.
+nothing while commands go to the VM. Without the VM every command asks first, in every mode but plan.
 
 The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.";
 
@@ -91,14 +91,14 @@ fn version_of(build: Option<&str>) -> String {
 fn usage() -> String {
     let names = tools::choose("all").unwrap_or_default();
     let commands = if cfg!(windows) {
-        "Commands run in a WSL container that sees only the project folder once the Draggy app has set up its sandbox; until then, and in yolo, none run."
+        "Commands run in a WSL container that sees only the project folder once the Draggy app has set up its sandbox; until then none run."
     } else if cfg!(any(
         target_os = "linux",
         all(target_os = "macos", target_arch = "aarch64")
     )) {
-        "Commands run in a VM that sees only the project folder once the Draggy app has set up its sandbox, except in yolo; until then they run on this computer as you."
+        "Commands run in a VM that sees only the project folder once the Draggy app has set up its sandbox; until then they run on this computer as you, after you allow each one."
     } else {
-        "Commands run on this computer as you, with no sandbox."
+        "Commands run on this computer as you, with no sandbox, after you allow each one."
     };
     USAGE
         .replace("{acp}", &acp::PROTOCOL_VERSION.to_string())

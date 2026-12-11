@@ -13,7 +13,7 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
+use draggy_agent::permissions::{Grant, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
@@ -31,13 +31,12 @@ use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{Options, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run and offers background tasks.
-const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox. Each one starts in the project folder and cannot run in the background.";
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder and cannot run in the background.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 /// draggy acp finds no shell on a stock Windows, so there commands run only in the sandbox.
 const NO_HOST_COMMANDS: &str =
     "commands are left out: on Windows draggy acp runs them only in the sandbox";
-const YOLO_NETWORK: &str = "--network does nothing with --mode yolo: commands run on this computer, not in the sandbox VM.";
 
 /// Why a turn was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -159,11 +158,6 @@ impl Notices {
     }
 }
 
-/// YOLO keeps the host, as in the app; every other mode sends commands to the VM when one is set up.
-fn wants_vm(mode: PermissionMode, offered: &[Tool]) -> bool {
-    mode != PermissionMode::Auto && offered.iter().any(|tool| tool.annotations.executes)
-}
-
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
@@ -190,12 +184,9 @@ impl Session {
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
             .collect();
         let notices = Notices::default();
-        // On Windows the line below about commands says it instead.
-        if options.network && options.mode == PermissionMode::Auto && !cfg!(windows) {
-            notices.line(YOLO_NETWORK);
-        }
         notices.git(&GitGuard::global().notice(&cwd));
-        let vm = if wants_vm(options.mode, &offered) {
+        // Every mode, YOLO too, sends commands to the VM when one is set up.
+        let vm = if offered.iter().any(|tool| tool.annotations.executes) {
             match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
@@ -206,16 +197,13 @@ impl Session {
                 Err(reason) => {
                     if !reason.is_empty() {
                         notices.line(&format!(
-                            "commands run on this computer, not in the sandbox: {reason}."
+                            "commands run on this computer, not in the sandbox, and each one asks first: {reason}."
                         ));
                     }
                     None
                 }
             }
         } else {
-            if cfg!(windows) && offered.iter().any(|tool| tool.annotations.executes) {
-                notices.line(&format!("{NO_HOST_COMMANDS}, and yolo runs none there."));
-            }
             None
         };
         let offered = if cfg!(windows) && vm.is_none() {
@@ -464,6 +452,7 @@ fn turn_request(
             mode: options.mode,
             grants,
             rules,
+            host_commands: !in_vm,
         }),
         context_base: None,
     }
@@ -575,11 +564,32 @@ mod tests {
     }
 
     #[test]
-    fn in_yolo_a_command_goes_to_the_host_not_the_vm_and_in_ask_mode_with_a_vm_available_it_goes_to_the_vm()
-     {
-        let tools = tools::catalog();
-        assert!(!wants_vm(PermissionMode::Auto, &tools));
-        assert!(wants_vm(PermissionMode::Ask, &tools));
+    fn only_commands_outside_the_vm_ask_each_time() {
+        let args: Vec<String> = ["acp", "-m", "q", "--mode", "yolo"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+            panic!("expected acp");
+        };
+        for (in_vm, asks) in [(false, true), (true, false)] {
+            let request = turn_request(
+                &options,
+                &tools::catalog(),
+                Path::new("/p"),
+                &[],
+                "hi",
+                Vec::new(),
+                Vec::new(),
+                in_vm.then_some(&[][..]),
+            );
+            let permission = request.permission.expect("a permission");
+            assert_eq!(
+                permission.mode,
+                draggy_agent::permissions::PermissionMode::Auto
+            );
+            assert_eq!(permission.host_commands, asks, "in VM {in_vm}");
+        }
     }
 
     #[test]
