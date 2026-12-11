@@ -48,6 +48,24 @@ pub struct SearchStep {
     pub results: Option<Vec<SearchResult>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_hits: Option<Vec<LibraryHit>>,
+    /// A file the window cut off mid-write: nothing was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_content: Option<String>,
+    /// The range of a video the model has seen, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_seen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<StepApproval>,
+    /// The approval card's answer: "once", "task", "workspace" or "no".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<StepQuestion>,
+    /// The user's reply to a question: their answers, or "cancelled" when they dismissed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Value>,
     /// Every other key the step was sent with, kept so a saved step is not trimmed.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -61,6 +79,37 @@ pub struct StepImage {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The call an approval step asked about.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct StepApproval {
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A question the model put to the user, and any follow-ups on the same card.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct StepQuestion {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<Vec<QuestionItem>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One follow-up question on a card.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct QuestionItem {
+    #[serde(default)]
+    pub text: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -141,6 +190,16 @@ fn line_for(step: &SearchStep) -> Option<Line> {
     let label = plain(step.content.as_deref().unwrap_or(""));
 
     match step.kind.as_str() {
+        // Nothing was saved, and a reply that goes on in the chat would leave the file unfinished.
+        "create_file" if step.cut == Some(true) => Some(Line {
+            priority: 0,
+            text: format!(
+                "Was cut off while writing the file {}; nothing was saved. What was written so far ends: {} Write the whole file again from the start with create_file under the same name, in one call. Do not put its content in the reply.",
+                step.filename.as_deref().unwrap_or(""),
+                tail(step.file_content.as_deref().unwrap_or(""), OUTPUT_BUDGET)
+            ),
+        }),
+
         // The single most important thing to report: it is on disk already.
         "create_file" => Some(Line {
             priority: 0,
@@ -154,6 +213,12 @@ fn line_for(step: &SearchStep) -> Option<Line> {
                     step.filename.as_deref().unwrap_or("a file")
                 ),
             },
+        }),
+
+        // The pixels are gone by the next turn; the range seen is what is worth remembering.
+        "video" => truthy(&step.video_seen).map(|seen| Line {
+            priority: 1,
+            text: seen.to_string(),
         }),
 
         "image" => {
@@ -243,6 +308,47 @@ fn line_for(step: &SearchStep) -> Option<Line> {
 
         // The matching "results" line says more; this is only a fallback.
         "searching" => non_empty(label, 3, |label| label),
+
+        "approval" => {
+            let approval = step.approval.as_ref()?;
+            if step.answer.as_deref() != Some("no") {
+                return None;
+            }
+            let target = truthy(&approval.target)
+                .map(|target| format!(" ({target})"))
+                .unwrap_or_default();
+            Some(Line {
+                priority: 0,
+                text: format!(
+                    "Approval to use {}{target} was not given, so it did not run.",
+                    approval.tool
+                ),
+            })
+        }
+
+        "question" => {
+            let question = step.question.as_ref()?;
+            if step.reply.as_ref().and_then(Value::as_str) != Some("cancelled") {
+                return None;
+            }
+            let asked = std::iter::once(question.text.as_str())
+                .chain(
+                    question
+                        .more
+                        .iter()
+                        .flatten()
+                        .map(|item| item.text.as_str()),
+                )
+                .map(|text| format!("\"{text}\""))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            Some(Line {
+                priority: 0,
+                text: format!(
+                    "The user did not answer {asked}. Carry on with your best judgment, or say what you still need."
+                ),
+            })
+        }
 
         "error" => non_empty(label, 1, |label| format!("Failed: {label}")),
 

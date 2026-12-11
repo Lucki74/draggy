@@ -1,0 +1,347 @@
+// Whole-turn golden fixtures: runAgentTurn driven by the scripted model, tools and host each case describes.
+// core/crates/agent/tests/agent_turn_fixtures.rs runs the same JSON through run_turn, so both loops must agree.
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentHost } from "../../agent/agentLoop";
+import type { ToolAnnotations } from "../../agent/permissions";
+import type { ToolSpec } from "../../tools/registry";
+import type { AppSettings, Message, SearchStep } from "../../types";
+
+type Json = Record<string, unknown>;
+
+const FIXTURE_DIR = path.resolve(import.meta.dirname, "../../../../shared/fixtures/agentturn");
+
+const asJson = (value: unknown): unknown => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
+
+interface FixtureTool {
+  name: string;
+  description: string;
+  usage: string;
+  parameters: Json;
+  required?: string[];
+  annotations?: ToolAnnotations;
+  outputs?: string[];
+  abortOnCall?: boolean;
+}
+
+interface FixtureCall {
+  id?: string;
+  name: string;
+  arguments: Json;
+}
+
+interface FixturePass {
+  thinking?: string[];
+  content?: string[];
+  toolCalls?: FixtureCall[];
+  finishReason?: string;
+  counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
+  error?: string;
+  abortAfterChunks?: number;
+}
+
+/** The server-sent events of one pass, one adapted chunk each, so a chunk count means the same on both sides. */
+function passEvents(pass: FixturePass): unknown[] {
+  const events: unknown[] = [];
+  for (const piece of pass.thinking ?? []) events.push({ choices: [{ delta: { reasoning_content: piece }, finish_reason: null }] });
+  for (const piece of pass.content ?? []) events.push({ choices: [{ delta: { content: piece }, finish_reason: null }] });
+  if (pass.error !== undefined) {
+    events.push({ error: { message: pass.error } });
+    return events;
+  }
+  const counts = pass.counts ?? {};
+  const calls = pass.toolCalls ?? [];
+  const deltas = calls.map((call, index) => ({
+    index,
+    ...(call.id === undefined ? {} : { id: call.id }),
+    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+  }));
+  events.push({
+    choices: [{ delta: calls.length > 0 ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
+    usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
+    timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
+  });
+  return events;
+}
+
+/** Serves a pass event by event. A stop lands after `abortAfterChunks` events and ends the body as the fetch abort would. */
+function passBody(pass: FixturePass, stop: () => void): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const events = [...passEvents(pass), "[DONE]"];
+  let served = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (pass.abortAfterChunks !== undefined && served === pass.abortAfterChunks) {
+        stop();
+        controller.error(new DOMException("The user aborted a request.", "AbortError"));
+        return;
+      }
+      if (served >= events.length) {
+        controller.close();
+        return;
+      }
+      const event = events[served++];
+      controller.enqueue(encoder.encode(`data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`));
+    },
+  });
+}
+
+/** A call as both loops send it: the id when there is one, the name and the parsed arguments. */
+function wireCall(call: Json): Json {
+  const fn = call.function as { name: string; arguments: unknown };
+  const args = typeof fn.arguments === "string" ? JSON.parse(fn.arguments) : fn.arguments;
+  return { id: (call.id as string | undefined) ?? null, name: fn.name, arguments: args };
+}
+
+function wireMessage(message: Json): Json {
+  const toolCalls = (message.tool_calls as Json[] | undefined) ?? [];
+  return {
+    role: message.role,
+    content: message.content,
+    ...(message.thinking ? { thinking: message.thinking } : {}),
+    ...(toolCalls.length > 0 ? { toolCalls: toolCalls.map(wireCall) } : {}),
+    ...(message.tool_call_id ? { toolCallId: message.tool_call_id } : {}),
+    ...(message.tool_name ? { toolName: message.tool_name } : {}),
+  };
+}
+
+/** What a request carried, past the system prompt that `prompts.json` already pins. */
+function requestShape(body: Json): Json {
+  const messages = body.messages as Json[];
+  const tools = body.tools as { function: { name: string } }[] | undefined;
+  return {
+    hasSystem: messages[0]?.role === "system",
+    tools: tools ? tools.map((tool) => tool.function.name) : null,
+    think: (body.think as boolean | undefined) ?? null,
+    messages: messages.filter((message) => message.role !== "system").map(wireMessage),
+  };
+}
+
+/** A step without the ids and timings that change from run to run. */
+function stepShape(step: SearchStep): Json {
+  return {
+    type: step.type,
+    content: step.content,
+    isComplete: step.isComplete,
+    ...(step.answer ? { answer: step.answer } : {}),
+    ...(step.approval ? { approval: { tool: step.approval.tool, target: step.approval.target, reason: step.approval.reason } } : {}),
+  };
+}
+
+/** Capabilities the engine lists for the model, or null for a probe that could not identify it. */
+function capabilitiesOf(profile: Json): string[] | null {
+  const access = profile.toolAccess as string;
+  if (access === "text") {
+    if (profile.probed === true) throw new Error("a text-channel model is one the probe could not identify");
+    return null;
+  }
+  return [
+    ...(access === "native" ? ["tools"] : []),
+    ...(profile.hasThinking ? ["thinking"] : []),
+    ...(profile.nativeVision ? ["vision"] : []),
+  ];
+}
+
+/** Runs one case through the TypeScript loop on a fresh module graph, so no cache carries over from the last case. */
+export async function driveTurn(input: Json): Promise<Json> {
+  vi.resetModules();
+  const { runAgentTurn } = await import("../../agent/agentLoop");
+  const { registerTool } = await import("../../tools/registry");
+  const { defaultSettings } = await import("../../app/settings");
+
+  const profile = (input.profile ?? {}) as Json;
+  const slow = Boolean(profile.slow);
+  const model = (input.model as string | undefined) ?? (slow ? "@c1/slow-model" : "test-model");
+  const maxContext = (profile.maxContext as number | undefined) ?? 32768;
+  const fixedContext = (profile.fixedContext as number | undefined) ?? 4096;
+  const capabilities = capabilitiesOf(profile);
+  const passes = (input.passes ?? []) as FixturePass[];
+  const repairs = [...((input.repairs ?? []) as string[])];
+  const answers = [...((input.approvals ?? []) as string[])];
+  const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
+  const controller = new AbortController();
+
+  const events: Json[] = [];
+  const toolRuns: Json[] = [];
+  const approvals: Json[] = [];
+  const grants: Json[] = [];
+  const requests: Json[] = [];
+
+  vi.spyOn(Date.prototype, "toLocaleDateString").mockReturnValue(String(input.date));
+  vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(String(input.now));
+  // Every read moves past the 50 ms stream throttle, as the Rust driver's clock does.
+  let clock = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 60));
+
+  const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
+  vi.stubGlobal("window", {
+    draggy: {
+      gguf: {
+        status: async () => ({ running: true, model, contextSize: fixedContext }),
+        listModels: async () => (capabilities === null ? [] : [{ filename: model, contextLength: maxContext, capabilities }]),
+        start: async () => ({ success: true }),
+      },
+      ...(instanceId
+        ? {
+            providers: {
+              list: async () => [{ id: instanceId, type: slow ? "colibri" : "openai", kind: "local", promptProfile: "compact" }],
+              models: async () => ({ success: true, models: [{ id: modelId, contextLength: maxContext, capabilities: capabilities ?? [] }] }),
+            },
+            colibri: { status: async () => ({ engine: { slow } }) },
+          }
+        : {}),
+    },
+  });
+
+  let passIndex = 0;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    // The engine's tokenizer is not there, so both loops size the wire by the same fallback ratio.
+    if (url === "draggy-ai://tokenize") return new Response("", { status: 404 });
+    if (url !== "draggy-ai://chat") throw new Error(`unexpected fetch to ${url}`);
+    const body = JSON.parse(String(init?.body)) as Json;
+    if (body.response_format) {
+      const reply = repairs.shift();
+      if (reply === undefined) throw new Error("the fixture has no repair reply left");
+      return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { status: 200 });
+    }
+    requests.push(requestShape(body));
+    const pass = passes[passIndex++];
+    if (!pass) throw new Error(`the fixture has no pass ${passIndex}`);
+    return new Response(passBody(pass, () => controller.abort()), { status: 200 });
+  });
+
+  for (const tool of (input.tools ?? []) as FixtureTool[]) {
+    const outputs = [...(tool.outputs ?? [])];
+    const spec: ToolSpec = {
+      name: tool.name,
+      group: "files",
+      description: tool.description,
+      parameters: tool.parameters as ToolSpec["parameters"],
+      required: tool.required ?? [],
+      usage: tool.usage,
+      annotations: tool.annotations ?? {},
+      run: async (args) => {
+        toolRuns.push({ name: tool.name, args: asJson(args) });
+        events.push({ type: "tool", name: tool.name, args: asJson(args) });
+        if (tool.abortOnCall) controller.abort();
+        const output = outputs.shift();
+        if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);
+        return output;
+      },
+    };
+    registerTool(spec);
+  }
+
+  const host: AgentHost = {
+    t: (key) => key,
+    onPatch: (patch) => {
+      // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
+      if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
+      const shape = { type: "patch", textContent: patch.textContent, stepTypes: patch.steps.map((step) => step.type) };
+      const last = events[events.length - 1];
+      if (JSON.stringify(last) !== JSON.stringify(shape)) events.push(shape);
+    },
+    onSteps: () => {},
+    onOutOfContext: (outOfContext) => {
+      events.push({ type: "outOfContext", value: outOfContext });
+    },
+    onMetrics: (metrics) => {
+      events.push({ type: "metrics", promptTokens: metrics?.promptTokens ?? null, responseTokens: metrics?.responseTokens ?? null });
+    },
+    onGrant: (grant) => {
+      const shape = { tool: grant.tool, target: grant.target ?? null };
+      grants.push(shape);
+      events.push({ type: "grant", ...shape });
+    },
+    ...(permission?.canAsk === false
+      ? {}
+      : {
+          requestApproval: async (request) => {
+            const shape = { tool: request.tool, target: request.target, reason: request.reason };
+            approvals.push(shape);
+            events.push({ type: "approval", ...shape });
+            const answer = answers.shift();
+            if (answer === undefined) throw new Error("the fixture has no approval answer left");
+            return answer as never;
+          },
+        }),
+  };
+
+  const settingsInput = (input.settings ?? {}) as Partial<AppSettings>;
+  const settings: AppSettings = {
+    ...defaultSettings,
+    modelName: model,
+    ...settingsInput,
+    fixedContextSize: fixedContext,
+    constrainedToolCalls: false,
+    memoryEnabled: false,
+  };
+  const environment = { webMode: "on", codeExecution: false, libraryReady: false, hasSkills: false, ...((input.environment ?? {}) as Json) };
+  if (input.abortBeforeStart) controller.abort();
+
+  try {
+    const result = await runAgentTurn(
+      {
+        model,
+        settings,
+        environment: environment as never,
+        messages: input.messages as Message[],
+        isContinuation: Boolean(input.isContinuation),
+        seed: (input.seed ?? null) as never,
+        ...(permission ? { permission: { mode: permission.mode as never, grants: (permission.grants ?? []) as never, rules: (permission.rules ?? []) as never } } : {}),
+        signal: controller.signal,
+      },
+      host,
+    );
+    return {
+      outcome: "ok",
+      requests,
+      result: asJson({
+        content: result.content,
+        textContent: result.textContent,
+        loops: result.loops,
+        exhausted: result.exhausted,
+        aborted: result.aborted,
+        outOfContext: result.outOfContext,
+        toolCalls: result.toolCalls,
+        steps: result.steps.map(stepShape),
+        toolRuns,
+        approvals,
+        grants,
+      }),
+      events,
+    };
+  } catch (error) {
+    return { outcome: "error", error: error instanceof Error ? error.message : String(error), requests, events };
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const files = fs.existsSync(FIXTURE_DIR) ? fs.readdirSync(FIXTURE_DIR).filter((name) => name.endsWith(".json")).sort() : [];
+
+describe("agentturn golden fixtures", () => {
+  it("has fixture files", () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  for (const file of files) {
+    const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, file), "utf8")) as {
+      cases: { name: string; input: Json; expected: Json }[];
+    };
+    describe(file, () => {
+      for (const testCase of fixture.cases) {
+        it(testCase.name, async () => {
+          const { error, ...actual } = await driveTurn(testCase.input);
+          const { errorContains, ...expected } = testCase.expected;
+          if (errorContains !== undefined) expect(String(error)).toContain(errorContains);
+          expect(actual).toEqual(expected);
+        });
+      }
+    });
+  }
+});
