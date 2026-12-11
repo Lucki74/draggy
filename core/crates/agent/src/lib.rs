@@ -3,9 +3,11 @@
 
 pub mod agent_loop;
 pub mod announcement;
+pub mod auto_continue;
 pub mod command_rules;
 pub mod compaction;
 pub mod context_breakdown;
+pub mod context_fit;
 pub mod effort;
 pub mod image_reference;
 mod js;
@@ -21,7 +23,9 @@ pub mod resume;
 pub mod retry;
 pub mod skills;
 pub mod task_manager;
+pub mod token_count;
 pub mod tool_channel;
+pub mod tool_grammar;
 pub mod video_handle;
 
 /// Failures while building the agent's patterns. A runtime matching error is logged and reads as no match.

@@ -43,7 +43,12 @@ import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { toWireMessage } from "../../agent/agentLoop";
 import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
+import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
+import { toolGrammar } from "../../agent/toolGrammar";
+import { autoContinueWindow } from "../../agent/autoContinue";
 import { classifyTurnError, isTransient } from "../../agent/turnHistory";
+import type { OutOfContextInfo } from "../../agent/agentLoop";
+import type { ToolDefinition } from "../../tools/registry";
 import type { Message, PermissionRule, TurnErrorKind } from "../../types";
 import type { TrackedImage } from "../../images/imageTracker";
 import {
@@ -368,6 +373,35 @@ function runParallelCalls(input: Fixture): unknown {
   }
 }
 
+type FitMessage = { role: string; content: string; thinking?: string; images?: string[]; tool_calls?: unknown[] };
+
+function runContextFit(input: Fixture): unknown {
+  switch (input.op) {
+    case "charsPerToken":
+      return charsPerToken(input.checkpoint as { tokens: number; chars: number } | null);
+    case "ratioFor": {
+      for (const checkpoint of (input.learn ?? []) as { tokens: number; chars: number }[]) {
+        learnRatio(text(input, "model"), checkpoint);
+      }
+      return ratioFor(text(input, "model"));
+    }
+    case "readOverflow":
+      return readOverflow(text(input, "text"));
+    case "shrinkText":
+      return shrinkText(text(input, "text"), input.keep as number);
+    case "keepToolResults":
+      return keepToolResults(input.results as string[]);
+    case "fitWire": {
+      const wire = structuredClone(input.wire) as FitMessage[];
+      const result = fitWire(wire, input.budget as number, input.toolChars as number, input.turnStart as number);
+      const kept = wire.map(({ role, content, thinking }) => (thinking === undefined ? { role, content } : { role, content, thinking }));
+      return { ...result, wire: kept };
+    }
+    default:
+      throw new Error(`unknown contextFit op ${input.op}`);
+  }
+}
+
 function runRetry(input: Fixture): unknown {
   switch (input.op) {
     case "classify":
@@ -381,6 +415,12 @@ function runRetry(input: Fixture): unknown {
 
 function run(file: string, input: Fixture): unknown {
   switch (file) {
+    case "contextFit":
+      return runContextFit(input);
+    case "toolGrammar":
+      return toolGrammar(input.definitions as ToolDefinition[]);
+    case "autoContinue":
+      return autoContinueWindow(input.cut as OutOfContextInfo | undefined, input.next as number | null);
     case "retry":
       return runRetry(input);
     case "parallelCalls":

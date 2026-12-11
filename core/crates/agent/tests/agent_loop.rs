@@ -168,7 +168,15 @@ impl Engine for FakeEngine {
         match fixed {
             Some(FixedContext::Tokens(tokens)) => tokens,
             Some(FixedContext::Max) => max_context.unwrap_or(self.window),
-            None => self.window,
+            // The smallest bucket that holds the prompt and a reply, as the engine picks it.
+            None => {
+                let needed = chars / 3 + 2048;
+                let mut size = self.window;
+                while size < needed {
+                    size *= 2;
+                }
+                size
+            }
         }
     }
 
@@ -536,6 +544,8 @@ fn profile(access: ToolAccess) -> ModelProfile {
         loop_limit: None,
         max_context: None,
         fixed_context: None,
+        constrained_tool_calls: false,
+        colibri: false,
     }
 }
 
@@ -1052,12 +1062,12 @@ fn the_turn_asks_for_the_window_the_warm_up_already_loaded() {
 #[test]
 fn the_window_asked_for_fits_a_long_conversation_and_is_sent_with_the_request() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["ok"])]));
-    h.engine.window = 16384;
+    h.engine.window = 32768;
     run_ok(&mut h, &request(vec![user(&"x".repeat(60000))]));
 
     let (chars, _, _) = h.engine.context_asks[0];
     assert!(chars >= 60000);
-    assert_eq!(h.model.requests[0].num_ctx, 16384);
+    assert_eq!(h.model.requests[0].num_ctx, 32768);
 }
 
 #[test]
@@ -3314,7 +3324,9 @@ fn an_answer_cut_short_by_the_context_limit_is_flagged() {
         text("truncated"),
         finished("length"),
     ]]));
-    let result = run_ok(&mut h, &request(vec![user("hi")]));
+    let mut held = request(vec![user("hi")]);
+    held.profile.fixed_context = Some(FixedContext::Tokens(4096));
+    let result = run_ok(&mut h, &held);
 
     assert!(result.out_of_context);
     assert!(

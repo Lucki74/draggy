@@ -1,10 +1,16 @@
 //! Runs the golden fixtures in `shared/fixtures/agent` through the Rust port. The vitest runner in
 //! `src/__tests__/fixtures/agent.test.ts` calls the TypeScript reference on the same files, so both must agree.
 
-use draggy_agent::agent_loop::to_wire_message_with_videos;
+use draggy_agent::agent_loop::{
+    ContextBase, ToolCall, WireMessage, chars_per_token, to_wire_message_with_videos,
+};
 use draggy_agent::announcement::announces_action;
+use draggy_agent::auto_continue::{OutOfContextInfo, auto_continue_window};
 use draggy_agent::command_rules::{
     command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
+};
+use draggy_agent::context_fit::{
+    LearnedRatios, fit_wire, keep_tool_results, read_overflow, shrink_text,
 };
 use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
@@ -34,6 +40,8 @@ use draggy_agent::prompts::{
 use draggy_agent::repetition::detect_repetition;
 use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
 use draggy_agent::task_manager::Message;
+use draggy_agent::tool_channel::ToolDefinition;
+use draggy_agent::tool_grammar::tool_grammar;
 use draggy_agent::video_handle::{
     Segments, TrackedVideo, VideoMeta, track_videos, video_handle_line,
 };
@@ -65,6 +73,17 @@ fn run(file: &str, input: &Value) -> Value {
         "commandRules.json" => command_rules(input),
         "permissions.json" => permissions(input),
         "parallelCalls.json" => parallel_calls(input),
+        "contextFit.json" => context_fit(input),
+        "toolGrammar.json" => {
+            let definitions: Vec<ToolDefinition> =
+                serde_json::from_value(input["definitions"].clone()).expect("tool definitions");
+            json!(tool_grammar(&definitions))
+        }
+        "autoContinue.json" => {
+            let cut: Option<OutOfContextInfo> =
+                serde_json::from_value(input["cut"].clone()).expect("a cut reply");
+            json!(auto_continue_window(cut.as_ref(), input["next"].as_i64()))
+        }
         "retry.json" => retry(input),
         "prompts.json" => prompts(input),
         "promptProfile.json" => profile(input),
@@ -671,6 +690,85 @@ fn partial_args(input: &Value) -> Value {
 
 fn field<'a>(input: &'a Value, key: &str) -> &'a str {
     input[key].as_str().unwrap_or_default()
+}
+
+fn checkpoint(value: &Value) -> ContextBase {
+    ContextBase {
+        tokens: value["tokens"].as_f64().unwrap_or_default(),
+        chars: value["chars"].as_i64().unwrap_or_default(),
+    }
+}
+
+fn fit_message(value: &Value) -> WireMessage {
+    WireMessage {
+        role: value["role"].as_str().unwrap_or_default().to_string(),
+        content: value["content"].as_str().unwrap_or_default().to_string(),
+        thinking: optional(&value["thinking"]).map(str::to_string),
+        images: string_list(&value["images"]),
+        tool_calls: value["tool_calls"]
+            .as_array()
+            .map(|calls| {
+                calls
+                    .iter()
+                    .map(|call| ToolCall {
+                        id: None,
+                        name: call["function"]["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        arguments: call["function"]["arguments"].clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ..WireMessage::default()
+    }
+}
+
+fn context_fit(input: &Value) -> Value {
+    let number = |key: &str| input[key].as_i64().unwrap_or_default();
+    match op(input) {
+        "charsPerToken" => json!(chars_per_token(
+            input["checkpoint"]
+                .is_object()
+                .then(|| checkpoint(&input["checkpoint"]))
+        )),
+        "ratioFor" => {
+            let mut ratios = LearnedRatios::default();
+            for learned in input["learn"].as_array().into_iter().flatten() {
+                ratios.learn(field(input, "model"), checkpoint(learned));
+            }
+            json!(ratios.ratio_for(field(input, "model")))
+        }
+        "readOverflow" => json!(read_overflow(field(input, "text"))),
+        "shrinkText" => json!(shrink_text(field(input, "text"), number("keep") as usize)),
+        "keepToolResults" => json!(keep_tool_results(&string_list(&input["results"]))),
+        "fitWire" => {
+            let mut wire: Vec<WireMessage> = input["wire"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(fit_message)
+                .collect();
+            let fitted = fit_wire(
+                &mut wire,
+                number("budget"),
+                number("toolChars"),
+                number("turnStart") as usize,
+            );
+            let kept: Vec<Value> = wire
+                .iter()
+                .map(|message| match &message.thinking {
+                    Some(thinking) => {
+                        json!({"role": message.role, "content": message.content, "thinking": thinking})
+                    }
+                    None => json!({"role": message.role, "content": message.content}),
+                })
+                .collect();
+            json!({"fits": fitted.fits, "dropped": fitted.dropped, "changed": fitted.changed, "wire": kept})
+        }
+        other => panic!("unknown contextFit op {other}"),
+    }
 }
 
 fn retry(input: &Value) -> Value {

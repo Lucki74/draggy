@@ -540,6 +540,8 @@ fn turn_request(input: &Value) -> TurnRequest {
             fixed_context: Some(FixedContext::Tokens(
                 profile["fixedContext"].as_i64().unwrap_or(4096),
             )),
+            constrained_tool_calls: flag(settings, "constrainedToolCalls"),
+            colibri: false,
         },
         workspace_id: "default".to_string(),
         // The app's defaults, as `defaultSettings` gives them to the TypeScript driver.

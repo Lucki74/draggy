@@ -428,6 +428,8 @@ fn turn_request(
             loop_limit: options.max_turns,
             max_context: None,
             fixed_context: None,
+            constrained_tool_calls: true,
+            colibri: false,
         },
         workspace_id: "cli".to_owned(),
         settings: PromptSettings {

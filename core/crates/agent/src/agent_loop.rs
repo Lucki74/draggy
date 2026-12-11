@@ -9,8 +9,13 @@ use serde_json::{Value, json};
 use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
+use crate::auto_continue::OutOfContextInfo;
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
+use crate::context_fit::{
+    LearnedRatios, MAX_FIT_RETRIES, REPLY_HEADROOM_TOKENS, fit_wire, keep_tool_results,
+    read_overflow, wire_texts,
+};
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
 use crate::live_turn::LiveTurn;
@@ -36,9 +41,11 @@ use crate::skills::{
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
 use crate::task_manager::{CancelSignal, Message, Seed};
+use crate::token_count::{TokenCache, chars_per_token_of};
 use crate::tool_channel::{
     RepairedCall, ToolDefinition, looks_like_call, read_repair, repair_prompt, repair_schema,
 };
+use crate::tool_grammar::tool_grammar;
 use crate::video_handle::{TrackedVideo, track_videos, video_handle_line, video_ref_of};
 
 /// How often a streamed pass may repaint the timeline, in milliseconds.
@@ -541,7 +548,7 @@ pub fn is_binary(text: &str) -> bool {
 }
 
 /// `callsText`: native tool calls as the request carries them, JSON with their arguments.
-fn calls_text(calls: &[ToolCall]) -> String {
+pub(crate) fn calls_text(calls: &[ToolCall]) -> String {
     if calls.is_empty() {
         return String::new();
     }
@@ -625,6 +632,8 @@ pub struct ChatRequest {
     pub think: Option<bool>,
     /// Only a provider takes a level; the built-in engine's body stays as it was.
     pub thinking_level: Option<String>,
+    /// The GBNF grammar a text-channel reply is decoded against, for the built-in engine.
+    pub grammar: Option<String>,
 }
 
 /// A one-off repair of a broken text tool call, constrained to a schema.
@@ -686,6 +695,17 @@ pub enum TurnError {
     /// The model or its provider failed, with the message to show.
     #[error("{0}")]
     Model(String),
+    /// The engine refused a prompt longer than its window, with its count of the prompt when it gave one. `memory` is
+    /// set when a bigger window was tried and would not start, so growing again is pointless.
+    #[error("{message}")]
+    ContextOverflow {
+        message: String,
+        prompt_tokens: Option<i64>,
+        memory: bool,
+    },
+    /// The engine refused the request's grammar: a refusal that is not an overflow, for a request that carried one.
+    #[error("{0}")]
+    GrammarRefused(String),
 }
 
 /// Millisecond time as the turn needs it: for durations, the throttles and the countdown of a retry.
@@ -706,7 +726,21 @@ pub trait ModelClient {
     fn repair(&mut self, request: RepairRequest) -> Option<String>;
 }
 
-/// The engine that holds the model in memory. Window sizing and loading live behind it.
+/// How a start went. The engine may serve a bigger or a smaller window than asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EngineStart {
+    pub context_size: Option<i64>,
+}
+
+/// Why the engine did not start. A missing engine is not helped by a smaller window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineFailure {
+    pub message: String,
+    pub engine_missing: bool,
+}
+
+/// The engine that holds the model in memory. Window sizing and loading live behind it. The defaults suit an engine
+/// that sizes from characters alone and learns nothing between starts.
 pub trait Engine {
     /// The window a request of this many characters should ask for.
     fn context_size(
@@ -722,6 +756,60 @@ pub trait Engine {
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String>;
     /// How much of the model sits on the GPU, when the engine can say.
     fn gpu_percent(&mut self, model: &str) -> Option<f64>;
+    /// The window a prompt of this many tokens should ask for, kept as the window the model is loaded at.
+    fn context_size_for_tokens(
+        &mut self,
+        model: &str,
+        prompt_tokens: i64,
+        max_context: Option<i64>,
+        fixed: Option<FixedContext>,
+    ) -> i64 {
+        let chars = (prompt_tokens as f64 * FALLBACK_CHARS_PER_TOKEN) as i64;
+        self.context_size(model, chars, max_context, fixed)
+    }
+    /// The window a turn would ask for, without committing to it.
+    fn peek_context_size(
+        &mut self,
+        _model: &str,
+        _prompt_tokens: i64,
+        _max_context: Option<i64>,
+        _fixed: Option<FixedContext>,
+    ) -> i64 {
+        0
+    }
+    /// A bigger window would not start: the automatic window stays at `size` from now on.
+    fn limit_context_size(&mut self, _model: &str, _size: i64) {}
+    /// The next window above the one loaded, or `None` when the model cannot go higher.
+    fn next_context_size(&mut self, _model: &str, _max_context: Option<i64>) -> Option<i64> {
+        None
+    }
+    /// Raises the window the next pass loads at, from at least `from`, and returns it.
+    fn grow_context(&mut self, _model: &str, _max_context: Option<i64>, _from: i64) -> Option<i64> {
+        None
+    }
+    /// Starts the engine and says which window it serves.
+    fn start_with_info(
+        &mut self,
+        model: &str,
+        num_ctx: i64,
+        exact: bool,
+    ) -> Result<EngineStart, EngineFailure> {
+        self.start(model, num_ctx, exact)
+            .map(|()| EngineStart::default())
+            .map_err(|message| EngineFailure {
+                message,
+                engine_missing: false,
+            })
+    }
+    /// Whether the engine refused a tool grammar for this model since it last started.
+    fn grammar_refused(&mut self, _model: &str) -> bool {
+        false
+    }
+    fn note_grammar_refused(&mut self, _model: &str) {}
+    /// The engine's own token count of a text, or `None` when it cannot count.
+    fn tokenize(&mut self, _model: &str, _text: &str) -> Option<usize> {
+        None
+    }
 }
 
 /// A window the user fixed in settings.
@@ -947,6 +1035,10 @@ pub struct ModelProfile {
     /// The largest window the model reports, when it reports one.
     pub max_context: Option<i64>,
     pub fixed_context: Option<FixedContext>,
+    /// Whether a text-channel reply is decoded against the tools' grammar.
+    pub constrained_tool_calls: bool,
+    /// Served by a colibri engine, which takes no grammar.
+    pub colibri: bool,
 }
 
 /// How a model may call tools.
@@ -1007,6 +1099,10 @@ pub struct AgentResult {
     pub tool_calls: BTreeMap<String, u32>,
     /// The last provider state handed back, stored on the reply for its next turn.
     pub provider_state: Option<ProviderState>,
+    /// What the tools returned, cut to fit, kept on the reply so later turns see it and not only a recap.
+    pub tool_results: Vec<String>,
+    /// The window the reply ran out in, when it did.
+    pub out_of_context_info: Option<OutOfContextInfo>,
 }
 
 /// The parts of the outside world a turn uses. Each is a borrow, so the shell keeps ownership of its own objects.
@@ -1524,6 +1620,23 @@ struct Turn<'a> {
     patch_miss_logged: bool,
     /// Rows for calls the model is still writing. The first real step after them takes their place.
     live_ids: Vec<String>,
+    /// With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
+    auto_window: bool,
+    /// Wire entries from here on are this turn's own work; the one before is the user's request.
+    turn_start: usize,
+    /// What the tools returned, kept on the reply so later turns see it and not only a recap.
+    tool_results: Vec<String>,
+    fit_retries: u32,
+    fit_scale: f64,
+    /// Characters per token: the engine's own count of the wire when it can give one, else the last real count.
+    wire_ratio: f64,
+    ratios: LearnedRatios,
+    token_cache: TokenCache,
+    /// The tool definitions as the request carries them, for the tokenizer.
+    tools_text: String,
+    constrained_tool_calls: bool,
+    colibri: bool,
+    out_of_context_info: Option<OutOfContextInfo>,
 }
 
 /// A call's verdict, with what its approval card shows and what "always" would remember.
@@ -1583,9 +1696,31 @@ impl<'a> Turn<'a> {
             .seed
             .as_ref()
             .map_or_else(String::new, |seed| seed.text_content.clone());
+        let mut ratios = LearnedRatios::default();
+        if let Some(checkpoint) = request.context_base {
+            ratios.learn(&request.profile.model, checkpoint);
+        }
+        let remote = is_remote(&request.profile.model);
+        let tools_text = if prepared.native_tools {
+            serde_json::to_string(&prepared.definitions).unwrap_or_default()
+        } else {
+            String::new()
+        };
         Self {
+            auto_window: request.profile.fixed_context.is_none() && !remote,
+            turn_start: prepared.wire.len(),
+            tool_results: Vec::new(),
+            fit_retries: 0,
+            fit_scale: 1.0,
+            wire_ratio: ratios.ratio_for(&request.profile.model),
+            ratios,
+            token_cache: TokenCache::default(),
+            tools_text,
+            constrained_tool_calls: request.profile.constrained_tool_calls,
+            colibri: request.profile.colibri,
+            out_of_context_info: None,
             model: request.profile.model.clone(),
-            remote: is_remote(&request.profile.model),
+            remote,
             loop_limit: request.profile.loop_limit,
             base_limit: request.profile.loop_limit,
             max_context: request.profile.max_context,
@@ -1689,7 +1824,7 @@ impl<'a> Turn<'a> {
                 &self.prepared.prompt_parts,
                 (metrics.prompt_tokens + metrics.response_tokens) as i64,
                 0,
-                chars_per_token(self.checkpoint),
+                self.wire_ratio,
             );
             let metrics = GenerationMetrics {
                 gpu_percent: gpu,
@@ -1724,12 +1859,7 @@ impl<'a> Turn<'a> {
             };
             self.push_step(step(&pass.think_step_id, "thinking", "", false));
 
-            self.num_ctx = self.ports.engine.context_size(
-                &self.model,
-                estimate_chars(&self.wire, self.tool_chars()),
-                self.max_context,
-                self.fixed_context,
-            );
+            let prior_ctx = self.size_window();
             self.emit_live(0, None, false);
 
             // The long silence before the first token is a load; it gets its own step so it is not mistaken for a stall.
@@ -1755,9 +1885,22 @@ impl<'a> Turn<'a> {
                 pass.loading = true;
             }
 
-            let result = self.pass(&mut pass);
+            let result = self.pass(&mut pass, prior_ctx);
             self.done_loading(&mut pass);
-            result?;
+            match result {
+                Err(TurnError::ContextOverflow {
+                    prompt_tokens,
+                    memory,
+                    ..
+                }) if self.auto_window
+                    && self.fit_retries < MAX_FIT_RETRIES
+                    && !self.ports.cancel.is_aborted() =>
+                {
+                    self.recover_from_overflow(&pass, prompt_tokens, memory);
+                    continue;
+                }
+                other => other?,
+            }
             self.loop_limit = self
                 .base_limit
                 .map(|base| self.ports.tools.loop_limit(base));
@@ -1768,13 +1911,168 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    fn pass(&mut self, pass: &mut Pass) -> Result<(), TurnError> {
-        if !self.remote {
-            let exact = matches!(self.fixed_context, Some(FixedContext::Tokens(_)));
+    /// Sizes the window for the wire as it stands and, on automatic, fits the wire inside it. Returns the window the
+    /// model was held at before, which a start that fails falls back to.
+    fn size_window(&mut self) -> i64 {
+        // Sized from a real count: four characters a token ran short and overflowed.
+        let texts = wire_texts(&self.wire, &self.tools_text);
+        self.wire_ratio = chars_per_token_of(
+            &mut self.token_cache,
+            &mut *self.ports.engine,
+            &self.ratios,
+            &self.model,
+            &texts,
+            self.ports.cancel,
+        );
+        let prior = if self.auto_window {
             self.ports
                 .engine
-                .start(&self.model, self.num_ctx, exact)
-                .map_err(TurnError::Engine)?;
+                .peek_context_size(&self.model, 0, self.max_context, None)
+        } else {
+            0
+        };
+        let tokens =
+            (estimate_chars(&self.wire, self.tool_chars()) as f64 / self.wire_ratio).ceil();
+        self.num_ctx = self.ports.engine.context_size_for_tokens(
+            &self.model,
+            tokens as i64,
+            self.max_context,
+            self.fixed_context,
+        );
+        if self.auto_window {
+            let room = (self.num_ctx - REPLY_HEADROOM_TOKENS) as f64;
+            let budget = (room * self.wire_ratio * self.fit_scale).floor() as i64;
+            let tool_chars = self.tool_chars();
+            let fitted = fit_wire(&mut self.wire, budget, tool_chars, self.turn_start);
+            self.turn_start -= fitted.dropped;
+            if fitted.changed {
+                debug!(target: "agent.loop", num_ctx = self.num_ctx, budget, dropped = fitted.dropped, fits = fitted.fits, "context fit");
+            }
+        }
+        prior
+    }
+
+    /// A pass the window refused or cut off is thrown away and asked again in a bigger or a fitted window; it does
+    /// not count as a loop.
+    fn recover_from_overflow(&mut self, pass: &Pass, prompt_tokens: Option<i64>, memory: bool) {
+        self.fit_retries += 1;
+        // The engine's count of the refused prompt calibrates the next estimate.
+        if let Some(tokens) = prompt_tokens {
+            self.checkpoint = Some(ContextBase {
+                tokens: tokens as f64,
+                chars: estimate_chars(&self.wire, self.tool_chars()),
+            });
+        }
+        let grown = if memory {
+            None
+        } else {
+            self.ports
+                .engine
+                .grow_context(&self.model, self.max_context, self.num_ctx)
+        };
+        if grown.is_none() && !memory {
+            self.fit_scale = (self.fit_scale * 0.7).max(0.3);
+        }
+        debug!(target: "agent.loop", num_ctx = self.num_ctx, grown, fit_scale = self.fit_scale, attempt = self.fit_retries, memory, "context overflow");
+        self.drop_step(&pass.think_step_id);
+        for id in [&pass.text_step_id, &pass.file_step_id]
+            .into_iter()
+            .flatten()
+        {
+            self.drop_step(id);
+        }
+        self.drop_live();
+        self.out_of_context = false;
+        self.loop_count -= 1;
+        self.sync_steps();
+    }
+
+    /// Starts the engine. On an automatic window, a bigger window that will not start falls back to the one that did,
+    /// and an engine left running at a smaller one keeps it; either way the prompt is fitted again.
+    fn start_engine(&mut self, prior_ctx: i64) -> Result<(), TurnError> {
+        let exact = matches!(self.fixed_context, Some(FixedContext::Tokens(_)));
+        let started = match self
+            .ports
+            .engine
+            .start_with_info(&self.model, self.num_ctx, exact)
+        {
+            Ok(started) => started,
+            // A missing engine is not helped by a smaller window, and trying again downloads it again.
+            Err(failure)
+                if self.auto_window && self.num_ctx > prior_ctx && !failure.engine_missing =>
+            {
+                self.ports.engine.limit_context_size(&self.model, prior_ctx);
+                return Err(TurnError::ContextOverflow {
+                    message: failure.message,
+                    prompt_tokens: None,
+                    memory: true,
+                });
+            }
+            Err(failure) => return Err(TurnError::Engine(failure.message)),
+        };
+        if let Some(served) = started
+            .context_size
+            .filter(|served| self.auto_window && *served > 0 && *served < self.num_ctx)
+        {
+            self.ports.engine.limit_context_size(&self.model, served);
+            return Err(TurnError::ContextOverflow {
+                message: self
+                    .ports
+                    .host
+                    .text("engineWindowServed")
+                    .replace("{n}", &served.to_string()),
+                prompt_tokens: None,
+                memory: true,
+            });
+        }
+        Ok(())
+    }
+
+    /// Starts the generation. A grammar the engine refuses is dropped once, and only a retry that works blames it. On
+    /// an automatic window a refusal as too long becomes an overflow, which the turn recovers from.
+    fn open_stream(&mut self, request: ChatRequest) -> Result<ChunkStream, TurnError> {
+        let plain = request.grammar.is_some().then(|| ChatRequest {
+            grammar: None,
+            ..request.clone()
+        });
+        let opened = match (self.ports.model.stream(request), plain) {
+            (Err(TurnError::GrammarRefused(_)), Some(plain)) => {
+                let opened = self.ports.model.stream(plain);
+                if opened.is_ok() {
+                    self.ports.engine.note_grammar_refused(&self.model);
+                }
+                opened
+            }
+            (opened, _) => opened,
+        };
+        opened.map_err(|error| match error {
+            TurnError::Model(message) if self.auto_window => match read_overflow(&message) {
+                Some(count) => TurnError::ContextOverflow {
+                    message,
+                    prompt_tokens: (count > 0).then_some(count),
+                    memory: false,
+                },
+                None => TurnError::Model(message),
+            },
+            other => other,
+        })
+    }
+
+    /// A text-channel reply is decoded against the tools' grammar; an engine that refused one gets the old parsing.
+    fn grammar(&mut self) -> Option<String> {
+        let wanted = !self.prepared.native_tools
+            && !self.remote
+            && !self.colibri
+            && self.constrained_tool_calls
+            && !self.ports.engine.grammar_refused(&self.model);
+        wanted
+            .then(|| tool_grammar(&self.prepared.definitions))
+            .filter(|grammar| !grammar.is_empty())
+    }
+
+    fn pass(&mut self, pass: &mut Pass, prior_ctx: i64) -> Result<(), TurnError> {
+        if !self.remote {
+            self.start_engine(prior_ctx)?;
         }
 
         let mut messages = scope_to_target(&self.wire, &self.model);
@@ -1801,9 +2099,10 @@ impl<'a> Turn<'a> {
                 .then_some(self.prepared.native_thinking),
             thinking_level: (self.remote && self.prepared.has_thinking)
                 .then(|| self.prepared.effective_effort.name().to_string()),
+            grammar: self.grammar(),
         };
         pass.request_start = self.ports.clock.now_ms();
-        let mut stream = self.ports.model.stream(request)?;
+        let mut stream = self.open_stream(request)?;
         self.read_stream(pass, stream.as_mut())?;
         drop(stream);
         if let Some(state) = pass.pass_state.clone() {
@@ -1817,6 +2116,20 @@ impl<'a> Turn<'a> {
         }
 
         self.account_for_pass(pass);
+
+        // A pass the window cut off is done again in a bigger or a fitted window, not ended for the turn.
+        if self.out_of_context
+            && self.auto_window
+            && self.fit_retries < MAX_FIT_RETRIES
+            && !self.ports.cancel.is_aborted()
+        {
+            return Err(TurnError::ContextOverflow {
+                message: self.ports.host.text("replyRanOutOfContext"),
+                prompt_tokens: None,
+                memory: false,
+            });
+        }
+        self.fit_retries = 0;
 
         let current = if self.prepared.native_thinking {
             pass.thinking_text.clone()
@@ -1867,6 +2180,22 @@ impl<'a> Turn<'a> {
         self.finish_thinking_step(pass);
         if !trim_js(&pass.current_thought).is_empty() {
             self.last_thought = pass.current_thought.clone();
+        }
+        self.out_of_context_info = self.out_of_context.then_some(OutOfContextInfo {
+            loaded: self.num_ctx,
+            model_max: self.max_context,
+            used: self
+                .checkpoint
+                .map_or(0, |known| known.tokens.round() as i64),
+            can_grow: false,
+        });
+        if let Some(info) = &mut self.out_of_context_info {
+            info.can_grow = !matches!(self.fixed_context, Some(FixedContext::Tokens(_)))
+                && self
+                    .ports
+                    .engine
+                    .next_context_size(&self.model, self.max_context)
+                    .is_some();
         }
         self.emit(TurnEvent::OutOfContext(self.out_of_context));
 
@@ -2141,12 +2470,14 @@ impl<'a> Turn<'a> {
                 }
             }
             if prompt > 0.0 {
-                self.checkpoint = Some(ContextBase {
+                let checkpoint = ContextBase {
                     tokens: prompt + written,
                     chars: estimate_chars(&self.wire, self.prepared.tool_chars)
                         + utf16_len(&pass.raw) as i64
                         + utf16_len(&pass.thinking_text) as i64,
-                });
+                };
+                self.checkpoint = Some(checkpoint);
+                self.ratios.learn(&self.model, checkpoint);
             }
             self.emit_live(0, None, true);
         } else if pass.pass_chunks > 0 {
@@ -2171,7 +2502,7 @@ impl<'a> Turn<'a> {
                     chars: wire_chars,
                 },
                 None => ContextBase {
-                    tokens: (wire_chars as f64 / FALLBACK_CHARS_PER_TOKEN).round(),
+                    tokens: (wire_chars as f64 / self.wire_ratio).round(),
                     chars: wire_chars,
                 },
             };
@@ -2333,6 +2664,7 @@ impl<'a> Turn<'a> {
             self.ports.observer.on_tool_result(&call, &result);
             self.tools_ran = true;
             self.last_tool_result = result.clone();
+            self.tool_results.push(without_footer(&result).to_string());
             // A text call's result is already a user message, so its pictures ride along on it.
             let images = std::mem::take(&mut self.tool_images);
             self.wire.push(WireMessage {
@@ -2419,6 +2751,7 @@ impl<'a> Turn<'a> {
         }
         self.tools_ran = true;
         self.last_tool_result = result.clone();
+        self.tool_results.push(without_footer(&result).to_string());
         self.wire.push(tool_message(call, result));
         true
     }
@@ -2889,7 +3222,7 @@ impl<'a> Turn<'a> {
         let wire_chars = estimate_chars(&self.wire, self.prepared.tool_chars);
         let unchanged =
             matches!(self.checkpoint, Some(known) if pass_chunks == 0 && wire_chars == known.chars);
-        let ratio = chars_per_token(self.checkpoint);
+        let ratio = self.wire_ratio;
         let known_tokens = match self.checkpoint {
             Some(known) => known.tokens + (wire_chars - known.chars).max(0) as f64 / ratio,
             None => wire_chars as f64 / ratio,
@@ -3049,8 +3382,15 @@ impl<'a> Turn<'a> {
             aborted: self.aborted,
             tool_calls: self.tool_calls.clone(),
             provider_state: self.turn_state.clone(),
+            tool_results: keep_tool_results(&self.tool_results),
+            out_of_context_info: self.out_of_context_info,
         }
     }
+}
+
+/// A research result without the run state it ends with; only the newest copy of that is current.
+fn without_footer(text: &str) -> &str {
+    text.rfind("\n\nRESEARCH: ").map_or(text, |at| &text[..at])
 }
 
 /// The arguments so far as the shape hosts read: pairs, whether the text broke, whether it closed.
@@ -3125,7 +3465,7 @@ fn contains_think_tag(text: &str) -> bool {
 /// The first `units` UTF-16 code units, with a surrogate pair cut by the window left out.
 // TS quirk: slice keeps a lone high surrogate at the window's end. A Rust string cannot hold one, so a pair
 // that straddles the window is cut and the window stops one unit short.
-fn prefix_units(text: &str, units: usize) -> &str {
+pub(crate) fn prefix_units(text: &str, units: usize) -> &str {
     let mut used = 0;
     let mut end = 0;
     for (index, c) in text.char_indices() {
