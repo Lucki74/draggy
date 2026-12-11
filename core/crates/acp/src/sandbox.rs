@@ -107,7 +107,7 @@ fn lib_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("DRAGGY_KRUN_LIB_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    Some(sandbox_dir(&std::env::current_exe().ok()?, &installed())?.join("krun"))
+    Some(launcher()?.parent()?.join("krun"))
 }
 
 /// The app's resource folders a program in `here` ships in: Draggy.app's Contents/Resources on macOS, lib/Draggy
