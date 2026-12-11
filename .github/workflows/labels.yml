@@ -67,7 +67,7 @@ jobs:
                 ['engines', ['app/src-tauri/src/engines/', 'app/src-tauri/src/models/', 'core/crates/engine/', 'core/crates/models/']],
                 ['settings', ['app/src/settings/']],
                 ['install and updates', ['app/src/updates/', 'app/src-tauri/nsis/', 'app/src-tauri/tauri']],
-                ['acp', ['core/crates/acp/']],
+                ['cli', ['core/crates/acp/']],
                 ['website', ['websites/www/']],
                 ['docs site', ['websites/docs/']],
                 ['ci', ['.github/']],

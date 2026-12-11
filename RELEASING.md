@@ -98,6 +98,8 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    boot them with the VM tests in `core/`: set `DRAGGY_SANDBOX_FILES` to the folder, then run
    `cargo test -p draggy-tools --test vm_linux` with `DRAGGY_KRUN_LAUNCHER` and `DRAGGY_KRUN_LIB_DIR` set, or
    `--test vm_macos` with `DRAGGY_VZ_LAUNCHER` set on a Mac. The install there checks the files against the pin too.
+   On Windows, import the built tarball with `wslc import`, set `DRAGGY_WSLC_IMAGE` and run
+   `cargo test -p draggy-tools --test vm_wslc`; that route skips the pin check.
    For a new libkrun, put the amd64 tarball in `app/vendor/krun/` before building the app: `fetch-krun.sh`
    keeps a file there that matches the pin.
 

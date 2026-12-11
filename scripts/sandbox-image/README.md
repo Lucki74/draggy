@@ -65,7 +65,7 @@ To publish Standard or Full for the first time, do steps 3 and 4 for that tier a
 
 ## Publish
 
-The Release workflow attaches the tarballs and disks of every pinned tier to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and boot them with the VM tests, as RELEASING.md describes. See "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
+The Release workflow attaches the tarballs and disks of every pinned tier to every `b-N` release, copied from the previous build release or, after a pin change, built with this workflow, so nothing is published by hand. Until the next build release, build the files locally and boot them with the VM tests; see "The sandbox files" in [RELEASING.md](../../RELEASING.md). Earlier images were published as `sandbox-image-<snapshot>` releases, which apps still try last until they are deleted.
 
 ## Boot it with libkrun (Linux)
 
