@@ -118,9 +118,13 @@ fn image(
     })
 }
 
-/// A `file://` URI as its path, which the file tools take; any other URI as it is.
+/// A `file://` URI as its path on this system, which the file tools take; any other URI as it is.
 fn path_of(uri: &str) -> String {
-    uri.strip_prefix("file://").unwrap_or(uri).to_owned()
+    url::Url::parse(uri)
+        .ok()
+        .filter(|parsed| parsed.scheme() == "file")
+        .and_then(|parsed| parsed.to_file_path().ok())
+        .map_or_else(|| uri.to_owned(), |path| path.display().to_string())
 }
 
 /// The text, cut at `MAX_FILE_BYTES` on a character boundary with a note saying so.
@@ -156,6 +160,22 @@ mod tests {
         assert_eq!(file.name, "/p/big.txt");
         assert!(file.content.len() < MAX_FILE_BYTES + 100);
         assert!(file.content.ends_with("Read the file for the rest.]"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_uris_decode_percent_escapes_and_drop_fragments() {
+        assert_eq!(path_of("file:///p/my%20file.rs"), "/p/my file.rs");
+        assert_eq!(path_of("file:///p/a.rs#L10:20"), "/p/a.rs");
+        assert_eq!(path_of("zed:///agent/rules"), "zed:///agent/rules");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_uris_decode_windows_drive_paths() {
+        assert_eq!(path_of("file:///C:/p/a%20b.rs"), r"C:\p\a b.rs");
+        assert_eq!(path_of("file:///C:/p/a.rs#L10:20"), r"C:\p\a.rs");
+        assert_eq!(path_of("zed:///agent/rules"), "zed:///agent/rules");
     }
 
     #[test]

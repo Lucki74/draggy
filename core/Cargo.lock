@@ -584,6 +584,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "url",
  "zeroize",
 ]
 

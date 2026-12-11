@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::task_manager::Message;
-use draggy_storage::{Chat, Storage, StorageError};
+use draggy_storage::{Chat, Storage};
 use serde_json::{Value, json};
 
 use crate::{mode_id, mode_of};
@@ -40,34 +40,28 @@ impl Store {
         }
     }
 
-    pub fn save(&self, saved: &Saved) -> Result<(), String> {
-        let title: String = saved
-            .history
-            .first()
-            .map(|first| first.content.lines().next().unwrap_or_default())
-            .unwrap_or_default()
-            .chars()
-            .take(TITLE)
-            .collect();
-        let chat: Chat = serde_json::from_value(json!({
-            "id": saved.id,
-            "title": title,
-            "generation": {
-                "provider": saved.provider,
-                "model": saved.model,
-                "mode": mode_id(saved.mode),
-                "cwd": saved.cwd.to_string_lossy(),
-            },
-            "messages": saved.history,
-        }))
-        .map_err(|error| error.to_string())?;
-        self.with(true, |storage| storage.save_chat(&chat))
-            .map(drop)
+    pub fn save_with(&self, snapshot: impl FnOnce() -> Option<Saved>) -> Result<(), String> {
+        self.with(true, |storage| {
+            let Some(saved) = snapshot() else {
+                return Ok(());
+            };
+            let chat = chat_from_saved(&saved)?;
+            storage
+                .save_chat(&chat)
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })
+        .map(drop)
     }
 
     /// The saved session, or None when it was never saved here.
     pub fn load(&self, id: &str) -> Result<Option<Saved>, String> {
-        let Some(chat) = self.with(false, |storage| storage.load_chat(id))?.flatten() else {
+        let Some(chat) = self
+            .with(false, |storage| {
+                storage.load_chat(id).map_err(|error| error.to_string())
+            })?
+            .flatten()
+        else {
             return Ok(None);
         };
         let generation = chat.generation.unwrap_or(Value::Null);
@@ -89,7 +83,7 @@ impl Store {
     fn with<T>(
         &self,
         create: bool,
-        action: impl FnOnce(&Storage) -> Result<T, StorageError>,
+        action: impl FnOnce(&Storage) -> Result<T, String>,
     ) -> Result<Option<T>, String> {
         let Some(folder) = &self.folder else {
             return Err("The app's data folder was not found.".to_owned());
@@ -102,6 +96,29 @@ impl Store {
             *open = Some(Storage::open(folder).map_err(|error| error.to_string())?);
         }
         let storage = open.as_ref().ok_or("The session store did not open.")?;
-        action(storage).map(Some).map_err(|error| error.to_string())
+        action(storage).map(Some)
     }
+}
+
+fn chat_from_saved(saved: &Saved) -> Result<Chat, String> {
+    let title: String = saved
+        .history
+        .first()
+        .map(|first| first.content.lines().next().unwrap_or_default())
+        .unwrap_or_default()
+        .chars()
+        .take(TITLE)
+        .collect();
+    serde_json::from_value(json!({
+        "id": saved.id,
+        "title": title,
+        "generation": {
+            "provider": saved.provider,
+            "model": saved.model,
+            "mode": mode_id(saved.mode),
+            "cwd": saved.cwd.to_string_lossy(),
+        },
+        "messages": saved.history,
+    }))
+    .map_err(|error| error.to_string())
 }

@@ -608,21 +608,21 @@ fn folder<'a>(params: &'a Value, method: &str) -> Result<&'a Path, (i64, String)
 
 /// Saves a session that has a conversation, for `session/load`. A failure is logged: the prompt itself went through.
 fn persist(store: &Store, slot: &Slot) {
-    let saved = {
+    let saved = store.save_with(|| {
         let state = lock(slot);
         if state.history.is_empty() {
-            return;
+            return None;
         }
-        Saved {
+        Some(Saved {
             id: slot.id.clone(),
             cwd: slot.session.cwd.clone(),
             provider: slot.session.provider().to_owned(),
             model: state.model.clone(),
             mode: state.mode,
             history: state.history.clone(),
-        }
-    };
-    if let Err(error) = store.save(&saved) {
+        })
+    });
+    if let Err(error) = saved {
         eprintln!("draggy: Could not save session {}: {error}", slot.id);
     }
 }

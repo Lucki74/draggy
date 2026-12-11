@@ -574,11 +574,26 @@ mod tests {
             thinking_level: None,
         };
         let request = provider_request(&request, Sampling::default());
-        for (protocol, image) in [
-            ("openai", "/messages/0/content/1/image_url/url"),
-            ("anthropic", "/messages/0/content/1/source/data"),
-            ("gemini", "/contents/0/parts/1/inlineData/data"),
-            ("ollama", "/messages/0/images/0"),
+        for (protocol, image, expected, mime_pointer) in [
+            (
+                "openai",
+                "/messages/0/content/1/image_url/url",
+                "data:image/jpeg;base64,/9j/4AAQ",
+                None,
+            ),
+            (
+                "anthropic",
+                "/messages/0/content/1/source/data",
+                "/9j/4AAQ",
+                Some("/messages/0/content/1/source/media_type"),
+            ),
+            (
+                "gemini",
+                "/contents/0/parts/1/inlineData/data",
+                "/9j/4AAQ",
+                Some("/contents/0/parts/1/inlineData/mimeType"),
+            ),
+            ("ollama", "/messages/0/images/0", "/9j/4AAQ", None),
         ] {
             let target = Target {
                 protocol: protocol.to_owned(),
@@ -596,7 +611,14 @@ mod tests {
                 .pointer(image)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            assert!(sent.ends_with("/9j/4AAQ"), "{protocol}: {body}");
+            assert_eq!(sent, expected, "{protocol}: {body}");
+            if let Some(pointer) = mime_pointer {
+                assert_eq!(
+                    body.pointer(pointer).and_then(Value::as_str),
+                    Some("image/jpeg"),
+                    "{protocol}: {body}"
+                );
+            }
         }
         assert_eq!(image_url("iVBORw0"), "data:image/png;base64,iVBORw0");
     }
