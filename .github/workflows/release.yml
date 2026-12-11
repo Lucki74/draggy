@@ -2,7 +2,8 @@ name: Release
 
 # Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
 # than the highest b-N tag, then publishes a release named build-N with the installers, the signed
-# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the sandbox files and SHA256SUMS.txt.
+# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the draggy-acp archives, the sandbox files
+# and SHA256SUMS.txt.
 # A push to main that changes the app builds the dev channel instead: version 3.0.N-dev.R, published by replacing the
 # files of the build-latest-dev prerelease, which installs with "Updates from main" on read.
 on:
@@ -261,11 +262,13 @@ jobs:
 
       - run: npm run fetch:python
 
-      # The draggy binary (no longer bundled in the Windows installer).
+      # The draggy binary, packaged into draggy-acp-windows-x86_64.zip rather than the Windows installer.
+      # Static CRT lets ACP clients run draggy.exe on clean Windows machines without the VC++ redistributable.
       - name: Build the command line tool
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release -p draggy-acp
 
       - run: npm run stage:sidecars
@@ -380,6 +383,34 @@ jobs:
           Leave
           Run "$dir\uninstall.exe" '/S', "_?=$dir"
           Check $seed 'the uninstall'
+
+      # An ACP client unpacks this archive and starts draggy.exe from its root.
+      - name: Package and check the ACP archive
+        shell: pwsh
+        env:
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = '../core/target/release/draggy.exe'
+          if (-not (Test-Path -LiteralPath $binary)) { throw "$binary is missing" }
+          if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($binary)) -match 'vcruntime140') { throw "$binary links the VC runtime" }
+          New-Item -ItemType Directory -Force -Path dist-tauri | Out-Null
+          $archive = Join-Path $PWD 'dist-tauri/draggy-acp-windows-x86_64.zip'
+          Compress-Archive -LiteralPath $binary -DestinationPath $archive -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            $names = $zip.Entries | ForEach-Object { $_.FullName }
+            if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -cne 'draggy.exe') { throw "the archive holds $names, not only draggy.exe" }
+          } finally {
+            $zip.Dispose()
+          }
+          $check = Join-Path $env:RUNNER_TEMP 'acp-check'
+          Remove-Item -LiteralPath $check -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $archive -DestinationPath $check
+          $version = (& (Join-Path $check 'draggy.exe') --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "draggy.exe --version exited with $LASTEXITCODE" }
+          if ($version -cne "draggy build $env:BUILD") { throw "draggy.exe --version printed '$version'" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -514,6 +545,33 @@ jobs:
           ditto -x -k "dist-tauri/Draggy-$VERSION-macos-universal.zip" "$RUNNER_TEMP/unzipped"
           version="$("$RUNNER_TEMP/unzipped/Draggy.app/Contents/MacOS/draggy" --version)"
           [ "$version" = "draggy build $BUILD" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
+
+      # An ACP client unpacks this archive and starts draggy from its root. The copy is signed so core/target stays untouched.
+      - name: Package and check the ACP archive
+        env:
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: |
+          archive="dist-tauri/draggy-acp-darwin-aarch64.tar.gz"
+          stage="$RUNNER_TEMP/acp-stage"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp ../core/target/aarch64-apple-darwin/release/draggy "$stage/draggy"
+          chmod 0755 "$stage/draggy"
+          xattr -c "$stage/draggy"
+          codesign --force --sign - "$stage/draggy"
+          codesign --verify --strict "$stage/draggy"
+          [ "$(lipo -archs "$stage/draggy")" = "arm64" ] || { echo "::error::the ACP draggy is not arm64 only"; exit 1; }
+          foreign="$(otool -L "$stage/draggy" | tail -n +2 | awk '{print $1}' | grep -v -e '^/usr/lib/' -e '^/System/Library/' || true)"
+          [ -z "$foreign" ] || { echo "::error::the ACP draggy links libraries outside the system: $foreign"; exit 1; }
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" draggy
+          [ "$(tar -tzf "$archive")" = "draggy" ] || { echo "::error::$archive holds more than draggy"; exit 1; }
+          check="$RUNNER_TEMP/acp-check"
+          rm -rf "$check" && mkdir -p "$check"
+          tar -xzf "$archive" -C "$check"
+          [ -x "$check/draggy" ] || { echo "::error::draggy is not executable after extraction"; exit 1; }
+          codesign --verify --strict "$check/draggy"
+          if xattr -p com.apple.quarantine "$check/draggy" >/dev/null 2>&1; then echo "::error::draggy has com.apple.quarantine after extraction"; exit 1; fi
+          version="$("$check/draggy" --version)"
+          [ "$version" = "draggy build $BUILD" ] || { echo "::error::the ACP draggy --version printed '$version'"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -670,6 +728,25 @@ jobs:
             LD_LIBRARY_PATH="$root/usr/lib" "$root/AppRun" --version)"
           expect "the AppImage started as draggy" "$started"
 
+      # An ACP client unpacks this archive and starts draggy from its root.
+      - name: Package and check the ACP archive
+        env:
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: |
+          archive="dist-tauri/draggy-acp-linux-x86_64.tar.gz"
+          stage="$RUNNER_TEMP/acp-stage"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp ../core/target/release/draggy "$stage/draggy"
+          chmod 0755 "$stage/draggy"
+          tar -czf "$archive" -C "$stage" draggy
+          [ "$(tar -tzf "$archive")" = "draggy" ] || { echo "::error::$archive holds more than draggy"; exit 1; }
+          check="$RUNNER_TEMP/acp-check"
+          rm -rf "$check" && mkdir -p "$check"
+          tar -xzf "$archive" -C "$check"
+          [ -x "$check/draggy" ] || { echo "::error::draggy is not executable after extraction"; exit 1; }
+          version="$("$check/draggy" --version)"
+          [ "$version" = "draggy build $BUILD" ] || { echo "::error::the ACP draggy --version printed '$version'"; exit 1; }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux
@@ -705,7 +782,8 @@ jobs:
         run: |
           cd out
           for file in "draggy_${VERSION}_setup.exe" "draggy_${VERSION}_setup.exe.sig" latest.yml latest-windows.json latest-macos.json \
-            latest-linux.json latest-linux.yml; do
+            latest-linux.json latest-linux.yml draggy-acp-darwin-aarch64.tar.gz draggy-acp-linux-x86_64.tar.gz \
+            draggy-acp-windows-x86_64.zip; do
             [ -f "$file" ] || { echo "::error::$file is missing"; exit 1; }
           done
           [ -f "Draggy-${VERSION}-macos-universal.zip" ] || { echo "::error::macOS zip is missing"; exit 1; }
