@@ -221,8 +221,13 @@ fn conversation(messages: &[Message]) -> Vec<Value> {
         .collect()
 }
 
-fn read_conversation(values: Vec<Value>, fallback: &[Message]) -> Vec<Message> {
-    typed(Value::Array(values), || fallback.to_vec())
+/// None when the edited values no longer read back as messages, so a caller never mistakes the old chat for the edit.
+fn read_conversation(values: Vec<Value>) -> Option<Vec<Message>> {
+    serde_json::from_value(Value::Array(values))
+        .inspect_err(
+            |error| tracing::warn!(target: "agent.history", %error, "a history step was dropped"),
+        )
+        .ok()
 }
 
 /// The conversation for a fresh reply in place of the assistant message at `index`. The old reply and everything
@@ -232,7 +237,7 @@ pub fn retry_at(messages: &[Message], index: usize) -> Option<Vec<Message>> {
     let fresh = retry_fields(&values, index)?;
     let mut out = values[..index].to_vec();
     out.push(Value::Object(fresh));
-    Some(read_conversation(out, messages))
+    read_conversation(out)
 }
 
 fn retry_fields(values: &[Value], index: usize) -> Option<Fields> {
@@ -264,7 +269,7 @@ pub fn edit_at(messages: &[Message], index: usize, content: &str) -> Option<Vec<
     pushed.insert("content".into(), Value::from(content));
     let mut out = values[..index].to_vec();
     out.push(Value::Object(pushed));
-    Some(read_conversation(out, messages))
+    read_conversation(out)
 }
 
 /// Shows another version of the message at `index`, with the conversation that followed it. None when nothing
@@ -272,7 +277,7 @@ pub fn edit_at(messages: &[Message], index: usize, content: &str) -> Option<Vec<
 pub fn switch_at(messages: &[Message], index: usize, slot: usize) -> Option<Vec<Message>> {
     let values = conversation(messages);
     let out = switch_values(&values, index, slot)?;
-    Some(read_conversation(out, messages))
+    read_conversation(out)
 }
 
 fn switch_values(values: &[Value], index: usize, slot: usize) -> Option<Vec<Value>> {
@@ -332,7 +337,7 @@ pub fn rewind_cut(messages: &[Message], index: usize) -> Option<Vec<Message>> {
     };
     if is_blank_stop(reply) && blank_tail.is_empty() {
         let out = switch_values(&values, index + 1, count).unwrap_or(values);
-        return Some(read_conversation(out, messages));
+        return read_conversation(out);
     }
 
     if count >= MAX_VERSIONS {
@@ -342,7 +347,7 @@ pub fn rewind_cut(messages: &[Message], index: usize) -> Option<Vec<Message>> {
     fresh.insert("stopped".into(), Value::Bool(true));
     let mut out = values[..=index].to_vec();
     out.push(Value::Object(fresh));
-    Some(read_conversation(out, messages))
+    read_conversation(out)
 }
 
 /// A new chat copied from another one, and the wording of the user message it started from, for the composer.

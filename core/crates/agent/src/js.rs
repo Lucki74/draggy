@@ -123,6 +123,15 @@ pub struct Flags {
 /// `\s` as a class body, JavaScript's whitespace set.
 const SPACE_BODY: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 
+/// `\w` as a class body: JavaScript's word characters are ASCII only without the `u` flag.
+const WORD_BODY: &str = "A-Za-z0-9_";
+
+/// `\b` and `\B` as lookarounds on ASCII word characters, as JavaScript defines them without the `u` flag.
+const WORD_BOUNDARY: &str =
+    "(?:(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?![A-Za-z0-9_]))";
+const NOT_WORD_BOUNDARY: &str =
+    "(?:(?<![A-Za-z0-9_])(?![A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_]))";
+
 /// The characters `fancy-regex` treats as syntax, so they need a backslash to be literal.
 const REGEX_META: &str = ".+*?()|[]{}^$#&-~\\";
 
@@ -245,7 +254,13 @@ fn translate(source: &str, flags: Flags) -> Result<String, AgentError> {
                     .get(i)
                     .ok_or_else(|| unsupported(source, "trailing backslash"))?;
                 i += 1;
-                translate_escape(source, &chars, &mut i, next, in_class, &mut out)?;
+                translate_escape(source, &chars, &mut i, next, in_class, flags, &mut out)?;
+            }
+            '(' if !in_class
+                && chars.get(i) == Some(&'?')
+                && !matches!(chars.get(i + 1), Some(':' | '=' | '!' | '<')) =>
+            {
+                return Err(unsupported(source, "inline flag groups are not JavaScript"));
             }
             '[' if in_class => out.push_str("\\["),
             '[' => {
@@ -377,17 +392,40 @@ fn translate_escape(
     i: &mut usize,
     next: char,
     in_class: bool,
+    flags: Flags,
     out: &mut String,
 ) -> Result<(), AgentError> {
-    match next {
-        's' if in_class => out.push_str(SPACE_BODY),
-        's' => {
-            out.push('[');
-            out.push_str(SPACE_BODY);
-            out.push(']');
+    let set = match next {
+        'd' => Some(("0-9", false)),
+        'D' => Some(("0-9", true)),
+        's' => Some((SPACE_BODY, false)),
+        'S' => Some((SPACE_BODY, true)),
+        'w' => Some((WORD_BODY, false)),
+        'W' => Some((WORD_BODY, true)),
+        _ => None,
+    };
+    if let Some((body, negated)) = set {
+        // Inside a class a negated set nests as its own class, and a following `-` is literal, as in JavaScript.
+        let (open, close) = match (in_class, negated) {
+            (true, false) => ("", ""),
+            (_, true) => ("[^", "]"),
+            (false, false) => ("[", "]"),
+        };
+        let _ = write!(out, "{open}{body}{close}");
+        if in_class && chars.get(*i) == Some(&'-') {
+            out.push_str("\\-");
+            *i += 1;
         }
-        'd' if in_class => out.push_str("0-9"),
-        'd' => out.push_str("[0-9]"),
+        return Ok(());
+    }
+    match next {
+        'b' if in_class => out.push_str("\\x08"),
+        'b' => out.push_str(WORD_BOUNDARY),
+        'B' if !in_class => out.push_str(NOT_WORD_BOUNDARY),
+        '1'..='9' if !in_class && !chars.get(*i).is_some_and(char::is_ascii_digit) => {
+            out.push('\\');
+            out.push(next);
+        }
         'n' | 'r' | 't' | 'f' => {
             out.push('\\');
             out.push(next);
@@ -400,6 +438,20 @@ fn translate_escape(
             }
             *i += 4;
             let _ = write!(out, "\\x{{{hex}}}");
+        }
+        // Without the `u` flag, which only `CaseFold::Unicode` patterns carry here, `\p{L}` is the literal text `p{L}`.
+        'p' | 'P' if flags.case != CaseFold::Unicode => {
+            let name_len = match chars.get(*i..) {
+                Some(['{', rest @ ..]) => rest
+                    .iter()
+                    .position(|&c| c == '}')
+                    .map_or(0, |close| close + 2),
+                _ => 0,
+            };
+            out.push_str(&escape_js_literal(
+                &chars[*i - 1..*i + name_len].iter().collect::<String>(),
+            ));
+            *i += name_len;
         }
         'p' | 'P' if chars.get(*i) == Some(&'{') => {
             let close = chars[*i..]
@@ -499,7 +551,8 @@ mod tests {
             case: CaseFold::Off,
             dot_all: false,
         };
-        assert!(JsRegex::new(r"\w+", flags).is_err());
+        assert!(JsRegex::new(r"\k<a>", flags).is_err());
+        assert!(JsRegex::new("(?i)a", flags).is_err());
     }
 
     #[test]

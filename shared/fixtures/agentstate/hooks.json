@@ -710,6 +710,201 @@
       "expected": false
     },
     {
+      "name": "a word class matches an MCP tool name",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^mcp__\\w+__write$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "mcp__fs__write"
+      },
+      "expected": true
+    },
+    {
+      "name": "a word boundary matches a whole name",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "\\bBash\\b",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "Bash"
+      },
+      "expected": true
+    },
+    {
+      "name": "a word boundary misses a name inside a word",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "\\bBash\\b",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "MyBash"
+      },
+      "expected": false
+    },
+    {
+      "name": "a non-boundary matches inside a word",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "\\BBash",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "MyBash"
+      },
+      "expected": true
+    },
+    {
+      "name": "a negated space class misses a name with a space",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^\\S+$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "run command"
+      },
+      "expected": false
+    },
+    {
+      "name": "a negated digit class misses a digit",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^\\D+$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "Bash2"
+      },
+      "expected": false
+    },
+    {
+      "name": "negated sets nest inside a negated class",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^[^\\W\\d]+$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "Bash"
+      },
+      "expected": true
+    },
+    {
+      "name": "negated sets nest inside a negated class and miss a digit",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^[^\\W\\d]+$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "Bash2"
+      },
+      "expected": false
+    },
+    {
+      "name": "a dash after a word class in a class is literal",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^[\\w-]+$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "run-command"
+      },
+      "expected": true
+    },
+    {
+      "name": "a backreference repeats its group",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^(\\w)\\1",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "llm_tool"
+      },
+      "expected": true
+    },
+    {
+      "name": "a backreference misses a different character",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^(\\w)\\1",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "Bash"
+      },
+      "expected": false
+    },
+    {
+      "name": "an inline flag group is not JavaScript and matches nothing",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "(?i)bash",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "bash"
+      },
+      "expected": false
+    },
+    {
+      "name": "a property escape without the u flag is literal text",
+      "input": {
+        "op": "hookMatchesTool",
+        "entry": {
+          "event": "PreToolUse",
+          "matcher": "^\\p{L}$",
+          "command": "run.sh",
+          "timeout": 60,
+          "enabled": true
+        },
+        "toolName": "p{L}"
+      },
+      "expected": true
+    },
+    {
       "name": "hooks for a tool event keep config order and match the tool",
       "input": {
         "op": "hooksFor",

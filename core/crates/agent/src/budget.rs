@@ -171,7 +171,8 @@ pub fn spend_since(rows: &[SpendRow], since: f64, provider_id: Option<&str>) -> 
         .filter(|row| row.kind.as_deref() == Some("billed") && row.recorded_at >= since)
         .filter(|row| provider_id.is_none_or(|id| row.provider_id.as_deref() == Some(id)))
         .filter_map(|row| row.cost_micros)
-        .sum()
+        // `sum` of no f64 is -0.0, which JavaScript formats as -$0.00.
+        .fold(0.0, |total, cost| total + cost)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -341,5 +342,25 @@ mod tests {
         }
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn no_spend_is_positive_zero() {
+        let budgets = BudgetSettings {
+            enabled: true,
+            global: Some(BudgetLimits {
+                daily_micros: Some(1_000_000.0),
+                monthly_micros: None,
+            }),
+            providers: None,
+        };
+        let status = check_budget(
+            &[],
+            Some(&budgets),
+            None,
+            PeriodStarts::fixed_offset(0.0, 0),
+        );
+        assert!(!status.spent_micros.is_sign_negative());
+        assert!(!status.ratio.is_sign_negative());
     }
 }
