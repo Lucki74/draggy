@@ -16,7 +16,7 @@ One repository, one shipping app and a shared core:
 
 | Folder | What | Check |
 | --- | --- | --- |
-| `app/` | The Draggy app for Windows, macOS and Linux: Tauri 2 shell in Rust (`app/src-tauri/`, crate `draggy-win`) and React renderer (`app/src/`, TypeScript, including the TypeScript agent loop in `app/src/agent/`). Bundled `node` runs stdio MCP servers, MCP npm installs, and the unused `run-code` JavaScript runner | `npm run check` from `app/`, and the Rust checks in `app/src-tauri/` |
+| `app/` | The Draggy app for Windows, macOS and Linux: Tauri 2 shell in Rust (`app/src-tauri/`, crate `draggy-win`) and React renderer (`app/src/`, TypeScript, including the TypeScript agent loop in `app/src/agent/`). Bundled `node` runs stdio MCP servers and MCP npm installs | `npm run check` from `app/`, and the Rust checks in `app/src-tauri/` |
 | `core/` | Shared Rust workspace (agent, engine, providers, tools, documents, MCP, storage). The app shell uses these crates too | `cargo test` in `core/` |
 | `shared/fixtures/` | Golden fixtures read by both vitest and cargo | both suites |
 
@@ -30,7 +30,7 @@ Once whole-turn shared fixtures (`shared/fixtures/agentturn/`) land, any behavio
 
 A local-first desktop assistant running an embedded native GGUF engine (`llama-server`) with open models from Hugging Face. Mixture-of-Experts models too big for memory run on a second engine, colibri. Pictures come from stable-diffusion.cpp's `sd-server` or from a cloud image model the user picked. No account, no telemetry, and nothing leaves the machine without explicit user action, with the standing exceptions described under Network below. Any change weakening those guarantees is unacceptable.
 
-The desktop app is a Tauri 2 application. The Rust shell is in `app/src-tauri/` (`src/main.rs` is the entry point, `src/lib.rs` sets up the app). The React renderer is in `app/src/`, and the TypeScript agent loop (`app/src/agent/`) runs there in the renderer webview, calling Rust tools over IPC and streaming model replies through the loopback chat gateway in Rust (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`). The bundled `node` binary (`binaries/node` on Windows, `Contents/Resources/node/node` on macOS, `/usr/lib/Draggy/bin/node` on Linux) runs stdio MCP servers and npm provisioning for MCP servers (`app/src-tauri/src/mcp/`), plus the unused `run-code` JavaScript runner (`app/src-tauri/src/ipc/code_runner.rs`).
+The desktop app is a Tauri 2 application. The Rust shell is in `app/src-tauri/` (`src/main.rs` is the entry point, `src/lib.rs` sets up the app). The React renderer is in `app/src/`, and the TypeScript agent loop (`app/src/agent/`) runs there in the renderer webview, calling Rust tools over IPC and streaming model replies through the loopback chat gateway in Rust (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`). The bundled `node` binary (`binaries/node` on Windows, `Contents/Resources/node/node` on macOS, `/usr/lib/Draggy/bin/node` on Linux) runs stdio MCP servers and npm provisioning for MCP servers (`app/src-tauri/src/mcp/`).
 
 ## Commands
 

@@ -407,18 +407,17 @@ fn pinned_in(pin: &ImagePin, arch: &str, tier: SandboxTier, kind: ImageKind) -> 
 
 fn sources(version: &str, file: &str, legacy_release: &str) -> Vec<String> {
     // A dev channel build's pins can be newer than the newest build release, so it reads the dev release first.
-    let own = match build_number(version) {
-        Some(n) => Some(format!("{RELEASES}/download/b-{n}/{file}")),
-        None if version.contains("-dev.") => {
-            Some(format!("{RELEASES}/download/build-latest-dev/{file}"))
-        }
-        None => None,
+    // A local build has no release of its own and may carry a pin from main that only the dev release has yet.
+    let dev = format!("{RELEASES}/download/build-latest-dev/{file}");
+    let (own, next) = match build_number(version) {
+        Some(n) => (Some(format!("{RELEASES}/download/b-{n}/{file}")), None),
+        None if version.contains("-dev.") => (Some(dev), None),
+        None => (None, Some(dev)),
     };
     own.into_iter()
-        .chain([
-            format!("{RELEASES}/latest/download/{file}"),
-            format!("{RELEASES}/download/{legacy_release}/{file}"),
-        ])
+        .chain([format!("{RELEASES}/latest/download/{file}")])
+        .chain(next)
+        .chain([format!("{RELEASES}/download/{legacy_release}/{file}")])
         .collect()
 }
 
@@ -592,12 +591,13 @@ mod tests {
     }
 
     #[test]
-    fn a_build_without_a_number_starts_at_the_newest_build() {
+    fn a_build_without_a_number_starts_at_the_newest_build_then_the_dev_release() {
         for version in ["3.0.0", "dev", ""] {
             assert_eq!(
                 sources(version, "Image", "sandbox-vz-1"),
                 [
                     format!("{BASE}/latest/download/Image"),
+                    format!("{BASE}/download/build-latest-dev/Image"),
                     format!("{BASE}/download/sandbox-vz-1/Image"),
                 ],
                 "{version}"

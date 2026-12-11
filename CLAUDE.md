@@ -6,7 +6,7 @@ Read [AGENTS.md](AGENTS.md) first. It holds the commands, the invariants the tes
 
 The Tauri app for Windows, macOS and Linux lives in `app/`, so run every `npm` command there. It is the only app that ships. `core/` is Rust: run `cargo test -p <crate> -q` from `core/` (cargo is at `~/.cargo/bin`). Shared fixtures in `shared/fixtures/` must pass in vitest and cargo. See AGENTS.md for the table.
 
-The TypeScript agent loop runs in the renderer webview (`app/src/agent/`), calling Rust tools over IPC and streaming replies through the Rust chat gateway (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`), not in a Node sidecar. Bundled `node` only runs stdio MCP servers, MCP npm provisioning (`app/src-tauri/src/mcp/`), and the unused `run-code` JavaScript runner (`app/src-tauri/src/ipc/code_runner.rs`). Once whole-turn shared fixtures (`shared/fixtures/agentturn/`) land, any behavior change to `app/src/agent/` or `app/src/tools/` must land together with its Rust counterpart in `core/crates/agent` and a shared fixture case, and new agent features go into Rust first.
+The TypeScript agent loop runs in the renderer webview (`app/src/agent/`), calling Rust tools over IPC and streaming replies through the Rust chat gateway (`app/src-tauri/src/chat_gateway.rs` -> `core/crates/providers/src/gateway.rs`), not in a Node sidecar. Bundled `node` only runs stdio MCP servers and MCP npm provisioning (`app/src-tauri/src/mcp/`). Once whole-turn shared fixtures (`shared/fixtures/agentturn/`) land, any behavior change to `app/src/agent/` or `app/src/tools/` must land together with its Rust counterpart in `core/crates/agent` and a shared fixture case, and new agent features go into Rust first.
 
 ## Development and test workflow
 
