@@ -263,20 +263,6 @@ export interface IndexResult {
   files?: number;
 }
 
-export interface RunCodeResult {
-  success: boolean;
-  error?: string;
-  language?: string;
-  exitCode?: number | null;
-  signal?: string | null;
-  timedOut?: boolean;
-  stdout?: string;
-  stderr?: string;
-  truncated?: boolean;
-  durationMs?: number;
-  files?: string[];
-}
-
 export interface CommandResult {
   success: boolean;
   error?: string;
@@ -2450,11 +2436,6 @@ declare global {
 
       runner: {
         probe: () => Promise<RunnerProbe>;
-        run: (
-          language: string,
-          source: string,
-          timeoutMs?: number,
-        ) => Promise<RunCodeResult>;
       };
 
       updater: {

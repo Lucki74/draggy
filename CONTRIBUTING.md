@@ -35,7 +35,7 @@ cd app
 npm install
 ```
 
-The app ships a pinned `node` binary for stdio MCP servers, MCP npm provisioning (`app/src-tauri/src/mcp/`), and the unused `run-code` JavaScript runner (`app/src-tauri/src/ipc/code_runner.rs`). `vendor/` is git-ignored, so before the first run, grab the version listed in the pin file for your system and put it in `app/vendor/node/`. CI downloads the same file and checks its SHA-256.
+The app ships a pinned `node` binary for stdio MCP servers and MCP npm provisioning (`app/src-tauri/src/mcp/`). `vendor/` is git-ignored, so before the first run, grab the version listed in the pin file for your system and put it in `app/vendor/node/`. CI downloads the same file and checks its SHA-256.
 
 | System | Pin file | File |
 | --- | --- | --- |
