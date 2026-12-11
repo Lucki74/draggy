@@ -1,5 +1,5 @@
 //! The macOS backend: a VM booted by Apple's Virtualization framework. The framework needs an entitlement, so the
-//! launcher (`draggy-sandbox --vz`, app/sandbox) runs it as a child and core holds no unsafe code.
+//! launcher (`draggy-sandbox --vz`, app/sandbox) runs it as a child and this crate forbids unsafe code.
 
 use std::io;
 use std::path::PathBuf;

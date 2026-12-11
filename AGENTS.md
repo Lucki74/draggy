@@ -110,7 +110,7 @@ Every child process must be started through the hidden-spawn helpers in `core/cr
 
 Outbound HTTP requests on behalf of models must pass through the URL policy in `core/crates/web/src/policy.rs`. Only `http:` and `https:` schemes are permitted, and private network addresses are blocked.
 
-A cloud or hosted model request is routed through the `draggy-ai` protocol handled in `app/src-tauri/src/chat_gateway.rs`. Provider API keys stay encrypted in `secrets.bin` (`app/src-tauri/src/secrets.rs`; on macOS and Linux the key comes from `app/src-tauri/src/key_file.rs`) and are never returned to the renderer or written to logs. Cloud image and voice requests are the exception to the gateway: `app/src-tauri/src/images/cloud/` and `app/src-tauri/src/tts/cloud/` send them from the Rust process to the provider the user picked, with the key from that store, and hand the renderer only picture bytes or PCM frames.
+A cloud or hosted model request is routed through the `draggy-ai` protocol handled in `app/src-tauri/src/chat_gateway.rs`. Provider API keys stay encrypted in `secrets.bin` (`app/src-tauri/src/secrets.rs` over `core/crates/storage/src/secrets.rs`; on macOS and Linux the key comes from `core/crates/storage/src/secrets/key_file.rs`) and are never returned to the renderer or written to logs. Cloud image and voice requests are the exception to the gateway: `app/src-tauri/src/images/cloud/` and `app/src-tauri/src/tts/cloud/` send them from the Rust process to the provider the user picked, with the key from that store, and hand the renderer only picture bytes or PCM frames.
 
 Four languages remain in parity: English (`en`), French (`fr`), Spanish (`es`), and Russian (`ru`). `src/__tests__/translations.test.ts` enforces identical key sets across all four. Do not use machine translation; each table maintains its own register.
 
@@ -157,7 +157,7 @@ Compact system prompts: `buildSystemPrompt` defaults to the `compact` profile fo
 Old Electron installs still exist, so a few formats and feeds must stay as they are. Do not change them without a migration plan.
 
 - The database: the storage schema in `core/crates/storage/src/schema.rs` is additive, so the last Electron release can still open a database the Tauri build wrote. `app/src-tauri/tests/rollback.rs` opens a v1.2.7 fixture to check this.
-- Secrets: `app/src-tauri/src/secrets.rs` reads and writes Electron's `secrets.bin` in the same `v10` AES-GCM layout and key location, so saved keys survive the move.
+- Secrets: `core/crates/storage/src/secrets.rs` reads and writes Electron's `secrets.bin` in the same `v10` AES-GCM layout and key location, so saved keys survive the move.
 - Updates: the release job also writes a bridge `latest.yml` into the `b-N` release, which Electron installs read. See [RELEASING.md](RELEASING.md).
 
 ## House style
