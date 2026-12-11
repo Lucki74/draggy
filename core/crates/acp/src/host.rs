@@ -1,10 +1,8 @@
-//! The ports a headless turn needs besides the model and the tools: the person at the terminal, the event log, and
-//! stand-ins for the engine, skills, ids and the clock, which a run against a provider does not use.
+//! The ports a turn needs besides the model and the tools: the editor that answers questions, the event log, and
+//! stand-ins for the engine, skills, ids and the clock, which a turn against a provider does not use.
 
 use std::cell::Cell;
-use std::io::{self, BufRead, IsTerminal, Write};
 use std::rc::Rc;
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -14,14 +12,14 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
-use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent::task_manager::Message;
 
-use crate::stream::{Decision, Event, Sink, printable};
+use crate::stream::{Event, Sink};
 
-/// How often a wait that cannot see a stop, on the terminal, the network or the editor, looks for one.
+/// How often a wait that cannot see a stop, on the network or the editor, looks for one.
 pub const STOP_POLL: Duration = Duration::from_millis(50);
 
-/// Whoever answers a turn's permission questions: the person at the terminal, or the editor.
+/// Whoever answers a turn's permission questions: the editor.
 pub trait Asker {
     /// `remembers` says whether an "always" may be offered. `None` means nobody could be asked, which refuses.
     fn ask(&mut self, request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer>;
@@ -56,72 +54,6 @@ impl Host {
     }
 }
 
-/// Asks at the terminal when there is one, and refuses when there is not.
-pub struct Terminal {
-    interactive: bool,
-    cancel: CancelSignal,
-}
-
-impl Terminal {
-    /// Asks only when stdin is a terminal, so a script or a pipe never waits on a question.
-    pub fn new(cancel: CancelSignal) -> Self {
-        Self {
-            interactive: io::stdin().is_terminal(),
-            cancel,
-        }
-    }
-}
-
-impl Asker for Terminal {
-    /// Puts the call on stderr and reads one line. Anything but `y`, or `a` where offered, is a no.
-    fn ask(&mut self, request: &ApprovalRequest, remembers: bool) -> Option<ApprovalAnswer> {
-        if !self.interactive {
-            return None;
-        }
-        let target = request
-            .target
-            .as_deref()
-            .map_or_else(String::new, |target| format!(" {}", printable(target)));
-        let always = if remembers {
-            "[a] this path for the rest of the run, "
-        } else {
-            ""
-        };
-        eprint!(
-            "draggy: {}{target}\n  {}\n  Allow? [y] once, {always}[N] no: ",
-            printable(&request.tool),
-            request.reason
-        );
-        let _ = io::stderr().flush();
-        // The read blocks and cannot see a stop, so it runs aside and the wait gives up with a no when the run stops.
-        let (send, answer) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            let _ = send.send(io::stdin().lock().read_line(&mut line).map(|_| line));
-        });
-        let line = loop {
-            match answer.recv_timeout(STOP_POLL) {
-                Ok(Ok(line)) => break line,
-                Err(RecvTimeoutError::Timeout) if !self.cancel.is_aborted() => {}
-                _ => {
-                    eprintln!();
-                    return Some(ApprovalAnswer::No);
-                }
-            }
-        };
-        Some(read_answer(&line, remembers))
-    }
-}
-
-/// Reads a typed answer. `a` counts only where the question offered it.
-fn read_answer(line: &str, remembers: bool) -> ApprovalAnswer {
-    match line.trim().to_ascii_lowercase().as_str() {
-        "y" | "yes" => ApprovalAnswer::Once,
-        "a" | "always" if remembers => ApprovalAnswer::Task,
-        _ => ApprovalAnswer::No,
-    }
-}
-
 impl TurnHost for Host {
     fn text(&self, key: &str) -> String {
         key.to_owned()
@@ -143,16 +75,8 @@ impl TurnHost for Host {
         }
         let request = &request;
         let answer = self.asker.ask(request, remembers);
-        let decision = match answer {
-            Some(ApprovalAnswer::Once) => Decision::AllowOnce,
-            Some(ApprovalAnswer::Task | ApprovalAnswer::Workspace) => Decision::AllowForRun,
-            Some(ApprovalAnswer::No) | None => Decision::Deny,
-        };
         self.sink.emit(&Event::PermissionRequest {
-            tool: request.tool.clone(),
-            target: request.target.clone(),
-            reason: request.reason.clone(),
-            decision,
+            allowed: !matches!(answer, Some(ApprovalAnswer::No) | None),
         });
         answer
     }
@@ -180,16 +104,13 @@ impl TurnObserver for Observer {
 
     fn on_tool_call(&mut self, call: &ToolCall) {
         self.sink.emit(&Event::ToolCall {
-            id: call.id.clone(),
             name: call.name.clone(),
             arguments: call.arguments.clone(),
         });
     }
 
-    fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
+    fn on_tool_result(&mut self, _call: &ToolCall, result: &str) {
         self.sink.emit(&Event::ToolResult {
-            id: call.id.clone(),
-            name: call.name.clone(),
             output: result.to_owned(),
             failed: self.failed.take(),
         });
@@ -223,7 +144,7 @@ impl Engine for NoEngine {
     }
 }
 
-/// A run loads no skills.
+/// A turn loads no skills.
 pub struct NoSkills;
 
 impl SkillReader for NoSkills {
@@ -232,7 +153,7 @@ impl SkillReader for NoSkills {
     }
 }
 
-/// The CLI's requests carry no message references, so the reference is the id alone.
+/// These requests carry no message references, so the reference is the id alone.
 pub struct PlainRefs;
 
 impl MessageRefs for PlainRefs {
@@ -255,25 +176,11 @@ impl IdSource for Counter {
     }
 }
 
-/// Milliseconds since the run started.
+/// Milliseconds since the turn started.
 pub struct Elapsed(pub Instant);
 
 impl Clock for Elapsed {
     fn now_ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1000.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn always_is_taken_for_a_file_and_refused_for_a_command() {
-        assert_eq!(read_answer("a\n", true), ApprovalAnswer::Task);
-        assert_eq!(read_answer("always\n", false), ApprovalAnswer::No);
-        assert_eq!(read_answer("a\n", false), ApprovalAnswer::No);
-        assert_eq!(read_answer(" Y \n", false), ApprovalAnswer::Once);
-        assert_eq!(read_answer("\n", true), ApprovalAnswer::No);
     }
 }

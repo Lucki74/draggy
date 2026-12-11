@@ -68,7 +68,7 @@ The Linux job runs on `ubuntu-24.04` in `app/`. `scripts/fetch-sidecars-unix.sh 
 
 ## The command line tool
 
-Each job builds `draggy` from `core/crates/cli` with `DRAGGY_BUILD` set to N, so `draggy --version` prints `draggy build N`, and runs that check on what it packaged. The staging scripts copy it from `core/target`; a build that is not a release gets an empty stand-in when it is missing.
+Each job builds `draggy` from `core/crates/acp` with `DRAGGY_BUILD` set to N, so `draggy --version` prints `draggy build N`, and runs that check on what it packaged. The staging scripts copy it from `core/target`; a build that is not a release gets an empty stand-in when it is missing.
 
 - Windows ships it as `bin\draggy.exe`. The installer's welcome page has a box to install it, ticked unless `/NOCLI` was passed or the last install left it off. Ticked, the installer appends the `bin` folder to the user's `Path` through `draggy-win.exe --cli-path add`, since NSIS strings stop at 1024 characters; unticked, it deletes `bin\draggy.exe` and takes the folder off the `Path`. The choice is saved as `InstallCli` under `HKCU\Software\The Draggy authors\Draggy`, and updates keep it. Uninstalling removes the `Path` entry and the saved choice. The job runs an install without it, an update, an uninstall, then the default install, an update and an uninstall against a user `Path` longer than 1024 characters, and checks that the `Path` ends as it began.
 - macOS ships one universal binary at `Contents/MacOS/draggy`, and Linux puts it at `/usr/bin/draggy` in the `.deb`, `.rpm` and AppImage. On macOS and in the AppImage, Settings, General links it into a folder on `PATH`. The job also starts the AppImage's copy the way that link does.
@@ -95,9 +95,10 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
 3. A changed pin is in no published release until the next build, and nothing hosts its files in between. To test
    one, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or `sandbox-vz/`, then
-   set the sandbox up on Linux or Windows with `draggy sandbox install --from <folder>`, which checks them against the
-   pin too. No package ships the `draggy` command line program, so build it first with `cargo build -p draggy-cli` in
-   `core/`. For a new libkrun, put the amd64 tarball in `app/vendor/krun/` before building the app: `fetch-krun.sh`
+   boot them with the VM tests in `core/`: set `DRAGGY_SANDBOX_FILES` to the folder, then run
+   `cargo test -p draggy-tools --test vm_linux` with `DRAGGY_KRUN_LAUNCHER` and `DRAGGY_KRUN_LIB_DIR` set, or
+   `--test vm_macos` with `DRAGGY_VZ_LAUNCHER` set on a Mac. The install there checks the files against the pin too.
+   For a new libkrun, put the amd64 tarball in `app/vendor/krun/` before building the app: `fetch-krun.sh`
    keeps a file there that matches the pin.
 
 ## Signing the updater

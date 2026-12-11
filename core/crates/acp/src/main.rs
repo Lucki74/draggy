@@ -1,0 +1,452 @@
+//! `draggy acp` serves the agent loop to an editor over the Agent Client Protocol, with a catalog provider, the file
+//! tools, commands and read-only git.
+
+mod acp;
+mod host;
+mod model;
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    path = "sandbox_none.rs"
+)]
+mod sandbox;
+mod session;
+mod stream;
+mod tools;
+
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use draggy_agent::permissions::PermissionMode;
+use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
+use draggy_tools::app_data;
+use draggy_tools::vm::git_guard::{GitGuard, STATE_FILE};
+
+const USAGE: &str = "Usage: draggy acp [options]
+
+Speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an editor such as Zed can run the agent. The
+editor sends the prompts and the project folder, and answers the permission questions.
+
+Options:
+  -p, --provider <id>    Catalog provider id (default: ollama)
+  -m, --model <id>       Model id (or set DRAGGY_MODEL)
+      --base-url <url>   Override the provider's address (needed for `custom`)
+      --tools <list>     all, none, or names joined by commas (default: all)
+      --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
+      --network          Let commands in the sandbox VM reach the public internet through a proxy
+      --max-turns <n>    Most model requests in one prompt
+      --system <text>    Extra instructions for the model
+      --max-tokens <n>   Limit each answer's length
+      --temperature <x>  Sampling temperature, 0 to 2
+      --timeout <secs>   Stop each prompt after this long (default: 600)
+  -h, --help             Show this help
+  -V, --version          Show the version
+
+Tools: {tools}. {commands}
+
+Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
+nothing and runs commands on this computer, never in the VM.
+
+The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.";
+
+const DEFAULT_PROVIDER: &str = "ollama";
+const DEFAULT_TIMEOUT_SECS: u64 = 600;
+const USAGE_EXIT: u8 = 2;
+
+#[derive(Debug, PartialEq)]
+enum Command {
+    Help,
+    Version,
+    Acp(Box<Options>),
+}
+
+/// The flags of `draggy acp`, shared by every session the editor opens.
+#[derive(Debug, Clone, PartialEq)]
+struct Options {
+    provider: String,
+    model: String,
+    base_url: Option<String>,
+    system: Option<String>,
+    max_tokens: Option<i64>,
+    temperature: Option<f64>,
+    timeout_secs: u64,
+    tools: Vec<String>,
+    mode: PermissionMode,
+    network: bool,
+    max_turns: Option<usize>,
+}
+
+/// `build N`, the app's build number, which the release job passes as DRAGGY_BUILD; `dev build` otherwise.
+pub(crate) fn version() -> String {
+    version_of(option_env!("DRAGGY_BUILD"))
+}
+
+fn version_of(build: Option<&str>) -> String {
+    match build.filter(|build| !build.is_empty()) {
+        Some(build) => format!("build {build}"),
+        None => "dev build".to_owned(),
+    }
+}
+
+/// The help text, with the tool names this system offers read from the table so it cannot drift.
+fn usage() -> String {
+    let names = tools::choose("all").unwrap_or_default();
+    let commands = if cfg!(windows) {
+        "Commands run in a WSL container that sees only the project folder once the Draggy app has set up its sandbox; until then, and in yolo, none run."
+    } else if cfg!(any(
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    )) {
+        "Commands run in a VM that sees only the project folder once the Draggy app has set up its sandbox, except in yolo; until then they run on this computer as you."
+    } else {
+        "Commands run on this computer as you, with no sandbox."
+    };
+    USAGE
+        .replace("{acp}", &acp::PROTOCOL_VERSION.to_string())
+        .replace("{tools}", &names.join(", "))
+        .replace("{commands}", commands)
+}
+
+fn value_of<'a>(flag: &str, args: &'a [String], index: &mut usize) -> Result<&'a str, String> {
+    *index += 1;
+    args.get(*index)
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn positive<T: std::str::FromStr + PartialOrd + Default>(
+    flag: &str,
+    text: &str,
+    what: &str,
+) -> Result<T, String> {
+    match text.parse::<T>() {
+        Ok(value) if value > T::default() => Ok(value),
+        _ => Err(format!("{flag} must be {what}, not `{text}`")),
+    }
+}
+
+fn mode_of(text: &str) -> Result<PermissionMode, String> {
+    match text {
+        "plan" => Ok(PermissionMode::Plan),
+        "ask" => Ok(PermissionMode::Ask),
+        "accept-edits" => Ok(PermissionMode::AcceptEdits),
+        "yolo" => Ok(PermissionMode::Auto),
+        "turbo" => Err(
+            "--mode turbo needs the command sandbox the app sets up, which draggy acp does not have yet. Use yolo to run commands without asking."
+                .to_owned(),
+        ),
+        other => Err(format!(
+            "--mode must be plan, ask, accept-edits or yolo, not `{other}`"
+        )),
+    }
+}
+
+/// Reads the arguments after the program name.
+fn parse_args(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Command, String> {
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help" | "help") => return Ok(Command::Help),
+        Some("-V" | "--version") => return Ok(Command::Version),
+        Some("acp") => {}
+        Some(other) => {
+            return Err(format!(
+                "Unknown command `{other}`. draggy has one command: `draggy acp`."
+            ));
+        }
+        None => return Err("Missing command. Try `draggy acp`.".to_owned()),
+    }
+
+    let mut provider = None;
+    let mut model = None;
+    let mut base_url = None;
+    let mut system = None;
+    let mut max_tokens = None;
+    let mut temperature = None;
+    let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
+    let mut tools = None;
+    let mut mode = PermissionMode::Ask;
+    let mut network = false;
+    let mut max_turns = None;
+
+    let mut index = 1;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "-h" | "--help" => return Ok(Command::Help),
+            "-V" | "--version" => return Ok(Command::Version),
+            "-p" | "--provider" => provider = Some(value_of(arg, args, &mut index)?.to_owned()),
+            "-m" | "--model" => model = Some(value_of(arg, args, &mut index)?.to_owned()),
+            "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
+            "--system" => system = Some(value_of(arg, args, &mut index)?.to_owned()),
+            "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
+            "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
+            "--network" => network = true,
+            "--max-turns" => {
+                max_turns = Some(positive(
+                    arg,
+                    value_of(arg, args, &mut index)?,
+                    "a positive whole number",
+                )?);
+            }
+            "--max-tokens" => {
+                max_tokens = Some(positive(
+                    arg,
+                    value_of(arg, args, &mut index)?,
+                    "a positive whole number",
+                )?);
+            }
+            "--temperature" => {
+                let text = value_of(arg, args, &mut index)?;
+                match text.parse::<f64>() {
+                    Ok(value) if (0.0..=2.0).contains(&value) => temperature = Some(value),
+                    _ => {
+                        return Err(format!(
+                            "--temperature must be between 0 and 2, not `{text}`"
+                        ));
+                    }
+                }
+            }
+            "--timeout" => {
+                timeout_secs = positive(
+                    arg,
+                    value_of(arg, args, &mut index)?,
+                    "a positive number of seconds",
+                )?;
+            }
+            _ if arg.starts_with('-') => return Err(format!("Unknown option `{arg}`.")),
+            _ => {
+                return Err(format!(
+                    "`draggy acp` takes no prompt, but got `{arg}`: the editor sends the prompts and the folder."
+                ));
+            }
+        }
+        index += 1;
+    }
+
+    let model = model
+        .or_else(|| env("DRAGGY_MODEL").filter(|value| !value.trim().is_empty()))
+        .ok_or("No model. Pass --model <id> or set DRAGGY_MODEL.")?;
+    let tools = match tools {
+        Some(tools) => tools,
+        None => tools::choose("all")?,
+    };
+
+    Ok(Command::Acp(Box::new(Options {
+        provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
+        model,
+        base_url,
+        system,
+        max_tokens,
+        temperature,
+        timeout_secs,
+        tools,
+        mode,
+        network,
+        max_turns,
+    })))
+}
+
+/// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
+/// away from git here too. An unreadable file turns git off by itself; the error is only shown.
+fn load_git_state() -> Result<(), String> {
+    let file = app_data::data_dir(std::env::var_os("APPDATA"))?.join(STATE_FILE);
+    if let Err(off) = GitGuard::global().load(&file) {
+        eprintln!("draggy: {off}");
+    }
+    Ok(())
+}
+
+/// Core's warnings and the sandbox's retries go to `logs/cli` in the app's data folder, apart from the app's own files.
+fn start_log() {
+    let Ok(dir) = app_data::data_dir(std::env::var_os("APPDATA")) else {
+        return;
+    };
+    let pid = draggy_tools::spawn::current_pid();
+    let config = Config::from_env(
+        |key| std::env::var(key).ok(),
+        format!("{pid:08x}"),
+        pid,
+        true,
+        None,
+    );
+    let clock = Arc::new(SystemClock::default());
+    let log = Diagnostics::open(dir.join("logs").join("cli"), config, clock);
+    TracingBridge::new(Arc::new(log)).install();
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_args(&args, &|name| std::env::var(name).ok()) {
+        Ok(Command::Help) => {
+            println!("{}", usage());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Version) => {
+            println!("draggy {}", version());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Acp(options)) => {
+            if let Err(message) = load_git_state() {
+                eprintln!("draggy: {message}");
+                return ExitCode::FAILURE;
+            }
+            start_log();
+            acp::serve(&options)
+        }
+        Err(message) => {
+            eprintln!("draggy: {message}\n\n{}", usage());
+            ExitCode::from(USAGE_EXIT)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    fn parse(args: &[&str]) -> Result<Command, String> {
+        parse_args(&strings(args), &|_| None)
+    }
+
+    fn options(args: &[&str]) -> Options {
+        match parse(args) {
+            Ok(Command::Acp(options)) => *options,
+            other => panic!("expected acp, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn defaults_are_every_tool_in_ask_mode() {
+        let parsed = options(&["acp", "-m", "x"]);
+        assert_eq!(parsed.provider, "ollama");
+        assert_eq!(parsed.tools, tools::choose("all").unwrap());
+        assert_eq!(parsed.mode, PermissionMode::Ask);
+        assert_eq!(parsed.max_turns, None);
+        assert_eq!(parsed.timeout_secs, DEFAULT_TIMEOUT_SECS);
+        assert!(!parsed.network);
+    }
+
+    #[test]
+    fn the_agent_flags_are_read() {
+        let parsed = options(&[
+            "acp",
+            "-m",
+            "x",
+            "--tools",
+            "read_file",
+            "--mode",
+            "yolo",
+            "--max-turns",
+            "3",
+            "--timeout",
+            "30",
+            "--network",
+        ]);
+        assert_eq!(parsed.tools, ["read_file"]);
+        assert_eq!(parsed.mode, PermissionMode::Auto);
+        assert_eq!(parsed.max_turns, Some(3));
+        assert_eq!(parsed.timeout_secs, 30);
+        assert!(parsed.network);
+        assert_eq!(
+            options(&["acp", "-m", "x", "--mode", "accept-edits"]).mode,
+            PermissionMode::AcceptEdits
+        );
+        assert!(
+            options(&["acp", "-m", "x", "--tools", "none"])
+                .tools
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn turbo_and_unknown_modes_are_usage_errors() {
+        assert!(
+            parse(&["acp", "-m", "x", "--mode", "turbo"])
+                .unwrap_err()
+                .contains("sandbox")
+        );
+        assert!(parse(&["acp", "-m", "x", "--mode", "auto"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--tools", "browser_click"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--max-turns", "0"]).is_err());
+    }
+
+    #[test]
+    fn model_falls_back_to_the_environment_and_is_required() {
+        let env = |name: &str| (name == "DRAGGY_MODEL").then(|| "llama3".to_owned());
+        let parsed = parse_args(&strings(&["acp"]), &env);
+        assert!(matches!(parsed, Ok(Command::Acp(ref o)) if o.model == "llama3"));
+        assert!(parse(&["acp"]).unwrap_err().contains("No model"));
+    }
+
+    #[test]
+    fn bad_values_and_unknown_flags_are_usage_errors() {
+        assert!(parse(&["acp", "-m", "x", "--max-tokens", "0"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--temperature", "3"]).is_err());
+        assert!(parse(&["acp", "-m", "x", "--timeout", "abc"]).is_err());
+        assert!(
+            parse(&["acp", "-m", "x", "--bogus"])
+                .unwrap_err()
+                .contains("--bogus")
+        );
+        assert!(
+            parse(&["acp", "--model"])
+                .unwrap_err()
+                .contains("needs a value")
+        );
+    }
+
+    #[test]
+    fn acp_takes_no_prompt_or_folder() {
+        for wrong in [
+            &["acp", "-m", "x", "hi"][..],
+            &["acp", "-m", "x", "-"],
+            &["acp", "-m", "x", "--cwd", "proj"],
+            &["acp", "-m", "x", "--json"],
+            &["acp", "-m", "x", "--output", "text"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn acp_is_the_only_command() {
+        for removed in ["run", "sandbox", "frobnicate"] {
+            let error = parse(&[removed, "-m", "x"]).unwrap_err();
+            assert!(
+                error.contains(&format!("Unknown command `{removed}`")),
+                "{error}"
+            );
+            assert!(error.contains("draggy acp"), "{error}");
+        }
+        assert!(
+            parse(&[])
+                .unwrap_err()
+                .contains("Missing command. Try `draggy acp`.")
+        );
+    }
+
+    #[test]
+    fn help_and_version_win() {
+        assert_eq!(parse(&["--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["help"]), Ok(Command::Help));
+        assert_eq!(parse(&["-V"]), Ok(Command::Version));
+        assert_eq!(parse(&["acp", "--version"]), Ok(Command::Version));
+        assert_eq!(parse(&["acp", "--help"]), Ok(Command::Help));
+        let help = usage();
+        assert!(help.contains("draggy acp"), "{help}");
+        assert!(help.contains("read_file, write_file"), "{help}");
+        for gone in ["draggy run", "draggy sandbox", "--output", "Exit codes"] {
+            assert!(!help.contains(gone), "{gone} in {help}");
+        }
+    }
+
+    #[test]
+    fn the_version_is_the_apps_build_number() {
+        assert_eq!(version_of(Some("19")), "build 19");
+        assert_eq!(version_of(Some("")), "dev build");
+        assert_eq!(version_of(None), "dev build");
+    }
+}

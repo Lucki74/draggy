@@ -534,6 +534,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-acp"
+version = "0.1.0"
+dependencies = [
+ "draggy-agent",
+ "draggy-diagnostics",
+ "draggy-providers",
+ "draggy-storage",
+ "draggy-testkit",
+ "draggy-tools",
+ "draggy-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "draggy-agent"
 version = "0.1.0"
 dependencies = [
@@ -564,24 +582,6 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
-]
-
-[[package]]
-name = "draggy-cli"
-version = "0.1.0"
-dependencies = [
- "draggy-agent",
- "draggy-diagnostics",
- "draggy-providers",
- "draggy-storage",
- "draggy-testkit",
- "draggy-tools",
- "draggy-web",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

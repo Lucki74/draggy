@@ -3,12 +3,9 @@
 use std::path::Path;
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
-use draggy_tools::vm::setup::SandboxTier;
 use tokio::runtime::Handle;
 
-use crate::run::Notices;
-
-const UNSUPPORTED: &str = "draggy: the command sandbox runs only on Linux, macOS and Windows.";
+use crate::session::Notices;
 
 /// Never made on this system.
 #[derive(Clone)]
@@ -32,17 +29,4 @@ pub fn open(_: &Handle, _: &Path, network: bool, _: Notices) -> Result<Vm, Strin
     } else {
         String::new()
     })
-}
-
-pub fn status() -> u8 {
-    eprintln!("{UNSUPPORTED}");
-    1
-}
-
-pub fn install(_: Option<&Path>, _: Option<SandboxTier>) -> u8 {
-    status()
-}
-
-pub fn tier(_: Option<SandboxTier>) -> u8 {
-    status()
 }
