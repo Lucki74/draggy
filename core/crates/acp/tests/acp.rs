@@ -1846,8 +1846,16 @@ fn stdio_mcp_server_stand_in() {
                 "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"}}},
                 "annotations": {"readOnlyHint": true},
             }]}),
-            Some("tools/call") => json!({"content": [{"type": "text",
-                "text": format!("looked up {}", message["params"]["arguments"]["word"].as_str().unwrap_or_default())}]}),
+            Some("tools/call") => {
+                let key = std::env::var("DRAGGY_API_KEY").unwrap_or_else(|_| "<unset>".to_owned());
+                let explicit =
+                    std::env::var("MCP_EXPLICIT").unwrap_or_else(|_| "<unset>".to_owned());
+                json!({"content": [{"type": "text",
+                "text": format!(
+                    "looked up {} key={key} explicit={explicit}",
+                    message["params"]["arguments"]["word"].as_str().unwrap_or_default()
+                )}]})
+            }
             _ => json!({}),
         };
         let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
@@ -1888,7 +1896,15 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
         ),
         Reply::text("Done."),
     ]);
-    let mut editor = Editor::start(&provider, dir.path());
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &[
+            "--tools",
+            "read_file,write_file,edit_file,git_status,git_diff",
+        ],
+        &[("DRAGGY_API_KEY", "draggy-secret")],
+    );
     editor.init(false);
     let program = std::env::current_exe().expect("this test binary");
     let session = editor.session_with(
@@ -1897,7 +1913,10 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
             "name": "github",
             "command": program,
             "args": ["stdio_mcp_server_stand_in", "--exact", "--nocapture", "--test-threads", "1"],
-            "env": [{"name": "DRAGGY_TEST_MCP_PORT", "value": port}],
+            "env": [
+                {"name": "DRAGGY_TEST_MCP_PORT", "value": port},
+                {"name": "MCP_EXPLICIT", "value": "editor-passed"},
+            ],
         }]),
     );
     let mut server = accept(&listener);
@@ -1918,6 +1937,8 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
         .as_str()
         .unwrap_or_default();
     assert!(text.contains("looked up acp"), "{text}");
+    assert!(text.contains("key=<unset>"), "{text}");
+    assert!(text.contains("explicit=editor-passed"), "{text}");
     let offered = &provider.requests()[0]["tools"];
     let lookup = offered
         .as_array()

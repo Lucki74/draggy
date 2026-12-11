@@ -168,6 +168,7 @@ impl McpSession {
         cwd: &Path,
         asked: Asked,
         builtin: &[Tool],
+        keys: &[String],
         notices: &Notices,
     ) -> Vec<Tool> {
         for reason in &asked.skipped {
@@ -193,7 +194,7 @@ impl McpSession {
         // Editor servers name their own program, so the package launcher's program is never used.
         let mut servers = Servers::new(
             http,
-            StdioLauncher::new(PathBuf::new()),
+            StdioLauncher::new(PathBuf::new()).without_env(keys.to_vec()),
             Arc::new(TracingLog),
             ports,
         );

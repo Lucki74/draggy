@@ -238,7 +238,8 @@ impl Session {
             offered
         };
         // Last, since nothing after it can refuse the session and leave the servers running for nothing.
-        let from_servers = McpSession::start(&runtime, &cwd, servers, &offered, &notices);
+        let keys = vec!["DRAGGY_API_KEY".to_owned(), connected.key_variable.clone()];
+        let from_servers = McpSession::start(&runtime, &cwd, servers, &offered, &keys, &notices);
         offered.extend(from_servers);
         let rules = never_allow_rules(&cwd);
         Ok(Self {

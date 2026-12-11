@@ -1060,7 +1060,7 @@ impl EditorTerminal for Terminal {
             .iter()
             .map(|(name, value)| json!({"name": name, "value": value}))
             .collect();
-        let created = self.editor.call(
+        let created = match peer.request_cleanup(
             "terminal/create",
             json!({
                 "sessionId": session,
@@ -1070,12 +1070,22 @@ impl EditorTerminal for Terminal {
                 "env": env,
                 "outputByteLimit": OUTPUT_BYTE_LIMIT,
             }),
-        )?;
+        ) {
+            Some(Ok(value)) => value,
+            Some(Err(error)) => return Err(refused(&error)),
+            None => return Err("The editor did not answer terminal/create.".to_owned()),
+        };
         let id = created["terminalId"]
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or("The editor sent no terminal id.")?
             .to_owned();
+        if cancel.is_aborted() {
+            let terminal = json!({"sessionId": session, "terminalId": id});
+            peer.request_cleanup("terminal/kill", terminal.clone());
+            peer.request_cleanup("terminal/release", terminal);
+            return Ok(stopped(invocation, started));
+        }
         self.current.terminal.replace(Some(id.clone()));
         let _ = peer.notify(
             "session/update",

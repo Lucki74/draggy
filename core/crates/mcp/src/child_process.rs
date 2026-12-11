@@ -19,11 +19,21 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone)]
 pub struct StdioLauncher {
     program: PathBuf,
+    env_remove: Vec<String>,
 }
 
 impl StdioLauncher {
     pub fn new(program: PathBuf) -> Self {
-        Self { program }
+        Self {
+            program,
+            env_remove: Vec::new(),
+        }
+    }
+
+    /// Drops these variables from the inherited environment before applying the server's own `env`.
+    pub fn without_env(mut self, names: Vec<String>) -> Self {
+        self.env_remove = names;
+        self
     }
 }
 
@@ -39,7 +49,7 @@ impl Launcher for StdioLauncher {
     }
 
     fn spawn(&self, args: &[String], env: &Map<String, Value>) -> Result<ChildProcess, String> {
-        start(&self.program, args, env, None)
+        start(&self.program, args, env, None, &self.env_remove)
     }
 
     fn spawn_program(
@@ -49,7 +59,7 @@ impl Launcher for StdioLauncher {
         env: &Map<String, Value>,
         cwd: Option<&str>,
     ) -> Result<ChildProcess, String> {
-        start(Path::new(program), args, env, cwd)
+        start(Path::new(program), args, env, cwd, &self.env_remove)
     }
 }
 
@@ -58,10 +68,16 @@ fn start(
     args: &[String],
     env: &Map<String, Value>,
     cwd: Option<&str>,
+    remove: &[String],
 ) -> Result<ChildProcess, String> {
     let mut child = spawn_hidden_with_input(program, args, |command| {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
+        }
+        for name in remove {
+            if !name.is_empty() {
+                command.env_remove(name);
+            }
         }
         for (key, value) in env {
             let text = value
