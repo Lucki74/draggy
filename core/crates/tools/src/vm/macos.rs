@@ -693,7 +693,7 @@ mod tests {
         assert!(matches!(setup.status(), Status::Missing { .. }));
     }
 
-    /// The app and `draggy sandbox install` share the folder, so one install must not write over the other's files.
+    /// Two processes can install into the folder at once, so one install must not write over the other's files.
     #[cfg(target_arch = "aarch64")]
     #[tokio::test]
     async fn two_installs_at_once_take_turns() {

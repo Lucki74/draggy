@@ -266,7 +266,7 @@ jobs:
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
-        run: cargo build --release -p draggy-cli
+        run: cargo build --release -p draggy-acp
 
       - run: npm run stage:sidecars
 
@@ -449,7 +449,7 @@ jobs:
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
-        run: cargo build --release -p draggy-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
+        run: cargo build --release -p draggy-acp --target aarch64-apple-darwin --target x86_64-apple-darwin
 
       # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
       - name: Build the sandbox launcher
@@ -585,7 +585,7 @@ jobs:
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
-        run: cargo build --release -p draggy-cli
+        run: cargo build --release -p draggy-acp
 
       # The packages carry the VM sandbox launcher and libkrun; the app downloads the guest's disk itself.
       - name: Build the sandbox launcher

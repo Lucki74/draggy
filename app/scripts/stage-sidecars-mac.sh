@@ -61,7 +61,7 @@ for arch in $arches; do
     echo "staged $tool from $from ($arch)"
   done
 
-  # The draggy command line tool from core/ (cargo build --release -p draggy-cli --target <arch>-apple-darwin).
+  # The draggy command line tool from core/ (cargo build --release -p draggy-acp --target <arch>-apple-darwin).
   # Only a release needs the real one; a debug build gets an empty stand-in until it is built.
   cli="$here/../../core/target/$arch-apple-darwin/release/draggy"
   if [ -f "$cli" ]; then
@@ -71,7 +71,7 @@ for arch in $arches; do
     : > "$dir/draggy-$arch-apple-darwin"
     echo "draggy is not built; staged an empty stand-in ($arch)"
   else
-    echo "draggy missing at $cli; run cargo build --release -p draggy-cli --target $arch-apple-darwin in core" >&2
+    echo "draggy missing at $cli; run cargo build --release -p draggy-acp --target $arch-apple-darwin in core" >&2
     exit 1
   fi
 done

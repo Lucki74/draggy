@@ -69,7 +69,7 @@ pub fn resolve(
         "openai" | "anthropic" | "gemini" | "ollama"
     ) {
         return Err(format!(
-            "`{}` signs in through the app, which the CLI cannot do. Use a provider with an API key.",
+            "`{}` signs in through the app, which draggy acp cannot do. Use a provider with an API key.",
             entry.id
         ));
     }
@@ -456,7 +456,7 @@ impl Chunks {
                     ..ModelChunk::default()
                 },
                 StreamEvent::Finish { reason, usage } => {
-                    self.sink.end_pass(reason, &usage);
+                    self.sink.end_pass(reason);
                     let calls = std::mem::take(&mut self.calls);
                     ModelChunk {
                         tool_calls: calls.into_values().map(PendingCall::into_call).collect(),

@@ -210,7 +210,7 @@ impl Workspace {
         let path =
             self.guard
                 .resolve_within(std::slice::from_ref(&self.root), requested, options)?;
-        Ok(crate::run::strip_verbatim(path))
+        Ok(crate::session::strip_verbatim(path))
     }
 }
 

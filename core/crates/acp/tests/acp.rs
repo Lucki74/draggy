@@ -714,6 +714,33 @@ fn vm_files_and_launcher() -> Option<(String, String)> {
     found
 }
 
+/// Sets the sandbox up in the data folder `data` from `files`, local copies of the pinned files, as the app would.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn install_from(files: &str, launcher: &str, data: &Path) {
+    use draggy_tools::vm::setup::Download;
+    let dir = data.join("Draggy").join("sandbox").join("vm");
+    #[cfg(target_os = "linux")]
+    let setup = draggy_tools::vm::linux::Setup::new(
+        dir,
+        Some(launcher.into()),
+        std::env::var_os("DRAGGY_KRUN_LIB_DIR").map(Into::into),
+    );
+    #[cfg(target_os = "macos")]
+    let setup = draggy_tools::vm::macos::Setup::new(dir, Some(launcher.into()));
+    let copy = |download: Download, dest: std::path::PathBuf| {
+        let source = Path::new(files).join(&download.file);
+        async move {
+            std::fs::copy(&source, &dest)
+                .map(|_| ())
+                .map_err(|error| format!("{}: {error}", source.display()))
+        }
+    };
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(setup.install(copy))
+        .expect("the sandbox installs");
+}
+
 /// Sets the sandbox up from local copies of the pinned files, then runs one command per mode: the editor allows it in
 /// ask mode and it runs in the VM; in yolo it runs on this computer. Runs only when the VM variables are set.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -728,23 +755,7 @@ fn once_installed_commands_run_in_the_vm_except_in_yolo() {
         (DATA_HOME, data.as_str()),
         ("DRAGGY_SANDBOX_LAUNCHER", launcher.as_str()),
     ];
-    let install = spawn_task_blocking(
-        Path::new(env!("CARGO_BIN_EXE_draggy")),
-        &["sandbox".into(), "install".into(), "--from".into(), files],
-        Path::new("."),
-        std::env::vars_os().chain(
-            env.iter()
-                .map(|(name, value)| ((*name).into(), (*value).into())),
-        ),
-    )
-    .expect("start draggy")
-    .wait_with_output()
-    .expect("draggy ran");
-    assert!(
-        install.status.success(),
-        "{}",
-        String::from_utf8_lossy(&install.stderr)
-    );
+    install_from(&files, &launcher, Path::new(&data));
 
     let outside = tempfile::tempdir().expect("temp dir");
     let secret = outside.path().join("secret.txt");
