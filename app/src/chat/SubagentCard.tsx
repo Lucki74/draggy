@@ -1,11 +1,11 @@
-import { useContext, useState } from "react";
+import { useContext, useState, useSyncExternalStore } from "react";
 import { StepLine } from "./StepLine";
 import { RailContext } from "./railContext";
 import WorkBlock from "./WorkBlock";
 import SubagentChat from "./SubagentChat";
 import { OpenSubagentContext } from "./turnSettings";
 import { useTranscriptView, useViewOverride } from "./transcriptView";
-import { isSubagentRunning, stopSubagent } from "../agent/subagentStop";
+import { isSubagentRunning, stopSubagent, subscribeSubagentMessages } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
 const VERB_KEY: Record<string, string> = {
@@ -24,6 +24,8 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
   const [clicked, setClicked] = useViewOverride();
   const [viewing, setViewing] = useState(false);
   const openInTurn = useContext(OpenSubagentContext);
+  // Rust says a child ended apart from its steps, so the stop button follows the store too.
+  const stoppable = useSyncExternalStore(subscribeSubagentMessages, () => isSubagentRunning(step.id));
   const run = step.subagent;
   if (!run) return null;
   const active = run.status === "running" || run.status === "queued";
@@ -72,7 +74,7 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
             <button type="button" onClick={() => (openInTurn ? openInTurn(step.id) : setViewing(true))} className={ACTION}>
               {t("subagentOpenChat")}
             </button>
-            {active && isSubagentRunning(step.id) && (
+            {active && stoppable && (
               <button type="button" onClick={() => stopSubagent(step.id)} className={ACTION}>
                 {t("subagentStop")}
               </button>

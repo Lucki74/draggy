@@ -13,8 +13,10 @@ import type { ToolEnvironment } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
 import type { PlanItem } from "../plan/plan";
 import type { ProviderState } from "../ai/providers";
+import { isRemote } from "../ai/providers";
 import { swallowed } from "../logger";
 import { generateId } from "../utils";
+import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import type { AppSettings, ApprovalAnswer, CompactionState, InstalledSkill, Message, PermissionRule, SearchStep, UserQuestion, UserReply } from "../types";
 
 /** `AgentEvent` of `src-tauri/src/agent/events.rs`: one event of a turn the app runs, named by its run and chat. */
@@ -31,6 +33,9 @@ export type CoreEventBody =
   | { type: "approval"; id: string; tool: string; target: string | null; reason: string }
   | { type: "question"; id: string; question: UserQuestion }
   | { type: "researchPlan"; id: string; plan: ResearchPlan }
+  | { type: "subagentState"; stepId: string; active: boolean; pending: string[] }
+  | { type: "childMetrics"; metrics: GenerationMetrics }
+  | { type: "childRun"; model: string; active: boolean }
   | { type: "done"; result: CoreTurnResult }
   | { type: "failed"; message: string };
 
@@ -48,6 +53,7 @@ export interface CoreTurnResult {
   providerState: ProviderState | null;
   toolResults: string[];
   outOfContextInfo: OutOfContextInfo | null;
+  budgetStop?: string;
 }
 
 /** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
@@ -74,7 +80,20 @@ export interface CoreRunRequest {
   model: string;
   profile: CoreModelProfile;
   messages: Message[];
-  settings: Pick<AppSettings, "effort" | "allowMaxInChat" | "webMode" | "customInstructions" | "browserActions">;
+  settings: Pick<
+    AppSettings,
+    | "effort"
+    | "allowMaxInChat"
+    | "webMode"
+    | "customInstructions"
+    | "browserActions"
+    | "subagents"
+    | "subagentConcurrency"
+    | "subagentTurnLimit"
+    | "subagentModelWeak"
+    | "subagentModelMedium"
+    | "subagentModelStrong"
+  >;
   environment: ToolEnvironment;
   permission: { mode: import("../types").PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
   isContinuation: boolean;
@@ -89,6 +108,8 @@ export interface CoreRunRequest {
   strings: Record<string, string>;
   date: string;
   now: string;
+  /** The probe of each subagent tier model other than `model`, by name. */
+  subagentProfiles: Record<string, CoreModelProfile>;
 }
 
 /** The card's approve choice, as `start_research` reads it. */
@@ -103,6 +124,7 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
   const chatId = request.chatId ?? runId;
   const payload = await turnPayload(request, host, runId, chatId);
   const stop = () => void api.abort({ runId, chatId }).catch(swallowed("agent", "a turn that is already over needs no stop"));
+  const opened: Opened = { subagents: new Set(), childRuns: [] };
   let unsubscribe = () => {};
   try {
     return await new Promise<AgentResult>((resolve, reject) => {
@@ -115,7 +137,7 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
         } else if (event.type === "failed") {
           reject(new Error(event.message));
         } else {
-          deliver(event, host, api);
+          deliver(event, host, api, opened);
         }
       });
       unsubscribe = subscription;
@@ -131,13 +153,22 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
   } finally {
     unsubscribe();
     request.signal.removeEventListener("abort", stop);
+    // A run that failed or was cut off sends no last word for its children, so their cards stop taking input here.
+    clearRemoteSubagents(opened.subagents);
+    for (const { ended } of opened.childRuns.splice(0)) ended();
   }
+}
+
+/** What a run's events opened in the window, closed when the run ends however it ends. */
+interface Opened {
+  subagents: Set<string>;
+  childRuns: { model: string; ended: () => void }[];
 }
 
 type CoreAgentApi = NonNullable<NonNullable<Window["draggy"]>["agent"]>;
 
 /** Hands an event of the running turn to the host. A question is answered back to Rust once the user answers it. */
-function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi) {
+function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, opened: Opened) {
   const sent = swallowed("agent", "an answer to a turn that ended is dropped");
   switch (event.type) {
     case "patch":
@@ -174,6 +205,28 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi) {
         api.answer({ questionId: event.id, reply }).catch(sent),
       );
       return;
+    case "subagentState": {
+      const { stepId } = event;
+      opened.subagents.add(stepId);
+      syncRemoteSubagent(stepId, event.active, event.pending, {
+        stop: () => void api.stopSubagent({ stepId }).catch(sent),
+        message: (text) => void api.messageSubagent({ stepId, text }).catch(sent),
+      });
+      return;
+    }
+    case "childMetrics":
+      host.onChildMetrics?.(event.metrics);
+      return;
+    case "childRun": {
+      if (event.active) {
+        const ended = host.onChildRun?.(event.model);
+        if (ended) opened.childRuns.push({ model: event.model, ended });
+        return;
+      }
+      const index = opened.childRuns.findIndex((child) => child.model === event.model);
+      if (index >= 0) opened.childRuns.splice(index, 1)[0].ended();
+      return;
+    }
     case "researchPlan": {
       const drafted = event.plan;
       const asked = host.requestAnswer?.({ id: event.id, text: planText(drafted), options: [APPROVE], multiple: false });
@@ -209,6 +262,7 @@ function agentResult(result: CoreTurnResult): AgentResult {
     toolCalls: result.toolCalls,
     toolResults: result.toolResults,
     ...(result.providerState ? { providerState: result.providerState } : {}),
+    ...(result.budgetStop ? { budgetStop: result.budgetStop } : {}),
   };
 }
 
@@ -216,12 +270,9 @@ function agentResult(result: CoreTurnResult): AgentResult {
  * shelf; the tools, their registry and the prompt are worked out in Rust. */
 async function turnPayload(request: AgentRequest, host: AgentHost, runId: string, chatId: string): Promise<CoreRunRequest> {
   const { model, settings, environment } = request;
-  const info = await getModelInfo(model);
-  // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
-  const nativeTools = info ? hasCapability(info, "tools") : chooseChannel(await recalledCapabilities(model)) === "native";
-  const { colibri, slow } = await colibriEngine(model);
-  const loopLimit = toolLoopLimit(slow, Infinity);
-  const [memory, skills] = await Promise.all([
+  const [profile, subagentProfiles, memory, skills] = await Promise.all([
+    modelProfile(model, settings),
+    tierProfiles(model, settings),
     environment.hasFolder && environment.projectRoot && request.workspaceId
       ? loadProjectMemory(request.workspaceId, environment.projectRoot)
       : null,
@@ -234,19 +285,7 @@ async function turnPayload(request: AgentRequest, host: AgentHost, runId: string
     workspaceId: request.workspaceId ?? "",
     correlationId: request.correlationId,
     model,
-    profile: {
-      toolAccess: needsTextModeTools(info) ? "unavailable" : nativeTools ? "native" : "text",
-      probed: info !== null,
-      hasThinking: hasCapability(info, "thinking"),
-      thinkingAllowed: thinkingAllowed(slow, settings),
-      nativeVision: hasCapability(info, "vision"),
-      promptProfile: info?.promptProfile ?? "compact",
-      loopLimit: Number.isFinite(loopLimit) ? loopLimit : null,
-      maxContext: info?.contextLength ?? null,
-      fixedContext: settings.fixedContextSize ?? null,
-      constrainedToolCalls: settings.constrainedToolCalls !== false,
-      colibri,
-    },
+    profile,
     messages: request.messages,
     settings: {
       effort: settings.effort,
@@ -254,6 +293,12 @@ async function turnPayload(request: AgentRequest, host: AgentHost, runId: string
       webMode: settings.webMode,
       customInstructions: settings.customInstructions,
       browserActions: settings.browserActions,
+      subagents: settings.subagents,
+      subagentConcurrency: settings.subagentConcurrency,
+      subagentTurnLimit: settings.subagentTurnLimit,
+      subagentModelWeak: settings.subagentModelWeak,
+      subagentModelMedium: settings.subagentModelMedium,
+      subagentModelStrong: settings.subagentModelStrong,
     },
     environment,
     permission: request.permission ?? null,
@@ -268,5 +313,40 @@ async function turnPayload(request: AgentRequest, host: AgentHost, runId: string
     strings: Object.fromEntries(Object.keys(translations.en).map((key) => [key, host.t(key)])),
     date: clock.toLocaleDateString(),
     now: clock.toLocaleTimeString(),
+    subagentProfiles,
   };
+}
+
+/** `model` as the renderer's probe finds it. */
+async function modelProfile(model: string, settings: AgentRequest["settings"]): Promise<CoreModelProfile> {
+  const info = await getModelInfo(model);
+  // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
+  const nativeTools = info ? hasCapability(info, "tools") : chooseChannel(await recalledCapabilities(model)) === "native";
+  const { colibri, slow } = await colibriEngine(model);
+  const loopLimit = toolLoopLimit(slow, Infinity);
+  return {
+    toolAccess: needsTextModeTools(info) ? "unavailable" : nativeTools ? "native" : "text",
+    probed: info !== null,
+    hasThinking: hasCapability(info, "thinking"),
+    thinkingAllowed: thinkingAllowed(slow, settings),
+    nativeVision: hasCapability(info, "vision"),
+    promptProfile: info?.promptProfile ?? "compact",
+    loopLimit: Number.isFinite(loopLimit) ? loopLimit : null,
+    maxContext: info?.contextLength ?? null,
+    fixedContext: settings.fixedContextSize ?? null,
+    constrainedToolCalls: settings.constrainedToolCalls !== false,
+    colibri,
+  };
+}
+
+/** The probe of each tier model a child may run instead of `model`. A local one never runs, as `subagentModel` falls back. */
+async function tierProfiles(model: string, settings: AgentRequest["settings"]): Promise<Record<string, CoreModelProfile>> {
+  if (settings.subagents === false) return {};
+  const tiers = new Set(
+    [settings.subagentModelWeak, settings.subagentModelMedium, settings.subagentModelStrong]
+      .map((tier) => tier?.trim() ?? "")
+      .filter((tier) => tier && tier !== model && isRemote(tier)),
+  );
+  const probed = await Promise.all([...tiers].map(async (tier) => [tier, await modelProfile(tier, settings)] as const));
+  return Object.fromEntries(probed);
 }

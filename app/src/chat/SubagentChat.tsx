@@ -20,11 +20,12 @@ export function SubagentChat({ step, onClose, t }: { step: SearchStep; onClose: 
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState<number | null>(null);
   const pending = useSyncExternalStore(subscribeSubagentMessages, () => pendingSubagentMessages(step.id));
+  const running = useSyncExternalStore(subscribeSubagentMessages, () => isSubagentRunning(step.id));
   const messages = subagentMessages(step);
   const run = step.subagent;
   if (!messages || !run) return null;
   const [task, reply] = messages;
-  const live = (run.status === "running" || run.status === "queued") && isSubagentRunning(step.id);
+  const live = (run.status === "running" || run.status === "queued") && running;
 
   const copy = (text: string, index: number) => {
     void copyText(text)
