@@ -31,8 +31,8 @@ pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
 pub use import::SessionImportError;
 pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
 pub use research::{
-    NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, hash_text, retention_days,
-    to_match,
+    NoteSave, ResearchEventRow, RunHeaderSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave,
+    hash_text, retention_days, to_match,
 };
 pub use schema::SCHEMA_VERSION;
 pub use videos::{StoredVideoIndex, VIDEO_REF_PREFIX, video_hash_of};
