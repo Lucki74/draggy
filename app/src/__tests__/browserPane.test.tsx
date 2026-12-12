@@ -353,7 +353,7 @@ describe("the Agent setup tab", () => {
     expect(facts).toEqual([
       "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download that unpacks to about 400 MB",
       "Stored on this computer · /data/browser/chrome-for-testing. The agent's browser profile and cache go next to it and grow as it browses",
-      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, about 5 minutes after its last browser step, when you remove it in Settings, or when Draggy quits",
+      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, when you close the Browser pane, about 5 minutes after its last browser step, when you remove it in Settings, or when Draggy quits",
       "Isolated profile · Separate from your personal Chrome, its cookies and its history",
       "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
     ]);
