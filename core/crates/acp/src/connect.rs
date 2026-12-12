@@ -1,22 +1,25 @@
 //! Which model a session talks to: the provider the flags or `acp.json` name, with a key from the environment or the
-//! app's saved keys, else the running Draggy app's local API. Everything is read; nothing in the data folder is written.
+//! app's saved keys, else the running Draggy app's local API. Everything is read; only `--setup` writes.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use draggy_providers::adapters::common::Connection;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::registry::{Instance, Keystore, KvStore, Registry};
-use draggy_storage::secrets::{ReadOnlyError, SavedKeys};
-use serde::Deserialize;
+use draggy_providers::registry::{Instance, Keystore, KvStore, Registry, active_owner};
+use draggy_storage::secrets::{ReadOnlyError, SavedKeys, open_saved_keys};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Options;
 use crate::model::{Target, chain, key_variable};
 
 /// The provider name that means the running app, in `--provider` and in `acp.json`.
-const APP: &str = "app";
+pub(crate) const APP: &str = "app";
+/// The file `draggy acp --setup` writes in the app's data folder.
+pub(crate) const CONFIG_FILE: &str = "acp.json";
 /// How the app's local API is named in the model profile and in errors.
 const APP_PROVIDER: &str = "draggy-app";
 /// The app's API server settings and the keystore owner of its key, as `ipc/api_server.rs` saves them.
@@ -32,6 +35,29 @@ const NOT_RUNNING: &str = "The Draggy app is not running. Start Draggy with Sett
 const API_OFF: &str = "The Draggy app is running, but its local API is turned off. Open Draggy, go to Settings > API, and turn on \"Serve an OpenAI-compatible API on this computer\". Or pass --provider <id> and --model <id> to use a provider directly.";
 const KEY_REJECTED: &str = "The running Draggy app rejected the saved local API key. Restart the API in Draggy Settings > API or check the keystore.";
 const NO_APP_MODEL: &str = "No model is available in the running Draggy app. Download or select a model in Draggy, or pass --model <id>.";
+
+/// Why no model could be reached: something `draggy acp --setup` can fix, or a mistake in the flags or files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectError {
+    AuthRequired(String),
+    Usage(String),
+}
+
+impl fmt::Display for ConnectError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AuthRequired(message) | Self::Usage(message) => formatter.write_str(message),
+        }
+    }
+}
+
+fn auth(message: impl Into<String>) -> ConnectError {
+    ConnectError::AuthRequired(message.into())
+}
+
+fn usage(message: impl Into<String>) -> ConnectError {
+    ConnectError::Usage(message.into())
+}
 
 /// What a session sends its requests to, and the names it goes by.
 pub struct Connected {
@@ -72,13 +98,42 @@ pub struct Listed {
     pub owned_by: String,
 }
 
-/// `<data>/acp.json`, which `draggy acp` reads and never writes.
-#[derive(Debug, Default, Deserialize)]
+/// `<data>/acp.json`, which `draggy acp --setup` writes and every session reads.
+#[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SavedConfig {
-    provider: Option<String>,
-    model: Option<String>,
-    base_url: Option<String>,
+pub(crate) struct SavedConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+/// The app's data folder, where the saved keys, its settings and `acp.json` live.
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")).ok()
+}
+
+/// `connect` with this process's environment, the app's data folder and the real API probe.
+pub(crate) fn connect_default(options: &Options) -> Result<Connected, ConnectError> {
+    let env = |name: &str| std::env::var(name).ok();
+    let data = data_dir();
+    let keys = || {
+        data.as_deref()
+            .map_or(Err(ReadOnlyError::Missing(PathBuf::new())), open_saved_keys)
+    };
+    connect(
+        options,
+        &Catalog::bundled(),
+        &Sources {
+            env: &env,
+            data: data.as_deref(),
+            keys: &keys,
+            alive: &draggy_tools::spawn::pid_alive,
+            models: &list_models,
+        },
+    )
 }
 
 /// Picks the provider and the model: the flags, then `acp.json`, then the running app.
@@ -86,7 +141,7 @@ pub fn connect(
     options: &Options,
     catalog: &Catalog,
     sources: &Sources<'_>,
-) -> Result<Connected, String> {
+) -> Result<Connected, ConnectError> {
     let model = options
         .model
         .clone()
@@ -96,7 +151,8 @@ pub fn connect(
         if provider == APP {
             return app(base_url, model, sources);
         }
-        return direct(provider, base_url, model.ok_or(NO_MODEL)?, catalog, sources);
+        let model = model.ok_or_else(|| usage(NO_MODEL))?;
+        return direct(provider, base_url, model, catalog, sources);
     }
     let saved = saved_config(sources.data)?;
     match saved
@@ -106,7 +162,7 @@ pub fn connect(
     {
         Some(provider) => {
             let base_url = base_url.or(saved.base_url.as_deref());
-            let model = model.or(saved.model).ok_or(NO_MODEL)?;
+            let model = model.or(saved.model).ok_or_else(|| usage(NO_MODEL))?;
             direct(provider, base_url, model, catalog, sources)
         }
         None => app(base_url, model.or(saved.model), sources),
@@ -119,16 +175,33 @@ fn non_empty(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn saved_config(data: Option<&Path>) -> Result<SavedConfig, String> {
-    let Some(path) = data.map(|data| data.join("acp.json")) else {
+fn saved_config(data: Option<&Path>) -> Result<SavedConfig, ConnectError> {
+    let Some(path) = data.map(|data| data.join(CONFIG_FILE)) else {
         return Ok(SavedConfig::default());
     };
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text)
-            .map_err(|error| format!("{} is not valid: {error}", path.display())),
+            .map_err(|error| usage(format!("{} is not valid: {error}", path.display()))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SavedConfig::default()),
-        Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+        Err(error) => Err(usage(format!("Could not read {}: {error}", path.display()))),
     }
+}
+
+/// Whether draggy acp can talk to this catalog provider: an API protocol, not an app sign-in.
+pub(crate) fn reachable(entry: &CatalogEntry) -> bool {
+    matches!(
+        entry.protocol.as_str(),
+        "openai" | "anthropic" | "gemini" | "ollama"
+    )
+}
+
+/// The keystore owner a session reads this provider's key from first, so `--setup` saves it there.
+pub(crate) fn key_owner(data: Option<&Path>, catalog: &Catalog, provider: &str) -> String {
+    let registry = Registry::new(AppSettings(data), HeldKeys(None), catalog.clone());
+    find_instance(&registry, provider).map_or_else(
+        || format!("provider:{provider}"),
+        |instance| active_owner(&instance),
+    )
 }
 
 /// The app's settings store, read only: a write goes nowhere.
@@ -184,7 +257,7 @@ fn direct(
     model: String,
     catalog: &Catalog,
     sources: &Sources<'_>,
-) -> Result<Connected, String> {
+) -> Result<Connected, ConnectError> {
     let registry = Registry::new(AppSettings(sources.data), HeldKeys(None), catalog.clone());
     let instance = find_instance(&registry, provider);
     let kind = instance
@@ -192,15 +265,12 @@ fn direct(
         .map_or(provider, |instance| instance.provider_type.as_str());
     let entry: &CatalogEntry = catalog
         .find(kind)
-        .ok_or_else(|| format!("Unknown provider `{provider}`."))?;
-    if !matches!(
-        entry.protocol.as_str(),
-        "openai" | "anthropic" | "gemini" | "ollama"
-    ) {
-        return Err(format!(
+        .ok_or_else(|| usage(format!("Unknown provider `{provider}`.")))?;
+    if !reachable(entry) {
+        return Err(usage(format!(
             "`{}` signs in through the app, which draggy acp cannot do. Use a provider with an API key.",
             entry.id
-        ));
+        )));
     }
     let base_url = match (base_url, &instance) {
         (Some(url), _) => url.to_owned(),
@@ -208,10 +278,10 @@ fn direct(
         (None, None) => entry.base_url.clone(),
     };
     if base_url.is_empty() {
-        return Err(format!(
+        return Err(usage(format!(
             "`{}` has no default address. Pass --base-url.",
             entry.id
-        ));
+        )));
     }
     let variable = key_variable(&entry.id);
     let from_env =
@@ -226,7 +296,8 @@ fn direct(
             &variable,
             catalog,
             sources,
-        )?,
+        )
+        .map_err(ConnectError::AuthRequired)?,
     };
     let label = instance
         .as_ref()
@@ -295,13 +366,13 @@ fn saved_key(
 }
 
 /// The app's API server settings as it saves them, with its defaults for what is missing.
-struct ApiServer {
-    enabled: bool,
+pub(crate) struct ApiServer {
+    pub enabled: bool,
     port: u16,
     default_model: Option<String>,
 }
 
-fn api_server(data: &Path) -> ApiServer {
+pub(crate) fn api_server(data: &Path) -> ApiServer {
     let value = draggy_storage::read_value(data, API_SETTINGS)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or(Value::Null);
@@ -333,21 +404,20 @@ fn app(
     base_url: Option<&str>,
     model: Option<String>,
     sources: &Sources<'_>,
-) -> Result<Connected, String> {
+) -> Result<Connected, ConnectError> {
     if base_url.is_some() {
-        return Err("--base-url needs --provider <id>.".to_owned());
+        return Err(usage("--base-url needs --provider <id>."));
     }
     let Some(data) = sources.data else {
-        return Err(NOT_RUNNING.to_owned());
+        return Err(auth(NOT_RUNNING));
     };
     let server = api_server(data);
     if !server.enabled {
-        return Err(if app_running(data, sources.alive) {
+        return Err(auth(if app_running(data, sources.alive) {
             API_OFF
         } else {
             NOT_RUNNING
-        }
-        .to_owned());
+        }));
     }
     let base_url = format!("http://127.0.0.1:{}/v1", server.port);
     let key = (sources.keys)().map(|keys| {
@@ -358,29 +428,29 @@ fn app(
     let listed = match (sources.models)(&base_url, &presented) {
         Listing::Models(listed) => listed,
         Listing::Rejected => {
-            return Err(match key {
+            return Err(auth(match key {
                 Ok(Some(_)) => KEY_REJECTED.to_owned(),
                 Ok(None) | Err(ReadOnlyError::Missing(_)) => "The running Draggy app's local API needs its key, but none is saved. Restart the API in Draggy Settings > API, or pass --provider <id> and --model <id>.".to_owned(),
                 Err(error) => format!("The running Draggy app's local API needs its key, but the saved keys could not be read: {error}. Check the keystore, or pass --provider <id> and --model <id>."),
-            });
+            }));
         }
         Listing::Failed(why) => {
-            return Err(format!(
+            return Err(usage(format!(
                 "The Draggy app's local API at {base_url} could not list its models: {why}"
-            ));
+            )));
         }
         // A setting left on by an app that is gone, or one still starting its server.
         Listing::Unreachable if app_running(data, sources.alive) => {
-            return Err(format!(
+            return Err(auth(format!(
                 "The Draggy app is running, but its local API did not answer at {base_url}. Check Settings > API in Draggy, or pass --provider <id> and --model <id>."
-            ));
+            )));
         }
-        Listing::Unreachable => return Err(NOT_RUNNING.to_owned()),
+        Listing::Unreachable => return Err(auth(NOT_RUNNING)),
     };
     let model = model
         .or(server.default_model)
         .or_else(|| first_model(&listed))
-        .ok_or(NO_APP_MODEL)?;
+        .ok_or_else(|| auth(NO_APP_MODEL))?;
     Ok(Connected {
         target: Target {
             protocol: "openai".to_owned(),
@@ -570,6 +640,14 @@ mod tests {
         }
 
         fn connect(&self, data: &Data, args: &[&str]) -> Result<Connected, String> {
+            self.choose(data, args).map_err(|error| error.to_string())
+        }
+
+        fn refuse(&self, data: &Data, args: &[&str]) -> ConnectError {
+            self.choose(data, args).err().expect("refused")
+        }
+
+        fn choose(&self, data: &Data, args: &[&str]) -> Result<Connected, ConnectError> {
             let env = |name: &str| {
                 self.env
                     .iter()
@@ -1010,6 +1088,124 @@ mod tests {
             assert!(connect(&options(args), &Catalog::bundled(), &sources).is_err());
         }
         assert!(!data.exists());
+    }
+
+    fn needs_setup(error: &ConnectError) -> bool {
+        matches!(error, ConnectError::AuthRequired(_))
+    }
+
+    #[test]
+    fn what_setup_can_fix_asks_for_auth_and_mistakes_are_usage_errors() {
+        let empty = Data::new();
+        let run = Run::new();
+        for (data, args) in [(&empty, &[][..]), (&empty, &["-p", "openai", "-m", "gpt"])] {
+            let error = run.refuse(data, args);
+            assert!(needs_setup(&error), "{args:?}: {error:?}");
+        }
+        running(&empty);
+        assert_eq!(
+            Run::new().alive().refuse(&empty, &[]),
+            ConnectError::AuthRequired(API_OFF.to_owned())
+        );
+
+        let api = Data::new();
+        api_on(&api);
+        for listing in [
+            Listing::Rejected,
+            Listing::Unreachable,
+            listed(&[("draggy-agent", "draggy")]),
+        ] {
+            let error = Run::new().listing(listing.clone()).refuse(&api, &[]);
+            assert!(needs_setup(&error), "{listing:?}: {error:?}");
+        }
+        running(&api);
+        let error = Run::new().alive().refuse(&api, &[]);
+        assert!(needs_setup(&error), "{error:?}");
+        let damaged = Data::new();
+        std::fs::write(damaged.path().join("secrets.bin"), b"damaged").expect("written");
+        let error = run.refuse(&damaged, &["-p", "openai", "-m", "gpt"]);
+        assert!(needs_setup(&error), "{error:?}");
+
+        let failed = Run::new().listing(Listing::Failed("HTTP 500".to_owned()));
+        assert!(!needs_setup(&failed.refuse(&api, &[])));
+        for args in [
+            &["-p", "nope", "-m", "m"][..],
+            &["-p", "claude", "-m", "m"],
+            &["-p", "custom", "-m", "m"],
+            &["-p", "ollama"],
+            &["--base-url", "http://x.test/v1"],
+        ] {
+            let error = run.refuse(&empty, args);
+            assert!(!needs_setup(&error), "{args:?}: {error:?}");
+        }
+        std::fs::write(empty.path().join(CONFIG_FILE), "{").expect("written");
+        let error = run.refuse(&empty, &[]);
+        assert!(!needs_setup(&error), "{error:?}");
+        assert!(
+            error.to_string().contains("acp.json is not valid"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_key_saved_for_its_owner_is_the_key_the_session_reads() {
+        let catalog = Catalog::bundled();
+        let data = Data::new();
+        assert_eq!(
+            key_owner(Some(data.path()), &catalog, "anthropic"),
+            "provider:anthropic"
+        );
+        assert_eq!(key_owner(None, &catalog, "openai"), "provider:openai");
+        data.value(
+            "providers",
+            &json!({"instances": [
+                {"id": "openai-2", "type": "openai", "label": "Work", "enabled": true,
+                 "activeKey": "k2", "extraKeys": [{"id": "k2", "label": "Work"}]},
+                {"id": "custom-3", "type": "custom", "label": "Team", "enabled": true,
+                 "baseUrl": "http://10.0.0.5:8000/v1"},
+            ]}),
+        );
+        for (provider, owner) in [
+            ("openai", "provider:openai-2#k2"),
+            ("custom", "provider:custom-3"),
+            ("custom-3", "provider:custom-3"),
+            ("anthropic", "provider:anthropic"),
+        ] {
+            assert_eq!(key_owner(Some(data.path()), &catalog, provider), owner);
+            data.key(owner, &format!("sk-{provider}"));
+            let model = ["-p", provider, "-m", "m"];
+            let connected = Run::new().connect(&data, &model).expect("connected");
+            assert_eq!(
+                connected.target.connection.api_key,
+                format!("sk-{provider}")
+            );
+        }
+    }
+
+    #[test]
+    fn the_saved_config_writes_only_what_it_holds() {
+        let app = SavedConfig {
+            provider: Some(APP.to_owned()),
+            ..SavedConfig::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&app).expect("json"),
+            json!({"provider": "app"})
+        );
+        let custom = SavedConfig {
+            provider: Some("custom".to_owned()),
+            model: Some("m".to_owned()),
+            base_url: Some("http://x.test/v1".to_owned()),
+        };
+        let text = serde_json::to_string(&custom).expect("json");
+        assert_eq!(
+            text,
+            r#"{"provider":"custom","model":"m","baseUrl":"http://x.test/v1"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<SavedConfig>(&text).expect("read"),
+            custom
+        );
     }
 
     /// One HTTP answer on 127.0.0.1, keeping the request's head.

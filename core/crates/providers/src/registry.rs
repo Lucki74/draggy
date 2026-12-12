@@ -720,7 +720,8 @@ fn slot_owner(id: &str, slot: &str) -> String {
     }
 }
 
-fn active_owner(instance: &Instance) -> String {
+/// The keystore owner of the key this instance uses, where a new key for it is saved.
+pub fn active_owner(instance: &Instance) -> String {
     slot_owner(
         &instance.id,
         instance.active_key.as_deref().unwrap_or(FIRST_KEY),
