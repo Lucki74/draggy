@@ -846,8 +846,8 @@ fn readers_overlap_up_to_the_limit_and_an_editor_runs_alone() {
     releases["reader-1"].send(()).expect("release");
     assert_eq!(next(), "reader-3");
     releases["reader-2"].send(()).expect("release");
+    wait_until(|| pool.counts() == (1, 1));
     assert!(quiet(), "the editor waits for every reader");
-    assert_eq!(pool.counts(), (1, 1));
     releases["reader-3"].send(()).expect("release");
     assert_eq!(next(), "editor");
     assert_eq!(pool.counts(), (1, 0));
@@ -1045,45 +1045,63 @@ fn a_child_that_panics_fails_and_gives_its_slot_back() {
 /// The recorded life of one subagent, which `subagentCoreEvents.test.tsx` plays through the window's bridge.
 const RECORDING: &str = "../../shared/fixtures/agentevents/subagent.json";
 
-/// What the window acts on for a subagent, without the timings and batch edges that change between runs: each step
-/// snapshot keeps the card and its settled steps, and a repeat of the event before it is dropped.
+/// What the window acts on for a subagent, without what timing decides: a card snapshot keeps the steps the card ends
+/// with, since a step dropped later shows only when a batch edge falls first; a snapshot repeating the last card is dropped.
 fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
+    let sent: Vec<Value> = events
+        .iter()
+        .map(|event| serde_json::to_value(event).expect("json"))
+        .collect();
+    let done = sent
+        .iter()
+        .find(|event| event["type"] == "done")
+        .expect("the run ended");
+    let lasting: Vec<Value> = subagent_cards(&done["result"]["steps"])
+        .iter()
+        .filter_map(|card| card["subagent"]["steps"].as_array())
+        .flatten()
+        .map(|step| step["id"].clone())
+        .collect();
     let mut kept: Vec<Value> = Vec::new();
-    for event in events {
-        let mut sent = serde_json::to_value(event).expect("json");
+    let mut shown: Option<Vec<Value>> = None;
+    for (event, mut sent) in events.iter().zip(sent.iter().cloned()) {
         match &event.body {
             EventBody::Patch { .. } | EventBody::Steps { .. } => {
-                let cards = settled_cards(&sent["steps"]);
-                if cards.is_empty() {
+                let cards = settled_cards(&sent["steps"], &lasting);
+                if cards.is_empty() || shown.as_ref() == Some(&cards) {
                     continue;
                 }
+                shown = Some(cards.clone());
                 sent = json!({"runId": sent["runId"], "chatId": sent["chatId"], "type": "steps", "steps": cards});
             }
             EventBody::Done { .. } => {
                 sent["result"]["metrics"] = Value::Null;
-                sent["result"]["steps"] = json!(settled_cards(&sent["result"]["steps"]));
+                sent["result"]["steps"] = json!(settled_cards(&sent["result"]["steps"], &lasting));
             }
             EventBody::SubagentState { .. } | EventBody::ChildRun { .. } => {}
             _ => continue,
         }
-        if kept.last() != Some(&sent) {
-            kept.push(sent);
-        }
+        kept.push(sent);
     }
     kept
 }
 
-fn settled_cards(steps: &Value) -> Vec<Value> {
-    let mut cards: Vec<Value> = steps
+fn subagent_cards(steps: &Value) -> Vec<Value> {
+    steps
         .as_array()
         .into_iter()
         .flatten()
         .filter(|step| step["type"] == "subagent")
         .cloned()
-        .collect();
+        .collect()
+}
+
+/// The subagent cards in `steps`, each with only its settled steps among `lasting`.
+fn settled_cards(steps: &Value, lasting: &[Value]) -> Vec<Value> {
+    let mut cards = subagent_cards(steps);
     for card in &mut cards {
         if let Some(nested) = card["subagent"]["steps"].as_array_mut() {
-            nested.retain(|step| step["isComplete"] == true);
+            nested.retain(|step| step["isComplete"] == true && lasting.contains(&step["id"]));
         }
     }
     cards
@@ -1118,7 +1136,8 @@ fn a_subagent_life_reads_as_the_window_expects() {
     let children = child_parts(&gateway, harness.folder.path());
     harness.start_parent(1, &gateway, PermissionMode::Auto, children);
     let (step_id, _) = harness.card("run-1", SubagentStatus::Running);
-    // Sent while the child's first request is out, so it reaches the next one.
+    // Sent once the child's first request waits on `asked`, so only its second can take the message.
+    wait_until(|| gateway.bodies_for("Find the port").len() == 1);
     assert!(
         harness
             .runs
@@ -1148,6 +1167,7 @@ fn a_subagent_life_reads_as_the_window_expects() {
                 .is_some_and(|id| id.starts_with("run-1-sub-run-1-"))
     }));
     let child_asked = gateway.bodies_for("Find the port");
+    assert!(!child_asked[0].to_string().contains("Also check the host."));
     assert!(child_asked[1].to_string().contains("Also check the host."));
     assert!(
         child_asked[0]["tools"]
