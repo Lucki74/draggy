@@ -110,6 +110,56 @@ afterEach(() => {
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
+/** Screens whose media queries see their nominal scale, while the page reads it widened from single precision, as
+ * WebKit and WebView2 report 1.1 as 1.100000023841858. Moving fires `change` on the queries whose answer flips. */
+function fakeScreens(start: number) {
+  let scale = start;
+  const lists: { query: string; matched: boolean; listeners: (() => void)[] }[] = [];
+  const number = (query: string, feature: string) => {
+    const found = new RegExp(`\\(${feature}:\\s*([\\d.]+)dppx\\)`).exec(query);
+    return found ? Number(found[1]) : null;
+  };
+  const matches = (query: string) => {
+    const exact = number(query, "resolution");
+    const low = number(query, "min-resolution") ?? -Infinity;
+    const high = number(query, "max-resolution") ?? Infinity;
+    return exact === null ? low <= scale && scale <= high : exact === scale;
+  };
+  const show = (next: number) => {
+    scale = next;
+    vi.stubGlobal("devicePixelRatio", Math.fround(next));
+  };
+  show(start);
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const list = { query, matched: matches(query), listeners: [] as (() => void)[] };
+    lists.push(list);
+    return {
+      media: query,
+      get matches() {
+        return matches(query);
+      },
+      addEventListener: (_type: string, listener: () => void) => list.listeners.push(listener),
+      removeEventListener: (_type: string, listener: () => void) => {
+        list.listeners = list.listeners.filter((one) => one !== listener);
+      },
+    };
+  });
+  return {
+    move(next: number) {
+      show(next);
+      for (const list of [...lists]) {
+        const now = matches(list.query);
+        if (now === list.matched) continue;
+        list.matched = now;
+        // Every listener here was added with `once`.
+        const fire = list.listeners;
+        list.listeners = [];
+        fire.forEach((listener) => listener());
+      }
+    },
+  };
+}
+
 describe("BrowserPane", () => {
   it("keeps the page hidden and explains itself before anything is open", () => {
     render(<BrowserPane t={t} />);
@@ -122,6 +172,15 @@ describe("BrowserPane", () => {
     vi.stubGlobal("devicePixelRatio", 1.5);
     render(<BrowserPane t={t} />);
     expect(calls).toContainEqual({ x: 1200, y: 120, width: 600, height: 900 });
+  });
+
+  it("places the page again when the window moves to a screen with another scale", () => {
+    const screens = fakeScreens(1.1);
+    render(<BrowserPane t={t} />);
+    act(() => screens.move(1.5));
+    expect(calls.at(-1)).toEqual({ x: 1200, y: 120, width: 600, height: 900 });
+    act(() => screens.move(2));
+    expect(calls.at(-1)).toEqual({ x: 1600, y: 160, width: 800, height: 1200 });
   });
 
   it("shows the page once one has loaded, and hides it again on unmount", () => {

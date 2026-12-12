@@ -111,8 +111,10 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       sync();
       watchScale();
     };
+    // A narrow band around the ratio, since the ratio can carry float noise that an exact resolution never equals.
     const watchScale = () => {
-      scaleQuery = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+      const ratio = window.devicePixelRatio || 1;
+      scaleQuery = window.matchMedia?.(`(min-resolution: ${ratio - 0.01}dppx) and (max-resolution: ${ratio + 0.01}dppx)`);
       scaleQuery?.addEventListener("change", onScale, { once: true });
     };
 
