@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tauri::Url;
 
 use super::cdp::{Cdp, CdpError};
 
@@ -15,6 +16,8 @@ const PAGE_STATE_SCRIPT: &str = r#"(() => {
     readyState: document.readyState,
     textLength: body.trim().length,
     head: body.substring(0, 2000),
+    hasPasswordInput: !!document.querySelector("input[type=password]"),
+    formCount: document.forms.length,
   };
 })()"#;
 
@@ -24,6 +27,19 @@ const BOT_CHALLENGE_MARKERS: [&str; 4] = [
     "I am human",
     "Please verify you are a human",
 ];
+
+/// Words in a host or path that mark a sign-in page.
+const LOGIN_URL_WORDS: [&str; 7] = [
+    "login",
+    "signin",
+    "logon",
+    "auth",
+    "oauth",
+    "sso",
+    "authorize",
+];
+const LOGIN_TITLE_MARKERS: [&str; 6] =
+    ["sign in", "sign-in", "signin", "log in", "log-in", "login"];
 
 /// Navigation waits give up after this many page reads, each one `pace` apart.
 const NAVIGATE_READS: usize = 6;
@@ -135,6 +151,11 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "Ask the user to fill it in themselves in the browser pane.",
     ),
     (
+        "login_required",
+        "The page asks the user to sign in.",
+        "Ask the user to sign in themselves in the browser pane, then continue.",
+    ),
+    (
         "rate_limited",
         "The browser has taken too many actions in a minute.",
         "Wait a minute before acting again.",
@@ -192,6 +213,8 @@ pub struct PageState {
     pub ready_state: String,
     pub text_length: u64,
     pub head: String,
+    pub has_password_input: bool,
+    pub form_count: u64,
 }
 
 impl PageState {
@@ -201,6 +224,11 @@ impl PageState {
             ready_state: text_of(value, "readyState"),
             text_length: value.get("textLength").and_then(Value::as_u64).unwrap_or(0),
             head: text_of(value, "head"),
+            has_password_input: value
+                .get("hasPasswordInput")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            form_count: value.get("formCount").and_then(Value::as_u64).unwrap_or(0),
         }
     }
 
@@ -208,6 +236,39 @@ impl PageState {
     pub fn is_bot_challenge(&self) -> bool {
         self.title.contains("Just a moment")
             || BOT_CHALLENGE_MARKERS.iter().any(|m| self.head.contains(m))
+    }
+
+    /// A password form on a page whose address or title says sign in. A page that only hides a login
+    /// dialog somewhere does not count.
+    pub fn is_login_wall(&self, url: &str) -> bool {
+        if !self.has_password_input || self.form_count == 0 {
+            return false;
+        }
+        let title = self.title.to_lowercase();
+        let in_title = LOGIN_TITLE_MARKERS.iter().any(|marker| title.contains(marker));
+        let in_url = Url::parse(url).is_ok_and(|parsed| {
+            let place = format!(
+                "{} {}",
+                parsed.host_str().unwrap_or_default(),
+                parsed.path()
+            );
+            let words: Vec<String> = place
+                .to_lowercase()
+                .split(|letter: char| !letter.is_ascii_alphanumeric())
+                .map(str::to_owned)
+                .collect();
+            let joined = words.windows(2).any(|pair| {
+                matches!(
+                    (pair[0].as_str(), pair[1].as_str()),
+                    ("sign" | "log", "in" | "on")
+                )
+            });
+            joined
+                || words
+                    .iter()
+                    .any(|word| LOGIN_URL_WORDS.contains(&word.as_str()))
+        });
+        in_title || in_url
     }
 }
 
@@ -396,6 +457,41 @@ mod tests {
 
     fn string(value: &str) -> Value {
         json!({ "result": { "type": "string", "value": value } })
+    }
+
+    fn login_page(title: &str, password: bool) -> PageState {
+        PageState::from_value(&json!({
+            "title": title, "readyState": "complete", "textLength": 400, "head": "",
+            "hasPasswordInput": password, "formCount": 1,
+        }))
+    }
+
+    #[test]
+    fn a_password_form_at_a_sign_in_address_is_a_login_wall() {
+        let form = login_page("GitHub", true);
+        assert!(form.is_login_wall("https://github.com/login?return_to=%2Fissues"));
+        assert!(form.is_login_wall("https://accounts.example.com/sign-in"));
+        assert!(form.is_login_wall("https://auth.example.com/u/1"));
+        assert!(login_page("Sign in to your account", true).is_login_wall("https://example.com/"));
+    }
+
+    #[test]
+    fn an_ordinary_page_with_a_hidden_login_dialog_is_not_a_wall() {
+        let page = login_page("SQLite - Wikipedia", true);
+        assert!(!page.is_login_wall("https://en.wikipedia.org/wiki/SQLite"));
+        assert!(!page.is_login_wall("https://example.com/authors/ada"));
+        assert!(!login_page("Sign in", false).is_login_wall("https://github.com/login"));
+        let no_form =
+            PageState::from_value(&json!({ "title": "Log in", "hasPasswordInput": true }));
+        assert!(!no_form.is_login_wall("https://github.com/login"));
+    }
+
+    #[test]
+    fn a_login_failure_names_the_user() {
+        assert_eq!(
+            failure("login_required", None)["error"]["code"],
+            "login_required"
+        );
     }
 
     #[tokio::test]

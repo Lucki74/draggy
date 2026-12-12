@@ -25,6 +25,7 @@ pub mod pane;
 pub mod policy;
 pub mod safety;
 pub mod scriptlets;
+pub mod session_state;
 pub mod trace;
 
 /// True where the agent's browser tools have a driver: WebView2 on Windows, an installed Chrome for
