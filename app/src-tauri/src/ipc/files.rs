@@ -107,7 +107,7 @@ fn folders_for(storage: &Mutex<Storage>, chats: &Path, workspace: &str) -> Vec<P
 }
 
 /// A chat's folder: a plain id only.
-fn chat_dir(chats: &Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn chat_dir(chats: &Path, id: &str) -> Option<PathBuf> {
     let valid = (1..=128).contains(&id.len())
         && id
             .chars()
@@ -593,7 +593,7 @@ fn list_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String
     }))
 }
 
-async fn fs_read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn fs_read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = arg_text(args.first());
     let target = arg_text(args.get(1));
     run(&app, "read", move |s| {
@@ -648,7 +648,7 @@ fn reveal_now(
     Ok(json!({ "success": true }))
 }
 
-async fn fs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn fs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = arg_text(args.first());
     let target = arg_text(args.get(1));
     let contents = arg_text(args.get(2));

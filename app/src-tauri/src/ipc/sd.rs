@@ -495,7 +495,7 @@ async fn sd_setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
 }
 
 /// Runs one image job end to end: checks the request, starts or reuses the server, draws, and saves the picture.
-async fn sd_generate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn sd_generate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let engines = state.engines.clone();
     let raw = args.first().cloned().unwrap_or(Value::Null);
@@ -919,7 +919,7 @@ fn save_picture(
 }
 
 /// Cancels one request by id. Returns whether the request was known and the cancel was taken.
-async fn sd_cancel(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn sd_cancel(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
     Ok(json!({ "success": engines.sd.cancel(&id).await }))

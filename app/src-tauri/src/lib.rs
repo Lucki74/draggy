@@ -1,6 +1,7 @@
 //! Draggy for Windows: a Tauri shell around the React renderer. The renderer keeps the Electron API
 //! shape; `ipc` serves its channels.
 
+pub mod agent;
 #[cfg(target_os = "linux")]
 pub mod appimage;
 pub mod browser;
@@ -38,6 +39,7 @@ use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
 
 pub struct AppState {
+    pub agent: Arc<agent::Runs>,
     pub diag: Arc<Diagnostics>,
     pub registry: Arc<ipc::Registry>,
     pub quit: Arc<quit::Quit>,
@@ -408,7 +410,14 @@ pub fn run() {
                 Arc::clone(&diag),
                 &data_dir,
             )?);
+            let agent = Arc::new(agent::Runs::new(
+                Arc::new(agent::events::TauriEventSink {
+                    app: app.handle().clone(),
+                }),
+                Box::new(agent::AppBrowser(app.handle().clone())),
+            ));
             app.manage(AppState {
+                agent,
                 engines,
                 mcp,
                 storage,
@@ -549,6 +558,8 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    // A turn still running stops before the gateway and engines it uses go away.
+    state.agent.abort_all();
     // No engine child or open port may outlive the window.
     if let Some(gateway) = app.try_state::<chat_gateway::ChatGateway>() {
         gateway.stop();

@@ -467,7 +467,7 @@ enum Prepared {
     },
 }
 
-async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let query = js_string(args.first()).trim().to_owned();
     let limit = args.get(1).and_then(Value::as_f64).unwrap_or(0.0) as i64;
     let model_arg = js_string(args.get(2));

@@ -1,0 +1,377 @@
+//! The agent loop of `draggy-agent`, hosted in the app. Each turn runs on its own named thread, since the loop blocks
+//! on the model, the user and the tools; `Runs` starts, tracks and stops them.
+
+pub mod browser;
+pub mod commands;
+pub mod engine;
+pub mod events;
+pub mod host;
+pub mod media;
+pub mod model;
+pub mod prompts;
+pub mod tools;
+
+use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use draggy_agent::agent_loop::{
+    AgentResult, Engine, MessageRefs, ModelClient, Ports, TailNotes, ToolRuntime, TurnError,
+    TurnHost, TurnRequest,
+};
+use draggy_agent::retry::run_turn_with_quiet_retry;
+use draggy_agent::skills::SkillReader;
+use draggy_agent::task_manager::CancelSignal;
+use serde_json::{Map, Value};
+use tauri::AppHandle;
+
+use engine::{AppEngine, AppLocalEngine, Windows};
+use events::{EventBody, EventEmitter, EventSink};
+use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost};
+use model::GatewayModelClient;
+use prompts::PromptBroker;
+use tools::ToolSetup;
+
+/// How finely a quiet retry's wait looks for a stop.
+const PAUSE_SLICE: Duration = Duration::from_millis(50);
+
+/// What the parts of one run share with the supervisor.
+#[derive(Clone)]
+pub struct RunContext {
+    pub run_id: String,
+    pub chat_id: String,
+    pub cancel: CancelSignal,
+    pub prompts: Arc<PromptBroker>,
+    pub events: EventEmitter,
+    pub windows: Arc<Mutex<Windows>>,
+    /// Set by the browser tools, so stopping the run also stops the browser's action.
+    pub browser_used: Arc<AtomicBool>,
+}
+
+/// The ports a run is made of. They are built on the run's own thread, so none has to be `Send`.
+pub struct TurnParts {
+    pub model: Box<dyn ModelClient>,
+    pub engine: Box<dyn Engine>,
+    pub skills: Box<dyn SkillReader>,
+    pub tools: Box<dyn ToolRuntime>,
+    pub host: Box<dyn TurnHost>,
+    pub refs: Box<dyn MessageRefs>,
+}
+
+/// Builds a run's parts once its thread has started.
+pub type BuildParts = Box<dyn FnOnce(&RunContext) -> TurnParts + Send>;
+
+/// What the window sends beside the turn's request.
+#[derive(Debug, Clone, Default)]
+pub struct HostOptions {
+    pub tools: ToolSetup,
+    /// The words of the user's language, by key.
+    pub text: AppText,
+    /// Sampling settings sent with each request, such as `temperature`.
+    pub sampling: Map<String, Value>,
+}
+
+/// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
+pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
+    let app = app.clone();
+    Box::new(move |run: &RunContext| {
+        let serve = crate::chat_gateway::production_serve(app.clone());
+        let port = crate::chat_gateway::engine_port(app.clone());
+        let project = options.tools.project_root.clone();
+        TurnParts {
+            model: Box::new(GatewayModelClient {
+                serve: Arc::clone(&serve),
+                port: Arc::clone(&port),
+                cancel: run.cancel.clone(),
+                sampling: options.sampling,
+            }),
+            engine: Box::new(AppEngine {
+                windows: Arc::clone(&run.windows),
+                local: Box::new(AppLocalEngine { app: app.clone() }),
+                serve,
+                port,
+                cancel: run.cancel.clone(),
+            }),
+            skills: Box::new(AppSkillReader(tools::skill_source(&app, project))),
+            tools: Box::new(tools::app_registry(
+                &app,
+                &options.tools,
+                run,
+                options.text.clone(),
+            )),
+            host: Box::new(AppTurnHost {
+                text: options.text,
+                unattended: options.tools.unattended,
+                prompts: Arc::clone(&run.prompts),
+                events: run.events.clone(),
+                cancel: run.cancel.clone(),
+                plan: None,
+            }),
+            refs: Box::new(AppMessageRefs),
+        }
+    })
+}
+
+struct Active {
+    chat_id: String,
+    cancel: CancelSignal,
+    browser_used: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Tables {
+    runs: HashMap<String, Active>,
+    /// The run each chat has going.
+    chats: HashMap<String, String>,
+    /// Each chat's stamped time notes, kept across its turns so a local engine's cached prefix holds.
+    tail_notes: HashMap<String, TailNotes>,
+}
+
+/// What a run that drove the browser pane does to it as it stops or ends.
+pub trait BrowserHooks: Send + Sync {
+    /// Stops the action the browser is taking.
+    fn stop(&self);
+    /// Takes the agent's frame off the pane once the run is over.
+    fn release(&self);
+}
+
+/// The app's browser pane.
+pub struct AppBrowser(pub AppHandle);
+
+impl BrowserHooks for AppBrowser {
+    fn stop(&self) {
+        crate::ipc::browser::abort_agent_action(&self.0);
+    }
+
+    fn release(&self) {
+        crate::ipc::browser::release_agent(&self.0);
+    }
+}
+
+/// Every turn the app is running.
+pub struct Runs {
+    prompts: Arc<PromptBroker>,
+    sink: Arc<dyn EventSink>,
+    windows: Arc<Mutex<Windows>>,
+    browser: Box<dyn BrowserHooks>,
+    tables: Mutex<Tables>,
+}
+
+impl Runs {
+    pub fn new(sink: Arc<dyn EventSink>, browser: Box<dyn BrowserHooks>) -> Self {
+        Self {
+            prompts: Arc::default(),
+            sink,
+            windows: Arc::default(),
+            browser,
+            tables: Mutex::default(),
+        }
+    }
+
+    fn tables(&self) -> MutexGuard<'_, Tables> {
+        self.tables.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn prompts(&self) -> &Arc<PromptBroker> {
+        &self.prompts
+    }
+
+    /// Whether `target`, a run or a chat, has a turn going.
+    pub fn is_running(&self, target: &str) -> bool {
+        let tables = self.tables();
+        tables.runs.contains_key(target) || tables.chats.contains_key(target)
+    }
+
+    /// Starts a turn for `chat_id` on its own thread. A chat runs one turn at a time.
+    pub fn start(
+        self: &Arc<Self>,
+        run_id: &str,
+        chat_id: &str,
+        request: TurnRequest,
+        build: BuildParts,
+    ) -> Result<JoinHandle<()>, String> {
+        let context = RunContext {
+            run_id: run_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            cancel: CancelSignal::new(),
+            prompts: Arc::clone(&self.prompts),
+            events: EventEmitter {
+                run_id: run_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                sink: Arc::clone(&self.sink),
+            },
+            windows: Arc::clone(&self.windows),
+            browser_used: Arc::default(),
+        };
+        {
+            let mut tables = self.tables();
+            if tables.runs.contains_key(run_id) || tables.chats.contains_key(chat_id) {
+                return Err(format!("A turn is already running for chat {chat_id}."));
+            }
+            tables.runs.insert(
+                run_id.to_owned(),
+                Active {
+                    chat_id: chat_id.to_owned(),
+                    cancel: context.cancel.clone(),
+                    browser_used: Arc::clone(&context.browser_used),
+                },
+            );
+            tables.chats.insert(chat_id.to_owned(), run_id.to_owned());
+        }
+        let runs = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name(format!("agent-turn-{run_id}"))
+            .spawn(move || runs.run(&context, &request, build));
+        spawned.map_err(|error| {
+            self.finish(run_id);
+            format!("The turn could not start: {error}")
+        })
+    }
+
+    /// Runs one turn on the calling thread and reports how it ended. A turn that panics still ends, so its chat is
+    /// never left looking busy.
+    fn run(&self, context: &RunContext, request: &TurnRequest, build: BuildParts) {
+        let outcome =
+            std::panic::catch_unwind(AssertUnwindSafe(|| self.turn(context, request, build)));
+        if context.browser_used.load(Ordering::SeqCst) {
+            self.browser.release();
+        }
+        self.finish(&context.run_id);
+        context.events.emit(match outcome {
+            Ok(Ok(result)) => EventBody::Done {
+                result: Box::new(result.into()),
+            },
+            Ok(Err(error)) => EventBody::Failed {
+                message: error.to_string(),
+            },
+            Err(_) => EventBody::Failed {
+                message: "The turn stopped on an internal error.".to_owned(),
+            },
+        });
+    }
+
+    fn turn(
+        &self,
+        context: &RunContext,
+        request: &TurnRequest,
+        build: BuildParts,
+    ) -> Result<AgentResult, TurnError> {
+        let mut parts = build(context);
+        let mut guard = TailGuard {
+            runs: self,
+            chat_id: context.chat_id.clone(),
+            notes: self
+                .tables()
+                .tail_notes
+                .remove(&context.chat_id)
+                .unwrap_or_default(),
+        };
+        let mut observer = context.events.clone();
+        let mut ids = AppIdSource {
+            prefix: context.run_id.clone(),
+            next: 0,
+        };
+        let clock = AppClock(Instant::now());
+        let ports = Ports {
+            model: parts.model.as_mut(),
+            engine: parts.engine.as_mut(),
+            skills: parts.skills.as_mut(),
+            tools: parts.tools.as_mut(),
+            host: parts.host.as_mut(),
+            observer: &mut observer,
+            refs: parts.refs.as_mut(),
+            ids: &mut ids,
+            clock: &clock,
+            cancel: &context.cancel,
+        };
+        let mut pause = |ms: u64| pause(ms, &context.cancel);
+        run_turn_with_quiet_retry(request, &mut guard.notes, ports, &mut pause)
+    }
+
+    /// Forgets a run that has ended. Its open questions end with it.
+    fn finish(&self, run_id: &str) {
+        let mut tables = self.tables();
+        if let Some(active) = tables.runs.remove(run_id)
+            && tables.chats.get(&active.chat_id).map(String::as_str) == Some(run_id)
+        {
+            tables.chats.remove(&active.chat_id);
+        }
+        drop(tables);
+        self.prompts.cancel_for(run_id);
+    }
+
+    /// Stops the turn of `target`, a run or a chat. False when neither has one going.
+    pub fn abort(&self, target: &str) -> bool {
+        let stopped = {
+            let tables = self.tables();
+            let run_id = tables
+                .chats
+                .get(target)
+                .cloned()
+                .unwrap_or_else(|| target.to_owned());
+            tables.runs.get(&run_id).map(|active| {
+                (
+                    run_id.clone(),
+                    active.cancel.clone(),
+                    active.browser_used.load(Ordering::SeqCst),
+                )
+            })
+        };
+        let Some((run_id, cancel, browser_used)) = stopped else {
+            return false;
+        };
+        cancel.abort();
+        self.prompts.cancel_for(&run_id);
+        if browser_used {
+            self.browser.stop();
+        }
+        true
+    }
+
+    /// Stops every turn and waits briefly for their threads to unwind before the gateway and engines shut down.
+    pub fn abort_all(&self) {
+        let running: Vec<String> = self.tables().runs.keys().cloned().collect();
+        for run_id in running {
+            self.abort(&run_id);
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.tables().runs.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Restores a chat's tail notes even if a turn unwinds on a panic, so the local KV prefix is kept.
+struct TailGuard<'a> {
+    runs: &'a Runs,
+    chat_id: String,
+    notes: TailNotes,
+}
+
+impl Drop for TailGuard<'_> {
+    fn drop(&mut self) {
+        let notes = std::mem::take(&mut self.notes);
+        self.runs
+            .tables()
+            .tail_notes
+            .insert(self.chat_id.clone(), notes);
+    }
+}
+
+/// Waits `ms`, or less once the run is stopped.
+fn pause(ms: u64, cancel: &CancelSignal) {
+    let until = Instant::now() + Duration::from_millis(ms);
+    while !cancel.is_aborted() {
+        let now = Instant::now();
+        if now >= until {
+            return;
+        }
+        std::thread::sleep((until - now).min(PAUSE_SLICE));
+    }
+}
+
+#[cfg(test)]
+mod tests;
