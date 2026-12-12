@@ -289,6 +289,8 @@ impl RunTurnPayload {
             unattended: self.unattended,
         };
         let request = TurnRequest {
+            auto_memory: None,
+            resume_research_prompt: None,
             profile: ModelProfile {
                 model: self.model,
                 tool_access: match access {

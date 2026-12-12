@@ -769,6 +769,8 @@ fn turn_request(
     }
     let (date, now) = utc_now();
     TurnRequest {
+        auto_memory: None,
+        resume_research_prompt: None,
         profile: ModelProfile {
             model: model.to_owned(),
             tool_access: if offered.is_empty() {
@@ -1101,6 +1103,7 @@ mod tests {
             }],
             date: "",
             memory: None,
+            auto_memory: None,
             skills: &[],
             model: None,
             cloud: None,
@@ -1175,6 +1178,7 @@ mod tests {
             }],
             date: "",
             memory: None,
+            auto_memory: None,
             skills: &[],
             model: None,
             cloud: None,
