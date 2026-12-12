@@ -183,7 +183,7 @@ pub struct ChromeInstaller {
     in_flight: Mutex<Option<CancelToken>>,
     probed: Mutex<Probed>,
     probing: tokio::sync::Mutex<()>,
-    /// Set when the installed Chrome quit because its sandbox could not start. It holds for the rest of the run.
+    /// Set when the installed Chrome quit because its sandbox could not start. A passing probe or a removal clears it.
     failed_at_launch: Mutex<Option<Blocked>>,
 }
 
@@ -253,8 +253,8 @@ impl ChromeInstaller {
         lock(&self.in_flight).is_some()
     }
 
-    /// The status, after probing the sandbox again while the download would be offered or refused, so a system fixed
-    /// since the last read shows without a restart. An installed Chrome is never started to check it.
+    /// The status, after probing the sandbox again while the download would be offered or the browser is refused, so
+    /// a system fixed since the last read shows without a restart. An installed Chrome is never started to check it.
     pub async fn checked_status(&self, data_dir: &Path) -> DriverStatus {
         self.checked_status_with(data_dir, chrome_sandbox::check)
             .await
@@ -266,15 +266,10 @@ impl ChromeInstaller {
         probe: impl FnOnce() -> F,
     ) -> DriverStatus {
         let status = self.status(data_dir);
-        let not_installed = matches!(
+        if !matches!(
             status,
-            DriverStatus::Missing(_)
-                | DriverStatus::Unavailable(Unavailable::Sandbox {
-                    installed: false,
-                    ..
-                })
-        );
-        if !not_installed {
+            DriverStatus::Missing(_) | DriverStatus::Unavailable(Unavailable::Sandbox { .. })
+        ) {
             return status;
         }
         // One probe at a time. Readers that waited for one take its answer instead of starting their own.
@@ -282,6 +277,10 @@ impl ChromeInstaller {
         let _one = self.probing.lock().await;
         if lock(&self.probed).runs == seen {
             let blocked = probe().await;
+            // A pass lets the next agent step launch the installed Chrome again; a disagreeing Chrome costs one step.
+            if blocked.is_none() {
+                lock(&self.failed_at_launch).take();
+            }
             *lock(&self.probed) = Probed {
                 runs: seen + 1,
                 blocked,
@@ -290,7 +289,12 @@ impl ChromeInstaller {
         self.status(data_dir)
     }
 
-    /// The installed Chrome just quit because its sandbox could not start: the browser is off for the rest of the run.
+    #[cfg(test)]
+    pub(crate) fn probes_run(&self) -> u64 {
+        lock(&self.probed).runs
+    }
+
+    /// The installed Chrome just quit because its sandbox could not start: the browser is off until a probe passes.
     pub fn sandbox_failed_at_launch(&self) {
         *lock(&self.failed_at_launch) = Some(chrome_sandbox::Settings::read().cause());
     }
@@ -391,6 +395,7 @@ impl ChromeInstaller {
                 Err(error) => return Err(error.to_string()),
             }
         }
+        lock(&self.failed_at_launch).take();
         Ok(())
     }
 }
@@ -1160,7 +1165,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_launch_that_finds_no_sandbox_turns_the_browser_off_for_the_run() {
+    async fn a_launch_that_finds_no_sandbox_holds_until_a_probe_passes() {
         if cfg!(windows) {
             return;
         }
@@ -1170,10 +1175,10 @@ mod tests {
             return;
         }
         installer.sandbox_failed_at_launch();
-
         let runs = AtomicUsize::new(0);
+
         let status = installer
-            .checked_status_with(dir.path(), counted(&runs, None))
+            .checked_status_with(dir.path(), counted(&runs, Some(Blocked::AppArmor)))
             .await;
         assert!(
             matches!(
@@ -1185,7 +1190,30 @@ mod tests {
             ),
             "{status:?}"
         );
-        assert_eq!(runs.load(Ordering::SeqCst), 0);
+
+        // The person fixed their system mid-run: the next read lets the agent launch Chrome again.
+        let status = installer
+            .checked_status_with(dir.path(), counted(&runs, None))
+            .await;
+        assert!(matches!(status, DriverStatus::Ready { .. }), "{status:?}");
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_fresh_download_after_remove_is_ready() {
+        if cfg!(windows) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let installer = ChromeInstaller::default();
+        if !fake_install(dir.path()) {
+            return;
+        }
+        installer.sandbox_failed_at_launch();
+        installer.remove(dir.path()).unwrap();
+        assert!(fake_install(dir.path()));
+        let status = installer.status(dir.path());
+        assert!(matches!(status, DriverStatus::Ready { .. }), "{status:?}");
     }
 
     #[test]

@@ -1668,12 +1668,15 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
+/// The agent browser's installer and the folder it installs under, held apart from the app's state across awaits.
+pub(crate) fn driver_parts(app: &AppHandle) -> (Arc<ChromeInstaller>, PathBuf) {
+    let panes = app.state::<Panes>();
+    (panes.installer.clone(), panes.data_dir.clone())
+}
+
 /// The agent browser's status, probing the sandbox again while Chrome is not installed.
 pub(crate) async fn checked_driver_status(app: &AppHandle) -> DriverStatus {
-    let (installer, data_dir) = {
-        let panes = app.state::<Panes>();
-        (panes.installer.clone(), panes.data_dir.clone())
-    };
+    let (installer, data_dir) = driver_parts(app);
     installer.checked_status(&data_dir).await
 }
 

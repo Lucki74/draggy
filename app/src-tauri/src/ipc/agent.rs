@@ -2,7 +2,7 @@
 //! the turn does comes back on `agent:event`. The window must be the main one; `ipc_invoke` refuses any other.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -34,7 +34,7 @@ use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
 use crate::agent::{HostOptions, app_parts, media};
-use crate::browser::chrome_install::{DriverStatus, Unavailable};
+use crate::browser::chrome_install::{ChromeInstaller, DriverStatus, Unavailable};
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:run" => run);
@@ -521,8 +521,17 @@ fn browser_absence(status: &DriverStatus) -> Option<BrowserAbsence> {
     }
 }
 
+/// What the model hears this turn, after probing the sandbox again so a system fixed since the last turn shows.
+async fn turn_browser_absence(
+    installer: &ChromeInstaller,
+    data_dir: &Path,
+) -> Option<BrowserAbsence> {
+    browser_absence(&installer.checked_status(data_dir).await)
+}
+
 async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let absence = browser_absence(&crate::ipc::browser::checked_driver_status(&app).await);
+    let (installer, data_dir) = crate::ipc::browser::driver_parts(&app);
+    let absence = turn_browser_absence(&installer, &data_dir).await;
     let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(absence)) {
         Ok(turn) => turn,
         Err(error) => return Ok(refused(error)),
@@ -745,6 +754,17 @@ mod tests {
             assert_eq!(heard(value, Some(absence)), None);
         }
         assert_eq!(heard(turn_json(), None), None);
+    }
+
+    #[tokio::test]
+    async fn each_turn_probes_the_sandbox_while_chrome_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let installer = ChromeInstaller::default();
+        if !matches!(installer.status(dir.path()), DriverStatus::Missing(_)) {
+            return;
+        }
+        turn_browser_absence(&installer, dir.path()).await;
+        assert_eq!(installer.probes_run(), 1);
     }
 
     #[test]
