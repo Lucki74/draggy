@@ -14,6 +14,7 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
+use draggy_agent::hooks::{HookDecision, HookEvent, UnansweredCause};
 use draggy_agent::permissions::{Grant, PermissionMode, ToolAnnotations};
 use draggy_agent::prompts::{
     ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
@@ -23,6 +24,7 @@ use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
 use draggy_agent::subagent::SubagentConfig;
+use draggy_agent::task_inbox::{TaskInboxItem, TaskStatus};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use serde_json::{Value, json};
@@ -207,6 +209,10 @@ struct FakeTools {
     nudges: VecDeque<String>,
     /// Each `finish_turn` call: the reply and whether the turn was stopped.
     finished: Vec<(String, bool)>,
+    /// How many times the turn let go of what the tools left open.
+    detached: usize,
+    /// A step `finish_turn` or `detach_turn` writes, as a research run settles its card.
+    settle_step: bool,
 }
 
 impl FakeTools {
@@ -243,8 +249,18 @@ impl ToolRuntime for FakeTools {
         self.nudges.pop_front()
     }
 
-    fn finish_turn(&mut self, report: &str, aborted: bool, _steps: &mut Vec<SearchStep>) {
+    fn finish_turn(&mut self, report: &str, aborted: bool, steps: &mut Vec<SearchStep>) {
         self.finished.push((report.to_string(), aborted));
+        if self.settle_step {
+            steps.push(step("settled", "research_run", "finished", true));
+        }
+    }
+
+    fn detach_turn(&mut self, steps: &mut Vec<SearchStep>) {
+        self.detached += 1;
+        if self.settle_step {
+            steps.push(step("settled", "research_run", "detached", true));
+        }
     }
 }
 
@@ -260,6 +276,16 @@ struct FakeHost {
     plan_reads: usize,
     /// The plan the user edits while the turn runs: it replaces the plan at this read of `get_plan`.
     edit_at_read: Option<(usize, Vec<PlanItem>)>,
+    /// What each PreToolUse, PostToolUse and lifecycle hook run answers, in order; an empty queue continues.
+    pre_answers: VecDeque<HookDecision>,
+    post_answers: VecDeque<HookDecision>,
+    lifecycle_answers: VecDeque<HookDecision>,
+    /// Every hook run: its event, the tool or whether a Stop hook was already active, and the tool's result.
+    hook_runs: Vec<(HookEvent, String, Option<String>)>,
+    /// A stop the user makes while a PreToolUse hook runs.
+    stop_in_pre: Option<CancelSignal>,
+    /// What each `take_task_inbox` hands over, in order.
+    inbox: VecDeque<Vec<TaskInboxItem>>,
 }
 
 impl TurnHost for FakeHost {
@@ -293,6 +319,40 @@ impl TurnHost for FakeHost {
     fn on_plan(&mut self, items: &[PlanItem]) {
         self.plan = Some(items.to_vec());
         self.plans_sent.push(items.to_vec());
+    }
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        _input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        self.hook_runs
+            .push((event, tool.to_string(), response.map(str::to_string)));
+        let queue = if event == HookEvent::PreToolUse {
+            if let Some(stop) = &self.stop_in_pre {
+                stop.abort();
+            }
+            &mut self.pre_answers
+        } else {
+            &mut self.post_answers
+        };
+        queue
+            .pop_front()
+            .unwrap_or(HookDecision::Continue { context: None })
+    }
+
+    fn run_lifecycle_hook(&mut self, event: HookEvent, stop_hook_active: bool) -> HookDecision {
+        self.hook_runs
+            .push((event, stop_hook_active.to_string(), None));
+        self.lifecycle_answers
+            .pop_front()
+            .unwrap_or(HookDecision::Continue { context: None })
+    }
+
+    fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
+        self.inbox.pop_front().unwrap_or_default()
     }
 }
 
@@ -4179,4 +4239,504 @@ fn a_parent_is_offered_a_tier_only_when_a_tier_runs_another_model() {
         &mut FakeSkills::default(),
     );
     assert_eq!(prepared.definitions.len(), 1);
+}
+
+// -- hooks --------------------------------------------------------------------------------------------------------
+
+fn deny(message: &str) -> HookDecision {
+    HookDecision::Deny {
+        message: message.to_string(),
+    }
+}
+
+fn hook_events(host: &FakeHost) -> Vec<HookEvent> {
+    host.hook_runs.iter().map(|(event, _, _)| *event).collect()
+}
+
+/// The search tool marked read-only, so two calls of it in one reply go out together.
+fn read_only_search(harness: &mut Harness) {
+    harness.tools.annotations.insert(
+        "search_web".to_string(),
+        ToolAnnotations {
+            read_only: true,
+            ..ToolAnnotations::default()
+        },
+    );
+}
+
+/// A pass that asks for two searches at once.
+fn two_searches() -> Vec<ModelChunk> {
+    let search = |id: &str, query: &str| ToolCall {
+        id: Some(id.to_string()),
+        name: "search_web".to_string(),
+        arguments: json!({ "query": query }),
+    };
+    vec![
+        ModelChunk {
+            tool_calls: vec![search("call_0", "first"), search("call_1", "second")],
+            ..ModelChunk::default()
+        },
+        finished("tool_calls"),
+    ]
+}
+
+fn tool_messages(request: &ChatRequest) -> Vec<String> {
+    request
+        .messages
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect()
+}
+
+#[test]
+fn session_start_output_joins_the_first_turn_only() {
+    let started = HookDecision::Continue {
+        context: Some("Branch is main.".to_string()),
+    };
+    let mut harness = Harness::new(FakeModel::with_passes(vec![reply(&["Hi."])]));
+    harness.host.lifecycle_answers.push_back(started.clone());
+    run_ok(&mut harness, &request(vec![user("hello")]));
+    let sent = &harness.model.requests[0];
+    assert_eq!(last_message(sent).content, "Branch is main.");
+    assert_eq!(sent.messages[sent.messages.len() - 2].role, "user");
+    assert_eq!(
+        harness.host.hook_runs[0],
+        (HookEvent::SessionStart, "false".to_string(), None)
+    );
+
+    // A later message in the same chat, and a continuation, run no SessionStart hook.
+    let later = vec![
+        user("hello"),
+        assistant("Hi."),
+        message("u2", "user", "and now?"),
+    ];
+    for turn in [request(later), continuation(Vec::new())] {
+        let mut harness = Harness::new(FakeModel::with_passes(vec![reply(&["Sure."])]));
+        harness.host.lifecycle_answers.push_back(started.clone());
+        run_ok(&mut harness, &turn);
+        assert!(!hook_events(&harness.host).contains(&HookEvent::SessionStart));
+    }
+}
+
+#[test]
+fn a_pre_tool_use_deny_is_the_result_and_the_tool_never_runs() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness
+        .host
+        .pre_answers
+        .push_back(deny("No searching today."));
+    let result = run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    assert!(harness.tools.calls.is_empty());
+    assert_eq!(
+        tool_messages(&harness.model.requests[1]),
+        ["No searching today."]
+    );
+    assert_eq!(
+        hook_events(&harness.host),
+        [
+            HookEvent::SessionStart,
+            HookEvent::PreToolUse,
+            HookEvent::Stop
+        ]
+    );
+    // A call a hook refused is not counted as one the turn made.
+    assert!(result.tool_calls.is_empty());
+}
+
+#[test]
+fn a_pre_tool_use_deny_holds_in_text_mode_too() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        reply(&["<tool>{\"name\": \"search_web\", \"args\": {\"query\": \"x\"}}</tool>"]),
+        reply(&["done"]),
+    ]));
+    harness.host.pre_answers.push_back(deny("Blocked by hook."));
+    run_ok(&mut harness, &text_request(vec![user("q")]));
+
+    assert!(harness.tools.calls.is_empty());
+    assert_eq!(
+        last_message(&harness.model.requests[1]).content,
+        "Blocked by hook."
+    );
+}
+
+#[test]
+fn a_pre_tool_use_hook_that_never_answered_blocks_the_call() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness
+        .host
+        .pre_answers
+        .push_back(HookDecision::Unanswered {
+            cause: UnansweredCause::TimedOut,
+            message: "hook timed out".to_string(),
+        });
+    run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    assert!(harness.tools.calls.is_empty());
+    let said = tool_messages(&harness.model.requests[1]);
+    assert!(said[0].starts_with(
+        "This call was blocked because a PreToolUse hook gave no answer (hook timed out)."
+    ));
+    assert!(!hook_events(&harness.host).contains(&HookEvent::PostToolUse));
+}
+
+#[test]
+fn a_failed_pre_tool_use_hook_lets_the_call_run_and_says_so() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness.host.pre_answers.push_back(HookDecision::Error {
+        message: "lint.sh: hook exited with 1".to_string(),
+    });
+    run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    assert_eq!(harness.tools.calls.len(), 1);
+    assert_eq!(
+        tool_messages(&harness.model.requests[1]),
+        [
+            "TOOL RESULT (search_web): Paris is the capital of France.\n\nA PreToolUse hook failed, so this call ran without it: lint.sh: hook exited with 1"
+        ]
+    );
+}
+
+#[test]
+fn a_stop_while_the_pre_tool_use_hook_runs_cancels_the_call() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness.host.stop_in_pre = Some(harness.cancel.clone());
+    let result = run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    assert!(harness.tools.calls.is_empty());
+    assert!(result.aborted);
+    assert_eq!(harness.model.requests.len(), 1);
+}
+
+#[test]
+fn pre_tool_use_hooks_guard_each_call_of_a_parallel_batch() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        two_searches(),
+        reply(&["Done."]),
+    ]));
+    read_only_search(&mut harness);
+    harness
+        .host
+        .pre_answers
+        .push_back(deny("Not the first one."));
+    harness.host.pre_answers.push_back(HookDecision::Error {
+        message: "broken".to_string(),
+    });
+    run_ok(&mut harness, &native_request(vec![user("search twice")]));
+
+    assert_eq!(
+        harness.tools.calls,
+        [("search_web".to_string(), json!({"query": "second"}))]
+    );
+    assert_eq!(
+        tool_messages(&harness.model.requests[1]),
+        [
+            "Not the first one.",
+            "TOOL RESULT (search_web): Paris is the capital of France.\n\nA PreToolUse hook failed, so this call ran without it: broken",
+        ]
+    );
+}
+
+#[test]
+fn post_tool_use_runs_after_allowed_and_approved_calls_and_a_deny_adds_its_words() {
+    let parallel = {
+        let mut harness = Harness::new(FakeModel::with_passes(vec![
+            two_searches(),
+            reply(&["Done."]),
+        ]));
+        read_only_search(&mut harness);
+        harness
+            .host
+            .post_answers
+            .push_back(deny("Check the source."));
+        run_ok(&mut harness, &native_request(vec![user("search twice")]));
+        tool_messages(&harness.model.requests[1])
+    };
+    assert_eq!(
+        parallel,
+        [
+            "TOOL RESULT (search_web): Paris is the capital of France.\n\nCheck the source.",
+            "TOOL RESULT (search_web): Paris is the capital of France.",
+        ]
+    );
+
+    let mut asked = Harness::new(FakeModel::with_passes(search_passes(1)));
+    asked.host.answers.push_back(Some(ApprovalAnswer::Once));
+    asked.host.post_answers.push_back(deny("Logged."));
+    run_ok(
+        &mut asked,
+        &guarded_request(PermissionMode::Ask, Vec::new()),
+    );
+    assert_eq!(asked.host.approvals.len(), 1);
+    let post = asked
+        .host
+        .hook_runs
+        .iter()
+        .find(|(event, _, _)| *event == HookEvent::PostToolUse)
+        .cloned();
+    assert_eq!(
+        post,
+        Some((
+            HookEvent::PostToolUse,
+            "search_web".to_string(),
+            Some("TOOL RESULT (search_web): Paris is the capital of France.".to_string())
+        ))
+    );
+    assert!(tool_messages(&asked.model.requests[1])[0].ends_with("\n\nLogged."));
+}
+
+#[test]
+fn a_subagent_turn_runs_no_hooks() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness.host.pre_answers.push_back(deny("Never."));
+    let mut turn = native_request(vec![user("where is Paris")]);
+    turn.subagent.depth = 1;
+    run_ok(&mut harness, &turn);
+
+    assert!(harness.host.hook_runs.is_empty());
+    assert_eq!(harness.tools.calls.len(), 1);
+}
+
+#[test]
+fn a_stop_hook_sends_the_model_back_at_most_three_times_and_keeps_each_draft() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        reply(&["Draft one."]),
+        reply(&["Draft two."]),
+        reply(&["Draft three."]),
+        reply(&["Final."]),
+    ]));
+    for _ in 0..4 {
+        harness
+            .host
+            .lifecycle_answers
+            .push_back(deny("Run the tests first."));
+    }
+    // SessionStart takes the first answer.
+    harness
+        .host
+        .lifecycle_answers
+        .push_front(HookDecision::Continue { context: None });
+    let result = run_ok(&mut harness, &request(vec![user("fix it")]));
+
+    assert_eq!(result.text_content, "Final.");
+    assert_eq!(harness.model.requests.len(), 4);
+    let stops: Vec<&str> = harness
+        .host
+        .hook_runs
+        .iter()
+        .filter(|(event, _, _)| *event == HookEvent::Stop)
+        .map(|(_, active, _)| active.as_str())
+        .collect();
+    assert_eq!(stops, ["false", "true", "true", "true"]);
+    let second = &harness.model.requests[1];
+    assert_eq!(last_message(second).content, "Run the tests first.");
+    assert_eq!(
+        second.messages[second.messages.len() - 2].content,
+        "Draft one."
+    );
+    let drafts: Vec<Option<String>> = result
+        .steps
+        .iter()
+        .filter(|entry| entry.kind == "text")
+        .map(|entry| entry.content.clone())
+        .collect();
+    assert_eq!(
+        drafts,
+        [
+            Some("Draft one.".to_string()),
+            Some("Draft two.".to_string()),
+            Some("Draft three.".to_string())
+        ]
+    );
+}
+
+// -- background task inbox --------------------------------------------------------------------------------------
+
+#[test]
+fn ended_background_tasks_reach_the_model_once_before_the_next_request() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness.host.inbox.push_back(vec![TaskInboxItem {
+        uid: "u1".to_string(),
+        id: "t1".to_string(),
+        command: "npm test".to_string(),
+        status: TaskStatus::Failed,
+        exit_code: Some(1),
+        duration_ms: 4_000.0,
+        tail: "1 failing".to_string(),
+    }]);
+    run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    let note = "[Background tasks ended]\nTask t1 (npm test) failed with exit code 1 after 4s.\nLast output:\n1 failing\nRead more with task_output if you need it.";
+    assert_eq!(last_message(&harness.model.requests[0]).content, note);
+    let repeats = harness.model.requests[1]
+        .messages
+        .iter()
+        .filter(|message| message.content == note)
+        .count();
+    assert_eq!(repeats, 1);
+}
+
+// -- memory and research in the prompt ---------------------------------------------------------------------------
+
+#[test]
+fn saved_memories_follow_the_project_instructions_and_count_as_memory() {
+    let memory = ProjectMemory {
+        path: "AGENTS.md".to_string(),
+        text: "Use tabs.".to_string(),
+    };
+    let saved = "<auto_memory>\n- Likes short answers\n</auto_memory>";
+    let mut turn = request(vec![user("hi")]);
+    turn.memory = Some(memory.clone());
+    let plain = prepare_turn(
+        &turn,
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+    turn.auto_memory = Some(saved.to_string());
+    let prepared = prepare_turn(
+        &turn,
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+
+    assert!(
+        prepared
+            .system
+            .contains(&format!("{}\n\n{saved}", render_memory(&memory)))
+    );
+    assert_eq!(
+        prepared.prompt_parts.memory_chars,
+        plain.prompt_parts.memory_chars + saved.len() as i64
+    );
+}
+
+fn finished_run() -> Message {
+    let mut reply = assistant("The report.");
+    let mut run = step("r1", "research_run", "Research", true);
+    run.extra
+        .insert("researchRun".to_string(), json!({ "endedAt": 5 }));
+    reply.steps = Some(vec![run]);
+    reply
+}
+
+#[test]
+fn a_chat_with_a_finished_research_run_answers_follow_ups_from_its_notes() {
+    let follow_up = "This chat holds a finished research run. For a follow-up question, call search_notes first";
+    let messages = vec![
+        user("research"),
+        finished_run(),
+        message("u2", "user", "and?"),
+    ];
+    let system = |turn: &TurnRequest| {
+        prepare_turn(
+            turn,
+            &mut TailNotes::default(),
+            &mut FakeRefs,
+            &mut FakeSkills::default(),
+        )
+        .system
+    };
+    assert!(system(&request(messages.clone())).contains(follow_up));
+    let mut offline = request(messages);
+    offline.settings.web_mode = WebMode::Off;
+    assert!(!system(&offline).contains(follow_up));
+    assert!(!system(&request(vec![user("research")])).contains(follow_up));
+}
+
+#[test]
+fn a_resumed_research_run_rides_on_the_last_user_message() {
+    let mut turn = request(vec![user("carry on")]);
+    turn.resume_research_prompt = Some("This research run was interrupted.".to_string());
+    let prepared = prepare_turn(
+        &turn,
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+    let asked = prepared
+        .wire
+        .iter()
+        .rev()
+        .find(|entry| entry.role == "user")
+        .map(|entry| entry.content.clone())
+        .unwrap_or_default();
+    assert!(asked.starts_with("carry on"));
+    assert!(asked.ends_with("\n\nThis research run was interrupted."));
+}
+
+// -- settling the tools ------------------------------------------------------------------------------------------
+
+fn settled(steps: &[SearchStep]) -> Option<String> {
+    steps
+        .iter()
+        .find(|entry| entry.id.as_deref() == Some("settled"))
+        .and_then(|entry| entry.content.clone())
+}
+
+#[test]
+fn what_finish_turn_writes_reaches_the_result_and_the_last_patch() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![reply(&["The report."])]));
+    harness.tools.settle_step = true;
+    let result = run_ok(&mut harness, &request(vec![user("research this")]));
+
+    assert_eq!(settled(&result.steps).as_deref(), Some("finished"));
+    let patch = harness
+        .observer
+        .last_patch()
+        .map(|patch| patch.steps.clone())
+        .unwrap_or_default();
+    assert_eq!(settled(&patch).as_deref(), Some("finished"));
+    assert_eq!(harness.tools.detached, 0);
+}
+
+#[test]
+fn a_turn_out_of_passes_detaches_and_the_result_shows_it() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(3)));
+    harness.tools.settle_step = true;
+    let mut turn = native_request(vec![user("where is Paris")]);
+    turn.profile.loop_limit = Some(1);
+    let result = run_ok(&mut harness, &turn);
+
+    assert!(result.exhausted);
+    assert_eq!(harness.tools.detached, 1);
+    assert!(harness.tools.finished.is_empty());
+    assert_eq!(settled(&result.steps).as_deref(), Some("detached"));
+    let shown = harness
+        .observer
+        .step_lists()
+        .last()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(settled(&shown).as_deref(), Some("detached"));
+}
+
+#[test]
+fn a_failed_turn_detaches_and_a_stopped_one_finishes_as_aborted() {
+    let mut harness = Harness::new(FakeModel {
+        passes: VecDeque::from([Pass {
+            chunks: vec![Err(TurnError::Model("upstream fell over".to_string()))],
+            stop: None,
+        }]),
+        ..FakeModel::default()
+    });
+    harness.tools.settle_step = true;
+    assert!(harness.run(&request(vec![user("research this")])).is_err());
+    assert_eq!(harness.tools.detached, 1);
+    let shown = harness
+        .observer
+        .step_lists()
+        .last()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(settled(&shown).as_deref(), Some("detached"));
+
+    let mut stopped = Harness::new(FakeModel::with_passes(vec![reply(&["Partial"])]));
+    stopped.tools.settle_step = true;
+    stopped.cancel.abort();
+    let result = run_ok(&mut stopped, &request(vec![user("research this")]));
+    assert_eq!(stopped.tools.finished, [(String::new(), true)]);
+    assert_eq!(settled(&result.steps).as_deref(), Some("finished"));
 }
