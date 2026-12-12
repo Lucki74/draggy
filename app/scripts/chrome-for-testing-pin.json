@@ -1,0 +1,21 @@
+{
+  "version": "159.0.8154.59",
+  "channel": "Stable",
+  "baseUrl": "https://storage.googleapis.com/chrome-for-testing-public",
+  "platforms": {
+    "mac-arm64": {
+      "file": "chrome-mac-arm64.zip",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-mac-arm64.zip",
+      "size": 201375010,
+      "sha256": "f5ee4cd641f1c3b0b15ec3f5126881fc08a9bf61a35c84b869379c842b6da0b4",
+      "binary": "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+    },
+    "linux64": {
+      "file": "chrome-linux64.zip",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip",
+      "size": 208943154,
+      "sha256": "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423",
+      "binary": "chrome-linux64/chrome"
+    }
+  }
+}

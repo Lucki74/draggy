@@ -422,7 +422,18 @@ pub fn run() {
                 chat_gateway::production_serve(app.handle().clone()),
             );
             app.manage(gateway);
-            app.manage(ipc::browser::Panes::default());
+            app.manage(ipc::browser::Panes::new(&data_dir));
+            // An install or an agent browser a crash left behind goes before anything uses them.
+            let leftovers = data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                let staging = leftovers.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    browser::chrome_install::sweep_staging(&staging)
+                })
+                .await;
+                #[cfg(not(windows))]
+                browser::chrome_session::sweep_stale_process(&leftovers).await;
+            });
             ipc::api_server::apply_saved(app.handle());
             ipc::research::prune_at_start(app.handle());
             ipc::mcp::adopt_stored_credentials(app.handle());
@@ -548,6 +559,7 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     terminals::stop_all();
     tauri::async_runtime::block_on(terminals::vm::stop_all());
     tauri::async_runtime::block_on(state.mcp.stop_all());
+    tauri::async_runtime::block_on(ipc::browser::shutdown(app));
     state.diag.end_session(true);
 }
 

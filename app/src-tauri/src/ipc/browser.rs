@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -15,7 +16,9 @@ use tauri::{
     Url, Webview, WebviewUrl,
 };
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{broadcast, oneshot, watch};
+#[cfg(windows)]
+use tokio::sync::broadcast;
+use tokio::sync::{oneshot, watch};
 use tokio::time::sleep;
 
 use super::{IpcError, Registry, emit};
@@ -23,10 +26,13 @@ use crate::AppState;
 #[cfg(windows)]
 use crate::browser::adblock;
 use crate::browser::cdp::Cdp;
-#[cfg(not(windows))]
-use crate::browser::cdp::CdpError;
 #[cfg(windows)]
 use crate::browser::cdp_webview2::WebView2Cdp;
+#[cfg(not(windows))]
+use crate::browser::cdp_ws::WsSession;
+use crate::browser::chrome_install::{ChromeInstaller, OnProgress, Progress};
+#[cfg(not(windows))]
+use crate::browser::chrome_session::ChromeSession;
 use crate::browser::dialogs::{self, DialogState};
 use crate::browser::elements;
 #[cfg(windows)]
@@ -45,9 +51,7 @@ const BLANK: &str = "about:blank";
 /// How long a request waits for the renderer to open the pane before it gives up.
 const OPEN_WAIT: Duration = Duration::from_secs(4);
 const OPEN_POLL: Duration = Duration::from_millis(100);
-#[cfg(windows)]
 const NAVIGATE_PACE: Duration = Duration::from_secs(2);
-#[cfg(windows)]
 const HISTORY_PACE: Duration = Duration::from_millis(300);
 const TABS_ACTION: &str = "The tabs action is list, new, select or close.";
 const HISTORY_ACTION: &str = "The history action is back, forward or reload.";
@@ -60,19 +64,14 @@ const DENY: &str = "deny";
 const ADBLOCK_KEY: &str = "adblockEnabled";
 const SETTINGS_KEY: &str = "draggy_settings";
 const TRACE_KIND: &str = "The trace kind is console or network.";
-#[cfg(windows)]
-const TRACE_EVENTS: [&str; 5] = [
-    "Runtime.consoleAPICalled",
-    "Runtime.exceptionThrown",
-    "Network.requestWillBeSent",
-    "Network.responseReceived",
-    "Network.loadingFailed",
-];
 
 /// The pane's tabs, one child webview each, the counter that names new ones, and what the user has
-/// let the agent do.
-#[derive(Default)]
+/// let the agent do. On macOS and Linux the agent's pages live in its own Chrome instead.
 pub struct Panes {
+    data_dir: PathBuf,
+    installer: Arc<ChromeInstaller>,
+    #[cfg(not(windows))]
+    chrome: Arc<ChromeSession>,
     tabs: Mutex<Tabs<Webview>>,
     labels: AtomicU64,
     observer: Arc<Observer>,
@@ -81,6 +80,7 @@ pub struct Panes {
     action_sessions: Mutex<Vec<String>>,
     consents: Mutex<HashMap<String, oneshot::Sender<String>>>,
     consent_seq: AtomicU64,
+    #[cfg(windows)]
     dialogs: Mutex<HashMap<String, Arc<DialogState>>>,
     /// The agent step in flight; a takeover sends `true` to it.
     run: Mutex<Option<watch::Sender<bool>>>,
@@ -88,12 +88,38 @@ pub struct Panes {
     /// Set by Esc in the pane; the agent's steps fail with `halted` until it passes.
     halted_until: Mutex<Option<Instant>>,
     /// The tabs whose user-input listener is installed.
+    #[cfg(windows)]
     watched: Mutex<HashSet<String>>,
     /// Set once the agent navigates or acts, cleared when the user types an address or takes over.
     agent_led: Arc<AtomicBool>,
 }
 
 impl Panes {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            data_dir: data_dir.to_path_buf(),
+            installer: Arc::default(),
+            #[cfg(not(windows))]
+            chrome: Arc::new(ChromeSession::new(data_dir)),
+            tabs: Mutex::default(),
+            labels: AtomicU64::default(),
+            observer: Arc::default(),
+            actions: Arc::default(),
+            grants: Mutex::default(),
+            action_sessions: Mutex::default(),
+            consents: Mutex::default(),
+            consent_seq: AtomicU64::default(),
+            #[cfg(windows)]
+            dialogs: Mutex::default(),
+            run: Mutex::default(),
+            traces: Mutex::default(),
+            halted_until: Mutex::default(),
+            #[cfg(windows)]
+            watched: Mutex::default(),
+            agent_led: Arc::default(),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Tabs<Webview>> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -150,6 +176,10 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-bar-menu" => bar_menu);
     register!(registry, "browser-bar-set-adblock" => bar_set_adblock);
     register!(registry, "browser-trace" => trace);
+    register!(registry, "browser-driver:status" => driver_status);
+    register!(registry, "browser-driver:install" => driver_install);
+    register!(registry, "browser-driver:cancel" => driver_cancel);
+    register!(registry, "browser-driver:remove" => driver_remove);
 }
 
 async fn pane_bounds(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -183,27 +213,41 @@ async fn navigate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Err(message) => return Ok(pages::failure("refused_url", Some(message))),
     };
     lead(&app, true);
-    let empty = app.state::<Panes>().lock().views().is_empty();
-    if empty && let Err(failed) = add_tab(&app) {
-        return Ok(failed);
+    Ok(open_page(&app, &url).await)
+}
+
+/// The agent's own headless Chrome loads the page; the user's pane is left alone.
+#[cfg(not(windows))]
+async fn open_page(app: &AppHandle, url: &Url) -> Value {
+    match chrome(app).ensure_active_tab().await {
+        Ok(page) => pages::navigate(&page, url.as_str(), NAVIGATE_PACE).await,
+        Err(failed) => failed,
     }
-    let Some(webview) = front_webview(&app) else {
-        return Ok(pages::failure("pane_unavailable", None));
+}
+
+#[cfg(windows)]
+async fn open_page(app: &AppHandle, url: &Url) -> Value {
+    let empty = app.state::<Panes>().lock().views().is_empty();
+    if empty && let Err(failed) = add_tab(app) {
+        return failed;
+    }
+    let Some(webview) = front_webview(app) else {
+        return pages::failure("pane_unavailable", None);
     };
     // The renderer shows the pane only once it has a page, so the load starts while the pane opens.
-    emit_load_state(&app, &webview, url.as_str(), true, None).await;
-    let (shown, reply) = tokio::join!(show(&app), load(&webview, &url));
+    emit_load_state(app, &webview, url.as_str(), true, None).await;
+    let (shown, reply) = tokio::join!(show(app), load(&webview, url));
     if let Err(failed) = shown {
-        return Ok(failed);
+        return failed;
     }
     if reply.get("ok").and_then(Value::as_bool) == Some(false) {
         let code = reply
             .get("error")
             .and_then(Value::as_str)
             .unwrap_or("load_failed");
-        emit_load_state(&app, &webview, url.as_str(), false, Some(code)).await;
+        emit_load_state(app, &webview, url.as_str(), false, Some(code)).await;
     }
-    Ok(reply)
+    reply
 }
 
 async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -213,7 +257,7 @@ async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         "list" => json!({ "ok": true, "tabs": tab_rows(&app).await }),
         "new" => new_tab(&app, &options).await,
         "select" => select_tab(&app, &options).await,
-        "close" => close_tab(&app, &options),
+        "close" => close_tab(&app, &options).await,
         _ => pages::failure("invalid_input", Some(TABS_ACTION)),
     };
     Ok(reply)
@@ -224,27 +268,98 @@ async fn history(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if !matches!(action, "back" | "forward" | "reload") {
         return Ok(pages::failure("invalid_input", Some(HISTORY_ACTION)));
     }
-    let Some(webview) = front_webview(&app) else {
-        return Ok(pages::failure("not_navigated", None));
+    Ok(go_history(&app, action).await)
+}
+
+#[cfg(not(windows))]
+async fn go_history(app: &AppHandle, action: &str) -> Value {
+    let Some(page) = chrome(app).page() else {
+        return pages::failure("not_navigated", None);
+    };
+    if page_url(&page).await == BLANK {
+        return pages::failure("not_navigated", None);
+    }
+    pages::history(&page, action, HISTORY_PACE).await
+}
+
+#[cfg(windows)]
+async fn go_history(app: &AppHandle, action: &str) -> Value {
+    let Some(webview) = front_webview(app) else {
+        return pages::failure("not_navigated", None);
     };
     if webview
         .url()
         .map(|url| url.as_str() == BLANK)
         .unwrap_or(true)
     {
-        return Ok(pages::failure("not_navigated", None));
+        return pages::failure("not_navigated", None);
     }
-    if let Err(failed) = show(&app).await {
-        return Ok(failed);
+    if let Err(failed) = show(app).await {
+        return failed;
     }
-    Ok(step(&webview, action).await)
+    step(&webview, action).await
 }
 
-/// The pane's agent driver ends with this; the pane itself stays where it is.
-async fn close_pane(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+/// The pane's agent driver ends with this; the pane itself stays where it is. The agent's own Chrome
+/// quits, so its pages and memory go with the session.
+async fn close_pane(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    #[cfg(not(windows))]
+    chrome(&app).shutdown().await;
+    #[cfg(windows)]
+    let _ = app;
     Ok(json!({ "ok": true }))
 }
 
+#[cfg(not(windows))]
+fn chrome(app: &AppHandle) -> Arc<ChromeSession> {
+    app.state::<Panes>().chrome.clone()
+}
+
+#[cfg(not(windows))]
+async fn new_tab(app: &AppHandle, options: &Value) -> Value {
+    let target = match options.get("url") {
+        Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
+            Ok(url) => Some(url),
+            Err(message) => return pages::failure("refused_url", Some(message)),
+        },
+        None => None,
+    };
+    let page = match chrome(app).new_tab().await {
+        Ok(page) => page,
+        Err(failed) => return failed,
+    };
+    if let Some(url) = target {
+        let _ = pages::navigate(&page, url.as_str(), NAVIGATE_PACE).await;
+    }
+    json!({ "ok": true })
+}
+
+#[cfg(not(windows))]
+async fn select_tab(app: &AppHandle, options: &Value) -> Value {
+    match index_of(options.get("index")) {
+        Some(at) if chrome(app).select_tab(at) => json!({ "ok": true }),
+        _ => pages::failure("invalid_tab", None),
+    }
+}
+
+#[cfg(not(windows))]
+async fn close_tab(app: &AppHandle, options: &Value) -> Value {
+    let Some(at) = index_of(options.get("index")) else {
+        return pages::failure("invalid_tab", None);
+    };
+    if chrome(app).close_tab(at).await {
+        json!({ "ok": true })
+    } else {
+        pages::failure("invalid_tab", None)
+    }
+}
+
+#[cfg(not(windows))]
+async fn tab_rows(app: &AppHandle) -> Vec<Value> {
+    chrome(app).list_tabs().await
+}
+
+#[cfg(windows)]
 async fn new_tab(app: &AppHandle, options: &Value) -> Value {
     let target = match options.get("url") {
         Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
@@ -266,6 +381,7 @@ async fn new_tab(app: &AppHandle, options: &Value) -> Value {
     json!({ "ok": true })
 }
 
+#[cfg(windows)]
 async fn select_tab(app: &AppHandle, options: &Value) -> Value {
     let Some(at) = index_of(options.get("index")) else {
         return pages::failure("invalid_tab", None);
@@ -281,7 +397,8 @@ async fn select_tab(app: &AppHandle, options: &Value) -> Value {
     }
 }
 
-fn close_tab(app: &AppHandle, options: &Value) -> Value {
+#[cfg(windows)]
+async fn close_tab(app: &AppHandle, options: &Value) -> Value {
     let panes = app.state::<Panes>();
     let closed = index_of(options.get("index")).and_then(|at| panes.lock().close(at));
     let Some(gone) = closed else {
@@ -295,6 +412,7 @@ fn close_tab(app: &AppHandle, options: &Value) -> Value {
     json!({ "ok": true })
 }
 
+#[cfg(windows)]
 async fn tab_rows(app: &AppHandle) -> Vec<Value> {
     let snapshot: Vec<(Webview, bool)> = {
         let panes = app.state::<Panes>();
@@ -317,7 +435,17 @@ async fn tab_rows(app: &AppHandle) -> Vec<Value> {
     rows
 }
 
+/// The agent's Chrome must have a page open; there is no pane to show.
+#[cfg(not(windows))]
+async fn ensure_page(app: &AppHandle) -> Result<(), Value> {
+    match chrome(app).page() {
+        Some(_) => Ok(()),
+        None => Err(pages::failure("not_navigated", None)),
+    }
+}
+
 /// Makes sure there is a tab to show, then that the pane is on screen.
+#[cfg(windows)]
 async fn ensure_page(app: &AppHandle) -> Result<(), Value> {
     let empty = app.state::<Panes>().lock().views().is_empty();
     if empty {
@@ -690,31 +818,15 @@ async fn page_title(webview: &Webview) -> String {
     pages::title(&WebView2Cdp::new(webview.clone())).await
 }
 
-#[cfg(not(windows))]
-async fn page_title(_webview: &Webview) -> String {
-    String::new()
-}
-
 // The agent's page steps. Reads run straight; acting steps go through `acting`, which applies the
 // rate limit, the site gate and the after-check for a verification page.
 
-/// The page driver on this platform. Only Windows has a WebView2 pane to drive.
+/// The page driver on this platform: the WebView2 pane on Windows, the agent's own Chrome elsewhere.
 #[cfg(windows)]
 type PageCdp = AgentInput<WebView2Cdp>;
 
 #[cfg(not(windows))]
-enum PageCdp {}
-
-#[cfg(not(windows))]
-impl Cdp for PageCdp {
-    async fn call(&self, _method: &str, _params: Value) -> Result<Value, CdpError> {
-        match *self {}
-    }
-
-    fn subscribe(&self, _event: &str) -> broadcast::Receiver<Value> {
-        match *self {}
-    }
-}
+type PageCdp = WsSession;
 
 #[cfg(windows)]
 fn page_cdp(app: &AppHandle) -> Option<PageCdp> {
@@ -732,8 +844,8 @@ fn cdp_of(_webview: &Webview) -> Option<PageCdp> {
 }
 
 #[cfg(not(windows))]
-fn page_cdp(_app: &AppHandle) -> Option<PageCdp> {
-    None
+fn page_cdp(app: &AppHandle) -> Option<PageCdp> {
+    chrome(app).page()
 }
 
 /// Installs the user-input listener once per tab and re-arms the page's part of it.
@@ -797,11 +909,27 @@ fn halted(app: &AppHandle) -> bool {
 }
 
 /// Paints the agent's frame, moving the cursor to a point when one is given. A failed paint is not a failed step.
+#[cfg(windows)]
 async fn paint(cdp: &impl Cdp, point: Option<(f64, f64)>, click: bool, accent: &str) {
     overlay::hold(point);
     let script = overlay::paint_script(point, click, false, accent);
     let _ = overlay::run(cdp, &script).await;
 }
+
+/// Nobody watches the headless Chrome, so nothing is painted and screenshots stay clean.
+#[cfg(not(windows))]
+async fn paint(_cdp: &impl Cdp, _point: Option<(f64, f64)>, _click: bool, _accent: &str) {}
+
+/// Shows the cursor travel to the point, then the press, before a click.
+#[cfg(windows)]
+async fn point_at(cdp: &impl Cdp, point: (f64, f64), accent: &str) {
+    paint(cdp, Some(point), false, accent).await;
+    sleep(Duration::from_millis(400)).await;
+    paint(cdp, Some(point), true, accent).await;
+}
+
+#[cfg(not(windows))]
+async fn point_at(_cdp: &impl Cdp, _point: (f64, f64), _accent: &str) {}
 
 /// The saved accent colour, which the agent's frame is painted in.
 fn accent(app: &AppHandle) -> &'static str {
@@ -814,6 +942,10 @@ fn accent(app: &AppHandle) -> &'static str {
 }
 
 /// Takes the agent's frame off the page once the run is over or the user has taken it.
+#[cfg(not(windows))]
+async fn hide_overlay(_app: &AppHandle) {}
+
+#[cfg(windows)]
 async fn hide_overlay(app: &AppHandle) {
     let Some(cdp) = page_cdp(app) else {
         return;
@@ -951,9 +1083,10 @@ fn end_run(app: &AppHandle) {
     locked(&app.state::<Panes>().run).take();
 }
 
-/// Records whether the agent leads the pane, which decides where its pages may send it.
+/// Records whether the agent leads the pane, which decides where its pages may send it. Off Windows the
+/// agent drives its own Chrome, so the user's pane is never led.
 fn lead(app: &AppHandle, agent: bool) {
-    app.state::<Panes>().lead(agent);
+    app.state::<Panes>().lead(agent && cfg!(windows));
 }
 
 /// Where a pane page may go. Once the agent leads, a page cannot redirect it to a loopback or private address, which
@@ -1054,8 +1187,67 @@ async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
     .await)
 }
 
-async fn browser_available(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!({ "available": crate::browser::driver_available() }))
+async fn browser_available(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let available = crate::browser::driver_available(&app.state::<Panes>().data_dir);
+    Ok(json!({ "available": available }))
+}
+
+async fn driver_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let panes = app.state::<Panes>();
+    Ok(json!(panes.installer.status(&panes.data_dir)))
+}
+
+/// Downloads, checks and unpacks the pinned Chrome for Testing, after the user agreed in Settings.
+async fn driver_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let (installer, data_dir) = {
+        let panes = app.state::<Panes>();
+        (panes.installer.clone(), panes.data_dir.clone())
+    };
+    let emitter = app.clone();
+    let on_progress: OnProgress = Arc::new(move |progress: Progress| {
+        emit(&emitter, "browser-driver:progress", json!(progress));
+    });
+    let diag = app.state::<AppState>().diag.clone();
+    diag.info("browser.driver", "install started", None);
+    Ok(match installer.install(&data_dir, on_progress).await {
+        Ok(_) => {
+            diag.info("browser.driver", "install finished", None);
+            json!({ "success": true })
+        }
+        Err(error) => {
+            diag.warn(
+                "browser.driver",
+                "install failed",
+                Some(json!({ "code": error.code() })),
+            );
+            json!({ "success": false, "error": error.code(), "detail": error.detail() })
+        }
+    })
+}
+
+async fn driver_cancel(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": app.state::<Panes>().installer.cancel() }))
+}
+
+/// Quits the agent's Chrome, then deletes it and its profile.
+async fn driver_remove(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    #[cfg(not(windows))]
+    chrome(&app).shutdown().await;
+    let panes = app.state::<Panes>();
+    Ok(match panes.installer.remove(&panes.data_dir) {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => json!({ "success": false, "error": error }),
+    })
+}
+
+/// Stops an install and the agent's Chrome as the app quits.
+pub async fn shutdown(app: &AppHandle) {
+    let Some(panes) = app.try_state::<Panes>() else {
+        return;
+    };
+    panes.installer.cancel();
+    #[cfg(not(windows))]
+    panes.chrome.shutdown().await;
 }
 
 async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1153,9 +1345,7 @@ async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
-        paint(&*cdp, Some(point), false, color).await;
-        sleep(Duration::from_millis(400)).await;
-        paint(&*cdp, Some(point), true, color).await;
+        point_at(&*cdp, point, color).await;
         act::click_at(
             &*cdp,
             point.0,
@@ -1509,7 +1699,14 @@ fn dialog_accepts(action: Option<&str>) -> Option<bool> {
     }
 }
 
+/// The dialog tracker of the agent's front page, started with the page.
+#[cfg(not(windows))]
+fn dialogs_of(app: &AppHandle) -> Option<Arc<DialogState>> {
+    chrome(app).dialogs()
+}
+
 /// The dialog tracker of the page in the front tab, started on first use.
+#[cfg(windows)]
 fn dialogs_of(app: &AppHandle) -> Option<Arc<DialogState>> {
     let webview = front_webview(app)?;
     let label = webview.label().to_owned();
@@ -1526,11 +1723,6 @@ fn dialogs_of(app: &AppHandle) -> Option<Arc<DialogState>> {
 #[cfg(windows)]
 fn watch_page(webview: &Webview) -> Arc<DialogState> {
     dialogs::watch(Arc::new(WebView2Cdp::new(webview.clone())))
-}
-
-#[cfg(not(windows))]
-fn watch_page(_webview: &Webview) -> Arc<DialogState> {
-    Arc::new(DialogState::default())
 }
 
 async fn page_url(cdp: &PageCdp) -> String {
@@ -2137,17 +2329,27 @@ async fn trace(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let count = trace_limit(options.get("limit"));
     let only_failed = options.get("onlyFailed") == Some(&Value::Bool(true));
-    let Some(webview) = front_webview(&app) else {
+    let Some(trace) = front_trace(&app) else {
         return Ok(pages::failure("pane_unavailable", None));
     };
-    let _ = dialogs_of(&app);
-    let trace = trace_of(&app, &webview);
     let entries = if kind == "console" {
         locked(&trace).console(count)
     } else {
         locked(&trace).network(count, only_failed)
     };
     Ok(json!({ "ok": true, "entries": entries }))
+}
+
+#[cfg(not(windows))]
+fn front_trace(app: &AppHandle) -> Option<Arc<Mutex<Trace>>> {
+    chrome(app).trace()
+}
+
+#[cfg(windows)]
+fn front_trace(app: &AppHandle) -> Option<Arc<Mutex<Trace>>> {
+    let webview = front_webview(app)?;
+    let _ = dialogs_of(app);
+    Some(trace_of(app, &webview))
 }
 
 /// The trace of the page in the front tab, started on first use.
@@ -2166,33 +2368,11 @@ fn trace_of(app: &AppHandle, webview: &Webview) -> Arc<Mutex<Trace>> {
 
 #[cfg(windows)]
 fn start_trace(webview: &Webview, trace: Arc<Mutex<Trace>>) {
-    pump(WebView2Cdp::new(webview.clone()), trace);
+    crate::browser::trace::pump(Arc::new(WebView2Cdp::new(webview.clone())), trace);
 }
 
 #[cfg(not(windows))]
 fn start_trace(_webview: &Webview, _trace: Arc<Mutex<Trace>>) {}
-
-/// Feeds the page's console and network events into the trace. The tasks keep the page driver alive,
-/// since its event senders live there. Events before the first trace request are not seen.
-#[cfg(windows)]
-fn pump(cdp: WebView2Cdp, trace: Arc<Mutex<Trace>>) {
-    let cdp = Arc::new(cdp);
-    for event in TRACE_EVENTS {
-        let mut rx = cdp.subscribe(event);
-        let trace = trace.clone();
-        let keep = cdp.clone();
-        tauri::async_runtime::spawn(async move {
-            let _keep = keep;
-            loop {
-                match rx.recv().await {
-                    Ok(params) => locked(&trace).handle(event, &params),
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -2209,7 +2389,7 @@ mod tests {
 
     #[test]
     fn a_consent_answer_reaches_the_step_waiting_on_it() {
-        let panes = Panes::default();
+        let panes = Panes::new(&std::env::temp_dir());
         let (tx, mut rx) = oneshot::channel();
         locked(&panes.consents).insert("consent-1".to_owned(), tx);
         assert!(answer_consent(&panes, "consent-1", "bogus"));
@@ -2245,7 +2425,7 @@ mod tests {
 
     #[test]
     fn a_consent_for_an_unknown_step_is_not_an_answer() {
-        let panes = Panes::default();
+        let panes = Panes::new(&std::env::temp_dir());
         assert!(!answer_consent(&panes, "consent-9", "once"));
     }
 
@@ -2322,7 +2502,7 @@ mod tests {
 
     #[test]
     fn a_chat_link_the_user_clicks_opens_a_local_address_after_the_agent_browsed() {
-        let panes = Panes::default();
+        let panes = Panes::new(&std::env::temp_dir());
         let local = Url::parse("http://localhost:5173/").expect("url");
         panes.lead(true);
         assert!(panes.user_opens(&local));
@@ -2334,7 +2514,7 @@ mod tests {
 
     #[test]
     fn the_users_bar_actions_take_the_pane_from_the_agent() {
-        let panes = Panes::default();
+        let panes = Panes::new(&std::env::temp_dir());
         for action in ["back", "forward", "reload", "navigate"] {
             panes.lead(true);
             panes.bar_takes_over(action);
