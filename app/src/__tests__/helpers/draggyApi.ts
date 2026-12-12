@@ -289,6 +289,10 @@ export function installFakeDraggyApi(): FakeApi {
         fake.paneCalls.push(visible);
         return { success: true };
       },
+      closed: async () => {
+        fake.paneCalls.push("closed");
+        return { success: true };
+      },
       onOpen: browserPaneOpen.subscribe,
       tabs: async () => ({ success: true, tabs: [] }),
       onTabs: () => () => {},
