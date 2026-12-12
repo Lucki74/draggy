@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
-    Engine, FinalCounts, FixedContext, IdSource, MessageRefs, ModelChunk, ModelClient,
-    ModelProfile, Permission, PlanItem, Ports, RepairRequest, TailNotes, ToolAccess, ToolCall,
-    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    WireMessage, run_turn,
+    Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, IdSource, MessageRefs,
+    ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports, RepairRequest,
+    StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent,
+    TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
@@ -147,8 +147,24 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
         } else {
             "tool_calls"
         });
+    // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
+    // still arriving.
+    let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
+        (calls, None)
+    } else {
+        let streaming = calls
+            .into_iter()
+            .map(|call| StreamingCall {
+                id: call.id,
+                name: call.name,
+                args_string: call.arguments.to_string(),
+            })
+            .collect();
+        (Vec::new(), Some(streaming))
+    };
     chunks.push(Ok(ModelChunk {
         tool_calls: calls,
+        streaming_calls,
         done: Some(FinalCounts {
             done_reason: Some(reason.to_string()),
             prompt_eval_count: number("prompt", 120.0),
@@ -200,8 +216,8 @@ fn wire_message(message: &WireMessage) -> Value {
 }
 
 /// What a request carried, past the system prompt that `prompts.json` already pins.
-fn request_shape(request: &ChatRequest) -> Value {
-    json!({
+fn request_shape(request: &ChatRequest, window_details: bool) -> Value {
+    let mut shape = json!({
         "hasSystem": request.messages.first().is_some_and(|message| message.role == "system"),
         "tools": request.tools.as_ref().map(|tools| {
             tools.iter().map(|tool| tool.function.name.clone()).collect::<Vec<_>>()
@@ -213,7 +229,12 @@ fn request_shape(request: &ChatRequest) -> Value {
             .filter(|message| message.role != "system")
             .map(wire_message)
             .collect::<Vec<_>>(),
-    })
+    });
+    if window_details {
+        shape["numCtx"] = json!(request.num_ctx);
+        shape["grammar"] = json!(request.grammar.is_some());
+    }
+    shape
 }
 
 struct FakeModel {
@@ -221,15 +242,27 @@ struct FakeModel {
     repairs: VecDeque<String>,
     requests: Vec<Value>,
     cancel: CancelSignal,
+    window_details: bool,
 }
 
 impl ModelClient for FakeModel {
     fn stream(&mut self, request: ChatRequest) -> Result<ChunkStream, TurnError> {
-        self.requests.push(request_shape(&request));
+        self.requests
+            .push(request_shape(&request, self.window_details));
         let pass = self
             .passes
-            .pop_front()
+            .front()
+            .cloned()
             .unwrap_or_else(|| panic!("the fixture has no pass {}", self.requests.len()));
+        if flag(&pass, "refuseGrammar") && request.grammar.is_some() {
+            return Err(TurnError::GrammarRefused(
+                "failed to parse grammar".to_string(),
+            ));
+        }
+        self.passes.pop_front();
+        if let Some(body) = pass["overflow"].as_str() {
+            return Err(TurnError::Model(body.to_string()));
+        }
         let stop = pass["abortAfterChunks"]
             .as_u64()
             .map(|after| (after as usize, self.cancel.clone()));
@@ -249,32 +282,174 @@ impl ModelClient for FakeModel {
     }
 }
 
-struct FakeEngine;
+const CONTEXT_BUCKETS: [i64; 7] = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
+const FALLBACK_CONTEXT_LENGTH: i64 = 8192;
+const REPLY_HEADROOM_TOKENS: i64 = 2048;
+
+/// The built-in engine as `llama.ts` keeps it for the one model of a case: the window it runs at, the window the next
+/// pass asks for, the ceiling a failed start taught, and whether it refused a grammar since it started.
+#[derive(Default)]
+struct FakeEngine {
+    loaded: i64,
+    tally: i64,
+    ceiling: Option<i64>,
+    memory_limit: Option<i64>,
+    serves: Option<i64>,
+    chars_per_token: Option<f64>,
+    grammar_refused: bool,
+}
+
+impl FakeEngine {
+    fn of(input: &Value, fixed: Option<FixedContext>) -> Self {
+        let engine = &input["engine"];
+        let fixed_tokens = match fixed {
+            Some(FixedContext::Tokens(tokens)) => Some(tokens),
+            _ => None,
+        };
+        Self {
+            loaded: engine["loaded"].as_i64().or(fixed_tokens).unwrap_or(4096),
+            memory_limit: engine["memoryLimit"].as_i64(),
+            serves: engine["serves"].as_i64(),
+            chars_per_token: engine["charsPerToken"].as_f64(),
+            ..Self::default()
+        }
+    }
+
+    fn under_ceiling(&self, size: i64) -> i64 {
+        self.ceiling.map_or(size, |ceiling| size.min(ceiling))
+    }
+
+    /// `pickContextSize`: the smallest bucket that holds the prompt and a reply.
+    fn pick(tokens: i64, max_context: Option<i64>) -> i64 {
+        let cap = max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH);
+        let needed = tokens + REPLY_HEADROOM_TOKENS;
+        CONTEXT_BUCKETS
+            .iter()
+            .find(|&&bucket| bucket >= needed)
+            .map_or(cap.min(CONTEXT_BUCKETS[6]), |&bucket| bucket.min(cap))
+    }
+
+    fn next_from(&self, max_context: Option<i64>, from: i64) -> Option<i64> {
+        let loaded = from.max(self.tally);
+        let cap = self.under_ceiling(max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH));
+        CONTEXT_BUCKETS
+            .iter()
+            .copied()
+            .find(|&bucket| bucket > loaded && bucket <= cap)
+    }
+
+    /// `noteEngineStart`: a window that started is asked for from now on, and is one memory allows.
+    fn note_start(&mut self, served: i64) {
+        self.tally = self.tally.max(served);
+        if let Some(ceiling) = self.ceiling.filter(|&ceiling| served > ceiling) {
+            self.ceiling = Some(served.max(ceiling));
+        }
+    }
+}
 
 impl Engine for FakeEngine {
     fn context_size(
         &mut self,
+        model: &str,
+        chars: i64,
+        max_context: Option<i64>,
+        fixed: Option<FixedContext>,
+    ) -> i64 {
+        let tokens = (chars as f64 / 3.0).ceil() as i64;
+        self.context_size_for_tokens(model, tokens, max_context, fixed)
+    }
+
+    fn context_size_for_tokens(
+        &mut self,
+        model: &str,
+        prompt_tokens: i64,
+        max_context: Option<i64>,
+        fixed: Option<FixedContext>,
+    ) -> i64 {
+        let size = self.peek_context_size(model, prompt_tokens, max_context, fixed);
+        self.tally = size;
+        size
+    }
+
+    fn peek_context_size(
+        &mut self,
         _model: &str,
-        _chars: i64,
+        prompt_tokens: i64,
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64 {
         match fixed {
+            Some(FixedContext::Max) => max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH),
             Some(FixedContext::Tokens(tokens)) => tokens,
-            _ => max_context.unwrap_or(4096),
+            None => self.under_ceiling(self.tally.max(Self::pick(prompt_tokens, max_context))),
         }
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
-        Some(true)
+    fn limit_context_size(&mut self, _model: &str, size: i64) {
+        self.ceiling = Some(size);
+        self.tally = size;
     }
 
-    fn start(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Result<(), String> {
-        Ok(())
+    fn next_context_size(&mut self, _model: &str, max_context: Option<i64>) -> Option<i64> {
+        self.next_from(max_context, 0)
+    }
+
+    fn grow_context(&mut self, _model: &str, max_context: Option<i64>, from: i64) -> Option<i64> {
+        let next = self.next_from(max_context, from);
+        if let Some(size) = next {
+            self.tally = size;
+        }
+        next
+    }
+
+    fn is_loaded_at(&mut self, _model: &str, num_ctx: i64) -> Option<bool> {
+        Some(self.loaded >= num_ctx)
+    }
+
+    fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String> {
+        self.start_with_info(model, num_ctx, exact)
+            .map(|_| ())
+            .map_err(|failure| failure.message)
+    }
+
+    fn start_with_info(
+        &mut self,
+        _model: &str,
+        num_ctx: i64,
+        _exact: bool,
+    ) -> Result<EngineStart, EngineFailure> {
+        if num_ctx != self.loaded {
+            if self.memory_limit.is_some_and(|limit| num_ctx > limit) {
+                return Err(EngineFailure {
+                    message: "out of memory".to_string(),
+                    engine_missing: false,
+                });
+            }
+            self.loaded = self.serves.unwrap_or(num_ctx);
+            // A fresh start may run another engine build, so the grammar is asked about again.
+            self.grammar_refused = false;
+        }
+        self.note_start(self.loaded);
+        Ok(EngineStart {
+            context_size: Some(self.loaded),
+        })
     }
 
     fn gpu_percent(&mut self, _model: &str) -> Option<f64> {
         None
+    }
+
+    fn grammar_refused(&mut self, _model: &str) -> bool {
+        self.grammar_refused
+    }
+
+    fn note_grammar_refused(&mut self, _model: &str) {
+        self.grammar_refused = true;
+    }
+
+    fn tokenize(&mut self, _model: &str, text: &str) -> Option<usize> {
+        self.chars_per_token
+            .map(|ratio| (text.encode_utf16().count() as f64 / ratio).ceil() as usize)
     }
 }
 
@@ -527,6 +702,9 @@ fn turn_request(input: &Value) -> TurnRequest {
     let tools = input["tools"].as_array().cloned().unwrap_or_default();
     TurnRequest {
         profile: ModelProfile {
+            // The engine lists no local model the probe could not identify, so its window has no known maximum.
+            max_context: (model.starts_with('@') || tool_access != ToolAccess::Text)
+                .then(|| profile["maxContext"].as_i64().unwrap_or(32768)),
             model,
             tool_access,
             probed: flag(profile, "probed"),
@@ -536,10 +714,13 @@ fn turn_request(input: &Value) -> TurnRequest {
             native_vision: flag(profile, "nativeVision"),
             prompt_profile: PromptProfile::Compact,
             loop_limit: slow.then_some(6),
-            max_context: Some(profile["maxContext"].as_i64().unwrap_or(32768)),
-            fixed_context: Some(FixedContext::Tokens(
-                profile["fixedContext"].as_i64().unwrap_or(4096),
-            )),
+            // A null fixed window leaves it on automatic.
+            fixed_context: match profile.get("fixedContext") {
+                Some(Value::Null) => None,
+                fixed => Some(FixedContext::Tokens(
+                    fixed.and_then(Value::as_i64).unwrap_or(4096),
+                )),
+            },
             constrained_tool_calls: flag(settings, "constrainedToolCalls"),
             colibri: false,
         },
@@ -601,8 +782,8 @@ fn turn_request(input: &Value) -> TurnRequest {
     }
 }
 
-fn result_shape(result: &AgentResult, log: &EventLog) -> Value {
-    json!({
+fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> Value {
+    let mut shape = json!({
         "content": result.content,
         "textContent": result.text_content,
         "loops": result.loops,
@@ -614,7 +795,12 @@ fn result_shape(result: &AgentResult, log: &EventLog) -> Value {
         "toolRuns": log.tool_runs,
         "approvals": log.approvals,
         "grants": log.grants,
-    })
+    });
+    if window_details {
+        shape["toolResults"] = json!(result.tool_results);
+        shape["outOfContextInfo"] = json!(result.out_of_context_info);
+    }
+    shape
 }
 
 /// Runs one case through `run_turn`. The error, when there is one, comes back beside the comparable shape.
@@ -631,7 +817,9 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         repairs: strings(&input["repairs"]).into(),
         requests: Vec::new(),
         cancel: cancel.clone(),
+        window_details: flag(input, "windowDetails"),
     };
+    let mut engine = FakeEngine::of(input, request.profile.fixed_context);
     let fixture_tools = input["tools"].as_array().cloned().unwrap_or_default();
     let mut tools = FakeTools {
         names: fixture_tools
@@ -671,7 +859,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         &mut TailNotes::default(),
         Ports {
             model: &mut model,
-            engine: &mut FakeEngine,
+            engine: &mut engine,
             skills: &mut NoSkills,
             tools: &mut tools,
             host: &mut host,
@@ -688,7 +876,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             json!({
                 "outcome": "ok",
                 "requests": model.requests,
-                "result": result_shape(&result, &log),
+                "result": result_shape(&result, &log, flag(input, "windowDetails")),
                 "events": log.events,
             }),
             None,
