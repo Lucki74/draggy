@@ -45,8 +45,6 @@ import { rulesFor } from "../agent/permissionRules";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
-import { useProjectChecks } from "./useProjectChecks";
-import { readLintConfig } from "../agent/lintLoop";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -419,11 +417,9 @@ export default function AppShell({
   const proceedChatRef = useRef<string | null>(null);
 
   const resolveRole = useRoleResolver(effectiveSettings, turnModel ?? "");
-  const lintChecks = useProjectChecks(active);
   const runs = useAgentRuns({
     model: turnModel,
     resolveRole,
-    lint: { config: readLintConfig(active.settings?.lintLoop), detected: lintChecks.checks },
     settings: effectiveSettings,
     environment,
     workspaceId: active.id,

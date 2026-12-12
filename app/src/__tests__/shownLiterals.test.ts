@@ -19,7 +19,6 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "api/useApiBridge.ts", reason: "the local API's answer", literals: ['"No model is selected in Draggy yet."'] },
   { file: "app/browserDriver.ts", reason: "a failure kind; the settings row shows its own key for it", literals: ['"failed"'] },
-  { file: "app/useProjectChecks.ts", reason: "logged; the screen shows its own line", literals: ['"Could not read the project files."'] },
   { file: "chat/ImageViewer.tsx", reason: "logged", literals: ['"no png"'] },
   {
     file: "chat/mermaid.ts",

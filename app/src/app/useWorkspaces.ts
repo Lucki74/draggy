@@ -32,6 +32,13 @@ export interface WorkspaceStore {
   addGrant: (grant: Grant) => void;
 }
 
+/** Drops keys from features that were removed, such as the old checks-after-edits `lintLoop`, so the next save leaves them behind. */
+export function withoutRetiredSettings<T extends object | undefined>(settings: T): T {
+  if (!settings || !("lintLoop" in settings)) return settings;
+  const { lintLoop: _retired, ...rest } = settings as T & { lintLoop?: unknown };
+  return rest as T;
+}
+
 /** The known workspaces and the one in front. The list is in the database; the last open one is a
  * local preference, read synchronously to reopen there. */
 export function useWorkspaces(): WorkspaceStore {
@@ -55,6 +62,7 @@ export function useWorkspaces(): WorkspaceStore {
         setWorkspaces(
           result.workspaces.map((one) => ({
             ...one,
+            settings: withoutRetiredSettings(one.settings),
             grants: widenCommandGrants(one.grants),
           })),
         );
