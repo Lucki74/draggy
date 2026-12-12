@@ -874,6 +874,35 @@ mod tests {
         assert_eq!(failure(None), "No answer from the browser.");
     }
 
+    /// Main's failure for a step cut off by closing the pane, and the line the model reads, as the window gives it.
+    #[test]
+    fn a_closed_pane_reads_as_the_shared_fixture_says() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/browser-closed.json"
+        ))
+        .unwrap();
+        let case = &fixture["cases"][0];
+        let reply = crate::browser::pages::failure(
+            crate::browser::session_state::StopCause::PaneClosed.failure_code(),
+            None,
+        );
+        assert_eq!(reply, case["input"]["reply"]);
+        assert_eq!(
+            format!(
+                "TOOL RESULT (browser_navigate): Failed - {}",
+                failure(Some(&reply))
+            ),
+            case["expected"]["browser_navigate"]
+        );
+        assert_eq!(
+            format!(
+                "TOOL RESULT (browser_click): {}",
+                acted(Some(&reply), "Clicked.")
+            ),
+            case["expected"]["browser_click"]
+        );
+    }
+
     #[test]
     fn page_after_says_where_and_what_changed() {
         let moved = json!({ "ok": true, "title": "Shop", "url": "https://a.test/", "changed": "The page navigated to https://a.test/." });

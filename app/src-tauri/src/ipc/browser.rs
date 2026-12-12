@@ -43,7 +43,7 @@ use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
 use crate::browser::policy;
 use crate::browser::safety::{Grants, RateLimit, Standing};
 use crate::browser::session_state::{
-    AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind,
+    AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind, StopCause,
 };
 use crate::browser::trace::Trace;
 use crate::browser::{act, overlay, safety};
@@ -141,6 +141,7 @@ fn user_opens(url: &Url) -> bool {
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-pane:bounds" => pane_bounds);
     register!(registry, "browser-pane:visible" => pane_visible);
+    register!(registry, "browser-pane:closed" => pane_closed);
     register!(registry, "browser-navigate" => navigate);
     register!(registry, "browser-tabs" => tabs);
     register!(registry, "browser-history" => history);
@@ -438,6 +439,20 @@ fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
     let _ = gone.close();
     apply_layout(&panes);
     true
+}
+
+/// On Windows the agent browses in its own pane tabs, so closing the pane closes every one of them.
+#[cfg(windows)]
+fn close_agent_tabs(app: &AppHandle) {
+    let panes = app.state::<Panes>();
+    let gone = panes.lock().of_mut(TabOwner::Agent).clear();
+    for webview in gone {
+        locked(&panes.dialogs).remove(webview.label());
+        locked(&panes.watched).remove(webview.label());
+        locked(&panes.traces).remove(webview.label());
+        let _ = webview.close();
+    }
+    apply_layout(&panes);
 }
 
 #[cfg(windows)]
@@ -1081,7 +1096,7 @@ where
                     if signal == ControlSignal::Takeover {
                         return wait_takeover(&gate, since, &cdp).await;
                     }
-                    return pages::failure("user_took_over", None);
+                    return stop_failure(signal);
                 }
             };
             sleep(Duration::from_millis(500)).await;
@@ -1166,7 +1181,11 @@ where
     if starting {
         emit(app, "browser-pane-open", Value::Null);
     }
-    let reply = run(since).await;
+    let rx = app.state::<Panes>().agent.subscribe();
+    let reply = match unless_closed(rx, since, run(since)).await {
+        Ok(reply) => reply,
+        Err(closed) => return closed,
+    };
     let reply = match handoff_kind(&reply) {
         Some(kind) => hand_off(app, since, kind, reply).await,
         None => reply,
@@ -1174,6 +1193,21 @@ where
     let (url, title, preview) = page_facts(app).await;
     update_session(app, |session| session.end_step(url, title, preview));
     reply
+}
+
+/// Runs a step unless the user closes the pane first, which ends it at once with the closed failure.
+async fn unless_closed(
+    rx: watch::Receiver<AgentSession>,
+    since: u64,
+    step: impl Future<Output = Value>,
+) -> Result<Value, Value> {
+    let closed = signal_where(rx, since, |signal| {
+        signal == ControlSignal::Stopped(StopCause::PaneClosed)
+    });
+    tokio::select! {
+        reply = step => Ok(reply),
+        signal = closed => Err(stop_failure(signal)),
+    }
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -1207,7 +1241,7 @@ async fn hand_off(app: &AppHandle, since: u64, kind: HandoffKind, reply: Value) 
             "title": pages::title(&cdp).await,
             "changed": RESUMED,
         }),
-        ControlSignal::Stopped => pages::failure("user_took_over", None),
+        signal @ ControlSignal::Stopped(_) => stop_failure(signal),
         _ => {
             update_session(app, AgentSession::resume);
             reply
@@ -1227,14 +1261,14 @@ async fn handoff_end(
     loop {
         let signal = rx.borrow_and_update().signal(since);
         match signal {
-            ControlSignal::Running | ControlSignal::Stopped => return signal,
+            ControlSignal::Running | ControlSignal::Stopped(_) => return signal,
             ControlSignal::NeedsUser => tokio::select! {
-                changed = rx.changed() => if changed.is_err() { return ControlSignal::Stopped },
+                changed = rx.changed() => if changed.is_err() { return ControlSignal::Stopped(StopCause::User) },
                 () = &mut deadline => return ControlSignal::NeedsUser,
             },
             ControlSignal::Paused | ControlSignal::Takeover => {
                 if rx.changed().await.is_err() {
-                    return ControlSignal::Stopped;
+                    return ControlSignal::Stopped(StopCause::User);
                 }
             }
         }
@@ -1253,7 +1287,7 @@ async fn signal_where(
             return signal;
         }
         if rx.changed().await.is_err() {
-            return ControlSignal::Stopped;
+            return ControlSignal::Stopped(StopCause::User);
         }
     }
 }
@@ -1269,12 +1303,12 @@ async fn await_control(app: &AppHandle, since: u64) -> Result<(), Value> {
         emit(app, "browser-pane-open", Value::Null);
     }
     match signal_where(rx, since, |signal| {
-        matches!(signal, ControlSignal::Running | ControlSignal::Stopped)
+        matches!(signal, ControlSignal::Running | ControlSignal::Stopped(_))
     })
     .await
     {
         ControlSignal::Running => Ok(()),
-        _ => Err(pages::failure("user_took_over", None)),
+        signal => Err(stop_failure(signal)),
     }
 }
 
@@ -1284,7 +1318,7 @@ async fn wait_takeover(app: &AppHandle, since: u64, cdp: &PageCdp) -> Value {
     update_session(app, |session| session.show_page(url, title, preview));
     let rx = app.state::<Panes>().agent.subscribe();
     match signal_where(rx, since, |signal| {
-        matches!(signal, ControlSignal::Running | ControlSignal::Stopped)
+        matches!(signal, ControlSignal::Running | ControlSignal::Stopped(_))
     })
     .await
     {
@@ -1295,7 +1329,7 @@ async fn wait_takeover(app: &AppHandle, since: u64, cdp: &PageCdp) -> Value {
             "title": pages::title(cdp).await,
             "changed": RESUMED,
         }),
-        _ => pages::failure("user_took_over", None),
+        signal => stop_failure(signal),
     }
 }
 
@@ -1303,9 +1337,18 @@ async fn wait_takeover(app: &AppHandle, since: u64, cdp: &PageCdp) -> Value {
 async fn interrupted(app: &AppHandle, since: u64) -> ControlSignal {
     let rx = app.state::<Panes>().agent.subscribe();
     signal_where(rx, since, |signal| {
-        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped)
+        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped(_))
     })
     .await
+}
+
+/// The failure a step gives once its session stopped: the user stopped it, or closed the pane.
+fn stop_failure(signal: ControlSignal) -> Value {
+    let cause = match signal {
+        ControlSignal::Stopped(cause) => cause,
+        _ => StopCause::User,
+    };
+    pages::failure(cause.failure_code(), None)
 }
 
 /// Applies a change to the session and tells the main window when it changed anything.
@@ -1371,12 +1414,22 @@ async fn capture_preview(_cdp: &PageCdp) -> Option<String> {
 /// The pane's Stop: ends the session and keeps the agent off for a while, as Esc does.
 async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     halt(&app);
-    end_session(&app).await;
+    end_session(&app, AgentSession::stop).await;
     Ok(json!({ "success": true }))
 }
 
-async fn end_session(app: &AppHandle) {
-    update_session(app, AgentSession::stop);
+/// The user closed the Browser pane: a running step ends at once and the agent's browser quits.
+pub(crate) async fn pane_closed(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    end_session(&app, AgentSession::close).await;
+    #[cfg(not(windows))]
+    chrome(&app).shutdown().await;
+    #[cfg(windows)]
+    close_agent_tabs(&app);
+    Ok(json!({ "success": true }))
+}
+
+async fn end_session(app: &AppHandle, end: fn(&mut AgentSession) -> bool) {
+    update_session(app, end);
     hide_overlay(app).await;
     show_owner(app, TabOwner::User);
 }
@@ -1463,7 +1516,7 @@ async fn relay_input(cdp: &PageCdp, input: &Value) -> Result<(), Fail> {
 /// Stops what the browser is doing for an agent turn, as the window's stop button does.
 pub(crate) fn abort_agent_action(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { end_session(&app).await });
+    tauri::async_runtime::spawn(async move { end_session(&app, AgentSession::stop).await });
 }
 
 /// Takes the agent's frame off the pane once an agent turn that drove it is over.
@@ -2918,7 +2971,7 @@ mod tests {
     }
 
     fn interrupts(signal: ControlSignal) -> bool {
-        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped)
+        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped(_))
     }
 
     #[tokio::test]
@@ -2929,6 +2982,38 @@ mod tests {
             session.take_over();
         });
         assert_eq!(waiting.await.unwrap(), ControlSignal::Takeover);
+    }
+
+    #[tokio::test]
+    async fn closing_the_pane_ends_a_running_step_at_once_and_stop_does_not() {
+        let tx = live_session();
+        let stopped = tokio::spawn(unless_closed(tx.subscribe(), 0, std::future::pending()));
+        tx.send_modify(|session| {
+            session.stop();
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !stopped.is_finished(),
+            "Stop leaves a running step as it was"
+        );
+        stopped.abort();
+
+        let since = tx.borrow().stops();
+        let running = tokio::spawn(unless_closed(tx.subscribe(), since, std::future::pending()));
+        tokio::task::yield_now().await;
+        tx.send_modify(|session| {
+            session.close();
+        });
+        let closed = running.await.unwrap().unwrap_err();
+        assert_eq!(closed["error"]["code"], "browser_closed");
+
+        let after = tx.borrow().stops();
+        let next = unless_closed(tx.subscribe(), after, async { json!({ "ok": true }) }).await;
+        assert_eq!(
+            next,
+            Ok(json!({ "ok": true })),
+            "the next step runs as usual"
+        );
     }
 
     #[tokio::test]
@@ -2943,7 +3028,10 @@ mod tests {
         tx.send_modify(|session| {
             session.stop();
         });
-        assert_eq!(waiting.await.unwrap(), ControlSignal::Stopped);
+        assert_eq!(
+            waiting.await.unwrap(),
+            ControlSignal::Stopped(StopCause::User)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -2980,7 +3068,10 @@ mod tests {
         tx.send_modify(|session| {
             session.stop();
         });
-        assert_eq!(stopped.await.unwrap(), ControlSignal::Stopped);
+        assert_eq!(
+            stopped.await.unwrap(),
+            ControlSignal::Stopped(StopCause::User)
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -119,6 +119,13 @@ impl<T> Tabs<T> {
         Some(gone)
     }
 
+    /// Takes every tab out, keeping where the pane is for the next one.
+    #[cfg(any(windows, test))]
+    pub fn clear(&mut self) -> Vec<T> {
+        self.front = 0;
+        std::mem::take(&mut self.views)
+    }
+
     pub fn set_visible(&mut self, on: bool) {
         self.visible = on;
     }
@@ -388,6 +395,25 @@ mod tests {
         assert!(tabs.shown(TabOwner::Agent));
         tabs.set_visible(false);
         assert_eq!(tabs.layout(), [(&"mine", None), (&"agent", None)]);
+    }
+
+    #[test]
+    fn clearing_one_owners_tabs_keeps_the_other_and_the_rectangle() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("mine").unwrap();
+        tabs.of_mut(TabOwner::Agent).open("a").unwrap();
+        tabs.of_mut(TabOwner::Agent).open("b").unwrap();
+        tabs.set_bounds(rect());
+        tabs.set_visible(true);
+        assert_eq!(tabs.of_mut(TabOwner::Agent).clear(), ["a", "b"]);
+        assert!(tabs.of(TabOwner::Agent).views().is_empty());
+        assert_eq!(tabs.of(TabOwner::User).views(), ["mine"]);
+        tabs.of_mut(TabOwner::Agent).open("c").unwrap();
+        tabs.show(TabOwner::Agent);
+        assert!(
+            tabs.shown(TabOwner::Agent),
+            "a new agent tab shows where the pane is"
+        );
     }
 
     #[test]

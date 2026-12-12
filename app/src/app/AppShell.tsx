@@ -973,8 +973,12 @@ export default function AppShell({
         setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
         store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
       }
+      // However the Browser pane closes, the agent's browser closes with it.
+      if (currentDockLayout.panes.includes("browser") && !next.panes.includes("browser")) {
+        void window.draggy?.browserPane?.closed().catch(swallowed("browser", "main already logged the pane close"));
+      }
     },
-    [currentChatId, store],
+    [currentChatId, currentDockLayout, store],
   );
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.

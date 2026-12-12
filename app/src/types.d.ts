@@ -2596,6 +2596,8 @@ declare global {
       browserPane: {
         setBounds: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
         setVisible: (visible: boolean) => Promise<{ success: boolean }>;
+        /** The pane left the dock: main stops a running agent step and quits the agent's browser. */
+        closed: () => Promise<{ success: boolean }>;
         onOpen: (callback: () => void) => Unsubscribe;
         tabs: (action: BrowserTabAction, options?: { index?: number }) => Promise<{ success: boolean; tabs?: BrowserTabItem[] }>;
         onTabs: (callback: (tabs: BrowserTabItem[]) => void) => Unsubscribe;

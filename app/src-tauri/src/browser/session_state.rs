@@ -51,21 +51,42 @@ pub struct AgentSessionSnapshot {
     pub preview_data_url: Option<String>,
 }
 
-/// What a waiting step hears: carry on, hold, or give up because the user pressed Stop.
+/// What a waiting step hears: carry on, hold, or give up because the session was stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlSignal {
     Running,
     Paused,
     Takeover,
     NeedsUser,
-    Stopped,
+    Stopped(StopCause),
 }
 
-/// The session's state plus how many times the user pressed Stop, which ends the steps waiting then.
+/// Why the steps waiting on a session ended, which decides the failure the agent reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StopCause {
+    /// Stop, Esc or the end of the agent's turn.
+    #[default]
+    User,
+    /// The user closed the Browser pane.
+    PaneClosed,
+}
+
+impl StopCause {
+    /// The browser failure code a stopped step returns.
+    pub fn failure_code(self) -> &'static str {
+        match self {
+            Self::User => "user_took_over",
+            Self::PaneClosed => "browser_closed",
+        }
+    }
+}
+
+/// The session's state plus how many times it was stopped, which ends the steps waiting then.
 #[derive(Debug, Default)]
 pub struct AgentSession {
     snapshot: AgentSessionSnapshot,
     stops: u64,
+    last_stop: StopCause,
 }
 
 impl AgentSession {
@@ -77,6 +98,7 @@ impl AgentSession {
                 ..AgentSessionSnapshot::default()
             },
             stops: 0,
+            last_stop: StopCause::User,
         }
     }
 
@@ -96,7 +118,7 @@ impl AgentSession {
     /// What a step that started waiting at `since` should do now.
     pub fn signal(&self, since: u64) -> ControlSignal {
         if self.stops != since {
-            return ControlSignal::Stopped;
+            return ControlSignal::Stopped(self.last_stop);
         }
         match self.snapshot.mode {
             AgentMode::Idle | AgentMode::Active => ControlSignal::Running,
@@ -188,7 +210,17 @@ impl AgentSession {
 
     /// Ends the session and every step waiting on it.
     pub fn stop(&mut self) -> bool {
+        self.end(StopCause::User)
+    }
+
+    /// The user closed the Browser pane: the session ends as on Stop, and the waiting steps say why.
+    pub fn close(&mut self) -> bool {
+        self.end(StopCause::PaneClosed)
+    }
+
+    fn end(&mut self, cause: StopCause) -> bool {
         self.stops = self.stops.wrapping_add(1);
+        self.last_stop = cause;
         self.reset();
         true
     }
@@ -198,9 +230,7 @@ impl AgentSession {
         if self.snapshot.mode == AgentMode::Idle && self.snapshot.step_count == 0 {
             return false;
         }
-        self.stops = self.stops.wrapping_add(1);
-        self.reset();
-        true
+        self.end(StopCause::User)
     }
 
     fn reset(&mut self) {
@@ -315,10 +345,34 @@ mod tests {
         session.pause();
         let waiting = session.stops();
         assert!(session.stop());
-        assert_eq!(session.signal(waiting), ControlSignal::Stopped);
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::User)
+        );
         assert!(!session.snapshot().active);
         assert_eq!(session.snapshot().step_count, 0);
         assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+    }
+
+    #[test]
+    fn closing_the_pane_ends_the_waiting_steps_with_its_own_cause() {
+        let mut session = AgentSession::new(true);
+        session.begin_step("navigating", None);
+        let waiting = session.stops();
+        assert!(session.close());
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::PaneClosed)
+        );
+        assert!(!session.snapshot().active);
+        assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+        session.begin_step("navigating", None);
+        let next = session.stops();
+        session.stop();
+        assert_eq!(
+            session.signal(next),
+            ControlSignal::Stopped(StopCause::User)
+        );
     }
 
     #[test]
@@ -339,7 +393,10 @@ mod tests {
         let waiting = session.stops();
         session.end_step("https://a.test/".into(), "A".into(), Some("data:".into()));
         assert!(session.release());
-        assert_eq!(session.signal(waiting), ControlSignal::Stopped);
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::User)
+        );
         assert_eq!(session.snapshot(), AgentSession::new(true).snapshot());
         assert!(!session.release());
     }

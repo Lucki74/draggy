@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { allTools } from "../tools/registry";
@@ -337,5 +337,59 @@ describe("an engine install a local model's start began", () => {
     await screen.findByRole("radio", { name: "Chat" });
     await act(async () => api.ggufProgress.emit({ label: "model.gguf", phase: "downloading", percent: 40 }));
     expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+  });
+});
+
+/** Closing the Browser pane, by any route, tells main so it can quit the agent's browser. */
+describe("closing the Browser pane", () => {
+  let api: FakeApi;
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  async function openBrowser() {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    // The open event lands once the chats have loaded, as it does when main asks after start-up.
+    return waitFor(async () => {
+      await act(async () => api.browserPaneOpen.emit());
+      return screen.getByRole("button", { name: "Close pane Browser" });
+    });
+  }
+
+  const closes = () => api.paneCalls.filter((call) => call === "closed").length;
+
+  it("tells main once when its X is clicked", async () => {
+    const close = await openBrowser();
+    expect(closes()).toBe(0);
+    await act(async () => close.click());
+    expect(screen.queryByRole("tab", { name: /Browser/ })).toBeNull();
+    expect(closes()).toBe(1);
+  });
+
+  it("tells main when the close shortcut takes it away", async () => {
+    await openBrowser();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+    });
+    expect(screen.queryByRole("tab", { name: /Browser/ })).toBeNull();
+    expect(closes()).toBeGreaterThan(0);
+  });
+
+  it("says nothing while the pane stays in the dock", async () => {
+    await openBrowser();
+    const dock = document.querySelector<HTMLElement>("[data-region=dock]")!;
+    await act(async () => within(dock).getByRole("button", { name: "Maximize" }).click());
+    await act(async () => api.browserPaneOpen.emit());
+    expect(screen.getByRole("tab", { name: /Browser/ })).toBeTruthy();
+    expect(closes()).toBe(0);
   });
 });

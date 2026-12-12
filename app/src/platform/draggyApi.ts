@@ -408,6 +408,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
           height: Number(rect?.height),
         }),
       setVisible: (visible) => ipc.invoke("browser-pane:visible", Boolean(visible)),
+      closed: () => ipc.invoke("browser-pane:closed"),
       onOpen: (callback) => subscribe("browser-pane-open", callback),
       tabs: (action, options) =>
         ipc.invoke("browser-pane:tab", String(action), { index: options?.index === undefined ? undefined : Number(options.index) }),
