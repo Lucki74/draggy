@@ -9,6 +9,7 @@ pub mod host;
 pub mod media;
 pub mod model;
 pub mod prompts;
+pub mod subagent;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -19,11 +20,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{
-    AgentResult, Engine, MessageRefs, ModelClient, PlanItem, Ports, TailNotes, ToolRuntime,
-    TurnError, TurnHost, TurnRequest,
+    AgentResult, Engine, MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes,
+    ToolRuntime, TurnError, TurnHost, TurnRequest,
 };
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::SkillReader;
+use draggy_agent::subagent::SubagentHost;
 use draggy_agent::task_manager::CancelSignal;
 use serde_json::{Map, Value};
 use tauri::AppHandle;
@@ -33,6 +35,7 @@ use events::{EventBody, EventEmitter, EventSink};
 use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost};
 use model::GatewayModelClient;
 use prompts::PromptBroker;
+use subagent::{AppSubagentHost, ChildParts, Children, SlotPool, SubagentRegistry};
 use tools::ToolSetup;
 
 /// How finely a quiet retry's wait looks for a stop.
@@ -59,6 +62,8 @@ pub struct TurnParts {
     pub tools: Box<dyn ToolRuntime>,
     pub host: Box<dyn TurnHost>,
     pub refs: Box<dyn MessageRefs>,
+    /// What the turn's subagents are made from; without it `run_subagent` says they are not available.
+    pub children: Option<Children>,
 }
 
 /// Builds a run's parts once its thread has started.
@@ -74,6 +79,8 @@ pub struct HostOptions {
     pub sampling: Map<String, Value>,
     /// The chat's plan as the window holds it.
     pub plan: Option<Vec<PlanItem>>,
+    /// The window's probe of each subagent tier model other than the turn's, by name.
+    pub tier_profiles: HashMap<String, ModelProfile>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -83,6 +90,12 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
         let serve = crate::chat_gateway::production_serve(app.clone());
         let port = crate::chat_gateway::engine_port(app.clone());
         let project = options.tools.project_root.clone();
+        let children = Children {
+            build: child_parts(&app, &options),
+            text: options.text.clone(),
+            unattended: options.tools.unattended,
+            profiles: options.tier_profiles.clone(),
+        };
         TurnParts {
             model: Box::new(GatewayModelClient {
                 serve: Arc::clone(&serve),
@@ -112,6 +125,40 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 cancel: run.cancel.clone(),
                 plan: options.plan,
             }),
+            refs: Box::new(AppMessageRefs),
+            children: Some(children),
+        }
+    })
+}
+
+/// A child's parts in the app: its own gateway client, engine and tools, which stop with the child.
+fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
+    let app = app.clone();
+    let setup = options.tools.clone();
+    let text = options.text.clone();
+    let sampling = options.sampling.clone();
+    Arc::new(move |run: &RunContext| {
+        let serve = crate::chat_gateway::production_serve(app.clone());
+        let port = crate::chat_gateway::engine_port(app.clone());
+        ChildParts {
+            model: Box::new(GatewayModelClient {
+                serve: Arc::clone(&serve),
+                port: Arc::clone(&port),
+                cancel: run.cancel.clone(),
+                sampling: sampling.clone(),
+            }),
+            engine: Box::new(AppEngine {
+                windows: Arc::clone(&run.windows),
+                local: Box::new(AppLocalEngine { app: app.clone() }),
+                serve,
+                port,
+                cancel: run.cancel.clone(),
+            }),
+            skills: Box::new(AppSkillReader(tools::skill_source(
+                &app,
+                setup.project_root.clone(),
+            ))),
+            tools: tools::app_registry_for_child(&app, &setup, run, text.clone()),
             refs: Box::new(AppMessageRefs),
         }
     })
@@ -156,6 +203,8 @@ impl BrowserHooks for AppBrowser {
 /// Every turn the app is running.
 pub struct Runs {
     prompts: Arc<PromptBroker>,
+    slots: Arc<SlotPool>,
+    subagents: Arc<SubagentRegistry>,
     sink: Arc<dyn EventSink>,
     windows: Arc<Mutex<Windows>>,
     browser: Box<dyn BrowserHooks>,
@@ -166,6 +215,8 @@ impl Runs {
     pub fn new(sink: Arc<dyn EventSink>, browser: Box<dyn BrowserHooks>) -> Self {
         Self {
             prompts: Arc::default(),
+            slots: Arc::default(),
+            subagents: Arc::default(),
             sink,
             windows: Arc::default(),
             browser,
@@ -179,6 +230,16 @@ impl Runs {
 
     pub fn prompts(&self) -> &Arc<PromptBroker> {
         &self.prompts
+    }
+
+    /// Stops the subagent shown by `step_id`, leaving its parent turn running. False when it already ended.
+    pub fn stop_subagent(&self, step_id: &str) -> bool {
+        self.subagents.stop(step_id, &self.slots, &self.prompts)
+    }
+
+    /// Queues a message for the running subagent shown by `step_id`. False when it ended or the text is empty.
+    pub fn message_subagent(&self, step_id: &str, text: &str) -> bool {
+        self.subagents.message(step_id, text)
     }
 
     /// Whether `target`, a run or a chat, has a turn going.
@@ -277,6 +338,18 @@ impl Runs {
             next: 0,
         };
         let clock = AppClock(Instant::now());
+        // A child cannot start another, so only a top-level turn gets the host.
+        let mut children = parts
+            .children
+            .take()
+            .filter(|_| request.subagent.depth == 0)
+            .map(|children| AppSubagentHost {
+                run: context.clone(),
+                slots: Arc::clone(&self.slots),
+                subagents: Arc::clone(&self.subagents),
+                children,
+                request,
+            });
         let ports = Ports {
             model: parts.model.as_mut(),
             engine: parts.engine.as_mut(),
@@ -288,7 +361,7 @@ impl Runs {
             ids: &mut ids,
             clock: &clock,
             cancel: &context.cancel,
-            subagents: None,
+            subagents: children.as_mut().map(|host| host as &mut dyn SubagentHost),
         };
         let mut pause = |ms: u64| pause(ms, &context.cancel);
         run_turn_with_quiet_retry(request, &mut guard.notes, ports, &mut pause)
@@ -304,6 +377,8 @@ impl Runs {
         }
         drop(tables);
         self.prompts.cancel_for(run_id);
+        self.subagents
+            .stop_for_parent(run_id, &self.slots, &self.prompts);
     }
 
     /// Stops the turn of `target`, a run or a chat. False when neither has one going.
@@ -328,6 +403,8 @@ impl Runs {
         };
         cancel.abort();
         self.prompts.cancel_for(&run_id);
+        self.subagents
+            .stop_for_parent(&run_id, &self.slots, &self.prompts);
         if browser_used {
             self.browser.stop();
         }

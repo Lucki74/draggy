@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use draggy_agent::agent_loop::{
-    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, IdSource, MessageRefs, PlanItem, TurnHost,
+    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, GenerationMetrics, IdSource, MessageRefs,
+    PlanItem, TurnHost,
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
@@ -72,6 +73,12 @@ impl TurnHost for AppTurnHost {
         self.plan = Some(items.to_vec());
         self.events.emit(EventBody::Plan {
             items: items.to_vec(),
+        });
+    }
+
+    fn on_child_metrics(&mut self, metrics: &GenerationMetrics) {
+        self.events.emit(EventBody::ChildMetrics {
+            metrics: metrics.clone(),
         });
     }
 }

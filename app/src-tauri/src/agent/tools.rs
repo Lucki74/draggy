@@ -63,6 +63,10 @@ pub struct ToolSetup {
     pub videos: Vec<ChatVideo>,
     /// Nobody is there to answer questions.
     pub unattended: bool,
+    /// Whether `run_subagent` is offered: subagents are on and the turn may change files.
+    pub subagents_enabled: bool,
+    /// The only tool groups the turn may use, when the window limits them.
+    pub allowed_groups: Option<Vec<String>>,
 }
 
 /// Pages read by the app's turns, kept across them.
@@ -78,20 +82,54 @@ pub fn app_registry(
     run: &RunContext,
     text: AppText,
 ) -> ToolRegistry {
+    let registry = registry_for(app, setup, run, text, true);
+    match &setup.allowed_groups {
+        Some(groups) => registry.with_allowed_groups(groups.clone()),
+        None => registry,
+    }
+}
+
+/// A fresh registry for a subagent, of the groups a child may get only. It shares no state with its parent's, such as
+/// the chat's research session; the host narrows it to the child's groups.
+pub fn app_registry_for_child(
+    app: &AppHandle,
+    setup: &ToolSetup,
+    run: &RunContext,
+    text: AppText,
+) -> ToolRegistry {
+    registry_for(app, setup, run, text, false)
+}
+
+/// The app's groups. A child's leaves out every group a subagent may not have, with `run_subagent` among them.
+fn registry_for(
+    app: &AppHandle,
+    setup: &ToolSetup,
+    run: &RunContext,
+    text: AppText,
+    parent: bool,
+) -> ToolRegistry {
     let state = app.state::<AppState>();
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let mut registry = ToolRegistry::new()
-        .with_group(PlanGroup::new())
-        .with_group(AskUserGroup::new(run.clone(), setup.unattended))
-        .with_group(SkillsGroup::new(
-            Box::new(skill_source(app, setup.project_root.clone())),
-            setup.workspace_id.clone(),
-        ));
+    let mut registry = ToolRegistry::new();
+    if parent {
+        registry = registry
+            .with_group(PlanGroup::new())
+            .with_group(AskUserGroup::new(run.clone(), setup.unattended));
+    }
+    registry = registry.with_group(SkillsGroup::new(
+        Box::new(skill_source(app, setup.project_root.clone())),
+        setup.workspace_id.clone(),
+    ));
+    if parent && setup.subagents_enabled {
+        registry = registry.with_group(SubagentSpecGroup::default());
+    }
     if let Some(storage) = state.storage.handle() {
-        registry = registry.with_group(MemoryGroup::new(
-            Box::new(StorageChatSearch(Arc::clone(&storage))),
-            Some(run.chat_id.clone()),
-        ));
+        if parent {
+            registry = registry.with_group(MemoryGroup::new(
+                Box::new(StorageChatSearch(Arc::clone(&storage))),
+                Some(run.chat_id.clone()),
+            ));
+        }
         if setup.web {
             let mut research =
                 ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), SystemClock)
@@ -104,9 +142,11 @@ pub fn app_registry(
                 research = research.with_max_depth(depth);
             }
             if let Some(source) = crate::ipc::web::page_source() {
-                let mut web = WebGroup::new(source, runtime.clone())
-                    .with_shared_cache(page_cache())
-                    .with_research(research.web_hook());
+                let mut web =
+                    WebGroup::new(source, runtime.clone()).with_shared_cache(page_cache());
+                if parent {
+                    web = web.with_research(research.web_hook());
+                }
                 if let (Some(engine), Some(http)) =
                     (crate::ipc::web::engine(app), crate::ipc::web::http())
                 {
@@ -119,10 +159,12 @@ pub fn app_registry(
                 }
                 registry = registry.with_group(web);
             }
-            registry = registry.with_group(research);
+            if parent {
+                registry = registry.with_group(research);
+            }
         }
     }
-    if setup.web && crate::ipc::browser::driver_available(app) {
+    if parent && setup.web && crate::ipc::browser::driver_available(app) {
         registry = registry.with_group(super::browser::BrowserGroup::new(
             app.clone(),
             run.clone(),
@@ -147,21 +189,23 @@ pub fn app_registry(
         &setup.workspace_id,
         &run.chat_id,
     );
-    registry = registry.with_group(media::ImageGroup::new(
-        app,
-        run,
-        output.clone(),
-        setup.images.clone(),
-        setup.image_ready,
-        setup.vision,
-    ));
+    if parent {
+        registry = registry.with_group(media::ImageGroup::new(
+            app,
+            run,
+            output.clone(),
+            setup.images.clone(),
+            setup.image_ready,
+            setup.vision,
+        ));
+    }
     if setup.library_ready {
         registry = registry.with_group(media::LibraryGroup::new(app, &setup.workspace_id));
     }
     if let Some(documents) = media::documents_group(app, &output) {
         registry = registry.with_group(documents);
     }
-    if setup.vision && !setup.videos.is_empty() {
+    if parent && setup.vision && !setup.videos.is_empty() {
         let mut video = VideoGroup::new(
             Box::new(media::AppVideo::new(app)),
             setup.videos.clone(),
@@ -194,16 +238,15 @@ pub fn app_registry(
         .with_text(text)
 }
 
-/// What run `run_id` of `chat_id` offers the model: the native definitions, and the same tools as a text-mode prompt
-/// lists them. Read from a registry built before the run's own one, which is built on its thread. It waits on the MCP
-/// host, so it must not run on the async runtime.
+/// What run `run_id` of `chat_id` offers the model: native definitions, the text-mode prompt's tools and their groups.
+/// Read from a registry built before the run's own; it waits on the MCP host, so never on the async runtime.
 pub fn offered(
     app: &AppHandle,
     setup: &ToolSetup,
     text: AppText,
     run_id: &str,
     chat_id: &str,
-) -> (Vec<ToolDefinition>, Vec<PromptTool>) {
+) -> (Vec<ToolDefinition>, Vec<PromptTool>, Vec<String>) {
     let detached = RunContext {
         run_id: run_id.to_owned(),
         chat_id: chat_id.to_owned(),
@@ -218,7 +261,19 @@ pub fn offered(
         browser_used: Arc::default(),
     };
     let registry = app_registry(app, setup, &detached, text);
-    let listed = registry
+    let (definitions, prompt_tools) = listed(&registry);
+    let mut groups: Vec<String> = Vec::new();
+    for tool in &prompt_tools {
+        if !groups.contains(&tool.group) {
+            groups.push(tool.group.clone());
+        }
+    }
+    (definitions, prompt_tools, groups)
+}
+
+/// A registry's tools as native definitions, and as a text-mode prompt lists them.
+pub fn listed(registry: &ToolRegistry) -> (Vec<ToolDefinition>, Vec<PromptTool>) {
+    let prompt_tools = registry
         .specs()
         .into_iter()
         .map(|spec| PromptTool {
@@ -232,7 +287,40 @@ pub fn offered(
                 .collect(),
         })
         .collect();
-    (registry.definitions(), listed)
+    (registry.definitions(), prompt_tools)
+}
+
+/// `run_subagent`, offered from the shared spec. The loop runs it with the turn's subagent host, never through here.
+pub struct SubagentSpecGroup {
+    specs: Vec<ToolSpec>,
+}
+
+impl Default for SubagentSpecGroup {
+    fn default() -> Self {
+        Self {
+            specs: parse_specs(include_str!("../../../../shared/tools/agent.json")),
+        }
+    }
+}
+
+impl ToolGroup for SubagentSpecGroup {
+    fn group(&self) -> &'static str {
+        "agent"
+    }
+
+    fn specs(&self) -> &[ToolSpec] {
+        &self.specs
+    }
+
+    fn run(
+        &mut self,
+        name: &str,
+        _args: &Value,
+        _ctx: &mut ToolContext<'_>,
+        _text: &dyn TextLookup,
+    ) -> String {
+        format!("TOOL RESULT ({name}): Subagents are not available in this turn.")
+    }
 }
 
 /// The app's skill library, the user's skills and the project's `.draggy/skills`, with the user's switches.
