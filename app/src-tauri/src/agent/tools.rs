@@ -4,8 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
+use draggy_agent::prompts::PromptTool;
 use draggy_agent::resume::{SearchStep, StepQuestion};
+use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_channel::ToolDefinition;
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::memory::{MemoryGroup, StorageChatSearch};
@@ -25,7 +28,7 @@ use draggy_web::page::PageCache;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::events::EventBody;
+use super::events::{EventBody, EventEmitter, KeptEvents};
 use super::host::AppText;
 use super::prompts::{QuestionItem, UserQuestion, UserReply};
 use super::{RunContext, media};
@@ -168,6 +171,47 @@ pub fn app_registry(
         setup.commands,
     )
     .with_text(text)
+}
+
+/// What run `run_id` of `chat_id` offers the model: the native definitions, and the same tools as a text-mode prompt
+/// lists them. Read from a registry built before the run's own one, which is built on its thread. It waits on the MCP
+/// host, so it must not run on the async runtime.
+pub fn offered(
+    app: &AppHandle,
+    setup: &ToolSetup,
+    text: AppText,
+    run_id: &str,
+    chat_id: &str,
+) -> (Vec<ToolDefinition>, Vec<PromptTool>) {
+    let detached = RunContext {
+        run_id: run_id.to_owned(),
+        chat_id: chat_id.to_owned(),
+        cancel: CancelSignal::new(),
+        prompts: Arc::default(),
+        events: EventEmitter {
+            run_id: run_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            sink: Arc::new(KeptEvents::default()),
+        },
+        windows: Arc::default(),
+        browser_used: Arc::default(),
+    };
+    let registry = app_registry(app, setup, &detached, text);
+    let listed = registry
+        .specs()
+        .into_iter()
+        .map(|spec| PromptTool {
+            name: spec.name().to_owned(),
+            group: registry.group(spec.name()).unwrap_or_default().to_owned(),
+            usage: spec.definition.function.description.clone(),
+            required: spec
+                .required_args()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        })
+        .collect();
+    (registry.definitions(), listed)
 }
 
 /// The app's skill library, the user's skills and the project's `.draggy/skills`, with the user's switches.
