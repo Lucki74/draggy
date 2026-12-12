@@ -1,0 +1,34 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "create_file",
+      "description": "Create a file for the user and save it to disk.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "File name with extension, for example report.docx or notes.md. Executable and script extensions are refused."
+          },
+          "content": {
+            "type": "string",
+            "description": "File body. Markdown or HTML for .docx, .pptx, .xlsx, and .pdf (use HTML for custom styling like colors, sizes, column widths), raw code otherwise."
+          }
+        },
+        "required": [
+          "filename",
+          "content"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": true,
+      "executes": false
+    }
+  }
+]
