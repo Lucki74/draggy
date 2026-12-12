@@ -112,7 +112,8 @@ fn first_look(url: &str, resource_type: &str) -> Verdict {
     )
 }
 
-/// A name that resolves to any private address is refused, so a rebinding answer cannot slip one in.
+/// A name whose DNS answer includes any private address is refused. Because Chrome resolves again when dialling,
+/// `guard_responses` also watches `Network.responseReceived` for a short-TTL rebinding answer that lands on a private IP.
 fn all_public(addresses: &[IpAddr]) -> bool {
     !addresses.is_empty()
         && !addresses
@@ -164,7 +165,39 @@ fn guard_requests(page: WsSession, hosts: Arc<HostCheck>) {
                     let hosts = hosts.clone();
                     tokio::spawn(async move { answer_request(&page, &params, &hosts).await });
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!(target: SCOPE, skipped, "fetch request events lagged");
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// Closes a page if a short-TTL DNS rebinding answer ever connects Chrome to a private or loopback IP.
+fn guard_responses(page: WsSession, conn: Arc<WsConnection>, target_id: String) {
+    let mut responses = page.subscribe("Network.responseReceived");
+    tokio::spawn(async move {
+        loop {
+            match responses.recv().await {
+                Ok(params) => {
+                    let remote = params["response"]["remoteIPAddress"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim();
+                    let bare = remote.trim_start_matches('[').trim_end_matches(']');
+                    if !bare.is_empty() && policy::is_private_host(bare) {
+                        tracing::warn!(target: SCOPE, "closing target after response from private IP");
+                        conn.forget_session(&page.session_id);
+                        let _ = conn
+                            .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
+                            .await;
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!(target: SCOPE, skipped, "network response events lagged");
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -615,9 +648,19 @@ async fn attach_page(owner: &ChromeSession, conn: &Arc<WsConnection>, params: &V
     };
     let guarded = guard_target(&page, &owner.hosts).await;
     if info["type"].as_str() != Some("page") {
-        let _ = page
-            .call("Runtime.runIfWaitingForDebugger", json!({}))
-            .await;
+        if guarded {
+            let _ = page
+                .call("Runtime.runIfWaitingForDebugger", json!({}))
+                .await;
+        } else {
+            tracing::warn!(target: SCOPE, "refusing to resume unguarded non-page target");
+            conn.forget_session(session_id);
+            if !target_id.is_empty() {
+                let _ = conn
+                    .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
+                    .await;
+            }
+        }
         return;
     }
     let tab = Tab {
@@ -627,6 +670,7 @@ async fn attach_page(owner: &ChromeSession, conn: &Arc<WsConnection>, params: &V
         trace: Arc::new(Mutex::new(Trace::default())),
     };
     trace::pump(Arc::new(page.clone()), tab.trace.clone());
+    guard_responses(page.clone(), conn.clone(), target_id.clone());
     for domain in ["Page", "Runtime", "Network", "DOM", "Accessibility"] {
         let _ = page.call(&format!("{domain}.enable"), json!({})).await;
     }
@@ -675,15 +719,34 @@ fn follow_children(parent: WsSession, hosts: Arc<HostCheck>) {
                         conn: parent.conn.clone(),
                         session_id: session_id.to_owned(),
                     };
+                    let child_target = params["targetInfo"]["targetId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
                     let hosts = hosts.clone();
                     tokio::spawn(async move {
-                        guard_target(&child, &hosts).await;
-                        let _ = child
-                            .call("Runtime.runIfWaitingForDebugger", json!({}))
-                            .await;
+                        if guard_target(&child, &hosts).await {
+                            let _ = child
+                                .call("Runtime.runIfWaitingForDebugger", json!({}))
+                                .await;
+                        } else {
+                            tracing::warn!(target: SCOPE, "refusing to resume unguarded child target");
+                            child.conn.forget_session(&child.session_id);
+                            if !child_target.is_empty() {
+                                let _ = child
+                                    .conn
+                                    .call_browser(
+                                        "Target.closeTarget",
+                                        json!({ "targetId": child_target }),
+                                    )
+                                    .await;
+                            }
+                        }
                     });
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!(target: SCOPE, skipped, "child target attach events lagged");
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }

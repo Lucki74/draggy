@@ -135,10 +135,11 @@ impl WsConnection {
     }
 
     fn listen(&self, session_id: &str, event: &str) -> broadcast::Receiver<Value> {
+        let mut events = lock(&self.events);
         if !self.is_alive() {
             return broadcast::channel(1).1;
         }
-        lock(&self.events)
+        events
             .entry((session_id.to_owned(), event.to_owned()))
             .or_insert_with(|| broadcast::channel(EVENT_BUFFER).0)
             .subscribe()

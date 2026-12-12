@@ -2080,7 +2080,8 @@ async fn open_link(app: &AppHandle, url: Url) {
     if !matches!(url.scheme(), "http" | "https") {
         return;
     }
-    let driving = locked(&app.state::<Panes>().run).is_some();
+    // Only Windows shares the native browser pane with the agent; on macOS and Linux the user pane is always user-owned.
+    let driving = cfg!(windows) && locked(&app.state::<Panes>().run).is_some();
     let allowed = if driving {
         policy::check(url.as_str())
     } else {
