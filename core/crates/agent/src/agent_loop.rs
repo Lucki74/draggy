@@ -41,6 +41,11 @@ use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
+use crate::subagent::{
+    ChildRunSpec, MAX_SUBAGENT_LOOPS, RUN_SUBAGENT, SubagentConfig, SubagentHost, SubagentStatus,
+    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, read_spawn,
+    subagent_slots, tool_result,
+};
 use crate::task_manager::{CancelSignal, Message, Seed};
 use crate::token_count::{TokenCache, chars_per_token_of};
 use crate::tool_channel::{
@@ -909,6 +914,21 @@ pub trait TurnHost {
     fn get_plan(&mut self) -> Option<Vec<PlanItem>>;
     /// A plan the model wrote, so the host shows it at once.
     fn on_plan(&mut self, items: &[PlanItem]);
+    /// Notes the user typed while the turn ran, handed over once each before every model request.
+    fn take_steering(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Why a child run on `model` may not start, asked again before each child turn, or None to let it run.
+    fn check_budget(&mut self, _model: &str) -> Option<String> {
+        None
+    }
+    /// Why the turn must stop before another pass through `model`, given what it has spent so far and not saved, one
+    /// entry per model, or None to go on.
+    fn pass_budget(&mut self, _model: &str, _spent: &[GenerationMetrics]) -> Option<String> {
+        None
+    }
+    /// What a child on another model than this turn's spent, so it is priced and capped as that model.
+    fn on_child_metrics(&mut self, _metrics: &GenerationMetrics) {}
 }
 
 /// A call waiting for an answer.
@@ -1087,6 +1107,8 @@ pub struct TurnRequest {
     pub compaction: Option<CompactionState>,
     pub permission: Option<Permission>,
     pub context_base: Option<ContextBase>,
+    /// Where the turn sits among subagents and what a child it starts may get.
+    pub subagent: SubagentConfig,
 }
 
 /// The time notes a conversation has already stamped, by message id. A stamp stays put so the cached prefix holds.
@@ -1113,6 +1135,8 @@ pub struct AgentResult {
     pub tool_results: Vec<String>,
     /// The window the reply ran out in, when it did.
     pub out_of_context_info: Option<OutOfContextInfo>,
+    /// The budget's words when the turn stopped between passes because it reached a limit.
+    pub budget_stop: Option<String>,
 }
 
 /// The parts of the outside world a turn uses. Each is a borrow, so the shell keeps ownership of its own objects.
@@ -1127,6 +1151,8 @@ pub struct Ports<'a> {
     pub ids: &'a mut dyn IdSource,
     pub clock: &'a dyn Clock,
     pub cancel: &'a CancelToken,
+    /// Runs `run_subagent` children; without it the tool says subagents are not available.
+    pub subagents: Option<&'a mut dyn SubagentHost>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1217,15 +1243,30 @@ pub fn prepare_turn(
     } else {
         Vec::new()
     };
-    let definitions = if unavailable {
+    // A child, or a turn held to read-only tools, cannot start a child, so it is not told it could.
+    let spawns = request.subagent.depth == 0 && !request.subagent.read_only_tools;
+    let definitions: Vec<ToolDefinition> = if unavailable {
         Vec::new()
     } else {
-        request.tools.clone()
+        request
+            .tools
+            .iter()
+            .filter(|definition| spawns || definition.function.name != RUN_SUBAGENT)
+            .map(|definition| {
+                let tiers = &request.subagent.settings.tier_models;
+                offer_tier(definition.clone(), tiers, &profile.model)
+            })
+            .collect()
     };
     let prompt_tools: Vec<PromptTool> = if unavailable {
         Vec::new()
     } else {
-        request.prompt_tools.clone()
+        request
+            .prompt_tools
+            .iter()
+            .filter(|tool| spawns || tool.name != RUN_SUBAGENT)
+            .cloned()
+            .collect()
     };
 
     // The skills a conversation loaded stay in the system prompt. A skill that cannot be read is left out.
@@ -1650,6 +1691,10 @@ struct Turn<'a> {
     constrained_tool_calls: bool,
     colibri: bool,
     out_of_context_info: Option<OutOfContextInfo>,
+    subagent: SubagentConfig,
+    /// Child runs this turn started, checked against the per-turn cap.
+    subagents_started: usize,
+    budget_stop: Option<String>,
 }
 
 /// A call's verdict, with what its approval card shows and what "always" would remember.
@@ -1753,6 +1798,9 @@ impl<'a> Turn<'a> {
             constrained_tool_calls: request.profile.constrained_tool_calls,
             colibri: request.profile.colibri,
             out_of_context_info: None,
+            subagent: request.subagent.clone(),
+            subagents_started: 0,
+            budget_stop: None,
             model: request.profile.model.clone(),
             remote,
             loop_limit: request.profile.loop_limit,
@@ -1810,7 +1858,10 @@ impl<'a> Turn<'a> {
         // User abort cancels any open research run. Engine errors and pass exhaustion leave the run resumable.
         if self.aborted {
             self.ports.tools.finish_turn(&self.full_text, true);
-        } else if outcome.is_ok() && (self.finished || self.passes_left()) {
+        } else if outcome.is_ok()
+            && self.budget_stop.is_none()
+            && (self.finished || self.passes_left())
+        {
             self.ports.tools.finish_turn(&self.full_text, false);
         }
         // Whatever the observer still has queued, including the metrics, is delivered before the turn returns.
@@ -1833,7 +1884,7 @@ impl<'a> Turn<'a> {
 
         self.passes()?;
 
-        if self.aborted {
+        if self.aborted || self.budget_stop.is_some() {
             self.finish_incomplete_steps();
             self.patch_now();
             return Ok(self.result(false));
@@ -1896,8 +1947,23 @@ impl<'a> Turn<'a> {
                 self.aborted = true;
                 return Ok(());
             }
+            // A tool pass can spend the rest of a budget, so each later pass is priced before it is sent.
+            if self.loop_count > 0
+                && let Some(spent) = self.metrics.clone()
+            {
+                let stop = self.ports.host.pass_budget(&self.model, &[spent]);
+                if self.ports.cancel.is_aborted() {
+                    continue;
+                }
+                if stop.is_some() {
+                    debug!(target: "agent.loop", loops = self.loop_count, "budget stop");
+                    self.budget_stop = stop;
+                    return Ok(());
+                }
+            }
             self.loop_count += 1;
             self.catch_up_on_plan();
+            self.take_steering();
             self.ports.tools.prepare_wire(&mut self.wire);
 
             let mut pass = Pass {
@@ -3031,10 +3097,7 @@ impl<'a> Turn<'a> {
         ));
         self.push_step(pending);
         // The card has to be on screen before the answer is awaited.
-        let now = self.ports.clock.now_ms();
-        if let Some(batch) = self.events.flush(now) {
-            self.ports.observer.on_events(&batch);
-        }
+        self.flush_events();
 
         let request = ApprovalRequest {
             id: id.clone(),
@@ -3063,7 +3126,8 @@ impl<'a> Turn<'a> {
                 self.grants = add_grant(&self.grants, grant.clone());
             }
         }
-        if answer == ApprovalAnswer::Workspace {
+        // What a child is granted stays in the child: the parent still asks, and the workspace keeps nothing.
+        if answer == ApprovalAnswer::Workspace && self.subagent.depth == 0 {
             for grant in remembered {
                 self.ports.host.on_grant(grant);
             }
@@ -3073,6 +3137,12 @@ impl<'a> Turn<'a> {
 
     /// Runs a tool the turn is allowed to run, and takes any plan it wrote.
     fn execute(&mut self, name: &str, args: &Value) -> String {
+        if name == RUN_SUBAGENT {
+            let mut host = self.ports.subagents.take();
+            let result = self.run_subagent(args, host.as_deref_mut());
+            self.ports.subagents = host;
+            return result;
+        }
         let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
         let mut ctx = ToolContext {
             steps: &mut self.steps,
@@ -3088,6 +3158,117 @@ impl<'a> Turn<'a> {
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
+    }
+
+    /// `spawnChild`: a child with a fresh context runs on the host while its card shows its progress. The parent reads
+    /// only its summary; its tool calls and spend count as this turn's.
+    fn run_subagent(&mut self, args: &Value, host: Option<&mut (dyn SubagentHost + 'a)>) -> String {
+        let (request, host) = match read_spawn(args, &self.subagent, host) {
+            Ok(read) => read,
+            Err(refusal) => return refusal,
+        };
+        let budget = &mut *self.ports.host;
+        let admitted = admit_child(
+            &request,
+            &self.subagent,
+            &self.model,
+            &mut self.subagents_started,
+            &mut |model| budget.check_budget(model),
+        );
+        let (groups, model) = match admitted {
+            Ok(admitted) => admitted,
+            Err(summary) => return tool_result(SubagentStatus::Failed, 0, &summary),
+        };
+        // The step appears at once as queued, so the user sees a waiting child and can stop it.
+        let step_id = self.next_id();
+        let mut state = SubagentStepState {
+            task: request.task.clone(),
+            label: request.label.clone(),
+            read_only: !request.allow_edits,
+            ..SubagentStepState::default()
+        };
+        let mut card = step(&step_id, "subagent", &request.label, false);
+        card.set_subagent(&state);
+        self.push_step(card);
+        self.flush_events();
+        let spec = ChildRunSpec {
+            step_id: step_id.clone(),
+            task: request.task,
+            label: request.label,
+            groups,
+            read_only: !request.allow_edits,
+            // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
+            read_only_tools: !request.allow_edits || self.mode == PermissionMode::Plan,
+            slots: subagent_slots(is_remote(&model), self.subagent.settings.concurrency),
+            parent_model: self.model.clone(),
+            model,
+            loop_limit: self
+                .base_limit
+                .map_or(MAX_SUBAGENT_LOOPS, |limit| limit.min(MAX_SUBAGENT_LOOPS)),
+            permission: Permission {
+                mode: self.mode,
+                grants: self.grants.clone(),
+                rules: self.rules.clone(),
+                host_commands: self.host_commands,
+            },
+            cancel: self.ports.cancel.child(),
+            parent_spent: self.metrics.clone(),
+        };
+        let child_model = spec.model.clone();
+        let ended = host.run(spec, &mut |update| {
+            match update {
+                SubagentUpdate::Started => state.status = SubagentStatus::Running,
+                SubagentUpdate::Steps(steps) => state.steps = steps,
+            }
+            self.show_subagent(&step_id, &state, false);
+        });
+        for (tool, count) in &ended.tool_calls {
+            *self.tool_calls.entry(tool.clone()).or_insert(0) += count;
+        }
+        // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
+        for metrics in &ended.metrics {
+            if child_model == self.model {
+                self.metrics = add_child_metrics(self.metrics.take(), metrics);
+            } else {
+                self.ports.host.on_child_metrics(metrics);
+            }
+        }
+        state.status = ended.status;
+        state.tool_count = ended.tool_count;
+        state.summary = Some(ended.summary.clone());
+        state.reply = ended.reply;
+        state.steps = ended.steps;
+        self.show_subagent(&step_id, &state, true);
+        tool_result(ended.status, ended.tool_count, &ended.summary)
+    }
+
+    /// Puts a child's progress on its card and on screen at once, since the parent does nothing else meanwhile.
+    fn show_subagent(&mut self, id: &str, state: &SubagentStepState, complete: bool) {
+        self.patch_step(id, "subagent", |entry| {
+            entry.set_subagent(state);
+            if complete {
+                entry.is_complete = Some(true);
+            }
+        });
+        self.sync_steps();
+        self.flush_events();
+    }
+
+    /// A note typed mid-turn reaches the model at the next request, not after the whole task.
+    fn take_steering(&mut self) {
+        for note in self.ports.host.take_steering() {
+            let id = self.next_id();
+            self.push_step(step(&id, "steer", &note, true));
+            self.wire.push(WireMessage::text("user", note));
+        }
+    }
+
+    /// Hands the observer whatever is queued now, for a card that must be on screen before the turn waits.
+    fn flush_events(&mut self) {
+        let now = self.ports.clock.now_ms();
+        if let Some(batch) = self.events.flush(now) {
+            self.ports.observer.on_events(&batch);
+        }
     }
 
     /// A plan a tool wrote goes to the host. The model's own update is not the user's edit, so it is remembered as seen.
@@ -3483,6 +3664,7 @@ impl<'a> Turn<'a> {
             provider_state: self.turn_state.clone(),
             tool_results: keep_tool_results(&self.tool_results),
             out_of_context_info: self.out_of_context_info,
+            budget_stop: self.budget_stop.clone(),
         }
     }
 }
