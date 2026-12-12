@@ -999,6 +999,8 @@ pub struct Permission {
     pub grants: Vec<Grant>,
     /// The "Never allow" rules from the Permissions page that hold for this turn.
     pub rules: Vec<PermissionRule>,
+    /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
+    pub host_commands: bool,
 }
 
 /// The context the last pass ended at, as the model counted it. The meter starts from it.
@@ -1589,6 +1591,7 @@ struct Turn<'a> {
     mode: PermissionMode,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
+    host_commands: bool,
     wire: Vec<WireMessage>,
     steps: Vec<SearchStep>,
     events: Batcher,
@@ -1676,13 +1679,14 @@ impl<'a> Turn<'a> {
         parser: ToolParser,
         ports: Ports<'a>,
     ) -> Self {
-        let (mode, grants, rules) = match &request.permission {
+        let (mode, grants, rules, host_commands) = match &request.permission {
             Some(permission) => (
                 permission.mode,
                 permission.grants.clone(),
                 permission.rules.clone(),
+                permission.host_commands,
             ),
-            None => (PermissionMode::Auto, Vec::new(), Vec::new()),
+            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false),
         };
         let steps = request
             .seed
@@ -1732,6 +1736,7 @@ impl<'a> Turn<'a> {
             mode,
             grants,
             rules,
+            host_commands,
             steps,
             events: Batcher::new(BATCH_INTERVAL_MS),
             is_continuation: request.is_continuation,
@@ -2846,6 +2851,7 @@ impl<'a> Turn<'a> {
         } else {
             paths_from_args(args)
         };
+        let host_fallback = self.host_commands && annotations.executes;
         let verdict = decide(&PermissionQuery {
             mode: self.mode,
             tool: name,
@@ -2855,9 +2861,14 @@ impl<'a> Turn<'a> {
             shell,
             rules: &self.rules,
             paths: &paths,
-            host_fallback: false,
+            host_fallback,
         });
-        let remembered = grants_for(name, target.as_deref(), annotations, shell);
+        // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
+        let remembered = if host_fallback {
+            Vec::new()
+        } else {
+            grants_for(name, target.as_deref(), annotations, shell)
+        };
         Checked {
             verdict,
             target,

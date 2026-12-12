@@ -261,19 +261,13 @@ fn call(
 }
 
 impl ToolRuntime for CliTools {
-    /// A tool that is not offered reads as the cautious answer, and is never run anyway. Without the sandbox VM a
-    /// command runs on this computer, so even one that only reads is asked about.
+    /// A tool that is not offered reads as the cautious answer, and is never run anyway.
     fn annotations(&self, name: &str) -> ToolAnnotations {
-        let annotations = self
-            .offered
+        self.offered
             .iter()
             .find(|tool| tool.name() == name)
             .map(|tool| tool.annotations)
-            .unwrap_or_default();
-        ToolAnnotations {
-            outside_sandbox: annotations.executes && self.workspace.vm.is_none(),
-            ..annotations
-        }
+            .unwrap_or_default()
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
