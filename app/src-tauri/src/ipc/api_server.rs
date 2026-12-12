@@ -707,7 +707,7 @@ fn new_key() -> String {
     draggy_api::server::generate_key(&random)
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let mut random = [0u8; 12];
     let _ = getrandom::fill(&mut random);
     random.iter().map(|byte| format!("{byte:02x}")).collect()

@@ -186,6 +186,9 @@ impl Storage {
             for chat_id in &chat_ids {
                 conn.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
                 conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
+                if let Some(chat_id) = chat_id {
+                    crate::queues::delete_rows(conn, chat_id)?;
+                }
             }
             conn.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
             if !chat_ids.is_empty() {

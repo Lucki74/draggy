@@ -2,6 +2,7 @@
 //! Schema changes are additive, so the last Electron release can still open a database this crate wrote.
 
 mod blobs;
+mod chat_writes;
 mod chats;
 mod checkpoints;
 mod export;
@@ -12,6 +13,7 @@ pub use kv::read_value;
 mod metrics;
 mod migrate;
 pub mod onboarding;
+mod queues;
 mod recovery;
 mod research;
 mod schema;
@@ -25,11 +27,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
 
+pub use chat_writes::{ChatMetaPatch, TurnStateSave};
 pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
 pub use import::SessionImportError;
 pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
+pub use queues::StoredQueueItem;
 pub use research::{
     NoteSave, ResearchEventRow, RunHeaderSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave,
     hash_text, retention_days, to_match,

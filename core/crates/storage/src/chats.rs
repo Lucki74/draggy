@@ -215,6 +215,7 @@ impl Storage {
         self.write("deleteChat", |conn| {
             conn.execute("DELETE FROM chats WHERE id = ?1", [id])?;
             conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [id])?;
+            crate::queues::delete_rows(conn, id)?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
         })
@@ -224,6 +225,7 @@ impl Storage {
         self.write("clearChats", |conn| {
             conn.execute("DELETE FROM chats", [])?;
             conn.execute("DELETE FROM message_search", [])?;
+            crate::queues::clear_rows(conn)?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
         })
@@ -323,28 +325,11 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
     let Some(messages) = chat.messages.as_deref() else {
         return Err(StorageError::MessagesMissing);
     };
-    let updated_at = if chat.updated_at.is_nan() || chat.updated_at == 0.0 {
-        now_millis() as f64
-    } else {
-        chat.updated_at
-    };
     let workspace_id = if chat.workspace_id.is_empty() {
         DEFAULT_WORKSPACE_ID
     } else {
         chat.workspace_id.as_str()
     };
-    let compaction = chat
-        .compaction
-        .as_ref()
-        .filter(|value| is_truthy(value))
-        .map(serde_json::to_string)
-        .transpose()?;
-    let plan = chat
-        .plan
-        .as_ref()
-        .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
-        .map(serde_json::to_string)
-        .transpose()?;
     let generation = match &chat.generation {
         Some(value @ Value::Object(_)) => Some(serde_json::to_string(value)?),
         None | Some(Value::Null) => None,
@@ -358,49 +343,96 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
     conn.prepare_cached(UPSERT_CHAT)?.execute(params![
         chat.id,
         chat.title,
-        updated_at,
+        stamp(chat.updated_at),
         chat.is_out_of_context,
-        compaction,
+        compaction_text(chat.compaction.as_ref())?,
         workspace_id,
-        plan,
+        plan_text(chat.plan.as_ref())?,
         chat.pinned,
         generation,
         view
     ])?;
-    conn.execute("DELETE FROM messages WHERE chat_id = ?1", [&chat.id])?;
-    conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [&chat.id])?;
+    replace_messages(conn, blob_dir, chat.id.as_deref(), messages)
+}
 
+/// The time a save is stamped with: the one sent, or now when none was.
+pub(crate) fn stamp(updated_at: f64) -> f64 {
+    if updated_at.is_nan() || updated_at == 0.0 {
+        now_millis() as f64
+    } else {
+        updated_at
+    }
+}
+
+/// A summary is stored only when it is truthy.
+pub(crate) fn compaction_text(compaction: Option<&Value>) -> Result<Option<String>, StorageError> {
+    Ok(compaction
+        .filter(|value| is_truthy(value))
+        .map(serde_json::to_string)
+        .transpose()?)
+}
+
+/// A plan is stored only when it is a list with items; anything else clears it.
+pub(crate) fn plan_text(plan: Option<&Value>) -> Result<Option<String>, StorageError> {
+    Ok(plan
+        .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
+        .map(serde_json::to_string)
+        .transpose()?)
+}
+
+/// Replaces a chat's messages, their attachments and their search rows.
+pub(crate) fn replace_messages(
+    conn: &Connection,
+    blob_dir: &Path,
+    chat_id: Option<&str>,
+    messages: &[Message],
+) -> Result<(), StorageError> {
+    conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;
+    conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
     let mut seen = HashSet::new();
     for (index, message) in messages.iter().enumerate() {
         let id = unique_message_id(&message.id, index, &mut seen);
-        let role = role_value(&message.role)?;
-        let payload = payload_json(message, &id)?;
         let position = i64::try_from(index).unwrap_or(i64::MAX);
-        conn.prepare_cached(INSERT_MESSAGE)?
-            .execute(params![id, chat.id, position, role, payload])?;
-        let row_id = conn.last_insert_rowid();
-
-        for (slot, attachment) in message.attachments.iter().enumerate() {
-            let hash = write_blob(conn, blob_dir, &attachment.content)?;
-            let slot = i64::try_from(slot).unwrap_or(i64::MAX);
-            conn.prepare_cached(INSERT_ATTACHMENT)?.execute(params![
-                row_id,
-                slot,
-                attachment.name,
-                attachment.kind,
-                hash
-            ])?;
-        }
-
-        conn.prepare_cached(INSERT_SEARCH)?
-            .execute(params![chat.id, id, search_body(message)])?;
+        insert_message(conn, blob_dir, chat_id, position, &id, message)?;
     }
+    Ok(())
+}
+
+/// Writes one message row with its attachments and its search row.
+pub(crate) fn insert_message(
+    conn: &Connection,
+    blob_dir: &Path,
+    chat_id: Option<&str>,
+    position: i64,
+    id: &str,
+    message: &Message,
+) -> Result<(), StorageError> {
+    let role = role_value(&message.role)?;
+    let payload = payload_json(message, id)?;
+    conn.prepare_cached(INSERT_MESSAGE)?
+        .execute(params![id, chat_id, position, role, payload])?;
+    let row_id = conn.last_insert_rowid();
+
+    for (slot, attachment) in message.attachments.iter().enumerate() {
+        let hash = write_blob(conn, blob_dir, &attachment.content)?;
+        let slot = i64::try_from(slot).unwrap_or(i64::MAX);
+        conn.prepare_cached(INSERT_ATTACHMENT)?.execute(params![
+            row_id,
+            slot,
+            attachment.name,
+            attachment.kind,
+            hash
+        ])?;
+    }
+
+    conn.prepare_cached(INSERT_SEARCH)?
+        .execute(params![chat_id, id, search_body(message)])?;
     Ok(())
 }
 
 /// The id a message is stored under. A repeat within one chat gets `-<position>` appended until it is unique.
 /// Ids only need to be unique within a chat.
-fn unique_message_id(id: &str, index: usize, seen: &mut HashSet<String>) -> String {
+pub(crate) fn unique_message_id(id: &str, index: usize, seen: &mut HashSet<String>) -> String {
     let mut candidate = id.to_string();
     while seen.contains(&candidate) {
         candidate = format!("{candidate}-{index}");

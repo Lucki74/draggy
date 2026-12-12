@@ -82,7 +82,7 @@ fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Reads check this instead of creating the tables, so looking at a library never writes to the file.
-fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+pub(crate) fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
         [name],

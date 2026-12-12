@@ -1408,6 +1408,32 @@ export interface ChatSession {
   dock?: import("./app/dockLayout").DockLayout;
 }
 
+/** Chat fields the user sets, written without the transcript. A missing field is left as stored; null clears
+ * `view`, `generation` and `plan`. */
+export interface ChatMetaPatch {
+  title?: string;
+  pinned?: boolean;
+  workspaceId?: string;
+  view?: import("./chat/transcriptView").TranscriptView | null;
+  generation?: ChatSession["generation"] | null;
+  plan?: PlanItem[] | null;
+}
+
+/** A queued message as the database keeps it. Attachments are not kept. */
+export interface StoredQueueItem {
+  id: string;
+  content: string;
+  typedText?: string;
+  agent?: AgentTurn;
+}
+
+/** A chat whose stored state changed outside the window: its session, its queue, or both. */
+export interface ChatStateEvent {
+  chatId: string;
+  session?: ChatSession;
+  queue?: StoredQueueItem[];
+}
+
 export type SearchProvider =
   | "auto"
   | "duckduckgo"
@@ -2343,6 +2369,31 @@ declare global {
       chats: {
         /** Makes the chat's own folder if needed, and shows it in the file manager when asked. */
         folder: (chatId: string, open?: boolean) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** Writes only the fields the patch names. `updated` is false when the chat is not stored. */
+        patchMeta: (chatId: string, patch: ChatMetaPatch) => Promise<{ success: boolean; updated?: boolean; error?: string }>;
+        /** Stores a chat unless one with its id is already stored, which is left as it is. */
+        create: (chat: ChatSession) => Promise<{ success: boolean; created?: boolean; error?: string }>;
+        /** Copies a stored chat up to a message into a new chat, as the window's fork does. */
+        fork: (request: { chatId: string; index?: number; messageId?: string; newId: string; title: string }) => Promise<{
+          success: boolean;
+          chat?: ChatSession;
+          /** The wording of the user message the fork started from. */
+          draft?: string | null;
+          error?: string;
+        }>;
+        /** Adds one message after the last. With a workspace, a chat that is not stored yet is created first. */
+        appendMessage: (request: { chatId: string; workspaceId?: string; title?: string; message: Message }) => Promise<{
+          success: boolean;
+          appended?: boolean;
+          error?: string;
+        }>;
+        /** Removes one notice message the user closed, leaving ordinary messages untouched. */
+        dismissNotice: (chatId: string, messageId: string) => Promise<{ success: boolean; removed?: boolean; error?: string }>;
+        /** Every stored queue by chat id. */
+        loadQueues: () => Promise<{ success: boolean; queues?: Record<string, StoredQueueItem[]>; error?: string }>;
+        /** Stores queues kept elsewhere, skipping chats that are gone or already have a stored queue. */
+        importQueues: (queues: Record<string, StoredQueueItem[]>) => Promise<{ success: boolean; imported?: number; error?: string }>;
+        onState: (callback: (event: ChatStateEvent) => void) => () => void;
       };
 
       hooks: {
