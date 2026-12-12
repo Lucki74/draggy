@@ -7031,7 +7031,7 @@ export const translations: Record<string, Record<string, string>> = {
     researchInterruptedBanner: "Исследование «{question}» было прервано.",
     researchResume: "Продолжить",
     researchResumeChat: "Продолжить исследование",
-    researchDiscard: "Отменить",
+    researchDiscard: "Сбросить",
     researchResumeMessage: "Продолжи исследование: {question}",
     citeSource: "Источник {n}",
     citeVerified: "Цитата найдена на странице",

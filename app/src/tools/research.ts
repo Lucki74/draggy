@@ -101,11 +101,11 @@ const addNoteTool: ToolSpec = {
   available: webOn,
   run: async (args, ctx) => {
     if (!liveRun(ctx)) return "TOOL RESULT (add_note): There is no research run. Call start_research first.";
-    await spendCall(ctx);
-    // The quote is checked against the saved page here, not only at finish, so a paraphrase can still be fixed.
+    // Save the note before spending the call, so reaching the source cap or wall budget on the final page never drops its note.
     const note = await addNote(ctx, args);
     if (!note) return "TOOL RESULT (add_note): The note could not be saved. Try again.";
     if ("rejected" in note) return `TOOL RESULT (add_note): ${note.rejected}`;
+    await spendCall(ctx);
     return `TOOL RESULT (add_note): Saved as ${note.kept.id}.${runFooter(ctx)}`;
   },
 };

@@ -189,8 +189,9 @@ function resumePrompt(handle: RunHandle): string {
   const read = view.sources.filter((source) => source.status === "read").length;
   const open = view.questions.filter((question) => question.notes === 0).map((question) => question.text);
   const disputed = view.contradictions?.length ?? 0;
+  const timedOut = handle.status === "gathering" && view.startedAt > 0 && view.wallMs > 0 && Date.now() - view.startedAt >= view.wallMs;
   const next =
-    handle.status === "gathering"
+    handle.status === "gathering" && !timedOut
       ? [
           open.length > 0
             ? `These sub-questions have no notes yet: ${open.join(" / ")}. Search and read for them, and call add_note after each useful page.`
@@ -205,18 +206,17 @@ function resumePrompt(handle: RunHandle): string {
 }
 
 /** Picks up a run the app was closed during, shows it, and returns the prompt that carries the model on.
- * Null when the run cannot be resumed. A plan never approved is approved as drafted, since the user chose Resume. */
+ * Null when the run cannot be resumed or was never approved. */
 export async function resumeRunSession(ctx: RunScreen, runId: string): Promise<string | null> {
   const api = sessionApi();
   if (!api) return null;
   const resumed = await api.resume(runId).catch(swallowed("research", "the run is not resumed", null));
   const handle = adopt(ctx, resumed);
   if (!handle) return null;
-  if (isSettled(handle.status)) {
-    ctx.memo.delete(HANDLE_KEY);
+  if (isSettled(handle.status) || handle.status === "planning") {
+    await detachRun(ctx);
     return null;
   }
-  if (handle.status === "planning" && !(await call(ctx, (session, id) => session.approve(id)))) return null;
   openStep(ctx, handle);
   return resumePrompt(handle);
 }

@@ -791,13 +791,15 @@ fn note_step<S: ResearchStore, C: Clock>(
     session: &mut ResearchSession<S, C>,
     input: &NoteInput,
 ) -> Result<String, ResearchError> {
-    session.spend_call()?;
     Ok(match session.add_note(input)? {
-        Ok(note) => format!(
-            "TOOL RESULT (add_note): Saved as {}.{}",
-            note.id,
-            session.run_footer()
-        ),
+        Ok(note) => {
+            session.spend_call()?;
+            format!(
+                "TOOL RESULT (add_note): Saved as {}.{}",
+                note.id,
+                session.run_footer()
+            )
+        }
         Err(rejection) => format!("TOOL RESULT (add_note): {}", rejection.message()),
     })
 }

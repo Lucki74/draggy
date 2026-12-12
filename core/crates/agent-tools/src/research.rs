@@ -228,13 +228,16 @@ where
             return "TOOL RESULT (add_note): There is no research run. Call start_research first."
                 .to_owned();
         };
-        logged("spend", session.spend_call());
         match session.add_note(&NoteInput::from_args(args)) {
-            Ok(Ok(note)) => format!(
-                "TOOL RESULT (add_note): Saved as {}.{}",
-                note.id,
-                Self::footer(session)
-            ),
+            Ok(Ok(note)) => {
+                // Spend after keeping the note so hitting the source cap or wall budget on the final page never drops its note.
+                logged("spend", session.spend_call());
+                format!(
+                    "TOOL RESULT (add_note): Saved as {}.{}",
+                    note.id,
+                    Self::footer(session)
+                )
+            }
             Ok(Err(rejection)) => format!("TOOL RESULT (add_note): {}", rejection.message()),
             Err(error) => format!("TOOL ERROR (add_note): The note could not be saved: {error}"),
         }

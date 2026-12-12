@@ -1719,6 +1719,7 @@ ${report}` });
       if (signal.aborted) continue;
       if (budgetStop) {
         logAgentStep("budget_stop", { loops: loopCount }, correlationId);
+        await detachRun(toolContext);
         finishIncompleteSteps();
         host.onPatch(combine("", ""));
         return {

@@ -12,12 +12,18 @@ export function useResumableResearch(when?: unknown): { runs: RunSummary[]; disc
   const refresh = useCallback(() => {
     window.draggy?.research
       ?.resumable()
-      .then((result) => setRuns(result?.runs ?? []))
+      .then((result) => setRuns((result?.runs ?? []).filter((run) => run.status !== "planning")))
       .catch(swallowedCall);
   }, []);
 
   useEffect(refresh, [refresh, when]);
-  useEffect(() => window.draggy?.research?.onRunUpdated(refresh), [refresh]);
+  useEffect(
+    () =>
+      window.draggy?.research?.onRunUpdated((event) => {
+        if (event.status === "done" || event.status === "cancelled") refresh();
+      }),
+    [refresh],
+  );
 
   // Cancelling keeps the run's notes in the library as a cancelled run; the push it sends refreshes the list.
   const discard = useCallback(
