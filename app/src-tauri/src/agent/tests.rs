@@ -1,8 +1,9 @@
 //! Whole turns through `Runs` against a scripted gateway: the real model client, engine, host, prompts and tool
 //! registry, with the gateway's answers written out as llama-server's SSE frames.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use draggy_agent::effort::Effort;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::skills::{LoadedSkill, SkillReader};
-use draggy_agent::subagent::SubagentConfig;
+use draggy_agent::subagent::{SubagentConfig, SubagentStatus, SubagentStepState};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::plan::PlanGroup;
@@ -24,7 +25,8 @@ use super::events::{AgentEvent, EventBody, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost};
 use super::model::GatewayModelClient;
 use super::prompts::UserReply;
-use super::tools::AskUserGroup;
+use super::subagent::{BuildChild, ChildParts, Children};
+use super::tools::{AskUserGroup, SubagentSpecGroup};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
 
@@ -39,12 +41,18 @@ pub(super) enum Answer {
     Hang(Vec<String>),
     /// A refusal with this status and body.
     Refuse(u16, String),
+    /// This answer once the flag is set, so a test can act while the request is in flight.
+    After(Arc<AtomicBool>, Box<Answer>),
 }
+
+type Routes = Vec<(String, VecDeque<Answer>)>;
 
 /// A gateway that answers each request with the next scripted answer and keeps every body it was sent.
 #[derive(Clone, Default)]
 pub(super) struct Gateway {
     answers: Arc<Mutex<VecDeque<Answer>>>,
+    /// Answers for the turns whose first user message holds the key, such as a child's task.
+    routes: Arc<Mutex<Routes>>,
     pub bodies: Arc<Mutex<Vec<Value>>>,
     /// Set when a hanging stream saw its reader go.
     pub left: Arc<Mutex<Option<Instant>>>,
@@ -58,6 +66,35 @@ impl Gateway {
         }
     }
 
+    pub fn with_route(self, key: &str, answers: Vec<Answer>) -> Self {
+        self.routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key.to_owned(), answers.into()));
+        self
+    }
+
+    /// The bodies of the turns whose first user message holds `key`.
+    pub fn bodies_for(&self, key: &str) -> Vec<Value> {
+        self.bodies()
+            .into_iter()
+            .filter(|body| first_user(body).contains(key))
+            .collect()
+    }
+
+    fn next_answer(&self, body: &Value) -> Option<Answer> {
+        let first = first_user(body);
+        let mut routes = self.routes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, answers)) = routes.iter_mut().find(|(key, _)| first.contains(key)) {
+            return answers.pop_front();
+        }
+        drop(routes);
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+    }
+
     pub fn bodies(&self) -> Vec<Value> {
         self.bodies
             .lock()
@@ -68,22 +105,25 @@ impl Gateway {
     pub fn serve(&self) -> Serve {
         let gateway = self.clone();
         Arc::new(move |request, _port, sink, gone| {
-            let body = serde_json::from_str(&request.body).unwrap_or(Value::Null);
+            let body: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
+            let mut next = gateway.next_answer(&body);
             gateway
                 .bodies
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(body);
-            let next = gateway
-                .answers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop_front();
+            while let Some(Answer::After(flag, answer)) = next {
+                let started = Instant::now();
+                while !flag.load(Ordering::SeqCst) && !gone() && started.elapsed() < WAIT {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                next = Some(*answer);
+            }
             let (status, pieces, hang) = match next {
                 Some(Answer::Stream(pieces)) => (200, pieces, false),
                 Some(Answer::Hang(pieces)) => (200, pieces, true),
                 Some(Answer::Refuse(status, body)) => (status, vec![body], false),
-                None => {
+                Some(Answer::After(..)) | None => {
                     return Err(TransportError {
                         message: "no answer scripted".to_owned(),
                         cause_message: None,
@@ -109,6 +149,17 @@ impl Gateway {
             Ok(())
         })
     }
+}
+
+/// The text of the first user message a body sends, where a child's task is.
+fn first_user(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|message| message["role"] == "user")
+        .map(|message| message["content"].to_string())
+        .unwrap_or_default()
 }
 
 pub(super) fn no_port() -> EnginePort {
@@ -177,6 +228,7 @@ fn registry(run: Option<&RunContext>, root: &Path) -> ToolRegistry {
     ToolRegistry::new()
         .with_group(PlanGroup::new())
         .with_group(AskUserGroup::new(ask_run, false))
+        .with_group(SubagentSpecGroup::default())
         .with_group(FilesGroup::new(WorkspaceContext::new(
             root.to_path_buf(),
             runtime,
@@ -263,16 +315,43 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
 
 /// The run's real parts over the scripted gateway. `browser` marks the run as one that drove the browser.
 fn build(gateway: &Gateway, root: &Path, browser: bool) -> BuildParts {
+    build_with(gateway, root, browser, child_parts(gateway, root))
+}
+
+fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChild) -> BuildParts {
     let serve = gateway.serve();
     let root = root.to_path_buf();
     Box::new(move |run: &RunContext| {
-        run.browser_used
-            .store(browser, std::sync::atomic::Ordering::SeqCst);
-        parts(run, serve, &root)
+        run.browser_used.store(browser, Ordering::SeqCst);
+        parts(run, serve, &root, children)
     })
 }
 
-fn parts(run: &RunContext, serve: Serve, root: &Path) -> TurnParts {
+/// A child's real parts over the same gateway: plan, `ask_user` and the subagent tool too, which the host must hide.
+fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
+    let serve = gateway.serve();
+    let root = root.to_path_buf();
+    Arc::new(move |run: &RunContext| ChildParts {
+        model: Box::new(GatewayModelClient {
+            serve: Arc::clone(&serve),
+            port: no_port(),
+            cancel: run.cancel.clone(),
+            sampling: serde_json::Map::new(),
+        }),
+        engine: Box::new(AppEngine {
+            windows: Arc::clone(&run.windows),
+            local: Box::new(NoLocal),
+            serve: Arc::clone(&serve),
+            port: no_port(),
+            cancel: run.cancel.clone(),
+        }),
+        skills: Box::new(NoSkills),
+        tools: registry(Some(run), &root),
+        refs: Box::new(AppMessageRefs),
+    })
+}
+
+fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> TurnParts {
     TurnParts {
         model: Box::new(GatewayModelClient {
             serve: Arc::clone(&serve),
@@ -298,6 +377,12 @@ fn parts(run: &RunContext, serve: Serve, root: &Path) -> TurnParts {
             plan: None,
         }),
         refs: Box::new(AppMessageRefs),
+        children: Some(Children {
+            build: children,
+            text: AppText::default(),
+            unattended: false,
+            profiles: HashMap::new(),
+        }),
     }
 }
 
@@ -346,8 +431,36 @@ impl Harness {
             .expect("started");
     }
 
+    /// Starts run `number` in its own chat, opened by `Parent <number>` so the gateway can route its answers.
+    fn start_parent(
+        &self,
+        number: u32,
+        gateway: &Gateway,
+        mode: PermissionMode,
+        children: BuildChild,
+    ) {
+        let mut request = turn_request(self.folder.path(), mode);
+        request.messages[0].content = format!("Parent {number}");
+        request.subagent.settings.concurrency = 1;
+        request.subagent.open_groups = vec!["files".to_owned()];
+        let parts = build_with(gateway, self.folder.path(), false, children);
+        self.runs
+            .start(
+                &format!("run-{number}"),
+                &format!("chat-{number}"),
+                request,
+                parts,
+            )
+            .expect("started");
+    }
+
     /// The first event that `matches`, waiting for it.
     fn wait_for(&self, matches: impl Fn(&EventBody) -> bool) -> AgentEvent {
+        self.wait_event(|event| matches(&event.body))
+    }
+
+    /// The first event of any run that `matches`, waiting for it.
+    fn wait_event(&self, matches: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
         let started = Instant::now();
         loop {
             let found = self
@@ -356,7 +469,7 @@ impl Harness {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .iter()
-                .find(|event| matches(&event.body))
+                .find(|event| matches(event))
                 .cloned();
             if let Some(event) = found {
                 return event;
@@ -382,8 +495,17 @@ impl Harness {
 
     /// How the run ended: its result, or the failure's words.
     fn ended(&self) -> Result<super::events::TurnResult, String> {
-        let event =
-            self.wait_for(|body| matches!(body, EventBody::Done { .. } | EventBody::Failed { .. }));
+        self.ended_run("run-1")
+    }
+
+    fn ended_run(&self, run_id: &str) -> Result<super::events::TurnResult, String> {
+        let event = self.wait_event(|event| {
+            event.run_id == run_id
+                && matches!(
+                    event.body,
+                    EventBody::Done { .. } | EventBody::Failed { .. }
+                )
+        });
         match event.body {
             EventBody::Done { result } => Ok(*result),
             EventBody::Failed { message } => Err(message),
@@ -613,4 +735,504 @@ fn a_turn_that_panics_still_ends() {
         "The turn stopped on an internal error."
     );
     assert!(!harness.runs.is_running("chat-1"));
+}
+
+/// A reply that starts a child on `task`, which may edit when `edits` is set.
+fn spawn_call(id: &str, task: &str, edits: bool) -> Answer {
+    call_reply(
+        id,
+        "run_subagent",
+        &json!({"task": task, "label": task, "allow_edits": edits}),
+    )
+}
+
+/// The subagent card a batch of steps carries, by its step id.
+fn card_of(body: &EventBody) -> Option<(String, SubagentStepState)> {
+    let (EventBody::Patch { steps, .. } | EventBody::Steps { steps }) = body else {
+        return None;
+    };
+    steps
+        .iter()
+        .find_map(|step| Some((step.id.clone()?, step.subagent()?)))
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < WAIT, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Harness {
+    /// Run `run_id`'s subagent card once it shows `status`.
+    fn card(&self, run_id: &str, status: SubagentStatus) -> (String, SubagentStepState) {
+        let event = self.wait_event(|event| {
+            event.run_id == run_id
+                && card_of(&event.body).is_some_and(|(_, card)| card.status == status)
+        });
+        card_of(&event.body).expect("card")
+    }
+
+    /// Answers the approval run `run_id` waits on for `tool`, and returns its id.
+    fn approval_for(&self, run_id: &str, tool: &str) -> String {
+        let event = self.wait_event(|event| {
+            event.run_id == run_id
+                && matches!(&event.body, EventBody::Approval { tool: asked, .. } if asked == tool)
+        });
+        let EventBody::Approval { id, .. } = event.body else {
+            unreachable!()
+        };
+        id
+    }
+
+    /// Nothing is left behind once every run ended: no slot, no child and no open question.
+    fn assert_settled(&self) {
+        wait_until(|| self.runs.slots.counts() == (0, 0));
+        assert!(self.runs.subagents.is_empty());
+        assert!(self.runs.prompts.is_empty());
+    }
+}
+
+/// The card a finished turn ends with.
+fn final_card(result: &super::events::TurnResult) -> SubagentStepState {
+    result
+        .steps
+        .iter()
+        .find_map(|step| step.subagent())
+        .expect("a subagent card")
+}
+
+#[test]
+fn readers_overlap_up_to_the_limit_and_an_editor_runs_alone() {
+    use std::sync::mpsc;
+
+    let pool = Arc::new(super::subagent::SlotPool::default());
+    let (started_tx, started) = mpsc::channel::<&'static str>();
+    let mut releases = HashMap::new();
+    let mut threads = Vec::new();
+    for (name, read_only) in [
+        ("reader-1", true),
+        ("reader-2", true),
+        ("reader-3", true),
+        ("editor", false),
+    ] {
+        let (release_tx, release) = mpsc::channel::<()>();
+        releases.insert(name, release_tx);
+        let shared = Arc::clone(&pool);
+        let started_tx = started_tx.clone();
+        threads.push(std::thread::spawn(move || {
+            let slot = shared
+                .acquire(read_only, 2, &CancelSignal::new())
+                .expect("slot");
+            started_tx.send(name).expect("started");
+            release.recv().expect("release");
+            drop(slot);
+        }));
+        // Each queues before the next starts, so the line keeps this order.
+        let queued = threads.len();
+        wait_until(|| {
+            let (running, waiting) = pool.counts();
+            running + waiting == queued
+        });
+    }
+    let next = || started.recv_timeout(WAIT).expect("a child started");
+    let quiet = || started.recv_timeout(Duration::from_millis(100)).is_err();
+    let mut first = [next(), next()];
+    first.sort_unstable();
+    assert_eq!(first, ["reader-1", "reader-2"]);
+    assert!(quiet(), "a third reader waits for the limit");
+    assert_eq!(pool.counts(), (2, 2));
+    releases["reader-1"].send(()).expect("release");
+    assert_eq!(next(), "reader-3");
+    releases["reader-2"].send(()).expect("release");
+    assert!(quiet(), "the editor waits for every reader");
+    assert_eq!(pool.counts(), (1, 1));
+    releases["reader-3"].send(()).expect("release");
+    assert_eq!(next(), "editor");
+    assert_eq!(pool.counts(), (1, 0));
+    releases["editor"].send(()).expect("release");
+    for thread in threads {
+        thread.join().expect("thread");
+    }
+    assert_eq!(pool.counts(), (0, 0));
+}
+
+#[test]
+fn stopping_a_queued_subagent_settles_it_at_once() {
+    let harness = Harness::new();
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![spawn_call("p1", "Task one", false), text_reply("One done.")],
+        )
+        .with_route(
+            "Parent 2",
+            vec![spawn_call("p2", "Task two", false), text_reply("Two done.")],
+        )
+        .with_route("Task one", vec![Answer::Hang(Vec::new())]);
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Auto, Arc::clone(&children));
+    harness.card("run-1", SubagentStatus::Running);
+    harness.start_parent(2, &gateway, PermissionMode::Auto, children);
+    let (step_id, _) = harness.card("run-2", SubagentStatus::Queued);
+    wait_until(|| harness.runs.slots.counts() == (1, 1));
+
+    let stopped = Instant::now();
+    assert!(harness.runs.stop_subagent(&step_id));
+    let result = harness.ended_run("run-2").expect("done");
+    assert!(
+        stopped.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        stopped.elapsed()
+    );
+    assert_eq!(result.content.trim(), "Two done.");
+    let card = final_card(&result);
+    assert_eq!(card.status, SubagentStatus::Stopped);
+    assert_eq!(
+        card.summary.as_deref(),
+        Some("The subagent was stopped before it started.")
+    );
+    let told = tool_messages(&gateway.bodies_for("Parent 2")[1]);
+    assert!(
+        told[0].contains("Subagent stopped after 0 tool calls"),
+        "{told:?}"
+    );
+    // The other chat's child still runs in its slot.
+    assert!(harness.runs.is_running("chat-1"));
+    assert_eq!(harness.runs.slots.counts(), (1, 0));
+    assert!(!harness.runs.stop_subagent(&step_id));
+
+    assert!(harness.runs.abort("chat-1"));
+    assert!(harness.ended_run("run-1").expect("done").aborted);
+    harness.assert_settled();
+}
+
+#[test]
+fn stopping_a_parent_stops_its_queued_and_running_children() {
+    let harness = Harness::new();
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![spawn_call("p1", "Task one", true), text_reply("Never.")],
+        )
+        .with_route(
+            "Parent 2",
+            vec![spawn_call("p2", "Task two", false), text_reply("Never.")],
+        )
+        .with_route(
+            "Task one",
+            vec![call_reply(
+                "w1",
+                "write_file",
+                &json!({"path": "out.txt", "content": "hi"}),
+            )],
+        );
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Ask, Arc::clone(&children));
+    let spawn = harness.approval_for("run-1", "run_subagent");
+    assert!(
+        harness
+            .runs
+            .prompts
+            .resolve_approval(&spawn, ApprovalAnswer::Once)
+    );
+    // The child's question shows on the parent's run, under an id of its own.
+    let write = harness.approval_for("run-1", "write_file");
+    assert!(write.starts_with("run-1-sub-run-1-"), "{write}");
+    harness.start_parent(2, &gateway, PermissionMode::Auto, children);
+    harness.card("run-2", SubagentStatus::Queued);
+    wait_until(|| harness.runs.slots.counts() == (1, 1));
+
+    let stopped = Instant::now();
+    assert!(harness.runs.abort("chat-1"));
+    assert!(harness.runs.abort("chat-2"));
+    for run_id in ["run-1", "run-2"] {
+        let result = harness.ended_run(run_id).expect("done");
+        assert!(result.aborted, "{run_id}");
+    }
+    assert!(
+        stopped.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        stopped.elapsed()
+    );
+    harness.assert_settled();
+    assert!(
+        !harness
+            .runs
+            .prompts
+            .resolve_approval(&write, ApprovalAnswer::Once)
+    );
+    assert!(!harness.folder.path().join("out.txt").exists());
+}
+
+#[test]
+fn stopping_one_child_closes_its_approval_and_the_parent_goes_on() {
+    let harness = Harness::new();
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Task one", true),
+                text_reply("Parent done."),
+            ],
+        )
+        .with_route(
+            "Task one",
+            vec![call_reply(
+                "w1",
+                "write_file",
+                &json!({"path": "out.txt", "content": "hi"}),
+            )],
+        );
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Ask, children);
+    let spawn = harness.approval_for("run-1", "run_subagent");
+    assert!(
+        harness
+            .runs
+            .prompts
+            .resolve_approval(&spawn, ApprovalAnswer::Once)
+    );
+    let write = harness.approval_for("run-1", "write_file");
+    let (step_id, _) = harness.card("run-1", SubagentStatus::Running);
+    assert!(harness.runs.stop_subagent(&step_id));
+    let result = harness.ended_run("run-1").expect("done");
+    assert!(!result.aborted);
+    assert_eq!(result.content.trim(), "Parent done.");
+    assert_eq!(final_card(&result).status, SubagentStatus::Stopped);
+    let told = tool_messages(&gateway.bodies_for("Parent 1")[1]);
+    assert!(told[0].contains("Subagent stopped"), "{told:?}");
+    harness.assert_settled();
+    assert!(
+        !harness
+            .runs
+            .prompts
+            .resolve_approval(&write, ApprovalAnswer::Once)
+    );
+    assert!(!harness.folder.path().join("out.txt").exists());
+}
+
+#[test]
+fn a_child_that_panics_fails_and_gives_its_slot_back() {
+    let harness = Harness::new();
+    let gateway = Gateway::default().with_route(
+        "Parent 1",
+        vec![
+            spawn_call("p1", "Task one", false),
+            text_reply("After the panic."),
+        ],
+    );
+    let broken: BuildChild = Arc::new(|_: &RunContext| -> ChildParts { panic!("a broken child") });
+    harness.start_parent(1, &gateway, PermissionMode::Auto, broken);
+    let result = harness.ended_run("run-1").expect("done");
+    assert_eq!(result.content.trim(), "After the panic.");
+    let card = final_card(&result);
+    assert_eq!(card.status, SubagentStatus::Failed);
+    assert_eq!(
+        card.summary.as_deref(),
+        Some("The subagent failed: it stopped on an internal error.")
+    );
+    assert!(
+        harness
+            .events()
+            .iter()
+            .any(|body| matches!(body, EventBody::ChildRun { active: false, .. }))
+    );
+    harness.assert_settled();
+}
+
+/// The recorded life of one subagent, which `subagentCoreEvents.test.tsx` plays through the window's bridge.
+const RECORDING: &str = "../../shared/fixtures/agentevents/subagent.json";
+
+/// What the window acts on for a subagent, without the timings and batch edges that change between runs: each step
+/// snapshot keeps the card and its settled steps, and a repeat of the event before it is dropped.
+fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
+    let mut kept: Vec<Value> = Vec::new();
+    for event in events {
+        let mut sent = serde_json::to_value(event).expect("json");
+        match &event.body {
+            EventBody::Patch { .. } | EventBody::Steps { .. } => {
+                let cards = settled_cards(&sent["steps"]);
+                if cards.is_empty() {
+                    continue;
+                }
+                sent = json!({"runId": sent["runId"], "chatId": sent["chatId"], "type": "steps", "steps": cards});
+            }
+            EventBody::Done { .. } => {
+                sent["result"]["metrics"] = Value::Null;
+                sent["result"]["steps"] = json!(settled_cards(&sent["result"]["steps"]));
+            }
+            EventBody::SubagentState { .. } | EventBody::ChildRun { .. } => {}
+            _ => continue,
+        }
+        if kept.last() != Some(&sent) {
+            kept.push(sent);
+        }
+    }
+    kept
+}
+
+fn settled_cards(steps: &Value) -> Vec<Value> {
+    let mut cards: Vec<Value> = steps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| step["type"] == "subagent")
+        .cloned()
+        .collect();
+    for card in &mut cards {
+        if let Some(nested) = card["subagent"]["steps"].as_array_mut() {
+            nested.retain(|step| step["isComplete"] == true);
+        }
+    }
+    cards
+}
+
+#[test]
+fn a_subagent_life_reads_as_the_window_expects() {
+    let harness = Harness::new();
+    std::fs::write(harness.folder.path().join("notes.txt"), "the port is 8080").expect("notes");
+    let asked = Arc::new(AtomicBool::new(false));
+    let answer: String = (1..=170)
+        .map(|line| format!("Port {} serves build {}.\n", 8000 + line * 7, line * line))
+        .collect();
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Find the port", false),
+                text_reply("All done."),
+            ],
+        )
+        .with_route(
+            "Find the port",
+            vec![
+                Answer::After(
+                    Arc::clone(&asked),
+                    Box::new(call_reply("r1", "read_file", &json!({"path": "notes.txt"}))),
+                ),
+                text_reply(&answer),
+            ],
+        );
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Auto, children);
+    let (step_id, _) = harness.card("run-1", SubagentStatus::Running);
+    // Sent while the child's first request is out, so it reaches the next one.
+    assert!(
+        harness
+            .runs
+            .message_subagent(&step_id, "  Also check the host.  ")
+    );
+    assert!(!harness.runs.message_subagent(&step_id, "   "));
+    asked.store(true, Ordering::SeqCst);
+    let result = harness.ended_run("run-1").expect("done");
+    assert!(!harness.runs.message_subagent(&step_id, "Too late."));
+    harness.assert_settled();
+
+    let card = final_card(&result);
+    assert_eq!(card.status, SubagentStatus::Done);
+    assert!(
+        card.summary
+            .as_deref()
+            .is_some_and(|summary| summary.ends_with("[summary cut]")),
+        "{card:?}"
+    );
+    assert_eq!(card.reply.as_deref(), Some(answer.trim()));
+    assert!(card.steps.iter().any(|step| {
+        step.kind == "steer"
+            && step.content.as_deref() == Some("Also check the host.")
+            && step
+                .id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("run-1-sub-run-1-"))
+    }));
+    let child_asked = gateway.bodies_for("Find the port");
+    assert!(child_asked[1].to_string().contains("Also check the host."));
+    assert!(
+        child_asked[0]["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().all(|tool| {
+                let name = tool["function"]["name"].as_str().unwrap_or_default();
+                !["run_subagent", "update_plan", "ask_user", "write_file"].contains(&name)
+            })),
+        "a read-only child gets only its own groups' read-only tools"
+    );
+
+    let recording = json!({
+        "area": "agentEvents",
+        "description": "The agent:event payloads of one subagent's life, as the Rust host sends them. Written by `a_subagent_life_reads_as_the_window_expects` with DRAGGY_WRITE_FIXTURES=1.",
+        "cases": [{
+            "name": "a read-only child is messaged while it runs and answers past the summary cap",
+            "expected": subagent_recording(&harness.sink.taken()),
+        }],
+    });
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDING);
+    if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
+        std::fs::write(&path, text).expect("fixture written");
+    }
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
+    assert_eq!(saved, recording);
+}
+
+#[test]
+fn a_parent_that_panics_stops_its_running_child() {
+    use draggy_agent::agent_loop::Permission;
+    use draggy_agent::subagent::{ChildRunSpec, SubagentHost};
+
+    let harness = Harness::new();
+    let gateway = Gateway::default().with_route("Task one", vec![Answer::Hang(Vec::new())]);
+    let child_cancel = Arc::new(Mutex::new(None));
+    let real = child_parts(&gateway, harness.folder.path());
+    let kept = Arc::clone(&child_cancel);
+    let build: BuildChild = Arc::new(move |run: &RunContext| {
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(run.cancel.clone());
+        real(run)
+    });
+    let request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    let mut host = super::subagent::AppSubagentHost {
+        run: test_context(),
+        slots: Arc::clone(&harness.runs.slots),
+        subagents: Arc::clone(&harness.runs.subagents),
+        children: Children {
+            build,
+            text: AppText::default(),
+            unattended: false,
+            profiles: HashMap::new(),
+        },
+        request: &request,
+    };
+    let spec = ChildRunSpec {
+        step_id: "s1".to_owned(),
+        task: "Task one".to_owned(),
+        label: "Task one".to_owned(),
+        groups: vec!["files".to_owned()],
+        read_only: false,
+        read_only_tools: false,
+        model: MODEL.to_owned(),
+        parent_model: MODEL.to_owned(),
+        slots: 1,
+        loop_limit: 4,
+        permission: Permission {
+            mode: PermissionMode::Auto,
+            grants: Vec::new(),
+            rules: Vec::new(),
+            host_commands: false,
+        },
+        cancel: CancelSignal::new(),
+        parent_spent: None,
+    };
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        host.run(spec, &mut |_| panic!("a broken parent"))
+    }));
+    assert!(unwound.is_err());
+    let cancel = child_cancel
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .expect("the child started");
+    assert!(cancel.is_aborted(), "the orphaned child keeps running");
+    harness.assert_settled();
 }

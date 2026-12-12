@@ -84,6 +84,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),
       answer: (payload) => ipc.invoke("agent:answer", payload),
+      stopSubagent: (payload) => ipc.invoke("agent:subagent-stop", payload),
+      messageSubagent: (payload) => ipc.invoke("agent:subagent-message", payload),
       onEvent: (callback) => subscribe("agent:event", callback),
     },
     telegram: {
