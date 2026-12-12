@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Block, Button, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
+import { Badge, Block, Button, ConfirmDialog, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
 import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import InstructionsEditor from "./InstructionsEditor";
@@ -16,6 +16,14 @@ import { modelKey, modelOptions, resolveChoice, splitModelKey, voiceOptions, typ
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
 import { logSwallow, swallowed } from "../logger";
+import {
+  cancelBrowserDriver,
+  installBrowserDriver,
+  refreshBrowserDriver,
+  removeBrowserDriver,
+  useBrowserDriver,
+  type BrowserDriverFailure,
+} from "../app/browserDriver";
 
 type Translate = (key: string) => string;
 
@@ -50,6 +58,82 @@ function TrustedSites({ t }: { t: Translate }) {
         ))}
       </div>
     </Row>
+  );
+}
+
+const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
+
+const FAILURE_TEXT: Record<BrowserDriverFailure, string> = {
+  offline: "agentBrowserOffline",
+  checksum: "agentBrowserChecksum",
+  http: "agentBrowserFailed",
+  busy: "agentBrowserFailed",
+  failed: "agentBrowserFailed",
+};
+
+/** Chrome for Testing for the agent's browser tools on macOS and Linux. Windows drives WebView2, so it has no row. */
+function AgentBrowserRow({ t }: { t: Translate }) {
+  const { status, installing, progress, failure } = useBrowserDriver();
+  const [asking, setAsking] = useState<"install" | "remove" | null>(null);
+  useEffect(() => void refreshBrowserDriver(), []);
+  if (status.state === "loading" || (status.state === "ready" && status.engine === "webview2")) return null;
+
+  let description: string;
+  let action: React.ReactNode = null;
+  if (installing || status.state === "installing") {
+    const percent = progress && progress.total > 0 ? Math.floor((progress.received / progress.total) * 100) : 0;
+    description = t(progress?.phase === "extract" ? "agentBrowserUnpacking" : "agentBrowserDownloading").replace("{percent}", String(percent));
+    action = <Button onClick={() => void cancelBrowserDriver()}>{t("cancel")}</Button>;
+  } else if (status.state === "ready") {
+    description = `Chrome for Testing ${status.version ?? ""}`.trim();
+    action = (
+      <div className="flex items-center gap-2">
+        <Badge>{t("agentBrowserReady")}</Badge>
+        <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>
+      </div>
+    );
+  } else if (status.state === "missing") {
+    description = failure ? t(FAILURE_TEXT[failure]) : t("agentBrowserMissing").replace("{size}", megabytes(status.bytes));
+    action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
+  } else {
+    description = t("agentBrowserUnavailable");
+  }
+
+  return (
+    <>
+      <Row label={t("agentBrowser")} description={description}>
+        {action}
+      </Row>
+      {asking === "install" && status.state === "missing" && (
+        <ConfirmDialog
+          title={t("agentBrowserConfirmTitle")}
+          body={t("agentBrowserConfirmBody")
+            .replace("{version}", status.version)
+            .replace("{size}", megabytes(status.bytes))}
+          confirmLabel={t("agentBrowserDownload")}
+          cancelLabel={t("cancel")}
+          tone="primary"
+          onConfirm={() => {
+            setAsking(null);
+            void installBrowserDriver();
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+      {asking === "remove" && (
+        <ConfirmDialog
+          title={t("agentBrowserRemoveTitle")}
+          body={t("agentBrowserRemoveBody")}
+          confirmLabel={t("remove")}
+          cancelLabel={t("cancel")}
+          onConfirm={() => {
+            setAsking(null);
+            void removeBrowserDriver();
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -115,6 +199,7 @@ export function ChatPreferencesPage({
             onChange={(webMode) => onUpdate({ webMode })}
           />
         </Row>
+        <AgentBrowserRow t={t} />
         <Row label={t("browserActions")} description={t("browserActionsHint")}>
           <Toggle label={t("browserActions")} checked={settings.browserActions !== false} onChange={(browserActions) => onUpdate({ browserActions })} />
         </Row>

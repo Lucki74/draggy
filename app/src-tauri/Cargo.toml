@@ -60,6 +60,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-util = "0.7"
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
 tauri-plugin-updater = "2.14"

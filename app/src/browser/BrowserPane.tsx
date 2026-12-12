@@ -81,7 +81,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
             </p>
             <button
               type="button"
-              onClick={() => window.draggy?.browserNavigate(page.url)}
+              onClick={() => void window.draggy?.browserBar.action("navigate", page.url)}
               className="h-7 rounded-pill bg-surface-raised px-3 text-[0.75rem] font-medium text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-base focus-visible:ring-2 focus-visible:ring-focus"
             >
               {t("browserRetry")}

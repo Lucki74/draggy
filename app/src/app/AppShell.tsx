@@ -98,6 +98,7 @@ import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
+import { browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 
@@ -157,22 +158,9 @@ export default function AppShell({
   });
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [libraryReady, setLibraryReady] = useState(false);
-  // Only Windows has a browser pane driver for now. The user agent answers at once and the main process confirms.
-  const [browserAvailable, setBrowserAvailable] = useState(
-    () => typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent),
-  );
-  useEffect(() => {
-    let cancelled = false;
-    window.draggy
-      ?.browserAvailable?.()
-      .then((reply) => {
-        if (!cancelled) setBrowserAvailable(reply.available);
-      })
-      .catch(swallowed("app", "the main process already logged this call"));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
+  const browserAvailable = browserDriverReady(useBrowserDriver().status);
+  useEffect(() => void refreshBrowserDriver(), []);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
   const watchingRef = useRef<string | null>(null);

@@ -175,6 +175,11 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "Stop and ask the user what they want next. Do not retry the step unless they say so.",
     ),
     (
+        "driver_not_installed",
+        "The agent's browser is not set up on this computer.",
+        "Tell the user to set up the agent browser in Settings, Chat, then try again.",
+    ),
+    (
         "unknown",
         "The browser step failed.",
         "Call browser_get_elements to see the page, then retry.",
