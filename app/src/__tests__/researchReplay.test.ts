@@ -3,9 +3,18 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORPUS_DIR, loadCorpus, readPage, replayApi, search } from "../../scripts/research-bench/replay.mjs";
-import { citationPrecision, citationRecall, parseAnswer, parseVerdict } from "../../scripts/research-bench/metrics.mjs";
+import {
+  citationPrecision,
+  citationRecall,
+  parseAnswer,
+  parseVerdict,
+  pipelineCitationPrecision,
+} from "../../scripts/research-bench/metrics.mjs";
+import { runPipelineQuestion, type PipelineChat, type PipelineTools } from "../../scripts/research-bench/pipeline.mjs";
 import { registerBuiltinTools } from "../tools/builtin";
-import { resetRegistry, runTool } from "../tools/registry";
+import { registerResearchTools } from "../tools/research";
+import { resetRegistry, runTool, toolDefinitions } from "../tools/registry";
+import { activeRun, gatherNudge } from "../research/session";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 
 type Multihop = {
@@ -180,8 +189,90 @@ describe("research bench metrics", () => {
     expect(citationRecall("It is five. It changed in 4.0.0 [1].")).toEqual({ cited: 1, total: 2 });
   });
 
+  it("count note ids as citations and check each cited note's quote against its page", () => {
+    expect(citationRecall("It is five [n1]. It changed in 4.0.0.")).toEqual({ cited: 1, total: 2 });
+    const run = {
+      notes: [
+        { id: "n1", sourceId: "s1", quote: "The default max_retries is 5." },
+        { id: "n2", sourceId: "s1", quote: "Brindle retries five times unless told otherwise." },
+      ],
+      sources: [{ id: "s1", url: "https://docs.brindle.example/4.x/retries" }],
+    };
+    expect(pipelineCitationPrecision("Five [n1], set in 4.0 [n2], see [n99] and again [n1].", run, corpus)).toEqual({
+      supported: 1,
+      total: 3,
+      sources: 1,
+    });
+  });
+
   it("read a grader verdict and treat anything else as incorrect", () => {
     expect(parseVerdict('{"verdict": "correct", "covered": null, "reason": "same"}')).toBe("correct");
     expect(parseVerdict("no idea")).toBe("incorrect");
+  });
+});
+
+describe("research bench pipeline mode", () => {
+  const tools = {
+    registerBuiltinTools,
+    registerResearchTools,
+    resetRegistry,
+    toolDefinitions,
+    runTool,
+    activeRun,
+    gatherNudge,
+  } as unknown as PipelineTools;
+  const m04 = multihop.find((entry) => entry.id === "m04")!;
+  const RETRIES = "https://docs.brindle.example/4.x/retries";
+
+  /** A model that follows a script, one reply per request: a tool call, or text when the entry is a string. */
+  function scripted(steps: (string | [string, Record<string, unknown>])[]) {
+    const requests: Parameters<PipelineChat>[0][] = [];
+    const chat: PipelineChat = async (body) => {
+      requests.push({ ...body, messages: [...body.messages] });
+      const step = steps[requests.length - 1];
+      const message =
+        typeof step === "string"
+          ? { role: "assistant", content: step }
+          : {
+              role: "assistant",
+              content: null,
+              tool_calls: [{ id: `call${requests.length}`, function: { name: step[0], arguments: JSON.stringify(step[1]) } }],
+            };
+      return { choices: [{ message }] };
+    };
+    return { chat, requests };
+  }
+
+  afterEach(() => resetRegistry());
+
+  it("runs the research tools against the corpus and counts what they turned back", async () => {
+    const answer = "The default max_retries is 5 [n1].";
+    const { chat, requests } = scripted([
+      ["start_research", { question: m04.question, sub_questions: "Retries | What is the default max_retries?", depth: "quick" }],
+      ["search_web", { query: "brindle 4.x retries default" }],
+      ["read_url", { url: RETRIES }],
+      ["add_note", { sub_question: 1, claim: "Five retries.", quote: "Brindle retries five times by default.", source_id: "s1" }],
+      "The default is five.",
+      ["add_note", { sub_question: 1, claim: "Five retries.", quote: "The default max_retries is 5.", source_id: "s1" }],
+      ["finish_research", {}],
+      answer,
+    ]);
+    const result = await runPipelineQuestion({ chat, model: "scripted", maxSteps: 30, depth: "quick", corpus, question: m04.question, tools });
+
+    expect(result.answer).toBe(answer);
+    expect(requests).toHaveLength(8);
+    expect(requests[0].tools.map((tool) => (tool as { function: { name: string } }).function.name)).toEqual(
+      expect.arrayContaining(["start_research", "search_web", "read_url", "add_note", "finish_research"]),
+    );
+    expect(JSON.stringify(requests[0].tools)).not.toContain("browser_");
+    expect(result.notesRejected).toBe(1);
+    expect(result.nudges).toBe(1);
+    expect(result.repeatedQueries).toBe(0);
+    expect(result.run?.status).not.toBe("gathering");
+    expect(result.run?.notes.map((note) => note.id)).toEqual(["n1"]);
+    expect(pipelineCitationPrecision(result.answer, result.run, corpus)).toEqual({ supported: 1, total: 1, sources: 1 });
+    const read = new Set(result.log.filter((entry) => entry.tool === "read_url").map((entry) => entry.url));
+    expect(m04.goldPages.filter((url) => read.has(url)).length).toBeGreaterThanOrEqual(1);
+    expect("window" in globalThis).toBe(false);
   });
 });
