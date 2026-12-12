@@ -8,6 +8,12 @@ import { translations } from "../translations";
 import { putOff } from "../updates/offer";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
+import { runAgentTurn } from "../agent/agentLoop";
+
+vi.mock("../agent/agentLoop", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/agentLoop")>();
+  return { ...actual, runAgentTurn: vi.fn(actual.runAgentTurn) };
+});
 
 /** The shell around every screen: the settings overlay that has to stay mounted and opaque. */
 
@@ -386,5 +392,18 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
     expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
     expect(install).not.toHaveBeenCalled();
+  });
+
+  it("tells the agent the browser is not set up", async () => {
+    const turn = vi.mocked(runAgentTurn);
+    turn.mockImplementationOnce(() => new Promise(() => {}));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Book me a table" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(turn).toHaveBeenCalled());
+    expect(turn.mock.calls[0][0].environment.browserNotSetUp).toBe(true);
   });
 });
