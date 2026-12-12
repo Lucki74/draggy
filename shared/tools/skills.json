@@ -1,0 +1,33 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "use_skill",
+      "description": "Load one of the skills listed in your instructions, by its id. Call it before starting the job it describes, then follow what it says. To read a file that came with a skill, pass the file as well.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The skill's id, exactly as it appears in the list."
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional. One of the files the skill listed when it was loaded, for example templates/report.md."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

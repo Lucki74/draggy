@@ -25,6 +25,7 @@ import {
 } from "../../agent/commandRules";
 import {
   addGrant,
+  commandReadOnly,
   decide,
   deniedByUser,
   grantCovers,
@@ -41,7 +42,14 @@ import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { toWireMessage } from "../../agent/agentLoop";
-import type { Message, PermissionRule } from "../../types";
+import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
+import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
+import { toolGrammar } from "../../agent/toolGrammar";
+import { autoContinueWindow } from "../../agent/autoContinue";
+import { classifyTurnError, isTransient } from "../../agent/turnHistory";
+import type { OutOfContextInfo } from "../../agent/agentLoop";
+import type { ToolDefinition } from "../../tools/registry";
+import type { Message, PermissionRule, TurnErrorKind } from "../../types";
 import type { TrackedImage } from "../../images/imageTracker";
 import {
   allowedEfforts,
@@ -197,6 +205,8 @@ function runPermissions(input: Fixture): unknown {
       return refusalFor(tool, input.verdict as Verdict);
     case "denied":
       return deniedByUser(tool);
+    case "commandReadOnly":
+      return commandReadOnly((input.command ?? null) as string | null, (input.shell as string | undefined) ?? "bash");
     case "modeNote":
       return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
     default:
@@ -324,8 +334,97 @@ function runPartialArgs(input: Fixture): unknown {
   return whole;
 }
 
+type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string };
+
+/** The groups runCalls forms, read off which calls are in flight together. Every call of a group starts at once
+ * when the limit is as wide as the reply. */
+async function callGroups(calls: FixtureCall[]): Promise<{ parallel: boolean; calls: number[] }[]> {
+  const groups: { parallel: boolean; calls: number[] }[] = [];
+  const parallel = (call: FixtureCall) => runsInParallel(call.name, call.annotations ?? {}, call.group);
+  let running = 0;
+  await runCalls(
+    calls.map((call, index) => ({ ...call, index })),
+    {
+      parallel,
+      run: async (call) => {
+        if (running === 0) groups.push({ parallel: parallel(call), calls: [] });
+        groups[groups.length - 1].calls.push(call.index);
+        running += 1;
+        await Promise.resolve();
+        running -= 1;
+      },
+      stopped: () => false,
+      limit: Math.max(1, calls.length),
+    },
+  );
+  return groups;
+}
+
+function runParallelCalls(input: Fixture): unknown {
+  switch (input.op) {
+    case "runsInParallel":
+      return runsInParallel(text(input, "name"), (input.annotations ?? {}) as ToolAnnotations, input.group as string | undefined);
+    case "groups":
+      return callGroups(input.calls as FixtureCall[]);
+    case "limit":
+      return MAX_PARALLEL_TOOLS;
+    default:
+      throw new Error(`unknown parallelCalls op ${input.op}`);
+  }
+}
+
+type FitMessage = { role: string; content: string; thinking?: string; images?: string[]; tool_calls?: unknown[] };
+
+function runContextFit(input: Fixture): unknown {
+  switch (input.op) {
+    case "charsPerToken":
+      return charsPerToken(input.checkpoint as { tokens: number; chars: number } | null);
+    case "ratioFor": {
+      for (const checkpoint of (input.learn ?? []) as { tokens: number; chars: number }[]) {
+        learnRatio(text(input, "model"), checkpoint);
+      }
+      return ratioFor(text(input, "model"));
+    }
+    case "readOverflow":
+      return readOverflow(text(input, "text"));
+    case "shrinkText":
+      return shrinkText(text(input, "text"), input.keep as number);
+    case "keepToolResults":
+      return keepToolResults(input.results as string[]);
+    case "fitWire": {
+      const wire = structuredClone(input.wire) as FitMessage[];
+      const result = fitWire(wire, input.budget as number, input.toolChars as number, input.turnStart as number);
+      const kept = wire.map(({ role, content, thinking }) => (thinking === undefined ? { role, content } : { role, content, thinking }));
+      return { ...result, wire: kept };
+    }
+    default:
+      throw new Error(`unknown contextFit op ${input.op}`);
+  }
+}
+
+function runRetry(input: Fixture): unknown {
+  switch (input.op) {
+    case "classify":
+      return classifyTurnError(text(input, "text"));
+    case "isTransient":
+      return isTransient(input.kind as TurnErrorKind);
+    default:
+      throw new Error(`unknown retry op ${input.op}`);
+  }
+}
+
 function run(file: string, input: Fixture): unknown {
   switch (file) {
+    case "contextFit":
+      return runContextFit(input);
+    case "toolGrammar":
+      return toolGrammar(input.definitions as ToolDefinition[]);
+    case "autoContinue":
+      return autoContinueWindow(input.cut as OutOfContextInfo | undefined, input.next as number | null);
+    case "retry":
+      return runRetry(input);
+    case "parallelCalls":
+      return runParallelCalls(input);
     case "partialArgs":
       return runPartialArgs(input);
     case "imageReference":
@@ -357,8 +456,8 @@ for (const file of fs.readdirSync(FIXTURE_DIR).filter((name) => name.endsWith(".
   const golden = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, file), "utf8")) as Golden;
   describe(`agent fixtures: ${golden.area}/${file}`, () => {
     for (const fixture of golden.cases) {
-      it(fixture.name, () => {
-        expect(run(file.replace(/\.json$/, ""), fixture.input)).toEqual(fixture.expected);
+      it(fixture.name, async () => {
+        expect(await run(file.replace(/\.json$/, ""), fixture.input)).toEqual(fixture.expected);
       });
     }
   });

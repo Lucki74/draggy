@@ -20,6 +20,7 @@ use draggy_agent::prompts::{
     render_memory,
 };
 use draggy_agent::resume::SearchStep;
+use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
@@ -167,7 +168,15 @@ impl Engine for FakeEngine {
         match fixed {
             Some(FixedContext::Tokens(tokens)) => tokens,
             Some(FixedContext::Max) => max_context.unwrap_or(self.window),
-            None => self.window,
+            // The smallest bucket that holds the prompt and a reply, as the engine picks it.
+            None => {
+                let needed = chars / 3 + 2048;
+                let mut size = self.window;
+                while size < needed {
+                    size *= 2;
+                }
+                size
+            }
         }
     }
 
@@ -374,6 +383,30 @@ impl Harness {
         };
         run_turn(request, &mut self.tail_notes, ports)
     }
+
+    /// Runs the turn with quiet retries, and returns the waits it asked for.
+    fn run_retrying(
+        &mut self,
+        request: &TurnRequest,
+    ) -> (Result<AgentResult, TurnError>, Vec<u64>) {
+        let mut waits = Vec::new();
+        let ports = Ports {
+            model: &mut self.model,
+            engine: &mut self.engine,
+            tools: &mut self.tools,
+            host: &mut self.host,
+            observer: &mut self.observer,
+            refs: &mut self.refs,
+            skills: &mut self.skills,
+            ids: &mut self.ids,
+            clock: &self.clock,
+            cancel: &self.cancel,
+        };
+        let outcome = run_turn_with_quiet_retry(request, &mut self.tail_notes, ports, &mut |ms| {
+            waits.push(ms)
+        });
+        (outcome, waits)
+    }
 }
 
 fn step(id: &str, kind: &str, content: &str, complete: bool) -> SearchStep {
@@ -511,6 +544,8 @@ fn profile(access: ToolAccess) -> ModelProfile {
         loop_limit: None,
         max_context: None,
         fixed_context: None,
+        constrained_tool_calls: false,
+        colibri: false,
     }
 }
 
@@ -1027,12 +1062,12 @@ fn the_turn_asks_for_the_window_the_warm_up_already_loaded() {
 #[test]
 fn the_window_asked_for_fits_a_long_conversation_and_is_sent_with_the_request() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["ok"])]));
-    h.engine.window = 16384;
+    h.engine.window = 32768;
     run_ok(&mut h, &request(vec![user(&"x".repeat(60000))]));
 
     let (chars, _, _) = h.engine.context_asks[0];
     assert!(chars >= 60000);
-    assert_eq!(h.model.requests[0].num_ctx, 16384);
+    assert_eq!(h.model.requests[0].num_ctx, 32768);
 }
 
 #[test]
@@ -3366,7 +3401,9 @@ fn an_answer_cut_short_by_the_context_limit_is_flagged() {
         text("truncated"),
         finished("length"),
     ]]));
-    let result = run_ok(&mut h, &request(vec![user("hi")]));
+    let mut held = request(vec![user("hi")]);
+    held.profile.fixed_context = Some(FixedContext::Tokens(4096));
+    let result = run_ok(&mut h, &held);
 
     assert!(result.out_of_context);
     assert!(
@@ -3905,4 +3942,87 @@ fn an_empty_workspace_reads_its_skills_from_the_default_one() {
         skills.reads,
         vec![("default".to_string(), "docx".to_string())]
     );
+}
+
+// -- quiet retries -------------------------------------------------------------------------------------------------
+
+fn failing(message: &str) -> Vec<ModelChunk> {
+    vec![ModelChunk {
+        error: Some(message.to_string()),
+        ..ModelChunk::default()
+    }]
+}
+
+#[test]
+fn a_network_failure_before_anything_was_written_is_retried_quietly() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        failing("fetch failed"),
+        reply(&["Hi"]),
+    ]));
+    let (outcome, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
+
+    assert_eq!(
+        outcome.map(|result| result.text_content),
+        Ok("Hi".to_string())
+    );
+    assert_eq!(waits, vec![1500]);
+    let notice = harness.observer.events().into_iter().any(|event| {
+        matches!(event, TurnEvent::Patch(patch) if patch.steps.iter().any(|step| step.kind == "loading"
+            && step.content.as_deref() == Some("turnRetrying")))
+    });
+    assert!(notice);
+}
+
+#[test]
+fn quiet_retries_stop_after_two_and_wait_longer_each_time() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        failing("HTTP 503"),
+        failing("HTTP 503"),
+        failing("HTTP 503"),
+        reply(&["never"]),
+    ]));
+    let (outcome, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
+
+    assert_eq!(outcome, Err(TurnError::Model("HTTP 503".to_string())));
+    assert_eq!(waits, vec![1500, 3000]);
+    assert_eq!(harness.model.requests.len(), 3);
+}
+
+#[test]
+fn a_failure_that_is_not_transient_is_not_retried() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        failing("the model refused the request"),
+        reply(&["never"]),
+    ]));
+    let (outcome, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
+
+    assert!(outcome.is_err());
+    assert!(waits.is_empty());
+    assert_eq!(harness.model.requests.len(), 1);
+}
+
+#[test]
+fn a_failure_after_a_tool_ran_is_not_retried() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("search_web", json!({"query": "capital of France"})),
+        failing("fetch failed"),
+        reply(&["never"]),
+    ]));
+    let (outcome, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
+
+    assert!(outcome.is_err());
+    assert!(waits.is_empty());
+    assert_eq!(harness.tools.calls.len(), 1);
+}
+
+#[test]
+fn a_stopped_turn_is_not_retried() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        failing("fetch failed"),
+        reply(&["never"]),
+    ]));
+    harness.cancel.abort();
+    let (_, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
+
+    assert!(waits.is_empty());
 }

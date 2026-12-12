@@ -1,0 +1,560 @@
+{
+  "area": "agent",
+  "description": "Which calls of one reply run side by side, and the groups a reply's calls form (parallel_calls.rs). Stateless per case; the op names what is under test.",
+  "cases": [
+    {
+      "name": "the most calls at once",
+      "input": {
+        "op": "limit"
+      },
+      "expected": 16
+    },
+    {
+      "name": "a read-only tool runs beside others",
+      "input": {
+        "op": "runsInParallel",
+        "name": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "group": "files"
+      },
+      "expected": true
+    },
+    {
+      "name": "a tool without annotations waits its turn",
+      "input": {
+        "op": "runsInParallel",
+        "name": "read_file",
+        "group": "files"
+      },
+      "expected": false
+    },
+    {
+      "name": "a tool that writes waits its turn",
+      "input": {
+        "op": "runsInParallel",
+        "name": "write_file",
+        "annotations": {
+          "destructive": true
+        },
+        "group": "files"
+      },
+      "expected": false
+    },
+    {
+      "name": "a command waits its turn even when it only reads",
+      "input": {
+        "op": "runsInParallel",
+        "name": "run_command",
+        "annotations": {
+          "readOnly": true,
+          "executes": true
+        },
+        "group": "code"
+      },
+      "expected": false
+    },
+    {
+      "name": "the plan keeps its order",
+      "input": {
+        "op": "runsInParallel",
+        "name": "update_plan",
+        "annotations": {
+          "readOnly": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "a question to the user keeps its order",
+      "input": {
+        "op": "runsInParallel",
+        "name": "ask_user",
+        "annotations": {
+          "readOnly": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "a skill keeps its order",
+      "input": {
+        "op": "runsInParallel",
+        "name": "use_skill",
+        "annotations": {
+          "readOnly": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "looking at an image keeps its order",
+      "input": {
+        "op": "runsInParallel",
+        "name": "view_image",
+        "annotations": {
+          "readOnly": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "the browser never overlaps",
+      "input": {
+        "op": "runsInParallel",
+        "name": "browser_get_text",
+        "annotations": {
+          "readOnly": true
+        },
+        "group": "browser"
+      },
+      "expected": false
+    },
+    {
+      "name": "a server's read-only claim may overlap",
+      "input": {
+        "op": "runsInParallel",
+        "name": "mcp_search",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        },
+        "group": "mcp"
+      },
+      "expected": true
+    },
+    {
+      "name": "no calls make no groups",
+      "input": {
+        "op": "groups",
+        "calls": []
+      },
+      "expected": []
+    },
+    {
+      "name": "one read is a group of one",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reads in a row go out together",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "grep",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "list_files",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a write splits the reads around it",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "write_file",
+            "annotations": {},
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0,
+            1
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            2
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "name": "writes run one at a time",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "write_file",
+            "annotations": {},
+            "group": "files"
+          },
+          {
+            "name": "edit_file",
+            "annotations": {},
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": false,
+          "calls": [
+            0
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an ordered tool splits reads",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "update_plan",
+            "annotations": {
+              "readOnly": true
+            }
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            1
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "browser reads run one at a time",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "browser_get_text",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "browser"
+          },
+          {
+            "name": "browser_snapshot",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "browser"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": false,
+          "calls": [
+            0
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            1
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "many reads in a row are one group",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "write_file",
+            "annotations": {},
+            "group": "files"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            18
+          ]
+        }
+      ]
+    }
+  ]
+}

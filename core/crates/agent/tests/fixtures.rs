@@ -1,10 +1,16 @@
 //! Runs the golden fixtures in `shared/fixtures/agent` through the Rust port. The vitest runner in
 //! `src/__tests__/fixtures/agent.test.ts` calls the TypeScript reference on the same files, so both must agree.
 
-use draggy_agent::agent_loop::to_wire_message_with_videos;
+use draggy_agent::agent_loop::{
+    ContextBase, ToolCall, WireMessage, chars_per_token, to_wire_message_with_videos,
+};
 use draggy_agent::announcement::announces_action;
+use draggy_agent::auto_continue::{OutOfContextInfo, auto_continue_window};
 use draggy_agent::command_rules::{
     command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
+};
+use draggy_agent::context_fit::{
+    LearnedRatios, fit_wire, keep_tool_results, read_overflow, shrink_text,
 };
 use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
@@ -12,14 +18,18 @@ use draggy_agent::effort::{
 };
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
 use draggy_agent::json::canonical;
+use draggy_agent::parallel_calls::{
+    CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel,
+};
 use draggy_agent::parsing::{
     ParsedToolCall, TOOL_MARKER_OVERLAP, ToolParser, extract_file_streaming_args, extract_thought,
     has_tool_marker, has_tool_marker_across, has_tool_marker_in_overlap, parse_tool_call,
 };
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
-    Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant, decide,
-    denied_by_user, grant_covers, grants_for, mode_change_note, refusal_for, target_from_args,
+    Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant,
+    command_read_only, decide, denied_by_user, grant_covers, grants_for, mode_change_note,
+    refusal_for, target_from_args,
 };
 use draggy_agent::prompts::{
     CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory,
@@ -28,7 +38,10 @@ use draggy_agent::prompts::{
     current_time_note, prompt_profile_for, voice_search_query,
 };
 use draggy_agent::repetition::detect_repetition;
+use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
 use draggy_agent::task_manager::Message;
+use draggy_agent::tool_channel::ToolDefinition;
+use draggy_agent::tool_grammar::tool_grammar;
 use draggy_agent::video_handle::{
     Segments, TrackedVideo, VideoMeta, track_videos, video_handle_line,
 };
@@ -59,6 +72,19 @@ fn run(file: &str, input: &Value) -> Value {
         "announcement.json" => json!(announces_action(text(input))),
         "commandRules.json" => command_rules(input),
         "permissions.json" => permissions(input),
+        "parallelCalls.json" => parallel_calls(input),
+        "contextFit.json" => context_fit(input),
+        "toolGrammar.json" => {
+            let definitions: Vec<ToolDefinition> =
+                serde_json::from_value(input["definitions"].clone()).expect("tool definitions");
+            json!(tool_grammar(&definitions))
+        }
+        "autoContinue.json" => {
+            let cut: Option<OutOfContextInfo> =
+                serde_json::from_value(input["cut"].clone()).expect("a cut reply");
+            json!(auto_continue_window(cut.as_ref(), input["next"].as_i64()))
+        }
+        "retry.json" => retry(input),
         "prompts.json" => prompts(input),
         "promptProfile.json" => profile(input),
         "effort.json" => effort_rules(input),
@@ -192,6 +218,7 @@ fn annotations(value: &Value) -> ToolAnnotations {
         sandboxed: flag(&value["sandboxed"]),
         executes: flag(&value["executes"]),
         outside_sandbox: flag(&value["outsideSandbox"]),
+        server_hints: flag(&value["serverHints"]),
     }
 }
 
@@ -244,6 +271,34 @@ fn decision_name(decision: Decision) -> &'static str {
     }
 }
 
+fn parallel_calls(input: &Value) -> Value {
+    let parallel = |call: &Value| {
+        runs_in_parallel(
+            call["name"].as_str().unwrap_or_default(),
+            annotations(&call["annotations"]),
+            call["group"].as_str(),
+        )
+    };
+    match op(input) {
+        "limit" => json!(MAX_PARALLEL_TOOLS),
+        "runsInParallel" => json!(parallel(input)),
+        "groups" => {
+            let calls = input["calls"].as_array().cloned().unwrap_or_default();
+            let groups = partition_calls(&calls, parallel);
+            Value::Array(
+                groups
+                    .into_iter()
+                    .map(|group| match group {
+                        CallGroup::Parallel(indexes) => json!({"parallel": true, "calls": indexes}),
+                        CallGroup::Serial(index) => json!({"parallel": false, "calls": [index]}),
+                    })
+                    .collect(),
+            )
+        }
+        other => panic!("unknown parallelCalls op {other}"),
+    }
+}
+
 fn permissions(input: &Value) -> Value {
     let tool = input["tool"].as_str().unwrap_or_default();
     match op(input) {
@@ -293,6 +348,10 @@ fn permissions(input: &Value) -> Value {
             json!(refusal_for(tool, &verdict))
         }
         "denied" => json!(denied_by_user(tool)),
+        "commandReadOnly" => json!(command_read_only(
+            optional(&input["command"]),
+            Some(input["shell"].as_str().unwrap_or("bash"))
+        )),
         "modeNote" => json!(mode_change_note(
             input["previous"].as_str(),
             input["current"].as_str().unwrap_or_default()
@@ -627,4 +686,99 @@ fn partial_args(input: &Value) -> Value {
         );
     }
     partial_json(&whole)
+}
+
+fn field<'a>(input: &'a Value, key: &str) -> &'a str {
+    input[key].as_str().unwrap_or_default()
+}
+
+fn checkpoint(value: &Value) -> ContextBase {
+    ContextBase {
+        tokens: value["tokens"].as_f64().unwrap_or_default(),
+        chars: value["chars"].as_i64().unwrap_or_default(),
+    }
+}
+
+fn fit_message(value: &Value) -> WireMessage {
+    WireMessage {
+        role: value["role"].as_str().unwrap_or_default().to_string(),
+        content: value["content"].as_str().unwrap_or_default().to_string(),
+        thinking: optional(&value["thinking"]).map(str::to_string),
+        images: string_list(&value["images"]),
+        tool_calls: value["tool_calls"]
+            .as_array()
+            .map(|calls| {
+                calls
+                    .iter()
+                    .map(|call| ToolCall {
+                        id: None,
+                        name: call["function"]["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        arguments: call["function"]["arguments"].clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ..WireMessage::default()
+    }
+}
+
+fn context_fit(input: &Value) -> Value {
+    let number = |key: &str| input[key].as_i64().unwrap_or_default();
+    match op(input) {
+        "charsPerToken" => json!(chars_per_token(
+            input["checkpoint"]
+                .is_object()
+                .then(|| checkpoint(&input["checkpoint"]))
+        )),
+        "ratioFor" => {
+            let mut ratios = LearnedRatios::default();
+            for learned in input["learn"].as_array().into_iter().flatten() {
+                ratios.learn(field(input, "model"), checkpoint(learned));
+            }
+            json!(ratios.ratio_for(field(input, "model")))
+        }
+        "readOverflow" => json!(read_overflow(field(input, "text"))),
+        "shrinkText" => json!(shrink_text(field(input, "text"), number("keep") as usize)),
+        "keepToolResults" => json!(keep_tool_results(&string_list(&input["results"]))),
+        "fitWire" => {
+            let mut wire: Vec<WireMessage> = input["wire"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(fit_message)
+                .collect();
+            let fitted = fit_wire(
+                &mut wire,
+                number("budget"),
+                number("toolChars"),
+                number("turnStart") as usize,
+            );
+            let kept: Vec<Value> = wire
+                .iter()
+                .map(|message| match &message.thinking {
+                    Some(thinking) => {
+                        json!({"role": message.role, "content": message.content, "thinking": thinking})
+                    }
+                    None => json!({"role": message.role, "content": message.content}),
+                })
+                .collect();
+            json!({"fits": fitted.fits, "dropped": fitted.dropped, "changed": fitted.changed, "wire": kept})
+        }
+        other => panic!("unknown contextFit op {other}"),
+    }
+}
+
+fn retry(input: &Value) -> Value {
+    match op(input) {
+        "classify" => json!(classify_turn_error(field(input, "text")).name()),
+        "isTransient" => {
+            let kind: TurnErrorKind =
+                serde_json::from_value(input["kind"].clone()).expect("a known kind");
+            json!(is_transient(kind))
+        }
+        other => panic!("unknown retry op {other}"),
+    }
 }

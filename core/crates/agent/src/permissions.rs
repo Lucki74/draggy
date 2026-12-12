@@ -7,12 +7,13 @@ use crate::command_rules::{
     canonical, command_covered, command_grant_targets, command_prefix, command_segments,
     dialect_for, outdated_command_grant,
 };
-use crate::js::trim_js;
+use crate::js::{is_js_space, trim_js};
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
 
 /// What a tool call can do to the world. A missing flag reads as the cautious answer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ToolAnnotations {
     /// Reads or searches. Changes nothing, anywhere.
     pub read_only: bool,
@@ -28,6 +29,8 @@ pub struct ToolAnnotations {
     pub executes: bool,
     /// Reaches past the project sandbox. Never allowed without a question, whatever the mode but YOLO.
     pub outside_sandbox: bool,
+    /// The flags come from an outside MCP server, so its read-only claim never skips a question on its own.
+    pub server_hints: bool,
 }
 
 /// The modes a conversation can be in, as the settings name them.
@@ -86,7 +89,7 @@ pub struct PermissionQuery<'a> {
     pub grants: &'a [Grant],
     /// The shell a command runs in; a missing or unknown one is read as both bash and PowerShell.
     pub shell: Option<&'a str>,
-    /// The "Never allow" rules that hold here. Other rules are ignored.
+    /// The allow and deny rules from the Permissions page that hold here.
     pub rules: &'a [PermissionRule],
     /// Every path the call names, each checked against path rules.
     pub paths: &'a [String],
@@ -129,16 +132,32 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     }
 
     // Reading is allowed everywhere, plan mode included: looking at the project is exactly what plan mode is for.
-    if annotations.read_only {
+    if annotations.read_only && !annotations.server_hints {
         return verdict(Decision::Allow, "This tool only reads.");
     }
     if query.mode == PermissionMode::Plan {
+        if annotations.read_only {
+            return verdict(
+                Decision::Ask,
+                "The server says this tool only reads, so the user confirms it first.",
+            );
+        }
         return verdict(Decision::Deny, PLAN_REFUSAL);
     }
     if query.host_fallback {
         return verdict(
             Decision::Ask,
             "This runs a command on the user's computer, so the user is asked for this one command.",
+        );
+    }
+    if query
+        .rules
+        .iter()
+        .any(|rule| rule.effect == "allow" && allows(rule, query))
+    {
+        return verdict(
+            Decision::Allow,
+            "The user allows this in the Permissions settings.",
         );
     }
     if query.mode == PermissionMode::Auto {
@@ -148,11 +167,19 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     // A command can do anything, so accepting edits does not cover it; only an earlier "always" for every command
     // in the line does.
     if annotations.executes {
-        if query.mode == PermissionMode::Turbo && !annotations.outside_sandbox {
-            return verdict(
-                Decision::Allow,
-                "Turbo runs commands inside the project sandbox.",
-            );
+        if !annotations.outside_sandbox {
+            if query.mode == PermissionMode::Turbo {
+                return verdict(
+                    Decision::Allow,
+                    "Turbo runs commands inside the project sandbox.",
+                );
+            }
+            if command_read_only(query.target, query.shell) {
+                return verdict(
+                    Decision::Allow,
+                    "This command only reads, inside the sandbox.",
+                );
+            }
         }
         let allowed: Vec<String> = query
             .grants
@@ -161,6 +188,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
             .filter_map(|grant| grant.target.as_deref().filter(|target| !target.is_empty()))
             .filter(|target| !outdated_command_grant(target))
             .map(command_prefix)
+            .chain(allowed_commands(query.rules))
             .collect();
         if command_covered(&allowed, query.target, dialect_for(query.shell)) {
             return verdict(
@@ -340,6 +368,248 @@ fn denies(rule: &PermissionRule, query: &PermissionQuery<'_>, target: Option<&st
         "site" => !target.is_empty() && site_covers(value, target),
         _ => false,
     }
+}
+
+/// Whether an allow rule lets this call through without a question. Commands are matched through the grants
+/// instead, so every command in a line must be allowed.
+fn allows(rule: &PermissionRule, query: &PermissionQuery<'_>) -> bool {
+    let target = query.target.unwrap_or("");
+    let value = rule.value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    match rule.kind.as_str() {
+        "tool" => query.tool == value,
+        "path" => !target.is_empty() && !query.annotations.executes && path_covers(value, target),
+        "site" => !target.is_empty() && !query.annotations.executes && site_covers(value, target),
+        _ => false,
+    }
+}
+
+/// The command starts the allow rules name, read alongside the grants saved from "Always".
+fn allowed_commands(rules: &[PermissionRule]) -> impl Iterator<Item = String> + '_ {
+    rules
+        .iter()
+        .filter(|rule| rule.effect == "allow" && rule.kind == "command")
+        .map(|rule| rule.value.trim().to_string())
+}
+
+/// Commands that only read. The sandbox mount does the real enforcing; this list only decides when the question can
+/// be skipped.
+const READ_ONLY_COMMANDS: [&str; 30] = [
+    "dir",
+    "type",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "pwd",
+    "echo",
+    "wc",
+    "find",
+    "grep",
+    "rg",
+    "tree",
+    "where",
+    "which",
+    "whoami",
+    "hostname",
+    "get-childitem",
+    "get-content",
+    "select-string",
+    "get-location",
+    "findstr",
+    "sort",
+    "uniq",
+    "stat",
+    "file",
+    "du",
+    "more",
+    "cd",
+    "set-location",
+];
+const READ_ONLY_GIT: [&str; 10] = [
+    "status",
+    "log",
+    "diff",
+    "show",
+    "branch",
+    "blame",
+    "ls-files",
+    "rev-parse",
+    "remote",
+    "describe",
+];
+const BRANCH_LIST_FLAGS: [&str; 10] = [
+    "-a",
+    "-r",
+    "-v",
+    "-vv",
+    "-l",
+    "--all",
+    "--remotes",
+    "--list",
+    "--verbose",
+    "--show-current",
+];
+
+/// Names the file tools refuse (fs_guard.rs): credentials and key folders. A command that names one asks first.
+const SECRET_FOLDERS: [&str; 9] = [
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".gpg",
+    ".docker",
+    ".kube",
+    ".password-store",
+    "keychains",
+    "credentials.d",
+];
+const SECRET_FILES: [&str; 5] = [
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "credentials",
+    ".git-credentials",
+];
+const KEY_FILES: [&str; 4] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+const KEY_EXTENSIONS: [&str; 4] = [".pem", ".pfx", ".p12", ".keystore"];
+
+/// Commands that print what a file holds, where a wildcard could pick up a credential file.
+const CONTENT_READERS: [&str; 6] = ["cat", "type", "head", "tail", "more", "get-content"];
+
+/// Matched as JavaScript's `/i` does without the `u` flag, which folds ASCII letters only.
+fn secret_part(part: &str) -> bool {
+    let part = part.to_ascii_lowercase();
+    SECRET_FOLDERS.contains(&part.as_str())
+        || SECRET_FILES.contains(&part.as_str())
+        || part == ".env"
+        || part.starts_with(".env.")
+        || KEY_FILES.iter().any(|key| part.starts_with(key))
+        || KEY_EXTENSIONS.iter().any(|ext| part.ends_with(ext))
+}
+
+fn names_secret(word: &str) -> bool {
+    let word = word.strip_prefix(['\'', '"']).unwrap_or(word);
+    let word = word.strip_suffix(['\'', '"']).unwrap_or(word);
+    // A flag such as `--file=.env` is read for the path after its `=`.
+    let path = match word.split_once('=') {
+        Some((flag, rest)) if flag.starts_with('-') => rest,
+        _ => word,
+    };
+    path.split(['/', '\\']).any(secret_part)
+}
+
+/// A flag of one dash and lowercase letters, one of which is `wanted` (or `also`, at most once).
+fn short_flags_with(word: &str, wanted: char, also: Option<char>) -> bool {
+    let Some(rest) = word.strip_prefix('-') else {
+        return false;
+    };
+    let extra = rest.chars().filter(|letter| Some(*letter) == also).count();
+    rest.chars()
+        .all(|letter| letter.is_ascii_lowercase() || Some(letter) == also)
+        && extra <= 1
+        && (rest.contains(wanted) || extra == 1)
+}
+
+/// A search that walks into hidden or ignored files can read a credential file without naming it.
+fn searches_hidden(head: &str, args: &[&str]) -> bool {
+    match head {
+        "grep" => args.iter().any(|word| {
+            short_flags_with(word, 'r', Some('R'))
+                || matches!(
+                    *word,
+                    "--recursive" | "--dereference-recursive" | "--directories=recurse"
+                )
+        }),
+        "rg" => args.iter().any(|word| {
+            matches!(*word, "--hidden" | "--unrestricted")
+                || word.starts_with("--no-ignore")
+                || short_flags_with(word, 'u', None)
+        }),
+        "findstr" => args.iter().any(|word| word.eq_ignore_ascii_case("/s")),
+        _ => false,
+    }
+}
+
+/// `git branch` and `git remote` list things when bare, and change things with arguments.
+fn git_args_read_only(sub: &str, rest: &[&str]) -> bool {
+    // --output writes a file; --ext-diff and --textconv run a program the repository's config names.
+    if rest.iter().any(|word| {
+        ["--output", "--ext-diff", "--textconv"]
+            .iter()
+            .any(|flag| word.starts_with(flag))
+    }) {
+        return false;
+    }
+    match sub {
+        "branch" => rest
+            .iter()
+            .all(|word| BRANCH_LIST_FLAGS.contains(&word.to_lowercase().as_str())),
+        "remote" => match rest.iter().find(|word| !word.starts_with('-')) {
+            None => rest.iter().all(|word| matches!(*word, "-v" | "--verbose")),
+            Some(action) => matches!(*action, "show" | "get-url"),
+        },
+        _ => true,
+    }
+}
+
+const FIND_WRITES: [&str; 9] = [
+    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+];
+
+fn read_only_segment(segment: &str) -> bool {
+    let words: Vec<&str> = trim_js(segment)
+        .split(is_js_space)
+        .filter(|word| !word.is_empty())
+        .collect();
+    let head = words.first().copied().unwrap_or("").to_lowercase();
+    let args = words.get(1..).unwrap_or(&[]);
+    if args.iter().any(|word| names_secret(word)) {
+        return false;
+    }
+    if CONTENT_READERS.contains(&head.as_str()) && args.iter().any(|word| word.contains(['*', '?']))
+    {
+        return false;
+    }
+    if searches_hidden(&head, args) {
+        return false;
+    }
+    if head == "git" {
+        let Some(at) = args.iter().position(|word| !word.starts_with('-')) else {
+            return false;
+        };
+        let sub = args[at].to_lowercase();
+        return READ_ONLY_GIT.contains(&sub.as_str()) && git_args_read_only(&sub, &args[at + 1..]);
+    }
+    if head == "find"
+        && words.iter().any(|word| {
+            FIND_WRITES
+                .iter()
+                .any(|flag| word.eq_ignore_ascii_case(flag))
+        })
+    {
+        return false;
+    }
+    // `sort -o file` writes the result to a file.
+    if head == "sort"
+        && words.iter().any(|word| {
+            word.starts_with("--output")
+                || word
+                    .strip_prefix('-')
+                    .is_some_and(|rest| rest.split('-').next().unwrap_or("").contains('o'))
+        })
+    {
+        return false;
+    }
+    READ_ONLY_COMMANDS.contains(&head.as_str())
+}
+
+/// True when every command in the line is on the read-only list. A line no reader can split is not.
+pub fn command_read_only(command: Option<&str>, shell: Option<&str>) -> bool {
+    command_segments(command, dialect_for(shell)).is_some_and(|segments| {
+        !segments.is_empty() && segments.iter().all(|segment| read_only_segment(segment))
+    })
 }
 
 const PATH_KEYS: [&str; 11] = [

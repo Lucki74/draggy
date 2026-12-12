@@ -3,10 +3,12 @@
 
 pub mod agent_loop;
 pub mod announcement;
+pub mod auto_continue;
 pub mod budget;
 pub mod command_rules;
 pub mod compaction;
 pub mod context_breakdown;
+pub mod context_fit;
 pub mod effort;
 pub mod hooks;
 pub mod image_reference;
@@ -14,16 +16,20 @@ mod js;
 pub mod json;
 pub mod lint;
 pub mod live_turn;
+pub mod parallel_calls;
 pub mod parsing;
 pub mod partial_args;
 pub mod permissions;
 pub mod prompts;
 pub mod repetition;
 pub mod resume;
+pub mod retry;
 pub mod skill_draft;
 pub mod skills;
 pub mod task_manager;
+pub mod token_count;
 pub mod tool_channel;
+pub mod tool_grammar;
 pub mod turn_history;
 pub mod video_handle;
 
