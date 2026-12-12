@@ -1683,7 +1683,6 @@ export default function AppShell({
             activeProjectId={mode === "code" && !codeHome ? active.id : null}
             onAddProject={addProject}
             onRenameProject={(id, name) => void workspaces.rename(id, name)}
-            onSetLintLoop={workspaces.setLintLoop}
             onSetPermissionMode={workspaces.setPermissionMode}
             onRevokeGrant={workspaces.revokeGrant}
             onRemoveProject={(id) => void removeProject(id)}

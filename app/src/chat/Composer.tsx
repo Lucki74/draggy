@@ -161,6 +161,20 @@ const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefO
 
 /* Prompt field, attachments, the mode, effort and model chips, and the token budget meter. */
 /** Five small bars, filled up to the level; a dot marks a turn sent lower than asked. */
+/** Keeps the highlighted option of a menu in view, only when the highlight moves. A ref callback
+ * ran on every render and pulled the list back while a reply streamed, so it could not be scrolled. */
+function useActiveOptionInView(open: boolean, index: number) {
+    const listRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const list = listRef.current;
+        const item = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (!list || !item) return;
+        if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+        else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+    }, [open, index]);
+    return listRef;
+}
+
 function EffortMeter({ level, sent }: { level: EffortLevel; sent: EffortLevel }) {
     const at = EFFORT_ORDER.indexOf(level);
     return (
@@ -241,6 +255,8 @@ export function Composer({
     const [mentionIndex, setMentionIndex] = useState(0);
     const mentionHits = useMentionHits(mention?.query ?? null, workContext?.searchFiles);
     const mentioning = Boolean(mention) && mentionHits.length > 0 && slashMatches.length === 0;
+    const mentionListRef = useActiveOptionInView(mentioning, mentionIndex);
+    const slashListRef = useActiveOptionInView(slashMatches.length > 0, activeSlashIndex);
 
     // The palette fills a command in; the caret goes where its value is typed.
     useEffect(() => {
@@ -505,6 +521,7 @@ export function Composer({
             <div className={`${variant === "dock" ? "max-w-[var(--chat-column)]" : "max-w-[720px]"} mx-auto relative`}>
                 {mentioning && (
                     <div
+                        ref={mentionListRef}
                         role="listbox"
                         aria-label={t("mentionFiles")}
                         className="absolute bottom-full mb-2 start-0 end-0 z-40 py-1 max-h-80 overflow-y-auto rounded-sm bg-surface-base shadow-elev-1 float-in"
@@ -514,7 +531,6 @@ export function Composer({
                             return (
                                 <button
                                     key={path}
-                                    ref={index === mentionIndex ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
                                     type="button"
                                     role="option"
                                     aria-selected={index === mentionIndex}
@@ -541,6 +557,7 @@ export function Composer({
 
                 {slashMatches.length > 0 && (
                     <div
+                        ref={slashListRef}
                         role="listbox"
                         aria-label={t("slashCommands")}
                         className="absolute bottom-full mb-2 start-0 end-0 z-40 py-1 max-h-80 overflow-y-auto rounded-sm bg-surface-base shadow-elev-1 float-in"
@@ -548,7 +565,6 @@ export function Composer({
                         {slashMatches.map((command, index) => (
                             <button
                                 key={command.id}
-                                ref={index === activeSlashIndex ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
                                 type="button"
                                 role="option"
                                 aria-selected={index === activeSlashIndex}

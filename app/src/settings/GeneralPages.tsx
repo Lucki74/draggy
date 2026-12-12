@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button, ConfirmDialog, FIELD, Group, Page, Row, Segmented, Select, Stat, Toggle } from "./Controls";
+import { Button, ConfirmDialog, FIELD, Block, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
 import { AccentPicker } from "./AccentPicker";
+import ThemeCards from "./ThemeCards";
+import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
@@ -32,23 +34,15 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
   return (
     <Page title={t("settingsGeneral")}>
       <Group title={t("appearance")}>
-        <Row label={t("theme")}>
-          <Segmented
-            label={t("theme")}
-            value={settings.theme}
-            options={[
-              { id: "light", label: t("light") },
-              { id: "dark", label: t("dark") },
-              { id: "system", label: t("themeSystem") },
-            ]}
-            onChange={(theme) => onUpdate({ theme })}
-          />
-        </Row>
+        <Block>
+          <ThemeCards value={settings.theme} onChange={(theme) => onUpdate({ theme })} t={t} />
+        </Block>
         <Row label={t("accentColor")}>
           <AccentPicker value={settings.accent} onChange={(accent) => onUpdate({ accent })} t={t} />
         </Row>
         <Row label={t("textSize")}>
           <Select
+            className="w-24"
             label={t("textSize")}
             value={String(textSizePx(settings.textSize))}
             options={TEXT_SIZE_OPTIONS}
@@ -62,7 +56,7 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
           <Select
             label={t("language")}
             value={settings.language}
-            options={languages.map((one) => ({ id: one.code, label: one.name }))}
+            options={languages.map((one) => ({ id: one.code, label: one.name, leading: <LanguageFlag language={one.code} /> }))}
             onChange={(language) => onUpdate({ language: language as Language })}
           />
         </Row>

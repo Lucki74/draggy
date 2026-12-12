@@ -79,7 +79,6 @@ export function FrequencyDialog({
       : choice.mode === "weeks"
         ? t("routinePickDay")
         : t("routineDayRange");
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const modes: { id: FrequencyMode; label: string }[] = [
     { id: "minutes", label: t("routineModeMinutes") },
@@ -206,7 +205,6 @@ export function FrequencyDialog({
           {choice.mode === "months" && day !== null && day > 28 && (
             <p className="text-text-secondary">{t("routineShortMonths").replace("{day}", String(day))}</p>
           )}
-          <p className="mt-1 text-[0.75rem] leading-4 text-text-tertiary">{t("routineClockNote").replace("{zone}", zone)}</p>
         </div>
       </div>
     </Dialog>

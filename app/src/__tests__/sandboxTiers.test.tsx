@@ -379,7 +379,7 @@ describe("the tier in Settings", () => {
     await withSandbox(fakeSandbox({ installed: "minimal" }));
     renderGroup();
     expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierMinimal"));
-    expect(screen.getByText(`${en("sandboxTierMinimalHint")} Download: ${formatBytes(154_469_567, "en")}.`)).toBeTruthy();
+    expect(screen.queryByText(en("sandboxTierMinimalHint"), { exact: false })).toBeNull();
   });
 
   it("is not shown on an Intel Mac, which has no sandbox", async () => {

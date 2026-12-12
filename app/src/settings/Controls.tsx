@@ -191,6 +191,8 @@ export interface SelectOption {
   id: string;
   label: string;
   hint?: string;
+  /** Drawn before the label, in the menu and on the button. */
+  leading?: React.ReactNode;
   /** A heading shown above the first option of each run with the same group. */
   group?: string;
   /** The provider type whose logo leads the group heading; "draggy" is the local engine. */
@@ -237,6 +239,7 @@ export function Select({
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
+        {selected?.leading}
         <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon
           name="caret-down"
@@ -274,6 +277,7 @@ export function Select({
                 }}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent"
               >
+                {option.leading}
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
                 {option.hint && <span className="flex-shrink-0 text-[0.75rem] text-text-tertiary">{option.hint}</span>}
                 <span className="w-4 flex-shrink-0">{option.id === value && <Icon name="check" size={16} />}</span>

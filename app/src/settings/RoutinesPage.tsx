@@ -129,6 +129,13 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
         {routines.length === 0 ? (
           <Block>
             <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("routinesNone")}</p>
+            {!draft && (
+              <div className="mt-3">
+                <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
+                  {t("routineAdd")}
+                </Button>
+              </div>
+            )}
           </Block>
         ) : (
           routines.map((routine) => (
@@ -275,11 +282,13 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
           </Block>
         </Group>
       ) : (
-        <div>
-          <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
-            {t("routineAdd")}
-          </Button>
-        </div>
+        routines.length > 0 && (
+          <div>
+            <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
+              {t("routineAdd")}
+            </Button>
+          </div>
+        )
       )}
     </Page>
   );
