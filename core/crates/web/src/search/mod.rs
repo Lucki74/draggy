@@ -593,8 +593,8 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
         let Some(file) = &self.file else {
             return;
         };
-        let table = self.health();
         let _writing = locked(&file.writing);
+        let table = self.health();
         if let Err(error) = table.save(&file.path, &file.version) {
             tracing::warn!(target: "net.search", error = error.to_string(), "search health not saved");
         }

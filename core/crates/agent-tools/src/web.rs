@@ -7,10 +7,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::{SearchResult as StepResult, SearchStep};
+use draggy_agent::task_manager::CancelSignal;
 use draggy_documents::office_pdf::read_pdf;
 use draggy_web::http::HttpClient;
 use draggy_web::page::{BlockKind, PageCache, PageRead, PageSource, ReadOutcome, read_page};
@@ -29,6 +30,9 @@ pub const SEARCH_FAILURE_BUDGET: usize = 3;
 
 /// Where `search_web` can look. Anything else reads as `web`.
 const SOURCE_KINDS: [&str; 4] = ["web", "papers", "wiki", "code"];
+
+/// How often an in-flight search or page read checks whether the turn was stopped.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// What one search found, whichever source answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +206,14 @@ impl<S: PageSource> WebGroup<S> {
         step.extra.insert("tool".to_owned(), json!("search_web"));
         ctx.steps.push(step);
 
-        let found = block_on(&self.runtime, backend.search(&query, kind));
+        let Some(found) = block_on_until(&self.runtime, backend.search(&query, kind), ctx.cancel)
+        else {
+            patch_step(ctx.steps, &step_id, |step| {
+                step.is_complete = Some(true);
+                step.kind = "error".to_owned();
+            });
+            return "Tool execution cancelled.".to_owned();
+        };
 
         if found.results.is_empty() {
             let failures = self.failures.fetch_add(1, Ordering::SeqCst);
@@ -282,23 +293,23 @@ impl<S: PageSource> WebGroup<S> {
 
     /// A page from the cache, else a fetch made without holding the cache, so reads that run at once never wait on
     /// each other.
-    fn fetch(&self, url: &str, wanted: u64) -> ReadOutcome {
+    fn fetch(&self, url: &str, wanted: u64, cancel: &CancelSignal) -> Option<ReadOutcome> {
         let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
         let now = now_ms();
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.holds(url, now) {
             let read = read_page(&mut cache, &self.source, url, Some(wanted), now, &pdf);
-            return block_on(&self.runtime, read);
+            return block_on_until(&self.runtime, read, cancel);
         }
         drop(cache);
         let mut fresh = PageCache::new();
         let read = read_page(&mut fresh, &self.source, url, Some(wanted), now, &pdf);
-        let outcome = block_on(&self.runtime, read);
+        let outcome = block_on_until(&self.runtime, read, cancel)?;
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .absorb(fresh);
-        outcome
+        Some(outcome)
     }
 
     fn read(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
@@ -316,11 +327,13 @@ impl<S: PageSource> WebGroup<S> {
         step.extra.insert("retryUrl".to_owned(), json!(url));
         ctx.steps.push(step);
 
-        let outcome = self.fetch(&url, wanted);
-
         let failed = |step: &mut SearchStep| {
             step.is_complete = Some(true);
             step.kind = "error".to_owned();
+        };
+        let Some(outcome) = self.fetch(&url, wanted, ctx.cancel) else {
+            patch_step(ctx.steps, &step_id, failed);
+            return "Tool execution cancelled.".to_owned();
         };
         match outcome {
             ReadOutcome::Blocked(blocked) if blocked.kind == BlockKind::HumanVerification => {
@@ -484,6 +497,28 @@ pub(crate) fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
     } else {
         runtime.block_on(future)
     }
+}
+
+/// Waits for `future` until it finishes or `cancel` fires, returning `None` if cancelled.
+fn block_on_until<F: Future>(
+    runtime: &Handle,
+    future: F,
+    cancel: &CancelSignal,
+) -> Option<F::Output> {
+    if cancel.is_aborted() {
+        return None;
+    }
+    let stop = cancel.clone();
+    block_on(runtime, async move {
+        tokio::select! {
+            output = future => Some(output),
+            () = async {
+                while !stop.is_aborted() {
+                    tokio::time::sleep(CANCEL_POLL).await;
+                }
+            } => None,
+        }
+    })
 }
 
 impl<S: PageSource> WebGroup<S> {
