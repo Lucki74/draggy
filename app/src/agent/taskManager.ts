@@ -136,6 +136,8 @@ export interface RunOptions {
   waitForFold?: boolean;
   /** The file-defined agent this send runs as, if any. Its model and tools replace the chat's for this turn. */
   agent?: AgentTurn;
+  /** An interrupted research run the turn carries on. */
+  resumeResearchRunId?: string;
 }
 
 /** How a fold the user asked for went. */
@@ -161,6 +163,8 @@ export interface TaskManager {
   /** Cuts the chat at the user message at `messageIndex` as `rewindCut` lays it out. False while a turn runs or waits. */
   rewindTo: (chatId: string, messageIndex: number) => boolean;
   continueGeneration: (chatId: string) => void;
+  /** A turn that carries on an interrupted research run from its saved state, with `content` as the user's line. */
+  resumeResearch: (chatId: string, runId: string, content: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
   setChatContext: (chatId: string, context: ChatContext | null) => void;
@@ -706,6 +710,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         permission,
         agent: options.agent ?? null,
         lint: host.getLint?.() ?? null,
+        ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
         workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
         chatId,
         contextBase:
@@ -1216,6 +1221,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     notice?: Message["notice"],
     typedText?: string,
     agent?: AgentTurn,
+    resumeResearchRunId?: string,
   ) {
     chatAgent.set(chatId, agent);
     const existing = host.getSession(chatId);
@@ -1247,7 +1253,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     void run(chatId, [...(existing?.messages || []), userMessage], {
       waitForFold: true,
       agent,
+      resumeResearchRunId,
     });
+  }
+
+  function resumeResearch(chatId: string, runId: string, content: string) {
+    if (runs.has(chatId) || parked.has(chatId)) return;
+    wakes.delete(chatId);
+    stoppedByUser.delete(chatId);
+    deliver(chatId, content, undefined, undefined, undefined, undefined, runId);
   }
 
   /** Every change to the notes goes through here so the transcript can show them while they wait. */
@@ -1573,6 +1587,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     steer,
     unsteer,
     sendNow,
+    resumeResearch,
     pendingSteers: () => steerSnapshot,
     subscribeSteers: (listener: () => void) => {
       steerListeners.add(listener);

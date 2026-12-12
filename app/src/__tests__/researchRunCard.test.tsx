@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import ResearchRunCard from "../chat/ResearchRunCard";
+import ResearchResumeBanner from "../chat/ResearchResumeBanner";
 import WorkBlock from "../chat/WorkBlock";
 import { CitationContext } from "../chat/citationContext";
 import { MARKDOWN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
@@ -146,6 +147,20 @@ describe("Stop", () => {
 
     await waitFor(() => expect(block().researchRun?.gathering).toBe(false));
     expect(research.runs.get("run9")?.status).toBe("writing");
+  });
+});
+
+describe("resume banner", () => {
+  it("names the interrupted question and offers Resume and Discard", () => {
+    const onResume = vi.fn();
+    const onDiscard = vi.fn();
+    const run = { id: "r9", workspaceId: null, chatId: "c1", question: "Why?", depth: "quick" as const, status: "gathering" as const, startedAt: 0, endedAt: null, sourceCount: 1, noteCount: 0 };
+    render(<ResearchResumeBanner run={run} onResume={onResume} onDiscard={onDiscard} t={(key) => (key === "researchInterruptedBanner" ? "Research on “{question}” was interrupted." : key)} />);
+    expect(screen.getByText("Research on “Why?” was interrupted.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "researchResumeChat" }));
+    fireEvent.click(screen.getByRole("button", { name: "researchDiscard" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onDiscard).toHaveBeenCalledTimes(1);
   });
 });
 

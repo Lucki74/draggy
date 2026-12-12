@@ -41,6 +41,9 @@ function install(extra: Record<string, unknown> = {}) {
       },
     })),
     search: vi.fn(async () => ({ success: true, hits: [{ runId: "r2", kind: "run", ref: "r2", snippet: "Zig snippet" }] })),
+    resumable: vi.fn(async () => ({ success: true, runs: [] as unknown[] })),
+    onRunUpdated: vi.fn(() => () => {}),
+    session: { cancel: vi.fn(async () => ({ success: true })) },
   };
   (window as unknown as { draggy: unknown }).draggy = { research, ...extra };
   return research;
@@ -71,14 +74,14 @@ describe("research library helpers", () => {
 describe("research library page", () => {
   it("lists runs with question and depth", async () => {
     install();
-    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} t={t} />);
+    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} onResume={vi.fn()} t={t} />);
     expect(await screen.findByText("How fast is Rust?")).toBeTruthy();
     expect(screen.getByText(/researchDepthDeep/)).toBeTruthy();
   });
 
   it("narrows the list through full-text search", async () => {
     const research = install();
-    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} t={t} />);
+    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} onResume={vi.fn()} t={t} />);
     await screen.findByText("How fast is Rust?");
     fireEvent.change(screen.getByLabelText("researchSearchPlaceholder"), { target: { value: "zig" } });
     await waitFor(() => expect(screen.queryByText("How fast is Rust?")).toBeNull());
@@ -89,7 +92,7 @@ describe("research library page", () => {
   it("opens a run to report, sources and notes and follows up in its chat", async () => {
     install();
     const onFollowUp = vi.fn();
-    render(<ResearchPage sessions={[chat]} onFollowUp={onFollowUp} t={t} />);
+    render(<ResearchPage sessions={[chat]} onFollowUp={onFollowUp} onResume={vi.fn()} t={t} />);
     fireEvent.click(await screen.findByText("How fast is Rust?"));
     expect(await screen.findByText("Rust book")).toBeTruthy();
     expect(screen.getByText("Rust is linear")).toBeTruthy();
@@ -100,11 +103,37 @@ describe("research library page", () => {
   it("seeds a new chat when the chat of the run is gone", async () => {
     install();
     const onFollowUp = vi.fn();
-    render(<ResearchPage sessions={[chat]} onFollowUp={onFollowUp} t={t} />);
+    render(<ResearchPage sessions={[chat]} onFollowUp={onFollowUp} onResume={vi.fn()} t={t} />);
     fireEvent.click(await screen.findByText("What is Zig?"));
     await screen.findByText("researchReportGone");
     fireEvent.click(screen.getByText("researchFollowUp"));
     expect(onFollowUp).toHaveBeenCalledWith({ kind: "new", draft: "What is Zig?" });
+  });
+});
+
+describe("interrupted research", () => {
+  const INTERRUPTED = { ...RUNS[0], id: "r9", question: "Why is the sky blue?", status: "gathering", sourceCount: 2, noteCount: 4 };
+
+  it("is listed on top with Resume and Discard", async () => {
+    const research = install();
+    research.resumable.mockResolvedValue({ success: true, runs: [INTERRUPTED] });
+    const onResume = vi.fn();
+    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} onResume={onResume} t={(key) => (key === "researchInterruptedSummary" ? "{depth} · {sources} sources · {notes} notes" : key)} />);
+    expect(await screen.findByText("Why is the sky blue?")).toBeTruthy();
+    expect(screen.getByText("researchDepthQuick · 2 sources · 4 notes")).toBeTruthy();
+    fireEvent.click(screen.getByText("researchResume"));
+    expect(onResume).toHaveBeenCalledWith(INTERRUPTED);
+    research.resumable.mockResolvedValue({ success: true, runs: [] });
+    fireEvent.click(screen.getByText("researchDiscard"));
+    expect(research.session.cancel).toHaveBeenCalledWith("r9");
+    await waitFor(() => expect(screen.queryByText("Why is the sky blue?")).toBeNull());
+  });
+
+  it("is not shown when no run was interrupted", async () => {
+    install();
+    render(<ResearchPage sessions={[chat]} onFollowUp={vi.fn()} onResume={vi.fn()} t={t} />);
+    await screen.findByText("How fast is Rust?");
+    expect(screen.queryByText("researchInterruptedTitle")).toBeNull();
   });
 });
 

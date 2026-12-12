@@ -88,6 +88,9 @@ import {
 } from "../workspaces";
 import { writeLocalStorage } from "../utils";
 import type { FollowUp } from "../research/libraryView";
+import type { RunSummary } from "../research/library";
+import { useResumableResearch } from "../research/useResumable";
+import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
 import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
@@ -622,6 +625,21 @@ export default function AppShell({
     [selectChat, enterMode, handleNewChat],
   );
 
+  // Ending a turn can leave a run to resume, so the list is fetched again whenever the running set changes.
+  const interrupted = useResumableResearch(runs.running.join());
+
+  // A run's own chat carries it on; a gone chat becomes a new one.
+  const resumeResearchRun = (run: RunSummary) => {
+    const chatId = run.chatId && store.sessions.some((session) => session.id === run.chatId) ? run.chatId : null;
+    const target = chatId ?? generateId();
+    if (chatId) selectChat(chatId);
+    else {
+      enterMode("chat");
+      selectChat(target);
+    }
+    runs.resumeResearch(target, run.id, t("researchResumeMessage").replace("{question}", run.question));
+  };
+
   const handleSelectWorkspace = useCallback(
     (id: string) => {
       workspaces.select(id);
@@ -753,6 +771,11 @@ export default function AppShell({
   const chatId = currentChatId ?? "";
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
+  // A chat that holds an interrupted research run offers to resume it, unless a turn is already running there.
+  const chatResumable = currentChatId && !runs.running.includes(currentChatId) ? interrupted.runs.find((run) => run.chatId === currentChatId) : undefined;
+  const chatNotice = chatResumable ? (
+    <ResearchResumeBanner run={chatResumable} onResume={() => resumeResearchRun(chatResumable)} onDiscard={() => interrupted.discard(chatResumable.id)} t={t} />
+  ) : undefined;
   useVmBoot({
     commands: environment.commandSandbox,
     runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession)),
@@ -1602,6 +1625,7 @@ export default function AppShell({
           onOpenProjectMemory={openMemorySettings}
           onSelectFile={handleOpenFile}
           agentErrors={agentErrors}
+          chatNotice={chatNotice}
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
             const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
