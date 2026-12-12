@@ -3941,7 +3941,6 @@ impl<'a> Turn<'a> {
     }
 }
 
-/// A research result without the run state it ends with; only the newest copy of that is current.
 /// A result with the note a failed PreToolUse hook left, if any.
 fn with_note(result: String, note: Option<String>) -> String {
     match note {
@@ -3950,11 +3949,11 @@ fn with_note(result: String, note: Option<String>) -> String {
     }
 }
 
+/// A research result without the run state it ends with; only the newest copy of that is current.
 fn without_footer(text: &str) -> &str {
     text.rfind("\n\nRESEARCH: ").map_or(text, |at| &text[..at])
 }
 
-/// The arguments so far as the shape hosts read: pairs, whether the text broke, whether it closed.
 /// The last 4 KB of a value, cut on a character boundary, so a long write stays cheap to hand to a host.
 fn tail_of(value: &str) -> &str {
     const LIMIT: usize = 4096;
@@ -3968,6 +3967,7 @@ fn tail_of(value: &str) -> &str {
     &value[start..]
 }
 
+/// The arguments so far as the shape hosts read: pairs, whether the text broke, whether it closed.
 fn live_args_json(parsed: &crate::partial_args::PartialArgs) -> Value {
     json!({
         "entries": parsed.entries.iter().map(|entry| json!({
