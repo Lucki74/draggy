@@ -1,7 +1,7 @@
 //! `draggy acp` end to end: the built binary speaks JSON-RPC on its stdio with this test as the editor, against the
 //! scripted provider. Every step waits for a message, never for time; run_command is left out so Windows runs it too.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -1955,9 +1955,12 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("timeout");
     let mut byte = [0_u8; 1];
+    // Killing a process on Windows resets its open sockets instead of sending FIN.
+    let read = server.read(&mut byte);
     assert!(
-        matches!(server.read(&mut byte), Ok(0)),
-        "the stdio server was still running after draggy exited"
+        matches!(read, Ok(0))
+            || matches!(&read, Err(error) if error.kind() == ErrorKind::ConnectionReset),
+        "the stdio server was still running after draggy exited: {read:?}"
     );
 }
 
