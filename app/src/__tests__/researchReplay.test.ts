@@ -190,7 +190,7 @@ describe("research bench metrics", () => {
   });
 
   it("count note ids as citations and check each cited note's quote against its page", () => {
-    expect(citationRecall("It is five [n1]. It changed in 4.0.0.")).toEqual({ cited: 1, total: 2 });
+    expect(citationRecall("It is five [n1, n2]. It changed in 4.0.0.")).toEqual({ cited: 1, total: 2 });
     const run = {
       notes: [
         { id: "n1", sourceId: "s1", quote: "The default max_retries is 5." },
@@ -198,7 +198,7 @@ describe("research bench metrics", () => {
       ],
       sources: [{ id: "s1", url: "https://docs.brindle.example/4.x/retries" }],
     };
-    expect(pipelineCitationPrecision("Five [n1], set in 4.0 [n2], see [n99] and again [n1].", run, corpus)).toEqual({
+    expect(pipelineCitationPrecision("Five [n1, n2], see [n99] and again [n1].", run, corpus)).toEqual({
       supported: 1,
       total: 3,
       sources: 1,

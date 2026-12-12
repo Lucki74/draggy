@@ -81,13 +81,12 @@ pub struct Observer {
     shot: Mutex<Option<ShotMetrics>>,
 }
 
-/// The last viewport screenshot: its size in image pixels and in CSS pixels.
+/// The last viewport screenshot: its size in image pixels and its CSS-to-image scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ShotMetrics {
     img_width: f64,
     img_height: f64,
-    css_width: f64,
-    css_height: f64,
+    scale: f64,
 }
 
 /// What a screenshot covers.
@@ -192,13 +191,13 @@ fn marks_script(boxes: &[(String, f64, f64, f64, f64)]) -> String {
         .collect();
     format!(
         "(() => {{ const root = document.createElement('div'); root.setAttribute('data-draggy-marks', '1'); \
-         root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646'; \
+         root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647'; \
          for (const mark of {marks}) {{ const frame = document.createElement('div'); \
          frame.style.cssText = `position:absolute;left:${{mark.x}}px;top:${{mark.y}}px;width:${{mark.w}}px;height:${{mark.h}}px;outline:2px solid #e11d48`; \
          const badge = document.createElement('span'); badge.textContent = mark.r; \
          badge.style.cssText = 'position:absolute;left:0;top:0;background:#e11d48;color:#fff;font:bold 11px/14px sans-serif;padding:0 3px'; \
          frame.appendChild(badge); root.appendChild(frame); }} \
-         (document.body || document.documentElement).appendChild(root); return true; }})()",
+         (document.documentElement || document.body).appendChild(root); return true; }})()",
         marks = Value::Array(marks)
     )
 }
@@ -434,20 +433,32 @@ impl Observer {
         cdp: &impl Cdp,
         options: ScreenshotOptions,
     ) -> Result<Value, Fail> {
-        let metrics = cdp.call("Page.getLayoutMetrics", json!({})).await?;
+        let dpr = device_pixel_ratio(cdp).await;
         let mut marked = false;
         let (css_width, css_height, params) = match options.mode {
             ScreenshotMode::Viewport => {
+                let metrics = cdp.call("Page.getLayoutMetrics", json!({})).await?;
                 let width = metric(&metrics, "/cssVisualViewport/clientWidth");
                 let height = metric(&metrics, "/cssVisualViewport/clientHeight");
+                let page_x = metric(&metrics, "/cssVisualViewport/pageX");
+                let page_y = metric(&metrics, "/cssVisualViewport/pageY");
                 if options.marks {
                     marked = self.draw_marks(cdp, width, height).await;
                 }
-                (width, height, json!({ "format": "png" }))
+                let mut params = json!({ "format": "png" });
+                // Clip to the visual viewport so a classic scrollbar never skews the image size.
+                if width > 0.0 && height > 0.0 {
+                    params["clip"] = json!({
+                        "x": page_x, "y": page_y, "width": width, "height": height, "scale": 1,
+                    });
+                }
+                (width, height, params)
             }
             ScreenshotMode::Full => {
+                let metrics = cdp.call("Page.getLayoutMetrics", json!({})).await?;
                 let width = metric(&metrics, "/cssContentSize/width");
-                let height = metric(&metrics, "/cssContentSize/height").min(MAX_FULL_HEIGHT);
+                let max_css_height = (MAX_FULL_HEIGHT / dpr).floor().max(1.0);
+                let height = metric(&metrics, "/cssContentSize/height").min(max_css_height);
                 let mut params = json!({ "format": "png", "captureBeyondViewport": true });
                 if width > 0.0 && height > 0.0 {
                     params["clip"] =
@@ -469,14 +480,18 @@ impl Observer {
                 else {
                     return Err(Fail::new("element_not_found", NO_BOX));
                 };
-                // The scroll moved the page, so its offset is read again.
+                // The scroll moved the page, so its offset is read after scrolling.
                 let scrolled = cdp.call("Page.getLayoutMetrics", json!({})).await?;
                 let page_x = metric(&scrolled, "/cssVisualViewport/pageX");
                 let page_y = metric(&scrolled, "/cssVisualViewport/pageY");
                 let clip = json!({
                     "x": page_x + left, "y": page_y + top, "width": width, "height": height, "scale": 1,
                 });
-                (width, height, json!({ "format": "png", "clip": clip }))
+                (
+                    width,
+                    height,
+                    json!({ "format": "png", "captureBeyondViewport": true, "clip": clip }),
+                )
             }
         };
         let shot = cdp.call("Page.captureScreenshot", params).await;
@@ -491,20 +506,18 @@ impl Observer {
             ));
         };
         let parsed = png_dimensions(data);
-        let scale = match parsed {
-            Some((png_width, _)) if css_width > 0.0 => f64::from(png_width) / css_width,
-            _ => device_pixel_ratio(cdp).await,
-        };
         let (img_width, img_height) = parsed.map_or(
-            ((css_width * scale).round(), (css_height * scale).round()),
+            ((css_width * dpr).round(), (css_height * dpr).round()),
             |(png_width, png_height)| (f64::from(png_width), f64::from(png_height)),
         );
-        *self.shot.lock().unwrap_or_else(|e| e.into_inner()) =
+        *self
+            .shot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
             (options.mode == ScreenshotMode::Viewport).then_some(ShotMetrics {
                 img_width,
                 img_height,
-                css_width,
-                css_height,
+                scale: dpr,
             });
         Ok(json!({
             "ok": true,
@@ -513,7 +526,7 @@ impl Observer {
             "height": img_height,
             "cssWidth": css_width,
             "cssHeight": css_height,
-            "scale": scale,
+            "scale": dpr,
             "url": page_url(pages::evaluate(cdp, "location.href").await),
         }))
     }
@@ -527,7 +540,7 @@ impl Observer {
         let Some(shot) = shot else {
             return Err(Fail::new(
                 "invalid_input",
-                "Take a screenshot first, then click at its x and y.",
+                "Take a viewport screenshot first, then click at its x and y.",
             ));
         };
         if !(0.0..=shot.img_width).contains(&x) || !(0.0..=shot.img_height).contains(&y) {
@@ -536,11 +549,8 @@ impl Observer {
                 "That point is outside the last screenshot.",
             ));
         }
-        let ratio = |css: f64, img: f64| if img > 0.0 { css / img } else { 1.0 };
-        Ok((
-            x * ratio(shot.css_width, shot.img_width),
-            y * ratio(shot.css_height, shot.img_height),
-        ))
+        let scale = if shot.scale > 0.0 { shot.scale } else { 1.0 };
+        Ok((x / scale, y / scale))
     }
 }
 
@@ -645,15 +655,20 @@ mod tests {
 
     #[tokio::test]
     async fn screenshot_scale_two_reports_real_size_and_maps_click_to_css() {
-        // From the PNG header.
+        // From the PNG header, clipped to the visual viewport so a scrollbar never shifts clicks.
         let cdp = FakeCdp::default();
-        cdp.answer("Page.getLayoutMetrics", viewport(0.0, 0.0));
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 2.0 } }));
+        cdp.answer("Page.getLayoutMetrics", viewport(12.0, 34.0));
         cdp.answer("Page.captureScreenshot", json!({ "data": png(1600, 1200) }));
         let observer = Observer::default();
         let out = observer
             .screenshot(&cdp, ScreenshotOptions::default())
             .await
             .unwrap();
+        assert_eq!(
+            cdp.params_of("Page.captureScreenshot")[0]["clip"],
+            json!({ "x": 12.0, "y": 34.0, "width": 800.0, "height": 600.0, "scale": 1 })
+        );
         assert_eq!(
             (out["width"].as_f64(), out["height"].as_f64()),
             (Some(1600.0), Some(1200.0))
@@ -669,11 +684,29 @@ mod tests {
             "invalid_input"
         );
 
-        // Not a PNG, so the page's device pixel ratio decides.
+        // Even if a PNG is wider than clientWidth * DPR (for example a 17px classic scrollbar at 1x),
+        // clicks map by devicePixelRatio so they never drift left.
         let cdp = FakeCdp::default();
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 1.0 } }));
+        cdp.answer(
+            "Page.getLayoutMetrics",
+            json!({ "cssVisualViewport": { "clientWidth": 1263.0, "clientHeight": 720.0, "pageX": 0.0, "pageY": 0.0 },
+                    "cssContentSize": { "width": 1263.0, "height": 2000.0 } }),
+        );
+        cdp.answer("Page.captureScreenshot", json!({ "data": png(1280, 720) }));
+        let observer = Observer::default();
+        let out = observer
+            .screenshot(&cdp, ScreenshotOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(out["scale"].as_f64(), Some(1.0));
+        assert_eq!(observer.shot_point(1200.0, 300.0), Ok((1200.0, 300.0)));
+
+        // Not a PNG, so the page's device pixel ratio decides the reported size too.
+        let cdp = FakeCdp::default();
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 2.0 } }));
         cdp.answer("Page.getLayoutMetrics", viewport(0.0, 0.0));
         cdp.answer("Page.captureScreenshot", json!({ "data": "notapng" }));
-        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 2.0 } }));
         let observer = Observer::default();
         let out = observer
             .screenshot(&cdp, ScreenshotOptions::default())
@@ -703,6 +736,7 @@ mod tests {
                 "border": [10.0, 20.0, 30.0, 20.0, 30.0, 40.0, 10.0, 40.0],
             } }),
         );
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 2.0 } }));
         cdp.answer("Page.getLayoutMetrics", viewport(0.0, 0.0));
         cdp.answer("Page.getLayoutMetrics", viewport(5.0, 700.0));
         cdp.answer("Page.captureScreenshot", json!({ "data": png(40, 40) }));
@@ -723,6 +757,7 @@ mod tests {
                 .contains(&"DOM.scrollIntoViewIfNeeded".to_owned())
         );
         let shots = cdp.params_of("Page.captureScreenshot");
+        assert_eq!(shots.last().unwrap()["captureBeyondViewport"], true);
         assert_eq!(
             shots.last().unwrap()["clip"],
             json!({ "x": 15.0, "y": 720.0, "width": 20.0, "height": 20.0, "scale": 1 })
@@ -751,7 +786,9 @@ mod tests {
         );
         assert_eq!(out["cssHeight"].as_f64(), Some(3000.0));
 
+        // At DPR 2, the 16,384 device-pixel ceiling caps CSS height at 8,192.
         let cdp = FakeCdp::default();
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": 2.0 } }));
         cdp.answer(
             "Page.getLayoutMetrics",
             json!({ "cssVisualViewport": { "clientWidth": 800.0, "clientHeight": 600.0 },
@@ -759,7 +796,7 @@ mod tests {
         );
         cdp.answer(
             "Page.captureScreenshot",
-            json!({ "data": png(800, 16_384) }),
+            json!({ "data": png(1600, 16_384) }),
         );
         let observer = Observer::default();
         observer
@@ -768,7 +805,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             cdp.params_of("Page.captureScreenshot")[0]["clip"]["height"],
-            16_384.0
+            8_192.0
         );
         assert_eq!(
             observer.shot_point(5.0, 5.0).unwrap_err().code,

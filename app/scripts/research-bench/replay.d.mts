@@ -38,8 +38,8 @@ export function replayApi(
   readUrl: (url: string, page?: number) => Promise<ReplayPage>;
   research: {
     save: (record: { id: string }) => Promise<{ success: boolean }>;
-    list: () => Promise<{ success: boolean; runs: never[] }>;
-    get: (id: string) => Promise<{ success: boolean; run: never | null }>;
+    list: () => Promise<{ success: boolean; runs: unknown[] }>;
+    get: (id: string) => Promise<{ success: boolean; run: unknown | null }>;
     search: () => Promise<{ success: boolean; hits: never[] }>;
   };
 };

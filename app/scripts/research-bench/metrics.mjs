@@ -34,11 +34,20 @@ export function citationPrecision(citations, corpus) {
 /** Recall, approximated offline: sentences of the answer that carry a [n] marker over all sentences. */
 export function citationRecall(body) {
   const sentences = body.split(/(?<=[.!?])\s+/).filter((s) => s.split(/\s+/).length >= 3);
-  return { cited: sentences.filter((sentence) => /\[n?\d+\]/.test(sentence)).length, total: sentences.length };
+  return {
+    cited: sentences.filter((sentence) => /\[(?:n?\d+(?:\s*,\s*n?\d+)*)\]/.test(sentence)).length,
+    total: sentences.length,
+  };
 }
 
-/** The note ids a pipeline answer cites, such as n1 from [n1], once each in order. */
-export const extractNoteRefs = (text) => [...new Set([...text.matchAll(/\[(n\d+)\]/g)].map((match) => match[1]))];
+/** The note ids a pipeline answer cites, such as n1 from [n1] or [n1, n2], once each in order. */
+export const extractNoteRefs = (text) => {
+  const refs = new Set();
+  for (const bracket of text.matchAll(/\[(n\d+(?:\s*,\s*n\d+)*)\]/g)) {
+    for (const part of bracket[1].matchAll(/n\d+/g)) refs.add(part[0]);
+  }
+  return [...refs];
+};
 
 /** Pipeline precision: cited notes whose quote is found in the corpus page of their source, over all cited ids.
  * An id with no note counts against it. sources is the number of pages the supported notes come from. */
