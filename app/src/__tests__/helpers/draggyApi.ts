@@ -126,6 +126,14 @@ export function installFakeDraggyApi(): FakeApi {
       onState: mcp.subscribe,
     },
     browserAvailable: async () => ({ available: true }),
+    // Windows' WebView2, so the settings row stays hidden unless a test says otherwise.
+    browserDriver: {
+      status: async () => ({ state: "ready", engine: "webview2", version: null }),
+      install: async () => ({ success: true }),
+      cancel: async () => ({ success: true }),
+      remove: async () => ({ success: true }),
+      onProgress: () => () => {},
+    },
     createFile: async (filename: string, content: string) => {
       fake.created.push({ filename, content });
       return { success: true, filepath: `C:\files\${filename}` };

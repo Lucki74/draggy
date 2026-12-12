@@ -203,6 +203,59 @@ describe("Chat's preferences", () => {
   });
 });
 
+describe("the assistant's browser row", () => {
+  const missing = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
+
+  /** Chrome for Testing's bridge answering `status`, with install and remove recorded. */
+  function driver(status: Record<string, unknown>) {
+    const browserDriver = {
+      status: vi.fn(async () => status),
+      install: vi.fn(async () => ({ success: true })),
+      cancel: vi.fn(async () => ({ success: true })),
+      remove: vi.fn(async () => ({ success: true })),
+      onProgress: () => () => {},
+    };
+    Object.assign(window.draggy!, { browserDriver });
+    return browserDriver;
+  }
+
+  it("is not there on Windows, where the tools drive WebView2", async () => {
+    renderSettings("chat");
+
+    await screen.findByRole("switch", { name: "Browser actions" });
+    await act(async () => {});
+    expect(screen.queryByText("Assistant's browser")).toBeNull();
+  });
+
+  it("downloads Chrome for Testing only after the user agrees", async () => {
+    const browserDriver = driver(missing);
+    renderSettings("chat");
+
+    const setUp = await screen.findByRole("button", { name: "Set up" });
+    await act(async () => setUp.click());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("131.0.6778.85");
+    expect(dialog.textContent).toContain("160 MB");
+    expect(dialog.textContent).toContain("SHA-256");
+    expect(browserDriver.install).not.toHaveBeenCalled();
+
+    await act(async () => within(dialog).getByRole("button", { name: "Download" }).click());
+    expect(browserDriver.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes a ready Chrome for Testing once confirmed", async () => {
+    const browserDriver = driver({ state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" });
+    renderSettings("chat");
+
+    expect(await screen.findByText("Chrome for Testing 131.0.6778.85")).toBeTruthy();
+    await act(async () => screen.getByRole("button", { name: "Remove" }).click());
+    expect(browserDriver.remove).not.toHaveBeenCalled();
+
+    await act(async () => within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }).click());
+    expect(browserDriver.remove).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Code's preferences", () => {
   it("writes thinking to Code's own field", async () => {
     const { onUpdate } = renderSettings("code");
