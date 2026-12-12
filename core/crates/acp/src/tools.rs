@@ -167,7 +167,7 @@ pub trait EditorFiles: Send + Sync {
 }
 
 /// The editor's own terminal, where the user watches a command that runs on this computer.
-pub trait EditorTerminal {
+pub trait EditorTerminal: Send + Sync {
     /// Runs `invocation` in `cwd` until it ends, `limit` passes or `cancel` fires. The output comes back clipped.
     fn run(
         &self,
@@ -860,7 +860,7 @@ mod tests {
         let tool = Tool {
             definition,
             annotations: ToolAnnotations::default(),
-            run: slow,
+            run: Arc::new(slow),
         };
         let failed = Rc::new(RefCell::new(VecDeque::new()));
         let mut tools = CliTools::new(vec![tool], workspace, Rc::clone(&failed));

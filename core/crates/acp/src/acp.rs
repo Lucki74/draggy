@@ -1,7 +1,6 @@
 //! `draggy acp`: the Agent Client Protocol over stdio, so an editor such as Zed drives the agent loop.
 //! Implements ACP protocol version 1, as `schema/v1` of github.com/agentclientprotocol/agent-client-protocol defines it.
 
-use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -715,7 +714,7 @@ fn run_prompt(
             grants: state.grants.clone(),
         }
     };
-    let current = Rc::new(Current::default());
+    let current = Arc::new(Current::default());
     let editor = Editor {
         peer: Arc::clone(peer),
         session: slot.id.clone(),
@@ -727,14 +726,14 @@ fn run_prompt(
             Box::new(Updates {
                 peer: Arc::clone(peer),
                 slot: Arc::clone(slot),
-                current: Rc::clone(&current),
+                current: Arc::clone(&current),
             }),
             halt.cancel.clone(),
         )),
         asker: Box::new(Permissions {
             editor: editor.clone(),
             slot: Arc::clone(slot),
-            current: Rc::clone(&current),
+            current: Arc::clone(&current),
         }),
         terminal: caps.terminal.then(|| {
             Box::new(Terminal {
@@ -793,17 +792,54 @@ fn send_notices(peer: &Peer, slot: &Slot) -> io::Result<()> {
 /// Parallel read-only calls emit every `tool_call` before their results, so ids queue FIFO.
 #[derive(Default)]
 struct Current {
-    ids: RefCell<VecDeque<String>>,
-    denied: Cell<bool>,
+    ids: Mutex<VecDeque<String>>,
+    denied: AtomicBool,
     /// The editor terminal the call ran in, which its updates keep showing after it is released.
-    terminal: RefCell<Option<String>>,
+    terminal: Mutex<Option<String>>,
+}
+
+impl Current {
+    fn push_id(&self, id: String) {
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(id);
+    }
+
+    fn back_id(&self) -> String {
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .back()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn pop_id(&self) -> String {
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or_default()
+    }
+
+    fn set_terminal(&self, id: Option<String>) {
+        *self.terminal.lock().unwrap_or_else(PoisonError::into_inner) = id;
+    }
+
+    fn terminal(&self) -> Option<String> {
+        self.terminal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// Sends a turn's events to the editor as `session/update` notifications.
 struct Updates {
     peer: Arc<Peer>,
     slot: Arc<Slot>,
-    current: Rc<Current>,
+    current: Arc<Current>,
 }
 
 impl Updates {
@@ -820,9 +856,9 @@ impl Updates {
             "call_{}",
             self.slot.calls.fetch_add(1, Ordering::Relaxed) + 1
         );
-        self.current.ids.borrow_mut().push_back(id.clone());
-        self.current.denied.set(false);
-        self.current.terminal.replace(None);
+        self.current.push_id(id.clone());
+        self.current.denied.store(false, Ordering::Relaxed);
+        self.current.set_terminal(None);
         let kind = match self.tool(name).map(|tool| tool.annotations) {
             Some(flags) if flags.server_hints => "other",
             Some(flags) if flags.executes => "execute",
@@ -872,17 +908,17 @@ impl Report for Updates {
             }),
             Event::ToolCall { name, arguments } => self.tool_call(name, arguments),
             Event::PermissionRequest { allowed: false } => {
-                self.current.denied.set(true);
+                self.current.denied.store(true, Ordering::Relaxed);
                 return Ok(());
             }
             Event::PermissionRequest { .. } => json!({
                 "sessionUpdate": "tool_call_update",
-                "toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default(),
+                "toolCallId": self.current.back_id(),
                 "status": "in_progress",
             }),
             Event::ToolResult { output, failed } => {
                 // A command that ran in the editor's terminal keeps showing it there.
-                let content = match self.current.terminal.borrow().as_deref() {
+                let content = match self.current.terminal() {
                     Some(terminal) => json!([{"type": "terminal", "terminalId": terminal}]),
                     None => {
                         json!([{"type": "content", "content": {"type": "text", "text": output}}])
@@ -890,8 +926,8 @@ impl Report for Updates {
                 };
                 json!({
                     "sessionUpdate": "tool_call_update",
-                    "toolCallId": self.current.ids.borrow_mut().pop_front().unwrap_or_default(),
-                    "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },
+                    "toolCallId": self.current.pop_id(),
+                    "status": if *failed || self.current.denied.load(Ordering::Relaxed) { "failed" } else { "completed" },
                     "content": content,
                 })
             }
@@ -913,7 +949,7 @@ impl Report for Updates {
 struct Permissions {
     editor: Editor,
     slot: Arc<Slot>,
-    current: Rc<Current>,
+    current: Arc<Current>,
 }
 
 impl Asker for Permissions {
@@ -936,7 +972,7 @@ impl Asker for Permissions {
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
         let params = json!({
             "sessionId": self.editor.session,
-            "toolCall": {"toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default()},
+            "toolCall": {"toolCallId": self.current.back_id()},
             "options": options,
         });
         let answer =
@@ -1040,7 +1076,7 @@ impl EditorFiles for Editor {
 /// The editor's terminal, used only for commands outside the VM that the user approved one by one.
 struct Terminal {
     editor: Editor,
-    current: Rc<Current>,
+    current: Arc<Current>,
 }
 
 impl EditorTerminal for Terminal {
@@ -1086,12 +1122,12 @@ impl EditorTerminal for Terminal {
             peer.request_cleanup("terminal/release", terminal);
             return Ok(stopped(invocation, started));
         }
-        self.current.terminal.replace(Some(id.clone()));
+        self.current.set_terminal(Some(id.clone()));
         let _ = peer.notify(
             "session/update",
             json!({"sessionId": session, "update": {
                 "sessionUpdate": "tool_call_update",
-                "toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default(),
+                "toolCallId": self.current.back_id(),
                 "status": "in_progress",
                 "content": [{"type": "terminal", "terminalId": id}],
             }}),
