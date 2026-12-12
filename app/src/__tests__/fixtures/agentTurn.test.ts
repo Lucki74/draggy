@@ -367,9 +367,11 @@ describe("agentturn golden fixtures", () => {
 
   for (const file of files) {
     const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, file), "utf8")) as {
+      rustOnly?: string;
       cases: { name: string; input: Json; expected: Json }[];
     };
-    describe(file, () => {
+    // A file this driver cannot script, such as child turns, says why in `rustOnly` and runs in Rust only.
+    describe.skipIf(fixture.rustOnly !== undefined)(file, () => {
       for (const testCase of fixture.cases) {
         it(testCase.name, async () => {
           const { error, ...actual } = await driveTurn(testCase.input);
