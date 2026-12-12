@@ -1213,13 +1213,14 @@ where
         Ok(reply) => reply,
         Err(closed) => return closed,
     };
-    // Chrome can be removed while a step waits for it, and a system can stop its sandbox while Draggy runs.
+    // Chrome can be removed while a step waits for it, and its launch can find the sandbox blocked.
     #[cfg(not(windows))]
     if let Some(code @ ("driver_not_installed" | "sandbox_blocked")) =
         reply.pointer("/error/code").and_then(Value::as_str)
     {
         if code == "sandbox_blocked" {
-            app.state::<Panes>().installer.sandbox_failed_at_launch();
+            let status = sandbox_failed(&app.state::<Panes>());
+            emit(app, "browser-driver:status", json!(status));
         }
         if starting {
             update_session(app, AgentSession::release);
@@ -1248,6 +1249,14 @@ async fn unless_closed(
         reply = step => Ok(reply),
         signal = closed => Err(stop_failure(signal)),
     }
+}
+
+/// The agent's Chrome quit because its sandbox could not start: the browser is off for the rest of the run, and every
+/// reader of the status must hear it.
+#[cfg(not(windows))]
+fn sandbox_failed(panes: &Panes) -> DriverStatus {
+    panes.installer.sandbox_failed_at_launch();
+    panes.installer.status(&panes.data_dir)
 }
 
 /// A step's reply when the agent's Chrome is not set up or cannot start here. It ends the step before the session
@@ -1659,14 +1668,13 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
-/// The agent browser's status once this run's sandbox check has settled.
+/// The agent browser's status, probing the sandbox again while Chrome is not installed.
 pub(crate) async fn checked_driver_status(app: &AppHandle) -> DriverStatus {
     let (installer, data_dir) = {
         let panes = app.state::<Panes>();
         (panes.installer.clone(), panes.data_dir.clone())
     };
-    installer.check_sandbox(&data_dir).await;
-    installer.status(&data_dir)
+    installer.checked_status(&data_dir).await
 }
 
 /// Whether the browser tools are offered, read after `checked_driver_status` in the same turn.
@@ -3027,6 +3035,24 @@ mod tests {
         let second = FakeCdp::default();
         second.answer("Page.getNavigationHistory", json!({ "currentIndex": 1 }));
         assert!(can_go_back(&second).await);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_launch_without_a_sandbox_fails_every_later_step_on_its_own_code() {
+        let dir = tempfile::tempdir().unwrap();
+        if !crate::browser::chrome_install::fake_install(dir.path()) {
+            return;
+        }
+        let panes = Panes::new(dir.path());
+        assert_eq!(missing_driver(&panes), None);
+
+        let status = json!(sandbox_failed(&panes));
+        assert_eq!(status["state"], "unavailable");
+        assert_eq!(status["reason"], "sandbox");
+        assert_eq!(status["installed"], true);
+        let reply = missing_driver(&panes).expect("the browser is off for the run");
+        assert_eq!(reply["error"]["code"], "sandbox_blocked");
     }
 
     #[cfg(not(windows))]

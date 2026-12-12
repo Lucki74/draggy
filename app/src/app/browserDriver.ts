@@ -85,9 +85,16 @@ export function browserAbsence(status: BrowserDriverState["status"]): ToolEnviro
   return browserSandboxBlocked(status) ? "unavailable" : undefined;
 }
 
+let heard: DriverApi | null = null;
+
 export async function refreshBrowserDriver(): Promise<void> {
   const api = window.draggy?.browserDriver;
   if (!api) return;
+  if (heard !== api) {
+    heard = api;
+    // A launch that finds no sandbox turns the browser off, and the tools, the pane and Settings must all hear it.
+    api.onStatus((status) => publish({ status }));
+  }
   try {
     const status = await api.status();
     publish({ status });

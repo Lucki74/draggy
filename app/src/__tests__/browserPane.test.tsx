@@ -367,6 +367,7 @@ describe("the Agent setup tab", () => {
           sendProgress = null;
         };
       }),
+      onStatus: vi.fn(() => () => {}),
     };
     Object.assign((window as unknown as { draggy: object }).draggy, { browserDriver: driver });
   });

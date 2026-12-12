@@ -760,7 +760,7 @@ fn follow_children(parent: WsSession, hosts: Arc<HostCheck>) {
 
 /// Reads Chrome's stderr to its DevTools address, keeping the first lines in case it exits instead.
 /// The rest is read and dropped, so Chrome never blocks on a full pipe.
-pub(crate) async fn devtools_endpoint(
+async fn devtools_endpoint(
     stderr: impl AsyncRead + Unpin + Send + 'static,
 ) -> Result<String, String> {
     let (found, answer) = oneshot::channel();
@@ -806,7 +806,7 @@ fn floor_char_boundary(text: &str, limit: usize) -> usize {
     cut
 }
 
-pub(crate) async fn drain(stream: impl AsyncRead + Unpin) {
+async fn drain(stream: impl AsyncRead + Unpin) {
     let mut lines = BufReader::new(stream).lines();
     while let Ok(Some(_)) = lines.next_line().await {}
 }

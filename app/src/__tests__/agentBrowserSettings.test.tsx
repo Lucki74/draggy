@@ -33,6 +33,7 @@ beforeEach(() => {
       return { success: true };
     }),
     onProgress: vi.fn(() => () => {}),
+    onStatus: vi.fn(() => () => {}),
   };
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -91,7 +92,8 @@ describe("the agent browser row in Settings", () => {
   it("where Chrome's sandbox cannot start, says why in the row and the Agent setup tab and offers no download", async () => {
     status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: false };
     await renderRow(true);
-    expect(screen.getByText(`${english("agentBrowserNoSandboxTitle")}. ${english("agentBrowserNoSandboxAppArmor")}`)).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxTitle"))).toBeTruthy();
+    expect(screen.queryByText(english("agentBrowserNoSandboxAppArmor"))).toBeNull();
     expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
     expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
     await act(async () => fireEvent.click(screen.getByRole("tab", { name: english("browserSetupTab") })));
@@ -102,7 +104,7 @@ describe("the agent browser row in Settings", () => {
     expect(driver.install).not.toHaveBeenCalled();
   });
 
-  it("lets the user remove a copy installed before the check found no sandbox", async () => {
+  it("lets the user remove a copy whose launch found no sandbox", async () => {
     status = { state: "unavailable", reason: "sandbox", cause: "other", installed: true };
     driver.remove = vi.fn(async () => {
       status = { ...status, installed: false };
@@ -112,7 +114,7 @@ describe("the agent browser row in Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: english("remove") }));
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: english("remove") })));
     expect(driver.remove).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(`${english("agentBrowserNoSandboxTitle")}. ${english("agentBrowserNoSandboxOther")}`)).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxTitle"))).toBeTruthy();
     expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
     expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
   });

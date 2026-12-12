@@ -203,7 +203,7 @@ describe("Chat's preferences", () => {
   });
 });
 
-describe("the assistant's browser row", () => {
+describe("the agent browser row", () => {
   const missing = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
 
   /** Chrome for Testing's bridge answering `status`, with install and remove recorded. */
@@ -214,6 +214,7 @@ describe("the assistant's browser row", () => {
       cancel: vi.fn(async () => ({ success: true })),
       remove: vi.fn(async () => ({ success: true })),
       onProgress: () => () => {},
+      onStatus: () => () => {},
     };
     Object.assign(window.draggy!, { browserDriver });
     return browserDriver;
@@ -224,7 +225,7 @@ describe("the assistant's browser row", () => {
 
     await screen.findByRole("switch", { name: "Browser actions" });
     await act(async () => {});
-    expect(screen.queryByText("Assistant's browser")).toBeNull();
+    expect(screen.queryByText("Agent browser")).toBeNull();
   });
 
   it("downloads Chrome for Testing only after the user agrees", async () => {

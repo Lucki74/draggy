@@ -18,7 +18,6 @@ import type { AppSettings } from "../types";
 import { logSwallow, swallowed } from "../logger";
 import {
   BROWSER_DRIVER_FAILURE_KEYS,
-  BROWSER_SANDBOX_CAUSE_KEYS,
   browserDriverMegabytes,
   cancelBrowserDriver,
   installBrowserDriver,
@@ -89,7 +88,7 @@ export function AgentBrowserRow({ t }: { t: Translate }) {
     description = failure ? t(BROWSER_DRIVER_FAILURE_KEYS[failure]) : t("agentBrowserMissing").replace("{size}", browserDriverMegabytes(status.bytes));
     action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
   } else if (status.reason === "sandbox") {
-    description = `${t("agentBrowserNoSandboxTitle")}. ${t(BROWSER_SANDBOX_CAUSE_KEYS[status.cause])}`;
+    description = t("agentBrowserNoSandboxTitle");
     if (status.installed) action = <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>;
   } else {
     description = t("agentBrowserUnavailable");

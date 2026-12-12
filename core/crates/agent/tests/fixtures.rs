@@ -584,10 +584,13 @@ fn prompts(input: &Value) -> Value {
                 },
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
                 sandbox_tools: string_list(&input["environment"]["sandboxTools"]),
-                browser_absence: match optional(&input["environment"]["browserAbsence"]) {
-                    Some("notSetUp") => Some(BrowserAbsence::NotSetUp),
-                    Some("unavailable") => Some(BrowserAbsence::Unavailable),
-                    _ => None,
+                browser_absence: match &input["environment"]["browserAbsence"] {
+                    Value::Null => None,
+                    value => match value.as_str() {
+                        Some("notSetUp") => Some(BrowserAbsence::NotSetUp),
+                        Some("unavailable") => Some(BrowserAbsence::Unavailable),
+                        _ => panic!("unknown browserAbsence {value}"),
+                    },
                 },
             };
             let tools = prompt_tools(&input["tools"]);

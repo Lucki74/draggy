@@ -12,12 +12,14 @@ const READY: BrowserDriverStatus = { state: "ready", engine: "chrome-for-testing
 let status: BrowserDriverStatus;
 let finishInstall: (result: BrowserDriverInstallResult) => void;
 let sendProgress: ((progress: BrowserDriverProgress) => void) | null;
+let sendStatus: ((status: BrowserDriverStatus) => void) | null;
 let api: Record<string, ReturnType<typeof vi.fn>>;
 
 beforeEach(() => {
   vi.resetModules();
   status = MISSING;
   sendProgress = null;
+  sendStatus = null;
   api = {
     status: vi.fn(async () => status),
     install: vi.fn(
@@ -35,6 +37,12 @@ beforeEach(() => {
       sendProgress = callback;
       return () => {
         sendProgress = null;
+      };
+    }),
+    onStatus: vi.fn((callback: (status: BrowserDriverStatus) => void) => {
+      sendStatus = callback;
+      return () => {
+        sendStatus = null;
       };
     }),
   };
@@ -69,6 +77,17 @@ async function startInstall(store: typeof import("../app/browserDriver")) {
 }
 
 describe("the browser driver store", () => {
+  it("takes a status main announces, such as a launch that found no sandbox, without asking again", async () => {
+    status = READY;
+    const { store, hook } = await mount();
+    expect(store.browserDriverReady(hook.result.current.status)).toBe(true);
+    const blocked: BrowserDriverStatus = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true };
+    act(() => sendStatus?.(blocked));
+    expect(hook.result.current.status).toEqual(blocked);
+    expect(store.browserAbsence(hook.result.current.status)).toBe("unavailable");
+    expect(api.status).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the status the main process reports", async () => {
     const { store, hook } = await mount();
     expect(hook.result.current.status).toEqual(MISSING);

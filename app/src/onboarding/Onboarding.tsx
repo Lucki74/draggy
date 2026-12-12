@@ -95,7 +95,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   // Kept once seen, so a download that finishes on the step leaves the step, and the flow, as they were.
   const [browserSetup, setBrowserSetup] = useState<BrowserDriverSetup | null>(null);
   const setupNow = browserDriverSetup(driver.status);
-  // The check after a download can find that Chrome's sandbox cannot start; the step then says so.
+  // The status can change to a blocked sandbox while the step shows; the step then says so.
   const blocked = browserSandboxBlocked(driver.status);
   if (setupNow && setupNow !== browserSetup) setBrowserSetup(setupNow);
   const steps = useMemo(() => stepsFor(path, browserSetup !== null), [path, browserSetup]);

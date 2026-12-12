@@ -1681,7 +1681,7 @@ export type BrowserDriverStatus =
   | { state: "unavailable"; reason: "arch" }
   | BrowserSandboxBlocked;
 
-/** Chrome's sandbox cannot start here, named by its cause. `installed`: a copy from before is there to remove. */
+/** Chrome's sandbox cannot start here, named by its cause. `installed`: Chrome is installed and its launch found it. */
 export interface BrowserSandboxBlocked {
   state: "unavailable";
   reason: "sandbox";
@@ -2647,6 +2647,8 @@ declare global {
         cancel: () => Promise<{ success: boolean }>;
         remove: () => Promise<{ success: boolean; error?: string }>;
         onProgress: (callback: (progress: BrowserDriverProgress) => void) => Unsubscribe;
+        /** A status the main process found without being asked, such as a launch that found no sandbox. */
+        onStatus: (callback: (status: BrowserDriverStatus) => void) => Unsubscribe;
       };
 
       mcp: {

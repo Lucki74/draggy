@@ -48,8 +48,8 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
   );
 }
 
-/** Where Chrome's sandbox cannot start, why there is no agent browser to set up: in the Browser pane's Agent setup tab,
- * and in onboarding when the check after a download finds it. */
+/** Where Chrome's sandbox cannot start, why there is no agent browser: in the Browser pane's Agent setup tab, and in
+ * onboarding when the status changes to it on the step. */
 export function AgentBrowserUnavailableCard({ t, blocked }: { t: (key: string) => string; blocked: BrowserSandboxBlocked }) {
   return (
     <div className="w-full max-w-[396px] rounded-2xl border border-rule-strong bg-surface-base p-5 shadow-md">

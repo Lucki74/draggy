@@ -24,6 +24,7 @@ const READY = { state: "ready", engine: "chrome-for-testing", version: "159.0.81
 let status: Record<string, unknown>;
 let finishInstall: (result: { success: boolean; error?: string }) => void;
 let sendProgress: ((progress: BrowserDriverProgress) => void) | null;
+let sendStatus: ((status: unknown) => void) | null = null;
 let driver: Record<string, ReturnType<typeof vi.fn>>;
 
 function machine() {
@@ -72,6 +73,10 @@ beforeEach(() => {
       return () => {
         sendProgress = null;
       };
+    }),
+    onStatus: vi.fn((callback: typeof sendStatus) => {
+      sendStatus = callback;
+      return () => {};
     }),
   };
   (window as unknown as { draggy: unknown }).draggy = machine();
@@ -182,14 +187,13 @@ describe("the Agent browser step", () => {
     expect(driver.install).toHaveBeenCalledTimes(1);
   });
 
-  it("says in the step why the agent browser cannot run when the check after the download finds no sandbox", async () => {
+  it("says in the step why the agent browser cannot run when the status changes to no sandbox there", async () => {
     await toBrowserStep();
-    await act(async () => fireEvent.click(download()));
-    status = { state: "unavailable", reason: "sandbox", cause: "usernsOff", installed: true };
-    await act(async () => finishInstall({ success: true }));
+    status = { state: "unavailable", reason: "sandbox", cause: "usernsOff", installed: false };
+    act(() => sendStatus?.(status as never));
     expect(screen.getByRole("heading", { name: en("agentBrowserNoSandboxTitle") })).toBeTruthy();
     expect(screen.getByText(en("agentBrowserNoSandboxUsernsOff"))).toBeTruthy();
-    expect(screen.queryByText(en("browserSetupDone"))).toBeNull();
+    expect(screen.queryByRole("button", { name: en("browserSetupEnable").replace("{size}", "209") })).toBeNull();
     expect(continueButton().disabled).toBe(false);
   });
 

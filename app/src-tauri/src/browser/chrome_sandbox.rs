@@ -1,8 +1,8 @@
 //! Whether the agent's Chrome can start its sandbox here. Draggy never runs Chrome without one, so where it cannot
 //! start, the download is not offered and the model gets no browser tools. Only Linux can block it.
 //!
-//! Before the download there is no Chrome to ask, so a child of Draggy makes the user namespace Chrome's sandbox
-//! makes. Once Chrome is installed, Chrome itself is started once per run and its answer wins.
+//! While Chrome is not installed, a short-lived child of Draggy makes the user namespace Chrome's sandbox makes. Once it
+//! is installed nothing is started to check it: only the agent's own launch can find the sandbox blocked.
 
 use std::io;
 use std::path::Path;
@@ -58,51 +58,33 @@ pub fn probe_verdict(probe: &io::Result<()>, settings: Settings) -> Option<Block
     probe.is_err().then(|| settings.cause())
 }
 
-/// Chrome's own answer, from what it printed before it quit. `None` when it started.
-pub fn launch_verdict(chrome_said: Option<&str>, settings: Settings) -> Option<Blocked> {
-    chrome_said
-        .filter(|said| is_sandbox_failure(said))
-        .map(|_| settings.cause())
-}
-
 /// Chrome's words when neither its namespace sandbox nor its setuid one can start.
 pub fn is_sandbox_failure(chrome_said: &str) -> bool {
     chrome_said.contains("No usable sandbox") || chrome_said.contains("SUID sandbox")
 }
 
-/// Asks Chrome itself when it is installed, and the probe before that.
+/// The probe's answer. Off Linux nothing can block the sandbox, so nothing is started.
 #[cfg(target_os = "linux")]
-pub async fn check(data_dir: &Path, chrome: Option<&Path>) -> Option<Blocked> {
-    let settings = Settings::read();
-    let blocked = match chrome {
-        Some(binary) => launch_verdict(
-            linux::start_once(data_dir, binary).await.as_deref(),
-            settings,
-        ),
-        None => probe_verdict(&linux::probe().await, settings),
-    };
-    tracing::info!(target: "browser.sandbox", "checked: {blocked:?}");
+pub async fn check() -> Option<Blocked> {
+    let blocked = probe_verdict(&linux::probe().await, Settings::read());
+    tracing::info!(target: "browser.sandbox", "probed: {blocked:?}");
     blocked
 }
 
 #[cfg(not(target_os = "linux"))]
-pub async fn check(_data_dir: &Path, _chrome: Option<&Path>) -> Option<Blocked> {
+pub async fn check() -> Option<Blocked> {
     None
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::fs;
     use std::io;
-    use std::path::Path;
     use std::time::Duration;
 
-    use draggy_tools::spawn::{hidden_command, kill_tree, spawn_hidden_server};
+    use draggy_tools::spawn::{hidden_command, spawn_command};
 
-    use crate::browser::chrome_session::{devtools_endpoint, drain, launch_args};
-
-    const CHECK_PROFILE: &str = "sandbox-check";
-    const START_WAIT: Duration = Duration::from_secs(15);
+    /// The probe makes three writes and exits; a child that takes longer is dropped, which kills it.
+    const PROBE_WAIT: Duration = Duration::from_secs(5);
 
     /// In a child of Draggy, which runs under the same AppArmor label as the Chrome it would start: a new user,
     /// PID and network namespace with the ID maps written, as Chrome's namespace sandbox does.
@@ -137,45 +119,15 @@ mod linux {
                 libc::_exit(0)
             });
         }
-        let status = command.spawn()?.wait().await?;
+        let mut child = spawn_command(command)?;
+        let status = tokio::time::timeout(PROBE_WAIT, child.wait())
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
         if status.success() {
             Ok(())
         } else {
             Err(io::Error::other(format!("the probe ended with {status}")))
         }
-    }
-
-    /// Starts the installed Chrome with the agent's flags and a throwaway profile, then stops it. Returns what it
-    /// printed when it quit before DevTools answered; `None` when it started or did not answer in time.
-    pub async fn start_once(data_dir: &Path, binary: &Path) -> Option<String> {
-        let profile = data_dir.join("browser").join(CHECK_PROFILE);
-        let _ = fs::remove_dir_all(&profile);
-        fs::create_dir_all(&profile).ok()?;
-        let said = match spawn_hidden_server(binary, &launch_args(&profile), |_| {}) {
-            Ok(mut child) => {
-                if let Some(stdout) = child.stdout.take() {
-                    tokio::spawn(drain(stdout));
-                }
-                let said = match child.stderr.take() {
-                    Some(stderr) => tokio::time::timeout(START_WAIT, devtools_endpoint(stderr))
-                        .await
-                        .ok()
-                        .and_then(Result::err),
-                    None => None,
-                };
-                if let Some(pid) = child.id() {
-                    kill_tree(pid, false).await;
-                }
-                let _ = child.wait().await;
-                said
-            }
-            Err(error) => {
-                tracing::warn!(target: "browser.sandbox", "Chrome did not start: {error}");
-                None
-            }
-        };
-        let _ = fs::remove_dir_all(&profile);
-        said
     }
 }
 
@@ -204,20 +156,6 @@ mod tests {
         assert_eq!(probe_verdict(&refused, off), Some(Blocked::UsernsOff));
         assert_eq!(
             probe_verdict(&refused, Settings::default()),
-            Some(Blocked::Other)
-        );
-    }
-
-    #[test]
-    fn chrome_s_own_answer_wins_over_the_settings() {
-        let said = "[1:1:FATAL:zygote_host_impl_linux.cc(145)] No usable sandbox! If you are running on Ubuntu 23.10+\n";
-        assert_eq!(launch_verdict(Some(said), UBUNTU), Some(Blocked::AppArmor));
-        assert_eq!(launch_verdict(None, UBUNTU), None);
-        let library = "chrome: error while loading shared libraries: libnss3.so\n";
-        assert_eq!(launch_verdict(Some(library), UBUNTU), None);
-        let setuid = "The SUID sandbox helper binary was found, but is not configured correctly.";
-        assert_eq!(
-            launch_verdict(Some(setuid), Settings::default()),
             Some(Blocked::Other)
         );
     }
