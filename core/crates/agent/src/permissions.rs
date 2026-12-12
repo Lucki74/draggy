@@ -505,9 +505,9 @@ fn short_flags_with(word: &str, wanted: char, also: Option<char>) -> bool {
     let Some(rest) = word.strip_prefix('-') else {
         return false;
     };
-    let extra = rest.chars().filter(|c| Some(*c) == also).count();
+    let extra = rest.chars().filter(|letter| Some(*letter) == also).count();
     rest.chars()
-        .all(|c| c.is_ascii_lowercase() || Some(c) == also)
+        .all(|letter| letter.is_ascii_lowercase() || Some(letter) == also)
         && extra <= 1
         && (rest.contains(wanted) || extra == 1)
 }

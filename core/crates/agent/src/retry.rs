@@ -83,7 +83,9 @@ const ENGINE: [&str; 9] = [
 
 /// Whether `word` stands alone in `text`, between characters that are not ASCII word characters, as `\b` reads it.
 fn has_word(text: &str, word: &str) -> bool {
-    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let is_word = |next: Option<char>| {
+        next.is_some_and(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+    };
     text.match_indices(word).any(|(at, _)| {
         !is_word(text[..at].chars().next_back()) && !is_word(text[at + word.len()..].chars().next())
     })

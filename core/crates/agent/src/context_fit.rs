@@ -72,7 +72,7 @@ fn prompt_count(text: &str) -> Option<i64> {
             .strip_prefix([':', '='])?;
         let rest = rest.trim_start_matches(is_js_space);
         let digits = &rest[..rest
-            .find(|c: char| !c.is_ascii_digit())
+            .find(|char: char| !char.is_ascii_digit())
             .unwrap_or(rest.len())];
         (!digits.is_empty()).then(|| digits.parse::<f64>().map_or(0, |count| count as i64))
     })

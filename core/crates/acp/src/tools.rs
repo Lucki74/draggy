@@ -753,11 +753,11 @@ mod tests {
         MOST_AT_ONCE.fetch_max(now, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(30));
         RUNNING.fetch_sub(1, Ordering::SeqCst);
-        let n = args["n"].as_u64().unwrap_or_default();
+        let number = args["n"].as_u64().unwrap_or_default();
         if args["fail"] == true {
-            Err(format!("failed {n}"))
+            Err(format!("failed {number}"))
         } else {
-            Ok(format!("read {n}"))
+            Ok(format!("read {number}"))
         }
     }
 
@@ -784,7 +784,7 @@ mod tests {
         let failed = Rc::new(RefCell::new(VecDeque::new()));
         let mut tools = CliTools::new(vec![tool], workspace, Rc::clone(&failed));
         let args: Vec<Value> = (0..6)
-            .map(|n| serde_json::json!({"n": n, "fail": n % 3 == 1}))
+            .map(|number| serde_json::json!({"n": number, "fail": number % 3 == 1}))
             .collect();
         let calls: Vec<(&str, &Value)> = args.iter().map(|args| ("slow", args)).collect();
         let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
