@@ -58,6 +58,13 @@ pub struct Setup {
     pub folder: PathBuf,
 }
 
+impl DriverStatus {
+    /// Missing or installing: a build exists for this computer and the agent cannot browse yet.
+    pub fn awaits_setup(&self) -> bool {
+        matches!(self, Self::Missing(_) | Self::Installing(_))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
@@ -938,6 +945,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installer = ChromeInstaller::default();
         let status = installer.status(dir.path());
+        assert_eq!(
+            status.awaits_setup(),
+            !cfg!(windows) && chrome_pin::current_platform_key().is_some()
+        );
         if cfg!(windows) {
             assert_eq!(
                 status,
@@ -962,7 +973,18 @@ mod tests {
                 installer.status(dir.path()),
                 DriverStatus::Installing(setup)
             );
+            assert!(installer.status(dir.path()).awaits_setup());
         }
+    }
+
+    #[test]
+    fn a_ready_or_unavailable_browser_awaits_no_setup() {
+        let ready = DriverStatus::Ready {
+            engine: "chrome-for-testing",
+            version: None,
+        };
+        assert!(!ready.awaits_setup());
+        assert!(!DriverStatus::Unavailable { reason: "arch" }.awaits_setup());
     }
 
     #[test]

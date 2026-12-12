@@ -1570,6 +1570,12 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
+/// Chrome for Testing has a build here and is not installed, which is when the Browser pane shows Agent setup.
+pub(crate) fn driver_awaits_setup(app: &AppHandle) -> bool {
+    let panes = app.state::<Panes>();
+    panes.installer.status(&panes.data_dir).awaits_setup()
+}
+
 pub(crate) fn driver_available(app: &AppHandle) -> bool {
     crate::browser::driver_available(&app.state::<Panes>().data_dir)
 }

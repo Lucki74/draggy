@@ -234,6 +234,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             command_sandbox: None,
             sandbox_network: false,
             sandbox_tools: Vec::new(),
+            browser_not_set_up: false,
         },
         tools: registry(None, root).definitions(),
         prompt_tools: Vec::new(),

@@ -40,6 +40,8 @@ export interface ToolEnvironment {
   researchMaxDepth?: AppSettings["researchMaxDepth"];
   /** False where the browser pane has no driver, which takes every browser tool away. Unset means it has one. */
   browserAvailable?: boolean;
+  /** Chrome for Testing has a build for this computer and is not installed: the prompt says where to set it up. */
+  browserNotSetUp?: boolean;
   /** Whether the agent may use the pane beyond reading and plain clicks: coordinates, hover, drag, scroll and the rest. */
   browserActions?: boolean;
   codeExecution: boolean;
@@ -322,6 +324,7 @@ export function withoutTools(environment: ToolEnvironment): ToolEnvironment {
   return {
     ...environment,
     webMode: "off",
+    browserNotSetUp: false,
     codeExecution: false,
     libraryReady: false,
     hasSkills: false,

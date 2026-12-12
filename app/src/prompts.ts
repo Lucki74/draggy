@@ -137,6 +137,9 @@ To read the page structure instead, browser_snapshot lists headings, controls an
 
 ${WEB_SEARCH_PROMPT}`;
 
+/** Chrome for Testing has a build for this computer but is not installed, so the browser tools are hidden. */
+export const BROWSER_NOT_SET_UP_PROMPT = `The agent browser is not set up on this computer: when the user asks for something that needs clicking or filling in a page, tell them they can set it up in the Browser pane under "Agent setup", and otherwise use read_url and search_web.`;
+
 export const LIBRARY_PROMPT = `The user indexed local documents in a private library. Call search_library before web search when questions may involve their files, notes, contracts, or code. Base answers on returned passages, citing the source filename. If no relevant documents exist, state so plainly.`;
 
 /** What the model is told when there is a folder. The path is included, because a model that
@@ -412,9 +415,10 @@ export function buildSystemPrompt(
 
   if (settings.webMode === "off") {
     parts.push(NO_BROWSING_PROMPT);
-  } else if (!mode.nativeTools) {
+  } else {
     // On means the model decides for itself whether a question needs the web.
-    parts.push(environment.browserAvailable === false ? WEB_SEARCH_PROMPT : BROWSING_WORKFLOW_PROMPT);
+    if (!mode.nativeTools) parts.push(environment.browserAvailable === false ? WEB_SEARCH_PROMPT : BROWSING_WORKFLOW_PROMPT);
+    if (environment.browserNotSetUp) parts.push(BROWSER_NOT_SET_UP_PROMPT);
   }
 
   if (mode.profile === "full") parts.push(...fullProfileParts(mode, environment));

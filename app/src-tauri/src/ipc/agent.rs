@@ -332,6 +332,7 @@ impl RunTurnPayload {
                 command_sandbox: sandbox.map(command_sandbox),
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
+                browser_not_set_up: false,
             },
             tools: Vec::new(),
             prompt_tools: Vec::new(),
@@ -472,6 +473,8 @@ async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         mut request,
         options,
     } = turn;
+    request.environment.browser_not_set_up =
+        options.tools.web && crate::ipc::browser::driver_awaits_setup(&app);
     let started = tauri::async_runtime::spawn_blocking(move || {
         let (definitions, listed) = tools::offered(
             &app,
