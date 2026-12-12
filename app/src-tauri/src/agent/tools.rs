@@ -12,6 +12,7 @@ use draggy_agent_tools::memory::{MemoryGroup, StorageChatSearch};
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
+use draggy_agent_tools::video::{ChatVideo, VideoGroup};
 use draggy_agent_tools::web::{KeylessSearch, WebGroup};
 use draggy_agent_tools::{
     EditorFiles, TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
@@ -19,14 +20,15 @@ use draggy_agent_tools::{
 use draggy_research::ports::SystemClock;
 use draggy_research::store::SqliteResearchStore;
 use draggy_research::types::ResearchPlan;
+use draggy_tools::fs_guard::Guard;
 use draggy_web::page::PageCache;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::RunContext;
 use super::events::EventBody;
 use super::host::AppText;
 use super::prompts::{QuestionItem, UserQuestion, UserReply};
+use super::{RunContext, media};
 use crate::AppState;
 
 /// What decides a turn's tools and where they work.
@@ -43,6 +45,13 @@ pub struct ToolSetup {
     pub vision: bool,
     /// Where commands run.
     pub commands: super::commands::CommandPlace,
+    /// The chat has a folder of its own, where created files go.
+    pub chat_folder: bool,
+    pub image_ready: bool,
+    pub library_ready: bool,
+    /// The chat's pictures and videos, from `media::chat_images` and `media::chat_videos` of its messages.
+    pub images: Vec<media::ChatImage>,
+    pub videos: Vec<ChatVideo>,
     /// Nobody is there to answer questions.
     pub unattended: bool,
 }
@@ -118,6 +127,37 @@ pub fn app_registry(
         registry = registry
             .with_group(FilesGroup::new(workspace.clone()).with_editor(Some(Box::new(files))))
             .with_group(GitGroup::new(workspace));
+    }
+    let output = media::Output::of(
+        setup.project_root.is_some(),
+        setup.chat_folder,
+        &setup.workspace_id,
+        &run.chat_id,
+    );
+    registry = registry.with_group(media::ImageGroup::new(
+        app,
+        run,
+        output.clone(),
+        setup.images.clone(),
+        setup.image_ready,
+        setup.vision,
+    ));
+    if setup.library_ready {
+        registry = registry.with_group(media::LibraryGroup::new(app, &setup.workspace_id));
+    }
+    if let Some(documents) = media::documents_group(app, &output) {
+        registry = registry.with_group(documents);
+    }
+    if setup.vision && !setup.videos.is_empty() {
+        let mut video = VideoGroup::new(
+            Box::new(media::AppVideo::new(app)),
+            setup.videos.clone(),
+            true,
+        );
+        if let Some(root) = &setup.project_root {
+            video = video.with_project(root.clone(), Guard::new([]));
+        }
+        registry = registry.with_group(video);
     }
     // Last, so MCP tool names are chosen around every built-in one.
     super::commands::with_command_tools(

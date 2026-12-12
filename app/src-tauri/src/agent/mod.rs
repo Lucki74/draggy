@@ -6,6 +6,7 @@ pub mod commands;
 pub mod engine;
 pub mod events;
 pub mod host;
+pub mod media;
 pub mod model;
 pub mod prompts;
 pub mod tools;
