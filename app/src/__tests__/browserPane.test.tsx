@@ -266,3 +266,158 @@ describe("BrowserPane", () => {
     expect(tabCalls.at(-1)).toEqual(["select-agent"]);
   });
 });
+
+describe("the Agent setup tab", () => {
+  const MISSING = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
+  const READY = { state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" };
+  let driverStatus: Record<string, unknown>;
+  let finishInstall: (result: { success: boolean; error?: string }) => void;
+  let sendProgress: ((progress: Record<string, unknown>) => void) | null;
+  let driver: Record<string, ReturnType<typeof vi.fn>>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    driverStatus = MISSING;
+    sendProgress = null;
+    driver = {
+      status: vi.fn(async () => driverStatus),
+      install: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finishInstall = resolve;
+          }),
+      ),
+      cancel: vi.fn(async () => ({ success: true })),
+      remove: vi.fn(async () => ({ success: true })),
+      onProgress: vi.fn((callback: typeof sendProgress) => {
+        sendProgress = callback;
+        return () => {
+          sendProgress = null;
+        };
+      }),
+    };
+    Object.assign((window as unknown as { draggy: object }).draggy, { browserDriver: driver });
+  });
+
+  /** A fresh driver store and pane, so no test inherits another's "Not now" or request. */
+  async function renderPane() {
+    vi.resetModules();
+    const store = await import("../app/browserDriver");
+    const { default: Pane } = await import("../browser/BrowserPane");
+    render(<Pane t={t} />);
+    await act(async () => {});
+    act(() => pushState(PAGE));
+    return store;
+  }
+
+  const setupTab = () => screen.queryByRole("tab", { name: t("browserSetupTab") });
+  const enable = () => screen.getByRole("button", { name: t("browserSetupEnable").replace("{size}", "160") });
+
+  async function openSetup() {
+    await act(async () => fireEvent.click(setupTab() as HTMLElement));
+  }
+
+  async function startInstall() {
+    await openSetup();
+    await act(async () => fireEvent.click(enable()));
+  }
+
+  it("offers the setup on macOS and Linux without taking the user's tab", async () => {
+    await renderPane();
+    expect(setupTab()?.getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(calls.at(-1)).toBe(true);
+  });
+
+  it("hides the native page behind the card, and brings it back on the user's tab", async () => {
+    await renderPane();
+    await openSetup();
+    expect(setupTab()?.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("false");
+    expect(calls.at(-1)).toBe(false);
+    expect(screen.getByText(t("browserSetupAddress"))).toBeTruthy();
+    const facts = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(facts).toHaveLength(4);
+    expect(facts[0]).toContain("about 160 MB");
+    expect(facts[1]).toContain("On demand (0 RAM when idle)");
+    expect(facts[2]).toContain(t("browserIsolatedProfile"));
+
+    fireEvent.click(screen.getByRole("tab", { name: /SQLite/ }));
+    expect(calls.at(-1)).toBe(true);
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+  });
+
+  it("shows the install's progress, cancels it, and offers the download again", async () => {
+    await renderPane();
+    await startInstall();
+    expect(driver.install).toHaveBeenCalledTimes(1);
+    act(() => sendProgress?.({ phase: "download", received: 40, total: 100 }));
+    expect(screen.getByText(t("agentBrowserDownloading").replace("{percent}", "40"))).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40");
+    expect(setupTab()?.querySelector(".animate-spin")).toBeTruthy();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: t("cancel") })));
+    expect(driver.cancel).toHaveBeenCalled();
+    await act(async () => finishInstall({ success: false, error: "cancelled" }));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(enable()).toBeTruthy();
+  });
+
+  it("leaves for the user's tab once Chrome is installed", async () => {
+    await renderPane();
+    await startInstall();
+    expect(calls.at(-1)).toBe(false);
+    driverStatus = READY;
+    await act(async () => finishInstall({ success: true }));
+    expect(setupTab()).toBeNull();
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("true");
+    expect(calls.at(-1)).toBe(true);
+  });
+
+  it("says why an install failed and retries it", async () => {
+    await renderPane();
+    await startInstall();
+    await act(async () => finishInstall({ success: false, error: "offline" }));
+    expect(screen.getByRole("alert").textContent).toBe(t("agentBrowserOffline"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: t("browserRetry") })));
+    expect(driver.install).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops the tab on Not now and remembers it", async () => {
+    await renderPane();
+    await openSetup();
+    fireEvent.click(screen.getByRole("button", { name: t("browserSetupNotNow") }));
+    expect(setupTab()).toBeNull();
+    expect(calls.at(-1)).toBe(true);
+    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
+
+    cleanup();
+    await renderPane();
+    expect(setupTab()).toBeNull();
+  });
+
+  it("opens the setup when the agent needs Chrome, even after Not now", async () => {
+    localStorage.setItem("draggy_browser_setup_dismissed", "1");
+    const store = await renderPane();
+    expect(setupTab()).toBeNull();
+
+    await act(async () => store.requestBrowserDriverSetup());
+    expect(setupTab()?.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(t("browserSetupTitle"))).toBeTruthy();
+    expect(calls.at(-1)).toBe(false);
+    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBeNull();
+  });
+
+  it("never offers it on Windows, which drives WebView2", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const store = await renderPane();
+    await act(async () => store.requestBrowserDriverSetup());
+    expect(setupTab()).toBeNull();
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(calls.at(-1)).toBe(true);
+  });
+});

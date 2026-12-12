@@ -1,7 +1,7 @@
 /** The browser the agent's tools drive, as the renderer sees it: WebView2 on Windows, a pinned Chrome for Testing on
  * macOS and Linux once the user downloads it. One status shared by the agent's tool list and the settings row. */
 import { useSyncExternalStore } from "react";
-import { logRendererError, swallowed } from "../logger";
+import { logRendererError, logSwallow, swallowed } from "../logger";
 import type { BrowserDriverInstallResult, BrowserDriverProgress, BrowserDriverStatus } from "../types";
 
 export type BrowserDriverFailure = Exclude<NonNullable<BrowserDriverInstallResult["error"]>, "cancelled">;
@@ -13,6 +13,40 @@ export interface BrowserDriverState {
   progress: BrowserDriverProgress | null;
   /** Why the last install failed. A cancelled install is not a failure. */
   failure: BrowserDriverFailure | null;
+  /** The user chose "Not now" on the Browser pane's setup card, so the pane stops offering it. */
+  setupDismissed: boolean;
+  /** The agent needed Chrome for Testing; the Browser pane opens its setup card once and clears this. */
+  setupRequested: boolean;
+}
+
+export const BROWSER_DRIVER_FAILURE_KEYS: Record<BrowserDriverFailure, string> = {
+  offline: "agentBrowserOffline",
+  checksum: "agentBrowserChecksum",
+  http: "agentBrowserFailed",
+  busy: "agentBrowserFailed",
+  failed: "agentBrowserFailed",
+};
+
+export const browserDriverMegabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
+
+const DISMISSED_KEY = "draggy_browser_setup_dismissed";
+
+function readDismissed(): boolean {
+  try {
+    return localStorage.getItem(DISMISSED_KEY) === "1";
+  } catch (error) {
+    logSwallow("browser-driver", error, "storage is unreadable, so the setup card shows");
+    return false;
+  }
+}
+
+function saveDismissed(dismissed: boolean) {
+  try {
+    if (dismissed) localStorage.setItem(DISMISSED_KEY, "1");
+    else localStorage.removeItem(DISMISSED_KEY);
+  } catch (error) {
+    logSwallow("browser-driver", error, "unsaved, the choice lasts until the app quits");
+  }
 }
 
 // Windows always has WebView2, so its tools are offered at once, before the main process answers.
@@ -23,6 +57,8 @@ let state: BrowserDriverState = {
   installing: false,
   progress: null,
   failure: null,
+  setupDismissed: readDismissed(),
+  setupRequested: false,
 };
 const listeners = new Set<() => void>();
 
@@ -96,4 +132,20 @@ export async function removeBrowserDriver(): Promise<void> {
     logRendererError("browser-driver", "remove failed", error);
   }
   await refreshBrowserDriver();
+}
+
+export function dismissBrowserDriverSetup(): void {
+  saveDismissed(true);
+  publish({ setupDismissed: true, setupRequested: false });
+}
+
+/** The agent tried to browse without Chrome for Testing, so the pane offers the setup again even after "Not now". */
+export function requestBrowserDriverSetup(): void {
+  saveDismissed(false);
+  publish({ setupDismissed: false, setupRequested: true });
+  void refreshBrowserDriver();
+}
+
+export function consumeBrowserDriverSetupRequest(): void {
+  publish({ setupRequested: false });
 }

@@ -114,6 +114,31 @@ describe("the browser driver store", () => {
     expect(hook.result.current.failure).toBe("checksum");
   });
 
+  it("remembers Not now across restarts", async () => {
+    localStorage.clear();
+    const { store, hook } = await mount();
+    expect(hook.result.current.setupDismissed).toBe(false);
+    act(() => store.dismissBrowserDriverSetup());
+    expect(hook.result.current.setupDismissed).toBe(true);
+
+    vi.resetModules();
+    const again = await mount();
+    expect(again.hook.result.current.setupDismissed).toBe(true);
+  });
+
+  it("asks the pane for the setup when the agent needs Chrome, undoing Not now", async () => {
+    localStorage.setItem("draggy_browser_setup_dismissed", "1");
+    const { store, hook } = await mount();
+    api.status.mockClear();
+    await act(async () => store.requestBrowserDriverSetup());
+    expect(hook.result.current).toMatchObject({ setupDismissed: false, setupRequested: true });
+    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBeNull();
+    expect(api.status).toHaveBeenCalled();
+
+    act(() => store.consumeBrowserDriverSetupRequest());
+    expect(hook.result.current.setupRequested).toBe(false);
+  });
+
   it("reads the status again after removing", async () => {
     status = READY;
     const { store, hook } = await mount();

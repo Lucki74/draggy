@@ -17,12 +17,13 @@ import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
 import { logSwallow, swallowed } from "../logger";
 import {
+  BROWSER_DRIVER_FAILURE_KEYS,
+  browserDriverMegabytes,
   cancelBrowserDriver,
   installBrowserDriver,
   refreshBrowserDriver,
   removeBrowserDriver,
   useBrowserDriver,
-  type BrowserDriverFailure,
 } from "../app/browserDriver";
 
 type Translate = (key: string) => string;
@@ -61,16 +62,6 @@ function TrustedSites({ t }: { t: Translate }) {
   );
 }
 
-const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
-
-const FAILURE_TEXT: Record<BrowserDriverFailure, string> = {
-  offline: "agentBrowserOffline",
-  checksum: "agentBrowserChecksum",
-  http: "agentBrowserFailed",
-  busy: "agentBrowserFailed",
-  failed: "agentBrowserFailed",
-};
-
 /** Chrome for Testing for the agent's browser tools on macOS and Linux. Windows drives WebView2, so it has no row. */
 function AgentBrowserRow({ t }: { t: Translate }) {
   const { status, installing, progress, failure } = useBrowserDriver();
@@ -93,7 +84,7 @@ function AgentBrowserRow({ t }: { t: Translate }) {
       </div>
     );
   } else if (status.state === "missing") {
-    description = failure ? t(FAILURE_TEXT[failure]) : t("agentBrowserMissing").replace("{size}", megabytes(status.bytes));
+    description = failure ? t(BROWSER_DRIVER_FAILURE_KEYS[failure]) : t("agentBrowserMissing").replace("{size}", browserDriverMegabytes(status.bytes));
     action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
   } else {
     description = t("agentBrowserUnavailable");
@@ -109,7 +100,7 @@ function AgentBrowserRow({ t }: { t: Translate }) {
           title={t("agentBrowserConfirmTitle")}
           body={t("agentBrowserConfirmBody")
             .replace("{version}", status.version)
-            .replace("{size}", megabytes(status.bytes))}
+            .replace("{size}", browserDriverMegabytes(status.bytes))}
           confirmLabel={t("agentBrowserDownload")}
           cancelLabel={t("cancel")}
           tone="primary"

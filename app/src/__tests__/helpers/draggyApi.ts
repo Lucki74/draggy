@@ -160,6 +160,7 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       remove: async () => ({ success: true }),
       onProgress: () => () => {},
+      onNeeded: () => () => {},
     },
     createFile: async (filename: string, content: string) => {
       fake.created.push({ filename, content });

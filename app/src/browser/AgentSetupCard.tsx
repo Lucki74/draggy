@@ -1,0 +1,93 @@
+import { Icon, type IconName } from "../ui/icons/Icon";
+import { ProgressLine } from "../ui/ProgressLine";
+import {
+  BROWSER_DRIVER_FAILURE_KEYS,
+  browserDriverMegabytes,
+  cancelBrowserDriver,
+  installBrowserDriver,
+  type BrowserDriverState,
+} from "../app/browserDriver";
+
+const PILL = "inline-flex h-8 items-center gap-1.5 rounded-pill px-3.5 text-[0.8125rem] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+const PRIMARY = `${PILL} bg-accent text-[var(--accent-text)] hover:bg-[var(--accent-hover)]`;
+const SECONDARY = `${PILL} bg-surface-raised text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-base`;
+
+/** The Browser pane's offer to download Chrome for Testing on macOS and Linux, so the agent can browse. */
+export default function AgentSetupCard({
+  t,
+  driver,
+  onDismiss,
+}: {
+  t: (key: string) => string;
+  driver: BrowserDriverState;
+  onDismiss: () => void;
+}) {
+  const { status, installing, progress, failure } = driver;
+  const size = status.state === "missing" ? browserDriverMegabytes(status.bytes) : "200";
+  const busy = installing || status.state === "installing";
+  const percent = progress && progress.total > 0 ? Math.floor((progress.received / progress.total) * 100) : 0;
+  const facts: { icon: IconName; tone: string; title: string; detail: string }[] = [
+    { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: t("browserSetupFactVerifiedDetail").replace("{size}", size) },
+    { icon: "power", tone: "text-text-secondary", title: t("browserSetupFactOnDemandTitle"), detail: t("browserSetupFactOnDemandDetail") },
+    { icon: "lock-simple", tone: "text-text-secondary", title: t("browserIsolatedProfile"), detail: t("browserSetupFactIsolatedDetail") },
+    { icon: "eye-slash", tone: "text-text-tertiary", title: t("browserSetupFactVisionTitle"), detail: t("browserSetupFactVisionDetail") },
+  ];
+
+  return (
+    <div className="flex h-full items-center justify-center overflow-auto bg-surface-canvas p-5" data-agent-setup>
+      <div className="w-full max-w-[396px] rounded-2xl border border-rule-strong bg-surface-base p-5 shadow-md">
+        <div className="mb-3 flex items-center gap-3">
+          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px] border border-accent/45 bg-accent-soft text-accent-ink">
+            <Icon name="download-simple" size={18} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-[0.90625rem] font-semibold text-text-primary">{t("browserSetupTitle")}</h2>
+            <p className="mt-0.5 font-mono text-[0.65625rem] text-text-tertiary">{t("browserSetupPlatform")}</p>
+          </div>
+        </div>
+        <p className="mb-3.5 text-[0.78125rem] leading-[1.55] text-text-secondary">{t("browserSetupIntro")}</p>
+        <ul className="mb-4 flex flex-col gap-2 rounded-[10px] border border-rule bg-surface-canvas px-3 py-2.5">
+          {facts.map((fact) => (
+            <li key={fact.icon} className="flex items-start gap-2 text-[0.71875rem] leading-[1.4] text-text-secondary">
+              <Icon name={fact.icon} size={14} className={`mt-px flex-shrink-0 ${fact.tone}`} />
+              <span>
+                <strong className="font-semibold text-text-primary">{fact.title}</strong> · {fact.detail}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {!busy && failure && (
+          <p role="alert" className="mb-3 flex items-start gap-2 text-[0.75rem] leading-[1.4] text-danger">
+            <Icon name="warning" size={14} className="mt-px flex-shrink-0" />
+            {t(BROWSER_DRIVER_FAILURE_KEYS[failure])}
+          </p>
+        )}
+        {busy ? (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="mb-1.5 text-[0.75rem] text-text-secondary">
+                {t(progress?.phase === "extract" ? "agentBrowserUnpacking" : "agentBrowserDownloading").replace("{percent}", String(percent))}
+              </p>
+              <ProgressLine progress={percent / 100} label={t("browserSetupTitle")} />
+            </div>
+            <button type="button" onClick={() => void cancelBrowserDriver()} className={SECONDARY}>
+              {t("cancel")}
+            </button>
+          </div>
+        ) : (
+          status.state === "missing" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void installBrowserDriver()} className={PRIMARY}>
+                {failure ? t("browserRetry") : t("browserSetupEnable").replace("{size}", size)}
+              </button>
+              <button type="button" onClick={onDismiss} className={SECONDARY}>
+                {t("browserSetupNotNow")}
+              </button>
+            </div>
+          )
+        )}
+        <p className="mt-3 text-[0.6875rem] leading-[1.45] text-text-tertiary">{t("browserSetupFootnote")}</p>
+      </div>
+    </div>
+  );
+}

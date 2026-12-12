@@ -436,6 +436,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: () => ipc.invoke("browser-driver:cancel"),
       remove: () => ipc.invoke("browser-driver:remove"),
       onProgress: (callback) => subscribe("browser-driver:progress", callback),
+      onNeeded: (callback) => subscribe("browser-driver:needed", callback),
     },
 
     mcp: {

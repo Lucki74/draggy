@@ -2623,6 +2623,8 @@ declare global {
         cancel: () => Promise<{ success: boolean }>;
         remove: () => Promise<{ success: boolean; error?: string }>;
         onProgress: (callback: (progress: BrowserDriverProgress) => void) => Unsubscribe;
+        /** The agent tried to browse before Chrome for Testing was set up. */
+        onNeeded?: (callback: () => void) => Unsubscribe;
       };
 
       mcp: {
