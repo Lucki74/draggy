@@ -286,6 +286,24 @@ describe("view_image", () => {
     expect(availableTools({ ...CHAT, vision: true }).map((tool) => tool.name)).toEqual(["generate_image", "view_image"]);
     expect(availableTools({ ...CHAT, vision: false }).map((tool) => tool.name)).toEqual(["generate_image"]);
   });
+
+  const pasted = [{ id: "img_1", origin: "attached" as const, messageId: "m", label: "a red fox", dataUrl: "data:image/png;base64,AAAA" }];
+
+  it("hands the picture to the model", async () => {
+    const { context } = harness();
+    const attachImage = vi.fn(() => true);
+    const result = await runTool("view_image", { id: "img_1" }, { ...context, vision: true, images: pasted, attachImage }, { ...CHAT, vision: true });
+    expect(attachImage).toHaveBeenCalledWith("AAAA");
+    expect(result).toContain("The image follows this message.");
+  });
+
+  it("says the picture was not sent when the turn's image budget is used up", async () => {
+    const { context } = harness();
+    const attachImage = vi.fn(() => false);
+    const result = await runTool("view_image", { id: "img_1" }, { ...context, vision: true, images: pasted, attachImage }, { ...CHAT, vision: true });
+    expect(result).toContain("was not sent: this turn's image budget is used up");
+    expect(result).not.toContain("The image follows this message.");
+  });
 });
 
 describe("reference_image", () => {

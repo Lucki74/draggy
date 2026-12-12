@@ -125,6 +125,7 @@ export function installFakeDraggyApi(): FakeApi {
       call: async () => ({}),
       onState: mcp.subscribe,
     },
+    browserAvailable: async () => ({ available: true }),
     createFile: async (filename: string, content: string) => {
       fake.created.push({ filename, content });
       return { success: true, filepath: `C:\files\${filename}` };

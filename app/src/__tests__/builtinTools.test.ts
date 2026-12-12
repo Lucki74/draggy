@@ -185,6 +185,19 @@ describe("browser snapshot and screenshot tools", () => {
     expect(result).toContain("800x600");
   });
 
+  it("says the screenshot was not sent when the turn's image budget is used up", async () => {
+    const browserScreenshot = vi.fn().mockResolvedValue({ ok: true, data: "JPEG", width: 1600, height: 1200, url: "https://shop.test/" });
+    stubBrowser({ browserScreenshot });
+    const { context } = harness();
+    const attachImage = vi.fn(() => false);
+    const result = await runTool("browser_screenshot", {}, { ...context, vision: true, attachImage }, ALL_ON);
+    expect(browserScreenshot).toHaveBeenCalled();
+    expect(attachImage).toHaveBeenCalledWith("JPEG");
+    expect(result).toContain("1600x1200");
+    expect(result).toContain("the image was not sent: this turn's image budget is used up");
+    expect(result).not.toContain("The image follows this message.");
+  });
+
   it("skips the capture and points a text-only model to the snapshot", async () => {
     const browserScreenshot = vi.fn();
     stubBrowser({ browserScreenshot });
@@ -375,5 +388,23 @@ describe("create_file in a chat with a folder", () => {
     await runTool("create_file", { filename: "a.md", content: "x" }, context, ALL_ON);
 
     expect(createFile).toHaveBeenCalledWith("a.md", "x");
+  });
+});
+
+describe("browser tools off Windows", () => {
+  const browserTools = (environment: ToolEnvironment) =>
+    availableTools(environment).filter((tool) => tool.group === "browser").map((tool) => tool.name);
+  const names = (environment: ToolEnvironment) => availableTools(environment).map((tool) => tool.name);
+
+  it("are all left out when the pane has no driver, while search and read stay", () => {
+    const off: ToolEnvironment = { ...ALL_ON, browserAvailable: false, browserActions: true };
+    expect(browserTools(off)).toEqual([]);
+    expect(names(off)).toEqual(expect.arrayContaining(["search_web", "read_url"]));
+  });
+
+  it("are all offered when the pane has a driver", () => {
+    const on: ToolEnvironment = { ...ALL_ON, browserAvailable: true, browserActions: true };
+    expect(browserTools(on)).toHaveLength(19);
+    expect(browserTools({ ...ALL_ON, browserActions: true })).toEqual(browserTools(on));
   });
 });

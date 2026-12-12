@@ -131,6 +131,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-get-elements" => get_elements);
     register!(registry, "browser-get-text" => get_text);
     register!(registry, "browser-screenshot" => screenshot);
+    register!(registry, "browser-available" => browser_available);
     register!(registry, "browser-click" => click);
     register!(registry, "browser-type" => type_text);
     register!(registry, "browser-press-key" => press_key);
@@ -1041,12 +1042,20 @@ async fn get_elements(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
     .await)
 }
 
-async fn screenshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let options = match observe::ScreenshotOptions::from_value(args.first()) {
+        Ok(options) => options,
+        Err(failure) => return Ok(failure.reply()),
+    };
     let (observer, _) = panes_parts(&app);
     Ok(with_page(&app, |cdp| async move {
-        settle(observer.screenshot(&*cdp).await)
+        settle(observer.screenshot(&*cdp, options).await)
     })
     .await)
+}
+
+async fn browser_available(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "available": crate::browser::driver_available() }))
 }
 
 async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

@@ -103,11 +103,13 @@ describe("settleRun", () => {
 });
 
 describe("finish_research", () => {
-  it("says where a long report goes", async () => {
+  it("asks for the report in the reply", async () => {
     vi.stubGlobal("window", { draggy: { research: { save: vi.fn(async () => ({ success: true })) } } });
     const ctx = { memo: new Map([["research:run", runWithNote()]]) } as unknown as ToolContext;
     const result = await RESEARCH_TOOLS.find((spec) => spec.name === "finish_research")!.run({}, ctx);
-    expect(result).toMatch(/create_file/);
-    expect(result).toMatch(/1,500 words/);
+    expect(result).toMatch(/^TOOL RESULT \(finish_research\): Write the report now, directly in your reply\. Answer the question first/);
+    expect(result).toMatch(/Write the report now/);
+    expect(result).not.toMatch(/create_file/);
+    expect(result).not.toMatch(/1,500 words/);
   });
 });
