@@ -2,7 +2,6 @@ import { registerTools, unregisterGroup } from "./registry";
 import type { ToolParameter, ToolSpec } from "./registry";
 import type { ToolAnnotations } from "../agent/permissions";
 import { toolSearch } from "./toolSearch";
-import { digest } from "../agent/lintLoop";
 
 /** Turns an MCP server's tools into tools Draggy can call. The registry already had an unused
  * "external" group, so this side is only a translation. */
@@ -88,6 +87,16 @@ function withJsonArguments(
     parsed[key] = read;
   }
   return { args: parsed };
+}
+
+/** Short stable hash (FNV-1a), so two long tool names that share a start stay apart. */
+function digest(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
 }
 
 /** OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit. */

@@ -70,10 +70,10 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     label: "codeMode",
     pages: [
       { id: "code", label: "preferences", icon: "code", keywords: ["model", "thinking", "webAccess", "defaultPermission", "customInstructions"] },
-      { id: "projects", label: "projects", icon: "folder-simple", keywords: ["projectName", "projectFolder", "permissionMode", "alwaysAllowed"] },
+      { id: "projects", label: "projects", icon: "folder-simple", keywords: ["projectName", "projectFolder", "permissionMode"] },
       { id: "hooks", label: "hooksPage", icon: "plug", keywords: ["hooksUserGroup", "hooksCommand", "hooksMatcher", "hooksProject"] },
       { id: "routines", label: "routinesPage", icon: "clock", keywords: ["routineName", "routineSchedule", "routinePrompt", "routineRunNow"] },
-      { id: "permissions", label: "permissions", icon: "shield-check", keywords: ["alwaysAllowed"] },
+      { id: "permissions", label: "permissions", icon: "shield-check", keywords: ["alwaysAllow", "neverAllow"] },
     ],
   },
 ];

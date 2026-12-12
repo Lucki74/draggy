@@ -11,7 +11,6 @@ import {
 import type { Grant } from "../agent/permissions";
 import { writeLocalStorage } from "../utils";
 import type { PermissionMode, Workspace } from "../types";
-import type { ProjectLintConfig } from "../agent/lintLoop";
 import { swallowed } from "../logger";
 
 export const ACTIVE_WORKSPACE_KEY = "draggy_workspace";
@@ -25,13 +24,19 @@ export interface WorkspaceStore {
   /** Removes a project and the sessions in it. The folder is left alone. */
   remove: (id: string) => Promise<{ removed: boolean }>;
   rename: (id: string, name: string) => Promise<void>;
-  setLintLoop: (id: string, config: ProjectLintConfig) => void;
   /** Changes a workspace's permission mode, and saves it with the mode to go back to, if any. */
   setPermissionMode: (id: string, mode: PermissionMode, planReturn?: PermissionMode) => void;
   /** Takes back something the user had always allowed in a workspace. */
   revokeGrant: (id: string, grant: Grant) => void;
   /** Keeps a permission the user granted for good, on the open workspace. */
   addGrant: (grant: Grant) => void;
+}
+
+/** Drops keys from features that were removed, such as the old checks-after-edits `lintLoop`, so the next save leaves them behind. */
+export function withoutRetiredSettings<T extends object | undefined>(settings: T): T {
+  if (!settings || !("lintLoop" in settings)) return settings;
+  const { lintLoop: _retired, ...rest } = settings as T & { lintLoop?: unknown };
+  return rest as T;
 }
 
 /** The known workspaces and the one in front. The list is in the database; the last open one is a
@@ -57,6 +62,7 @@ export function useWorkspaces(): WorkspaceStore {
         setWorkspaces(
           result.workspaces.map((one) => ({
             ...one,
+            settings: withoutRetiredSettings(one.settings),
             grants: widenCommandGrants(one.grants),
           })),
         );
@@ -141,15 +147,6 @@ export function useWorkspaces(): WorkspaceStore {
     [change],
   );
 
-  const setLintLoop = useCallback(
-    (id: string, lintLoop: ProjectLintConfig) => {
-      const current = workspaces.find((one) => one.id === id);
-      if (!current) return;
-      void change(id, { settings: { ...current.settings, lintLoop } });
-    },
-    [workspaces, change],
-  );
-
   const setPermissionMode = useCallback(
     (id: string, mode: PermissionMode, planReturn?: PermissionMode) => {
       const current = workspaces.find((one) => one.id === id);
@@ -206,7 +203,6 @@ export function useWorkspaces(): WorkspaceStore {
     addProject,
     remove,
     rename,
-    setLintLoop,
     setPermissionMode,
     revokeGrant,
     addGrant,
