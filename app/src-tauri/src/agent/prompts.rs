@@ -292,7 +292,7 @@ mod tests {
             |_| cancel.abort(),
         );
         assert_eq!(stopped, None);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

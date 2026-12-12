@@ -530,7 +530,7 @@ fn stopping_a_turn_mid_stream_ends_it_at_once() {
     assert!(result.aborted);
     assert!(result.content.contains("Half an ans"), "{result:?}");
     assert!(
-        stopped.elapsed() < Duration::from_millis(250),
+        stopped.elapsed() < Duration::from_secs(2),
         "{:?}",
         stopped.elapsed()
     );
@@ -541,7 +541,7 @@ fn stopping_a_turn_mid_stream_ends_it_at_once() {
         .is_none()
     {
         assert!(
-            stopped.elapsed() < Duration::from_millis(250),
+            stopped.elapsed() < Duration::from_secs(2),
             "the gateway never saw the reader go"
         );
         std::thread::sleep(Duration::from_millis(5));

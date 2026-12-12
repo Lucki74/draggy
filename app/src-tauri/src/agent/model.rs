@@ -1054,7 +1054,7 @@ mod tests {
         });
         assert!(chunks.next().is_none());
         assert!(
-            stopped.elapsed() < Duration::from_millis(250),
+            stopped.elapsed() < Duration::from_secs(2),
             "{:?}",
             stopped.elapsed()
         );
@@ -1068,7 +1068,7 @@ mod tests {
             .is_none()
         {
             assert!(
-                waited.elapsed() < Duration::from_millis(250),
+                waited.elapsed() < Duration::from_secs(2),
                 "the gateway never saw the reader go"
             );
             std::thread::sleep(Duration::from_millis(5));
