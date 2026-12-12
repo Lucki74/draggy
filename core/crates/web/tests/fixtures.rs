@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use draggy_testkit::{cases, files, load};
 use draggy_web::connectivity::Connectivity;
 use draggy_web::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, decode_page};
+use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{
-    extract_metadata, is_pdf_source, is_script_shell, needs_render, page_note, split_pages,
+    BlockKind, Hop, PageCache, PageSource, RawPage, ReadOutcome, extract_metadata, is_pdf_source,
+    is_script_shell, needs_render, page_note, split_pages,
 };
 use draggy_web::policy::{
     Refusals, UrlPolicy, is_private_hostname, permission_granted, refusal_for,
@@ -21,6 +23,7 @@ use draggy_web::search::{
     failure_log_text, normalise_results, parse_response, unwrap_redirect,
 };
 use draggy_web::sources;
+use draggy_web::sources::SourceKeys;
 use serde_json::{Map, Value, json};
 use tracing::field::{Field, Visit};
 use tracing::span;
@@ -47,6 +50,7 @@ fixture_tests! {
     connectivity => "connectivity.json",
     connectivity_log => "connectivity-log.json",
     hostnames => "hostnames.json",
+    oa_rescue => "oa-rescue.json",
     page_decode => "page-decode.json",
     page_extract => "page-extract.json",
     permissions => "permissions.json",
@@ -151,6 +155,7 @@ fn run(file: &str, input: &Value) -> Value {
         "connectivity-log.json" => run_connectivity_log(input),
         "page-decode.json" => run_decode(input),
         "page-extract.json" => run_page_extract(input),
+        "oa-rescue.json" => run_oa_rescue(input),
         "permissions.json" => run_permission(input),
         "policy-counts.json" => run_policy_ops(input),
         "search-bing.json"
@@ -982,4 +987,106 @@ fn run_page_extract(input: &Value) -> Value {
         }
         other => json!(format!("unknown op {other}")),
     }
+}
+
+/// Answers page fetches from a fixture's routes and records every address asked, in order.
+struct Routes {
+    routes: Map<String, Value>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl PageSource for Routes {
+    async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(url.to_owned());
+        let Some(route) = self.routes.get(url) else {
+            return Err(HttpError::Failed("ENOTFOUND".to_owned()));
+        };
+        if let Some(location) = route["redirect"].as_str() {
+            return Ok(Hop::Redirect(location.to_owned()));
+        }
+        Ok(Hop::Page(RawPage {
+            status: u16::try_from(route["status"].as_u64().unwrap_or(200)).unwrap_or(200),
+            content_type: js_text(&route["contentType"]),
+            final_url: url.to_owned(),
+            bytes: js_text(&route["body"]).into_bytes(),
+        }))
+    }
+}
+
+fn rescue_read_json(outcome: ReadOutcome) -> Value {
+    let page = match outcome {
+        ReadOutcome::Blocked(blocked) => {
+            let kind = match blocked.kind {
+                BlockKind::Refused => "refused",
+                BlockKind::Unreachable => "unreachable",
+                BlockKind::HumanVerification => "human-verification",
+            };
+            return json!({ "blocked": kind });
+        }
+        ReadOutcome::Page(page) => page,
+    };
+    let mut out = json!({ "url": page.url, "page": page.page });
+    if let Some(rescue) = &page.rescue {
+        out["provider"] = json!(rescue.provider);
+        out["rescuedUrl"] = json!(rescue.rescued_url);
+        out["noteNamesCopy"] = json!(
+            page.page_note.contains(&rescue.rescued_url)
+                && page.canonical_url == rescue.rescued_url
+        );
+        if let Some(doi) = &rescue.doi {
+            out["doi"] = json!(doi);
+        }
+    }
+    out
+}
+
+/// Every read of a case shares one cache, so a later page shows whether the rescue was kept.
+fn run_oa_rescue(input: &Value) -> Value {
+    let source = Routes {
+        routes: input["routes"].as_object().cloned().unwrap_or_default(),
+        asked: Mutex::new(Vec::new()),
+    };
+    let keys = SourceKeys {
+        openalex: js_text(&input["openalexKey"]),
+        github: String::new(),
+    };
+    let url = js_text(&input["url"]);
+    let pdf = |bytes: &[u8]| Ok(String::from_utf8_lossy(bytes).into_owned());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let mut cache = PageCache::new();
+    let reads: Vec<Value> = input["reads"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|page| {
+            let outcome = runtime.block_on(read_page_with_rescue(
+                &mut cache,
+                &source,
+                &keys,
+                &url,
+                page.as_u64(),
+                START_MS,
+                &pdf,
+            ));
+            rescue_read_json(outcome)
+        })
+        .collect();
+    let fetched = source
+        .asked
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    // The rescue stays keyless: no request may reach Unpaywall or carry an email address.
+    for asked in &fetched {
+        assert!(
+            !asked.contains("unpaywall") && !asked.contains("email="),
+            "{asked}"
+        );
+    }
+    json!({ "reads": reads, "fetched": fetched })
 }

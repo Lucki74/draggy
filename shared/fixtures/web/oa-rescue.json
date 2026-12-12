@@ -1,0 +1,377 @@
+{
+  "area": "web",
+  "description": "Open-access rescue for read_url: a paywalled, blocked or abstract-only paper is read from arXiv, Europe PMC or OpenAlex, keyless. Routes are the canned answers per URL; fetched is every request in order.",
+  "cases": [
+    {
+      "name": "a short arxiv abstract page is replaced by the arxiv html full text",
+      "input": {
+        "url": "https://arxiv.org/abs/2401.01234",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://arxiv.org/abs/2401.01234": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title></head><body><article><h1>Light scattering in air</h1><p>We study scattering of light in the upper atmosphere.</p></article></body></html>"
+          },
+          "https://arxiv.org/html/2401.01234": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title></head><body><article><h1>Light scattering in air</h1><p>The rescued study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 19 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "arxiv",
+            "rescuedUrl": "https://arxiv.org/html/2401.01234",
+            "url": "https://arxiv.org/abs/2401.01234",
+            "page": 1,
+            "noteNamesCopy": true
+          }
+        ],
+        "fetched": [
+          "https://arxiv.org/abs/2401.01234",
+          "https://arxiv.org/html/2401.01234"
+        ]
+      }
+    },
+    {
+      "name": "a paywalled page with a citation doi is read from europe pmc full text xml",
+      "input": {
+        "url": "https://www.sciencedirect.com/science/article/pii/S0092867420300015",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://www.sciencedirect.com/science/article/pii/S0092867420300015": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title><meta name=\"citation_doi\" content=\"doi:10.1016/J.CELL.2020.01.001\"></head><body><article><h1>Light scattering in air</h1><p>Abstract only. Access through your institution or purchase this article to read the full text.</p></article></body></html>"
+          },
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1016%2Fj.cell.2020.01.001%22&format=json&resultType=core&pageSize=1": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"resultList\": {\"result\": [{\"pmcid\": \"PMC777\", \"isOpenAccess\": \"Y\"}]}}"
+          },
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC777/fullTextXML": {
+            "status": 200,
+            "contentType": "application/xml",
+            "body": "<?xml version=\"1.0\"?><article><front><article-meta><title-group><article-title>Light scattering in air</article-title></title-group><abstract><p>We study scattering of light.</p></abstract></article-meta></front><body><sec><title>Part 1</title><p>Section 1 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 1</p></caption></fig></sec><sec><title>Part 2</title><p>Section 2 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 2</p></caption></fig></sec><sec><title>Part 3</title><p>Section 3 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 3</p></caption></fig></sec><sec><title>Part 4</title><p>Section 4 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 4</p></caption></fig></sec><sec><title>Part 5</title><p>Section 5 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 5</p></caption></fig></sec><sec><title>Part 6</title><p>Section 6 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 6</p></caption></fig></sec><sec><title>Part 7</title><p>Section 7 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 7</p></caption></fig></sec><sec><title>Part 8</title><p>Section 8 reports that the measured scattering follows the inverse fourth power of wavelength in every sample.</p><fig><caption><p>Figure caption 8</p></caption></fig></sec></body><back><ref-list><ref><article-title>Cited work</article-title></ref></ref-list></back></article>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "europepmc",
+            "rescuedUrl": "https://europepmc.org/article/PMC/PMC777",
+            "url": "https://www.sciencedirect.com/science/article/pii/S0092867420300015",
+            "page": 1,
+            "noteNamesCopy": true,
+            "doi": "10.1016/j.cell.2020.01.001"
+          }
+        ],
+        "fetched": [
+          "https://www.sciencedirect.com/science/article/pii/S0092867420300015",
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1016%2Fj.cell.2020.01.001%22&format=json&resultType=core&pageSize=1",
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC777/fullTextXML"
+        ]
+      }
+    },
+    {
+      "name": "a blocked page with a doi in its path is read from the copy openalex lists, sending the openalex key",
+      "input": {
+        "url": "https://link.springer.com/article/10.1007/s00000-020-0001-1",
+        "openalexKey": "k123",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://link.springer.com/article/10.1007/s00000-020-0001-1": {
+            "status": 403,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<html><body>Forbidden</body></html>"
+          },
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1007%2Fs00000-020-0001-1%22&format=json&resultType=core&pageSize=1": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"resultList\": {\"result\": []}}"
+          },
+          "https://api.openalex.org/works/https://doi.org/10.1007/s00000-020-0001-1?select=id,doi,display_name,open_access,best_oa_location,locations&api_key=k123": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"id\": \"https://openalex.org/W1\", \"doi\": \"https://doi.org/10.1007/s00000-020-0001-1\", \"display_name\": \"Light scattering in air\", \"open_access\": {\"is_oa\": true, \"oa_url\": \"https://repo.example.org/paper\"}, \"best_oa_location\": {\"is_oa\": true, \"pdf_url\": null, \"landing_page_url\": \"https://link.springer.com/article/10.1007/s00000-020-0001-1\"}, \"locations\": []}"
+          },
+          "https://repo.example.org/paper": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title></head><body><article><h1>Light scattering in air</h1><p>The rescued study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 19 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "openalex",
+            "rescuedUrl": "https://repo.example.org/paper",
+            "url": "https://link.springer.com/article/10.1007/s00000-020-0001-1",
+            "page": 1,
+            "noteNamesCopy": true,
+            "doi": "10.1007/s00000-020-0001-1"
+          }
+        ],
+        "fetched": [
+          "https://link.springer.com/article/10.1007/s00000-020-0001-1",
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1007%2Fs00000-020-0001-1%22&format=json&resultType=core&pageSize=1",
+          "https://api.openalex.org/works/https://doi.org/10.1007/s00000-020-0001-1?select=id,doi,display_name,open_access,best_oa_location,locations&api_key=k123",
+          "https://repo.example.org/paper"
+        ]
+      }
+    },
+    {
+      "name": "a refused address is not rescued and nothing is fetched",
+      "input": {
+        "url": "http://127.0.0.1/doi/10.1234/abcd",
+        "reads": [
+          1
+        ],
+        "routes": {}
+      },
+      "expected": {
+        "reads": [
+          {
+            "blocked": "refused"
+          }
+        ],
+        "fetched": []
+      }
+    },
+    {
+      "name": "a copy whose redirect leads to a private address is refused and the first outcome stands",
+      "input": {
+        "url": "https://www.tandfonline.com/doi/full/10.1080/12345678.2020.1",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://www.tandfonline.com/doi/full/10.1080/12345678.2020.1": {
+            "status": 500,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<html><body>Error</body></html>"
+          },
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1080%2F12345678.2020.1%22&format=json&resultType=core&pageSize=1": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"resultList\": {\"result\": []}}"
+          },
+          "https://api.openalex.org/works/https://doi.org/10.1080/12345678.2020.1?select=id,doi,display_name,open_access,best_oa_location,locations": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"open_access\": {\"oa_url\": \"https://repo.example.org/moved\"}, \"best_oa_location\": null, \"locations\": []}"
+          },
+          "https://repo.example.org/moved": {
+            "redirect": "http://192.168.1.5/paper"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "blocked": "unreachable"
+          }
+        ],
+        "fetched": [
+          "https://www.tandfonline.com/doi/full/10.1080/12345678.2020.1",
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1080%2F12345678.2020.1%22&format=json&resultType=core&pageSize=1",
+          "https://api.openalex.org/works/https://doi.org/10.1080/12345678.2020.1?select=id,doi,display_name,open_access,best_oa_location,locations",
+          "https://repo.example.org/moved"
+        ]
+      }
+    },
+    {
+      "name": "page two of a rescued paper is served from the cache without a fetch",
+      "input": {
+        "url": "https://arxiv.org/abs/2402.00002",
+        "reads": [
+          1,
+          2
+        ],
+        "routes": {
+          "https://arxiv.org/abs/2402.00002": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Long paper</title></head><body><article><h1>Long paper</h1><p>We study scattering of light in the upper atmosphere.</p></article></body></html>"
+          },
+          "https://arxiv.org/html/2402.00002": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Long paper</title></head><body><article><h1>Long paper</h1><p>The long study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 19 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 20 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 21 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 22 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 23 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 24 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 25 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 26 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 27 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 28 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 29 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 30 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 31 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 32 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 33 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 34 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 35 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 36 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 37 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 38 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 39 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 40 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 41 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 42 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 43 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 44 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 45 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 46 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 47 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 48 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 49 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 50 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 51 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 52 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 53 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 54 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 55 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 56 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 57 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 58 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 59 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 60 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 61 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 62 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 63 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 64 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 65 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 66 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 67 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 68 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 69 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 70 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 71 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 72 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 73 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 74 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 75 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 76 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 77 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 78 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 79 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 80 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 81 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 82 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 83 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 84 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 85 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 86 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 87 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 88 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 89 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 90 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 91 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 92 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 93 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 94 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 95 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 96 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 97 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 98 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 99 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 100 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 101 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 102 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 103 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 104 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 105 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 106 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 107 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 108 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 109 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 110 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 111 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 112 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 113 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 114 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 115 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 116 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 117 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 118 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 119 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 120 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 121 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 122 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 123 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 124 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 125 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 126 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 127 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 128 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 129 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 130 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 131 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 132 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 133 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 134 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 135 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 136 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 137 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 138 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 139 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 140 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 141 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 142 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 143 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 144 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 145 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 146 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 147 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 148 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 149 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 150 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 151 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 152 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 153 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 154 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 155 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 156 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 157 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 158 across many independent samples and reported a stable result.</p> <p>The long study measured effect number 159 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "arxiv",
+            "rescuedUrl": "https://arxiv.org/html/2402.00002",
+            "url": "https://arxiv.org/abs/2402.00002",
+            "page": 1,
+            "noteNamesCopy": true
+          },
+          {
+            "provider": "arxiv",
+            "rescuedUrl": "https://arxiv.org/html/2402.00002",
+            "url": "https://arxiv.org/abs/2402.00002",
+            "page": 2,
+            "noteNamesCopy": true
+          }
+        ],
+        "fetched": [
+          "https://arxiv.org/abs/2402.00002",
+          "https://arxiv.org/html/2402.00002"
+        ]
+      }
+    },
+    {
+      "name": "a short page that is not academic makes no extra request",
+      "input": {
+        "url": "https://example.com/blog/post",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://example.com/blog/post": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>A short blog post title</title></head><body><article><h1>A short blog post title</h1><p>Subscribe to access the rest of this post.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "url": "https://example.com/blog/post",
+            "page": 1
+          }
+        ],
+        "fetched": [
+          "https://example.com/blog/post"
+        ]
+      }
+    },
+    {
+      "name": "a long academic page is kept as it is",
+      "input": {
+        "url": "https://www.nature.com/articles/s41586-020-2649-2",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://www.nature.com/articles/s41586-020-2649-2": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>A long article</title><meta name=\"citation_doi\" content=\"10.1038/s41586-020-2649-2\"></head><body><article><h1>A long article</h1><p>The rescued study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 19 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "url": "https://www.nature.com/articles/s41586-020-2649-2",
+            "page": 1
+          }
+        ],
+        "fetched": [
+          "https://www.nature.com/articles/s41586-020-2649-2"
+        ]
+      }
+    },
+    {
+      "name": "a paywall with no identifier finds its paper through an openalex title search",
+      "input": {
+        "url": "https://www.tandfonline.com/doi/abs/reader/xyz",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://www.tandfonline.com/doi/abs/reader/xyz": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Measured Rayleigh scattering in the upper atmosphere</title></head><body><article><h1>Measured Rayleigh scattering in the upper atmosphere</h1><p>Abstract only. Access through your institution or purchase this article to read the full text.</p></article></body></html>"
+          },
+          "https://api.openalex.org/works?filter=title.search:measured%20rayleigh%20scattering%20in%20the%20upper%20atmosphere&per-page=5&select=id,doi,display_name,open_access,best_oa_location,locations": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"results\": [{\"display_name\": \"Rayleigh scattering in oceans\", \"open_access\": {\"oa_url\": \"https://wrong.example.org/p\"}}, {\"display_name\": \"Measured Rayleigh scattering in the upper atmosphere.\", \"open_access\": {\"oa_url\": \"https://repo.example.org/title\"}, \"best_oa_location\": null, \"locations\": []}]}"
+          },
+          "https://repo.example.org/title": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Measured Rayleigh scattering in the upper atmosphere</title></head><body><article><h1>Measured Rayleigh scattering in the upper atmosphere</h1><p>The rescued study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 19 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "openalex",
+            "rescuedUrl": "https://repo.example.org/title",
+            "url": "https://www.tandfonline.com/doi/abs/reader/xyz",
+            "page": 1,
+            "noteNamesCopy": true
+          }
+        ],
+        "fetched": [
+          "https://www.tandfonline.com/doi/abs/reader/xyz",
+          "https://api.openalex.org/works?filter=title.search:measured%20rayleigh%20scattering%20in%20the%20upper%20atmosphere&per-page=5&select=id,doi,display_name,open_access,best_oa_location,locations",
+          "https://repo.example.org/title"
+        ]
+      }
+    },
+    {
+      "name": "a pubmed page falls back to the open access link europe pmc lists",
+      "input": {
+        "url": "https://pubmed.ncbi.nlm.nih.gov/31234567/",
+        "reads": [
+          1
+        ],
+        "routes": {
+          "https://pubmed.ncbi.nlm.nih.gov/31234567/": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title></head><body><article><h1>Light scattering in air</h1><p>We study scattering of light in the upper atmosphere.</p></article></body></html>"
+          },
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A31234567%20AND%20SRC%3AMED&format=json&resultType=core&pageSize=1": {
+            "status": 200,
+            "contentType": "application/json",
+            "body": "{\"resultList\": {\"result\": [{\"pmid\": \"31234567\", \"fullTextUrlList\": {\"fullTextUrl\": [{\"availabilityCode\": \"S\", \"url\": \"https://closed.example.com/p\"}, {\"availabilityCode\": \"OA\", \"url\": \"https://journal.example.org/open\"}]}}]}}"
+          },
+          "https://journal.example.org/open": {
+            "status": 200,
+            "contentType": "text/html; charset=utf-8",
+            "body": "<!doctype html><html><head><title>Light scattering in air</title></head><body><article><h1>Light scattering in air</h1><p>The rescued study measured effect number 0 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 1 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 2 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 3 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 4 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 5 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 6 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 7 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 8 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 9 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 10 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 11 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 12 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 13 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 14 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 15 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 16 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 17 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 18 across many independent samples and reported a stable result.</p> <p>The rescued study measured effect number 19 across many independent samples and reported a stable result.</p></article></body></html>"
+          }
+        }
+      },
+      "expected": {
+        "reads": [
+          {
+            "provider": "europepmc",
+            "rescuedUrl": "https://journal.example.org/open",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/31234567/",
+            "page": 1,
+            "noteNamesCopy": true
+          }
+        ],
+        "fetched": [
+          "https://pubmed.ncbi.nlm.nih.gov/31234567/",
+          "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A31234567%20AND%20SRC%3AMED&format=json&resultType=core&pageSize=1",
+          "https://journal.example.org/open"
+        ]
+      }
+    }
+  ]
+}
