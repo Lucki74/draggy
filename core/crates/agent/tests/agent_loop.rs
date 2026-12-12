@@ -282,8 +282,9 @@ struct FakeHost {
     lifecycle_answers: VecDeque<HookDecision>,
     /// Every hook run: its event, the tool or whether a Stop hook was already active, and the tool's result.
     hook_runs: Vec<(HookEvent, String, Option<String>)>,
-    /// A stop the user makes while a PreToolUse hook runs.
-    stop_in_pre: Option<CancelSignal>,
+    /// A stop the user makes while the Nth (1-based) PreToolUse hook runs.
+    stop_in_pre: Option<(usize, CancelSignal)>,
+    pre_hook_calls: usize,
     /// What each `take_task_inbox` hands over, in order.
     inbox: VecDeque<Vec<TaskInboxItem>>,
 }
@@ -331,7 +332,10 @@ impl TurnHost for FakeHost {
         self.hook_runs
             .push((event, tool.to_string(), response.map(str::to_string)));
         let queue = if event == HookEvent::PreToolUse {
-            if let Some(stop) = &self.stop_in_pre {
+            self.pre_hook_calls += 1;
+            if let Some((at, stop)) = &self.stop_in_pre
+                && *at == self.pre_hook_calls
+            {
                 stop.abort();
             }
             &mut self.pre_answers
@@ -4401,8 +4405,23 @@ fn a_failed_pre_tool_use_hook_lets_the_call_run_and_says_so() {
 #[test]
 fn a_stop_while_the_pre_tool_use_hook_runs_cancels_the_call() {
     let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
-    harness.host.stop_in_pre = Some(harness.cancel.clone());
+    harness.host.stop_in_pre = Some((1, harness.cancel.clone()));
     let result = run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    assert!(harness.tools.calls.is_empty());
+    assert!(result.aborted);
+    assert_eq!(harness.model.requests.len(), 1);
+}
+
+#[test]
+fn a_stop_during_a_later_parallel_pre_tool_use_hook_cancels_the_whole_batch() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        two_searches(),
+        reply(&["Done."]),
+    ]));
+    read_only_search(&mut harness);
+    harness.host.stop_in_pre = Some((2, harness.cancel.clone()));
+    let result = run_ok(&mut harness, &native_request(vec![user("search twice")]));
 
     assert!(harness.tools.calls.is_empty());
     assert!(result.aborted);

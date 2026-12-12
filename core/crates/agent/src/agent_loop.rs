@@ -3160,6 +3160,9 @@ impl<'a> Turn<'a> {
     /// Runs allowed calls together and reads their results back in the order written. False once the turn was
     /// stopped.
     fn run_batch(&mut self, batch: Vec<(&ToolCall, Option<String>)>) -> bool {
+        if self.ports.cancel.is_aborted() {
+            return false;
+        }
         if let [(call, note)] = batch.as_slice() {
             self.ports.observer.on_tool_call(call);
             self.count_call(&call.name);
