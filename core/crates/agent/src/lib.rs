@@ -4,6 +4,7 @@
 pub mod agent_loop;
 pub mod announcement;
 pub mod auto_continue;
+pub mod auto_memory;
 pub mod budget;
 pub mod command_rules;
 pub mod compaction;
