@@ -17,7 +17,7 @@ use crate::tool_channel::ToolDefinition;
 
 mod slots;
 
-pub use slots::{SlotScheduler, SlotWaiter, SubagentInbox};
+pub use slots::{CancelOutcome, SlotScheduler, SlotWaiter, SubagentInbox};
 
 /// The tool's name, as the model calls it and the shared spec in `shared/tools/agent.json` declares it.
 pub const RUN_SUBAGENT: &str = "run_subagent";
@@ -561,7 +561,9 @@ pub struct ChildTurn<'a> {
 /// The host side of one child run: its turns, its inbox and its budget.
 pub trait ChildTurns {
     /// Runs one child turn with `spec.child_config()`, the spec's permission and loop limit, no hooks, and a turn host
-    /// whose `take_steering` reads this child's inbox. `on_steps` gets the turn's steps as they change.
+    /// whose `take_steering` reads this child's inbox. When `spec.model != spec.parent_model`, the host lowers the
+    /// loop limit further if the child's own model is in slow mode. The child's tool registry must not share stateful
+    /// groups (such as a parent research session) with the parent. `on_steps` gets the turn's steps as they change.
     fn run_turn(
         &mut self,
         turn: ChildTurn<'_>,

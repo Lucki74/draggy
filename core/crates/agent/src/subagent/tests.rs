@@ -283,24 +283,26 @@ fn the_slot_queue_overlaps_readers_and_runs_an_editor_alone() {
     let (editor, started) = slots.enqueue(false, 2);
     assert!(started.is_empty());
     let (reader, _) = slots.enqueue(true, 2);
-    assert_eq!(slots.release(true), [third]);
-    assert!(slots.release(true).is_empty());
-    assert_eq!(slots.release(true), [editor]);
+    assert_eq!(slots.release(first), [third]);
+    // Releasing the same id twice does nothing and does not start an extra child.
+    assert!(slots.release(first).is_empty());
+    assert!(slots.release(second).is_empty());
+    assert_eq!(slots.release(third), [editor]);
     assert_eq!(slots.running(), 1);
     assert_eq!(slots.waiting(), 1);
-    assert_eq!(slots.release(false), [reader]);
+    assert_eq!(slots.release(editor), [reader]);
 }
 
 #[test]
 fn a_waiter_keeps_the_limit_it_queued_under() {
     let mut slots = SlotScheduler::new();
-    slots.enqueue(true, 1);
+    let (first, _) = slots.enqueue(true, 1);
     let (later, started) = slots.enqueue(true, 1);
     assert!(started.is_empty());
     // A later child with a higher limit still waits behind the head of the line.
     let (wider, started) = slots.enqueue(true, 3);
     assert!(started.is_empty());
-    assert_eq!(slots.release(true), [later, wider]);
+    assert_eq!(slots.release(first), [later, wider]);
 }
 
 #[test]
@@ -311,8 +313,10 @@ fn stopping_a_queued_child_unblocks_the_ones_behind_it() {
     assert!(started.is_empty());
     let (behind, started) = slots.enqueue(true, 2);
     assert!(started.is_empty());
-    assert_eq!(slots.cancel(editor), (true, vec![behind]));
-    assert_eq!(slots.cancel(reader), (false, Vec::new()));
+    assert_eq!(slots.cancel(editor), (CancelOutcome::Removed, vec![behind]));
+    assert_eq!(slots.cancel(editor), (CancelOutcome::Unknown, Vec::new()));
+    assert_eq!(slots.cancel(reader), (CancelOutcome::Running, Vec::new()));
+    assert_eq!(slots.running(), 2);
 }
 
 #[test]

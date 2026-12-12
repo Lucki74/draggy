@@ -3200,11 +3200,14 @@ impl<'a> Turn<'a> {
             // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
             read_only_tools: !request.allow_edits || self.mode == PermissionMode::Plan,
             slots: subagent_slots(is_remote(&model), self.subagent.settings.concurrency),
+            loop_limit: if model == self.model {
+                self.base_limit
+                    .map_or(MAX_SUBAGENT_LOOPS, |limit| limit.min(MAX_SUBAGENT_LOOPS))
+            } else {
+                MAX_SUBAGENT_LOOPS
+            },
             parent_model: self.model.clone(),
             model,
-            loop_limit: self
-                .base_limit
-                .map_or(MAX_SUBAGENT_LOOPS, |limit| limit.min(MAX_SUBAGENT_LOOPS)),
             permission: Permission {
                 mode: self.mode,
                 grants: self.grants.clone(),
