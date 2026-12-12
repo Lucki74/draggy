@@ -130,6 +130,50 @@ describe("the browser driver store", () => {
     expect(hook.result.current.failure).toBe("checksum");
   });
 
+  describe("when an install started before this page loaded", () => {
+    const INSTALLING: BrowserDriverStatus = { state: "installing", ...SETUP };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      status = INSTALLING;
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function waitForStatus() {
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+    }
+
+    it("hears its progress and reads the status again when it ends", async () => {
+      const { hook } = await mount();
+      expect(hook.result.current.installing).toBe(true);
+      act(() => sendProgress?.({ phase: "download", received: 40, total: 100 }));
+      expect(hook.result.current.progress).toEqual({ phase: "download", received: 40, total: 100 });
+
+      status = READY;
+      await waitForStatus();
+      expect(hook.result.current).toMatchObject({ status: READY, installing: false, progress: null });
+      expect(sendProgress).toBeNull();
+    });
+
+    it("returns to the setup when it is cancelled", async () => {
+      const { store, hook } = await mount();
+      await act(() => store.cancelBrowserDriver());
+      status = MISSING;
+      await waitForStatus();
+      expect(hook.result.current).toMatchObject({ status: MISSING, installing: false, failure: null });
+    });
+  });
+
+  it("does not listen twice to an install this window started", async () => {
+    const { store } = await mount();
+    const finish = await startInstall(store);
+    status = { state: "installing", ...SETUP };
+    await act(() => store.refreshBrowserDriver());
+    expect(api.onProgress).toHaveBeenCalledTimes(1);
+    status = READY;
+    await finish({ success: true });
+  });
+
   it("reads the status again after removing", async () => {
     status = READY;
     const { store, hook } = await mount();
