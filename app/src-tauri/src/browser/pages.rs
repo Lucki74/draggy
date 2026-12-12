@@ -197,7 +197,7 @@ const FAILURES: &[(&str, &str, &str)] = &[
     (
         "driver_not_installed",
         "The agent's browser is not set up on this computer.",
-        "Tell the user to set up the agent browser in Settings, Chat, then try again.",
+        "Tell the user the Browser pane offers to set it up. Do not call a browser tool again this turn.",
     ),
     (
         "unknown",

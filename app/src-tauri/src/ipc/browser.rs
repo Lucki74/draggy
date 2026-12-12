@@ -1199,7 +1199,7 @@ fn missing_driver(panes: &Panes) -> Option<Value> {
         .then(|| pages::failure("driver_not_installed", None))
 }
 
-/// Opens the pane on its Chrome for Testing setup. Only the main window hears it, never a page.
+/// Tells the main window, never a page, that the agent needs Chrome. It opens the setup card unless the user said Not now.
 #[cfg(not(windows))]
 fn ask_for_driver(app: &AppHandle) {
     let _ = app.emit_to(
@@ -1207,7 +1207,6 @@ fn ask_for_driver(app: &AppHandle) {
         "browser-driver:needed",
         Value::Null,
     );
-    emit(app, "browser-pane-open", Value::Null);
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -2888,12 +2887,15 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn a_step_without_chrome_fails_before_the_session_starts() {
+    fn a_step_without_chrome_points_the_model_at_the_pane() {
         let dir = tempfile::tempdir().unwrap();
-        let panes = Panes::new(dir.path());
-        let reply = missing_driver(&panes).expect("no Chrome is set up in an empty folder");
+        let reply = missing_driver(&Panes::new(dir.path())).expect("no Chrome in an empty folder");
         assert_eq!(reply["error"]["code"], "driver_not_installed");
-        assert!(!panes.agent.borrow().snapshot().active);
+        let hint = reply["error"]["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("Browser pane") && hint.contains("this turn"),
+            "{hint}"
+        );
     }
 
     #[test]
