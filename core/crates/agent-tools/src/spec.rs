@@ -79,6 +79,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_subagent_tool_needs_a_task_and_may_change_files() {
+        let specs = parse_specs(include_str!("../../../../shared/tools/agent.json"));
+        let names: Vec<&str> = specs.iter().map(ToolSpec::name).collect();
+        assert_eq!(names, [draggy_agent::subagent::RUN_SUBAGENT]);
+        assert_eq!(specs[0].required_args(), ["task"]);
+        assert!(!specs[0].annotations.read_only && !specs[0].annotations.executes);
+        assert!(
+            specs[0].definition.function.parameters["properties"]
+                .get("tier")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn reads_names_required_args_and_flags() {
         let specs = parse_specs(include_str!("../../../../shared/tools/web.json"));
         let names: Vec<&str> = specs.iter().map(ToolSpec::name).collect();

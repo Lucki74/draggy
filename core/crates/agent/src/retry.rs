@@ -7,6 +7,7 @@ use crate::agent_loop::{
 };
 use crate::js::trim_js;
 use crate::resume::SearchStep;
+use crate::subagent::SubagentHost;
 
 /// Quiet retries of an engine or network failure, before anything was written.
 pub const QUIET_RETRIES: u32 = 2;
@@ -216,6 +217,7 @@ pub fn run_turn_with_quiet_retry(
         ids,
         clock,
         cancel,
+        mut subagents,
     } = ports;
     for attempt in 1.. {
         let mut watched = Watched {
@@ -234,6 +236,9 @@ pub fn run_turn_with_quiet_retry(
             ids: &mut *ids,
             clock,
             cancel,
+            subagents: subagents
+                .as_mut()
+                .map(|subagents| &mut **subagents as &mut dyn SubagentHost),
         };
         let error = match run_turn(request, tail_notes, ports) {
             Ok(result) => return Ok(result),

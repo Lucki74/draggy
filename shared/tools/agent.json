@@ -1,0 +1,41 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "run_subagent",
+      "description": "Hand a self-contained task to a child agent with a fresh context and only the tool groups you name. It runs read-only unless allow_edits is true. You get back its final summary, not its steps. Use it for a broad search or a check that would flood this conversation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The full task for the child, with everything it needs to know. It cannot ask you."
+          },
+          "label": {
+            "type": "string",
+            "description": "A short title for the run, shown to the user."
+          },
+          "tools": {
+            "type": "string",
+            "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+          },
+          "allow_edits": {
+            "type": "boolean",
+            "description": "Set true only when the child must change files. Default false."
+          }
+        },
+        "required": [
+          "task"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

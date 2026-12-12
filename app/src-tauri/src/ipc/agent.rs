@@ -365,6 +365,7 @@ impl RunTurnPayload {
                 tokens: base.tokens,
                 chars: base.chars,
             }),
+            subagent: draggy_agent::subagent::SubagentConfig::default(),
         };
         if let Some(correlation_id) = &self.correlation_id {
             tracing::info!(target: "agent", chat_id = %self.chat_id, %correlation_id, "turn requested");

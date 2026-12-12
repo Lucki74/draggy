@@ -25,6 +25,7 @@ pub mod resume;
 pub mod retry;
 pub mod skill_draft;
 pub mod skills;
+pub mod subagent;
 pub mod task_manager;
 pub mod token_count;
 pub mod tool_channel;

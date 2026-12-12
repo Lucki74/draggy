@@ -228,20 +228,42 @@ pub struct FoldWait {
 }
 
 /// A flag that is set when a turn or fold is stopped. Shared between the manager and whoever runs the turn.
+/// A child signal also reads as stopped once any signal above it is, so stopping a parent turn stops its subagents.
 #[derive(Debug, Clone, Default)]
-pub struct CancelSignal(Arc<AtomicBool>);
+pub struct CancelSignal(Arc<CancelNode>);
+
+#[derive(Debug, Default)]
+struct CancelNode {
+    aborted: AtomicBool,
+    parent: Option<Arc<CancelNode>>,
+}
 
 impl CancelSignal {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A signal that stops with this one, but whose own stop leaves this one and its other children running.
+    pub fn child(&self) -> Self {
+        Self(Arc::new(CancelNode {
+            aborted: AtomicBool::new(false),
+            parent: Some(self.0.clone()),
+        }))
+    }
+
     pub fn abort(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.aborted.store(true, Ordering::SeqCst);
     }
 
     pub fn is_aborted(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        let mut node = Some(&self.0);
+        while let Some(current) = node {
+            if current.aborted.load(Ordering::SeqCst) {
+                return true;
+            }
+            node = current.parent.as_ref();
+        }
+        false
     }
 }
 
@@ -1109,6 +1131,20 @@ pub fn mark_fold(messages: &mut [Message], message_id: &str, fold: Option<FoldMa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parent_stop_reaches_every_child_and_a_child_stop_stays_put() {
+        let parent = CancelSignal::new();
+        let child = parent.child();
+        let sibling = parent.child();
+        let grandchild = child.child();
+        child.abort();
+        assert!(child.is_aborted() && grandchild.is_aborted());
+        assert!(!parent.is_aborted() && !sibling.is_aborted());
+        parent.abort();
+        assert!(sibling.is_aborted());
+        assert!(parent.child().is_aborted());
+    }
 
     fn counter() -> impl FnMut() -> String {
         let mut next = 0;

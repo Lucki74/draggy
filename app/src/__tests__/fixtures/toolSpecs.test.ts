@@ -12,6 +12,7 @@ import { allTools, annotationsFor, registerTools } from "../../tools/registry";
 import { registerResearchTools } from "../../tools/research";
 import { registerTaskTools } from "../../tools/tasks";
 import { SKILL_TOOLS } from "../../tools/skills";
+import { registerSubagentTools } from "../../tools/subagent";
 import { VIDEO_TOOLS } from "../../tools/video";
 
 /** The Rust agent tools read their specs from shared/tools, so the model sees the same tools there as in the app.
@@ -39,6 +40,7 @@ const GROUPS = [
   "browser",
   "library",
   "image",
+  "agent",
 ];
 
 const read = (name: string) =>
@@ -55,6 +57,7 @@ beforeAll(() => {
   registerCommandTools();
   registerTaskTools();
   registerResearchTools();
+  registerSubagentTools();
 });
 
 describe("shared/tools group specs", () => {
