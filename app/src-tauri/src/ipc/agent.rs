@@ -321,6 +321,8 @@ impl RunTurnPayload {
             },
         };
         let request = TurnRequest {
+            auto_memory: None,
+            resume_research_prompt: None,
             profile: self.profile.read(&self.model)?,
             workspace_id: self.workspace_id,
             settings: PromptSettings {

@@ -267,7 +267,7 @@ fn a_run_gathers_through_the_web_tools_and_settles_as_done_when_the_turn_ends() 
     assert!(finished.contains("n1 q1"), "{finished}");
     assert!(registry.gather_nudge().is_none());
 
-    registry.finish_turn("The bridge took years [n1].", false);
+    registry.finish_turn("The bridge took years [n1].", false, &mut Vec::new());
     let id = setup.only_run_id();
     let saved = setup
         .storage
@@ -290,7 +290,7 @@ fn a_stopped_turn_cancels_the_run() {
     let mut registry = setup.registry(setup.group(), Pages::default());
     let mut turn = Turn::default();
     turn.call(&mut registry, "start_research", start_args());
-    registry.finish_turn("", true);
+    registry.finish_turn("", true, &mut Vec::new());
     let id = setup.only_run_id();
     let summary = &setup.storage.list_research_runs(None, 10).expect("list")[0];
     assert_eq!(
@@ -374,7 +374,7 @@ fn a_run_resumed_after_a_crash_keeps_its_pages_notes_and_contradictions() {
         "a superseded note settles it: {superseding}"
     );
 
-    registry.finish_turn("Done [n1].", false);
+    registry.finish_turn("Done [n1].", false, &mut Vec::new());
     assert!(
         setup
             .storage
@@ -398,7 +398,7 @@ fn a_follow_up_without_a_run_searches_the_last_finished_run_of_the_chat() {
             "add_note",
             json!({ "sub_question": 1, "claim": "It took years.", "quote": QUOTE, "source_id": "s1" }),
         );
-        registry.finish_turn("Report [n1].", false);
+        registry.finish_turn("Report [n1].", false, &mut Vec::new());
     }
     let mut registry = setup.registry(
         setup.group().with_prior_search(setup.storage.clone()),
@@ -559,4 +559,214 @@ fn the_research_web_port_searches_and_reads_papers_through_the_rescue() {
     assert_eq!(page.url, abs);
     assert!(page.text.contains("Paragraph 19 explains"), "{}", page.text);
     assert!(web.read("http://127.0.0.1/admin").is_err());
+}
+
+/// The `research_run` steps of the timeline; a run shows exactly one.
+fn run_steps(steps: &[SearchStep]) -> Vec<&SearchStep> {
+    steps
+        .iter()
+        .filter(|step| step.kind == "research_run")
+        .collect()
+}
+
+fn run_step(steps: &[SearchStep]) -> &SearchStep {
+    let found = run_steps(steps);
+    assert_eq!(found.len(), 1, "{steps:?}");
+    found[0]
+}
+
+fn view(step: &SearchStep) -> &Value {
+    step.extra.get("researchRun").expect("a run view")
+}
+
+#[test]
+fn the_run_step_follows_the_run_from_approval_to_the_report() {
+    let setup = Setup::new();
+    // A DOI page too short to hold the paper is read from its arXiv copy, on another host.
+    let doi = "https://doi.org/10.48550/arXiv.2401.01234";
+    let copy = "https://arxiv.org/html/2401.01234";
+    let pages = Pages::with(&[
+        (doi, 200, "<html><head><title>Harbour bridges</title></head><body><p>A short abstract.</p></body></html>".to_owned()),
+        (copy, 200, article("Harbour bridges", 20)),
+    ]);
+    let updates: Arc<Mutex<Vec<SearchStep>>> = Arc::default();
+    let heard = updates.clone();
+    let research = setup
+        .group()
+        .with_on_update(Box::new(move |step: &SearchStep| {
+            heard.lock().expect("updates").push(step.clone());
+        }));
+    let mut registry = setup.registry(research, pages);
+    let mut turn = Turn::default();
+
+    turn.call(&mut registry, "start_research", start_args());
+    let id = setup.only_run_id();
+    let step = run_step(&turn.steps);
+    assert_eq!(step.id.as_deref(), Some(id.as_str()));
+    assert_eq!(step.content.as_deref(), Some("Research"));
+    assert_eq!(step.is_complete, Some(false));
+    assert_eq!(view(step)["id"], json!(id));
+    assert_eq!(view(step)["gathering"], json!(true));
+
+    turn.call(
+        &mut registry,
+        "search_web",
+        json!({ "query": "harbour bridge history" }),
+    );
+    let read = turn.call(&mut registry, "read_url", json!({ "url": doi }));
+    assert!(read.contains("Open-Access Rescue: arxiv"), "{read}");
+    let step = run_step(&turn.steps);
+    assert_eq!(view(step)["sources"][0]["status"], "read");
+    assert_eq!(view(step)["sources"][0]["rescuedUrl"], copy);
+    let hosts = view(step)["hosts"].as_array().expect("hosts");
+    assert!(
+        hosts.contains(&json!("arxiv.org")),
+        "the copy's host counts as contacted: {hosts:?}"
+    );
+    // The page showed as reading while it was fetched, before the call came back.
+    assert!(
+        updates
+            .lock()
+            .expect("updates")
+            .iter()
+            .any(|update| view(update)["sources"][0]["status"] == "reading")
+    );
+
+    turn.call(
+        &mut registry,
+        "add_note",
+        json!({ "sub_question": 1, "claim": "It took years.", "quote": QUOTE, "source_id": "s1" }),
+    );
+    assert_eq!(view(run_step(&turn.steps))["notes"][0]["id"], "n1");
+    turn.call(&mut registry, "finish_research", json!({}));
+    assert_eq!(run_step(&turn.steps).is_complete, Some(false));
+
+    registry.finish_turn("The bridge took years [n1].", false, &mut turn.steps);
+    let step = run_step(&turn.steps);
+    assert_eq!(step.is_complete, Some(true));
+    assert!(view(step)["endedAt"].is_number(), "{step:?}");
+    let last = updates.lock().expect("updates").last().cloned();
+    assert_eq!(last.as_ref(), Some(step), "the host heard the final state");
+}
+
+#[test]
+fn a_stopped_turn_closes_the_step_on_the_cancelled_run() {
+    let setup = Setup::new();
+    let mut registry = setup.registry(setup.group(), Pages::default());
+    let mut turn = Turn::default();
+    turn.call(&mut registry, "start_research", start_args());
+    registry.finish_turn("", true, &mut turn.steps);
+    let step = run_step(&turn.steps);
+    assert_eq!(step.is_complete, Some(true));
+    assert_eq!(view(step)["gathering"], json!(false));
+}
+
+#[test]
+fn a_failed_turn_detaches_the_run_so_it_can_be_resumed() {
+    let setup = Setup::new();
+    let pages = Pages::with(&[(ARTICLE, 200, article("Harbour bridge", 12))]);
+    let mut registry = setup.registry(setup.group(), pages);
+    let mut turn = Turn::default();
+    turn.call(&mut registry, "start_research", start_args());
+    turn.call(&mut registry, "read_url", json!({ "url": ARTICLE }));
+
+    registry.detach_turn(&mut turn.steps);
+    let step = run_step(&turn.steps);
+    assert_eq!(step.is_complete, Some(true));
+    assert_eq!(view(step)["sources"][0]["status"], "read");
+    assert_eq!(
+        view(step)["gathering"],
+        json!(true),
+        "the run is left as it stood"
+    );
+    let resumable = setup
+        .storage
+        .list_resumable_research_runs(None, 10)
+        .expect("list");
+    assert_eq!(resumable[0].id, setup.only_run_id());
+    let after = turn.call(
+        &mut registry,
+        "add_note",
+        json!({ "sub_question": 1, "claim": "It took years.", "quote": QUOTE, "source_id": "s1" }),
+    );
+    assert_eq!(
+        after,
+        "TOOL RESULT (add_note): There is no research run. Call start_research first."
+    );
+}
+
+/// A standard run with one page read and one note, left open as a crash leaves it.
+fn crashed_run(setup: &Setup) -> String {
+    let mut standard = start_args();
+    standard["depth"] = json!("standard");
+    let pages = Pages::with(&[(ARTICLE, 200, article("Harbour bridge", 12))]);
+    let mut registry = setup.registry(setup.group(), pages);
+    let mut turn = Turn::default();
+    turn.call(&mut registry, "start_research", standard);
+    turn.call(&mut registry, "read_url", json!({ "url": ARTICLE }));
+    turn.call(
+        &mut registry,
+        "add_note",
+        json!({ "sub_question": 1, "claim": "It took years.", "quote": QUOTE, "source_id": "s1" }),
+    );
+    setup.only_run_id()
+}
+
+fn resumed(setup: &Setup, id: &str) -> ResearchGroup<OwnedSqliteResearchStore, ManualClock> {
+    let session = ResearchSession::resume(
+        SqliteResearchStore::new(setup.storage.clone()),
+        setup.clock.clone(),
+        id,
+    )
+    .expect("resume");
+    setup.group().with_resumed(session)
+}
+
+#[test]
+fn a_resumed_run_says_where_it_stands_and_shows_its_step_again() {
+    let setup = Setup::new();
+    let id = crashed_run(&setup);
+    let research = resumed(&setup, &id);
+    let prompt = research.resume_prompt().expect("a prompt");
+    let (said, footer) = prompt.split_once("\n\nRESEARCH: ").expect("a footer");
+    assert_eq!(
+        said,
+        "This research run was interrupted and is resuming from its saved state: 1 pages read, 1 notes kept, 0 contradictions recorded. These sub-questions have no notes yet: What did it cost?. Search and read for them, and call add_note after each useful page. Do not repeat searches or pages listed below. Call finish_research when the sub-questions are covered or time runs out, then write the report."
+    );
+    assert!(
+        footer.starts_with("How was the harbour bridge built?"),
+        "{footer}"
+    );
+
+    let mut registry = setup.registry(research, Pages::default());
+    let mut turn = Turn::default();
+    turn.call(&mut registry, "search_notes", json!({ "query": "years" }));
+    let step = run_step(&turn.steps);
+    assert_eq!(step.id.as_deref(), Some(id.as_str()));
+    assert_eq!(step.is_complete, Some(false));
+    assert_eq!(view(step)["notes"][0]["id"], "n1");
+
+    // Once the wall budget is spent, the model is told to write.
+    setup.clock.advance(24 * 60 * 60 * 1000);
+    let late = resumed(&setup, &id).resume_prompt().expect("a prompt");
+    assert!(
+        late.contains("0 contradictions recorded. Gathering is over. Call finish_research now, then write the report from the notes it returns.\n\nRESEARCH: "),
+        "{late}"
+    );
+}
+
+#[test]
+fn a_resumed_run_that_ends_without_a_call_still_shows_its_settled_step() {
+    let setup = Setup::new();
+    let id = crashed_run(&setup);
+    let mut registry = setup.registry(resumed(&setup, &id), Pages::default());
+    let mut steps = Vec::new();
+    registry.finish_turn("Done [n1].", false, &mut steps);
+    let step = run_step(&steps);
+    assert_eq!(step.is_complete, Some(true));
+    assert_eq!(step.content.as_deref(), Some("Research"));
+    assert!(
+        resumed(&setup, &id).resume_prompt().is_none(),
+        "a settled run does not carry on"
+    );
 }

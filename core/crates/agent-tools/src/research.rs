@@ -5,13 +5,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ToolContext, WireMessage};
+use draggy_agent::resume::SearchStep;
 use draggy_research::ResearchError;
 use draggy_research::machine::NoteInput;
 use draggy_research::normalize::read_plan;
 use draggy_research::ports::{Clock, ResearchStore, ResearchWeb, WebHit, WebPage};
 use draggy_research::receipts::WireMessageRef;
 use draggy_research::session::{FinishOutcome, PageRead, ResearchSession};
-use draggy_research::types::{Depth, ResearchPlan, ResearchRunView, SourceKind};
+use draggy_research::types::{
+    Depth, ResearchPlan, ResearchRunView, RunStatus, SourceKind, SourceStatus,
+};
 use draggy_storage::Storage;
 use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{BlockKind, PageCache, PageSource, ReadOutcome};
@@ -21,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::js;
-use crate::registry::{TextLookup, ToolGroup};
+use crate::registry::{EnglishText, TextLookup, ToolGroup};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::web::{SearchBackend, block_on};
 
@@ -70,12 +73,103 @@ impl ResearchApprover for AutoApprove {
     }
 }
 
-type Shared<S, C> = Arc<Mutex<Option<ResearchSession<S, C>>>>;
+/// The run of a turn, which another owner such as the app's research IPC may hold too.
+pub type SharedSession<S, C> = Arc<Mutex<Option<ResearchSession<S, C>>>>;
 
-fn lock<S: ResearchStore, C: Clock>(
-    shared: &Shared<S, C>,
-) -> MutexGuard<'_, Option<ResearchSession<S, C>>> {
+/// Told each time the run's `research_run` step changes, mid-call included, so a host can redraw it at once.
+pub type StepListener = Box<dyn Fn(&SearchStep) + Send + Sync>;
+
+const STEP_TITLE: &str = "researchRunTitle";
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a run rebuilt from its ledger can carry on: approved and not yet settled.
+fn resumable<S: ResearchStore, C: Clock>(session: &ResearchSession<S, C>) -> bool {
+    let status = session.run().status;
+    status != RunStatus::Planning && !status.is_settled()
+}
+
+/// The run's `research_run` step as `openStep` and `syncStep` in `session.ts` keep it. Its id is the run's.
+#[derive(Default)]
+struct RunStep {
+    /// `None` until the run is approved or resumed.
+    step: Mutex<Option<SearchStep>>,
+    listener: Option<StepListener>,
+}
+
+impl RunStep {
+    fn open(&self, run_id: &str, title: String) {
+        lock(&self.step).get_or_insert_with(|| SearchStep {
+            id: Some(run_id.to_owned()),
+            kind: "research_run".to_owned(),
+            content: Some(title),
+            is_complete: Some(false),
+            ..SearchStep::default()
+        });
+    }
+
+    /// Edits the step, if it shows, and tells the listener when that changed it.
+    fn update(&self, edit: impl FnOnce(&mut SearchStep)) {
+        let changed = {
+            let mut guard = lock(&self.step);
+            let Some(step) = guard.as_mut() else {
+                return;
+            };
+            let mut next = step.clone();
+            edit(&mut next);
+            if next == *step {
+                return;
+            }
+            step.clone_from(&next);
+            next
+        };
+        if let Some(listener) = &self.listener {
+            listener(&changed);
+        }
+    }
+
+    /// Patches the step in the timeline, or pushes it the first time.
+    fn show(&self, steps: &mut Vec<SearchStep>) {
+        let Some(step) = lock(&self.step).clone() else {
+            return;
+        };
+        match steps.iter_mut().find(|entry| entry.id == step.id) {
+            Some(entry) => *entry = step,
+            None => steps.push(step),
+        }
+    }
+}
+
+/// The session and its step, shared by the group and the web hook.
+struct Live<S: ResearchStore, C: Clock> {
+    session: SharedSession<S, C>,
+    step: Arc<RunStep>,
+}
+
+impl<S: ResearchStore, C: Clock> Clone for Live<S, C> {
+    fn clone(&self) -> Self {
+        Self {
+            session: self.session.clone(),
+            step: self.step.clone(),
+        }
+    }
+}
+
+impl<S: ResearchStore, C: Clock> Live<S, C> {
+    /// Brings the step up to the session. A detached run has no session and keeps its step as it was left.
+    fn changed(&self) {
+        let state = lock(&self.session)
+            .as_ref()
+            .map(|session| (session.run_view(), session.run().status.is_settled()));
+        if let Some((view, done)) = state {
+            self.step.update(|step| {
+                step.extra.insert("researchRun".to_owned(), json!(view));
+                step.is_complete = Some(done);
+            });
+        }
+    }
 }
 
 /// A ledger write that failed is logged, not shown: the tool's own result still reaches the model.
@@ -88,7 +182,7 @@ fn logged<T>(what: &str, result: Result<T, ResearchError>) -> Option<T> {
 /// The tools of one research run, at most one per turn, and the hook the web group feeds it through.
 pub struct ResearchGroup<S: ResearchStore, C: Clock> {
     specs: Vec<ToolSpec>,
-    session: Shared<S, C>,
+    live: Live<S, C>,
     /// The store and clock a run started in this turn takes. Gone once a run started.
     pending: Option<(S, C)>,
     approver: Arc<dyn ResearchApprover>,
@@ -115,7 +209,10 @@ where
     pub fn new(store: S, clock: C) -> Self {
         Self {
             specs: research_specs(true),
-            session: Arc::new(Mutex::new(None)),
+            live: Live {
+                session: Arc::default(),
+                step: Arc::default(),
+            },
             pending: Some((store, clock)),
             approver: Arc::new(AutoApprove),
             workspace_id: None,
@@ -158,25 +255,102 @@ where
         self
     }
 
-    /// Carries on a run rebuilt from its ledger, as after a crash or a restart.
+    /// Carries on a run rebuilt from its ledger, as after a crash or a restart. An approved run still open shows its
+    /// step again.
     pub fn with_resumed(self, session: ResearchSession<S, C>) -> Self {
-        *lock(&self.session) = Some(session);
-        Self {
-            pending: None,
-            ..self
+        *lock(&self.live.session) = Some(session);
+        self.carry_on()
+    }
+
+    /// Works on `session`, shared with another owner such as the app's research IPC. A run already in it carries on
+    /// as with [`with_resumed`](Self::with_resumed). Call before [`web_hook`](Self::web_hook).
+    pub fn with_session(mut self, session: SharedSession<S, C>) -> Self {
+        self.live.session = session;
+        self.carry_on()
+    }
+
+    /// Calls `listener` each time the run's step changes. Call before [`web_hook`](Self::web_hook).
+    pub fn with_on_update(mut self, listener: StepListener) -> Self {
+        let step = lock(&self.live.step.step).take();
+        self.live.step = Arc::new(RunStep {
+            step: Mutex::new(step),
+            listener: Some(listener),
+        });
+        self
+    }
+
+    /// A run already in the session is this turn's; one that can carry on shows its step, titled in the user's
+    /// language at the first sync.
+    fn carry_on(mut self) -> Self {
+        if let Some(session) = lock(&self.live.session).as_ref() {
+            self.pending = None;
+            if resumable(session) {
+                self.live
+                    .step
+                    .open(&session.run().id, EnglishText.text(STEP_TITLE));
+            }
         }
+        self
     }
 
     /// The seam `WebGroup::with_research` takes.
     pub fn web_hook(&self) -> Arc<dyn ResearchWebHook> {
         Arc::new(ResearchHook {
-            session: self.session.clone(),
+            live: self.live.clone(),
         })
     }
 
     /// What the run block shows, while there is a run.
     pub fn run_view(&self) -> Option<ResearchRunView> {
-        lock(&self.session).as_ref().map(ResearchSession::run_view)
+        lock(&self.live.session)
+            .as_ref()
+            .map(ResearchSession::run_view)
+    }
+
+    /// `resumePrompt` in `session.ts`: what a model needs to carry on a resumed run. `None` without a run that can
+    /// carry on.
+    pub fn resume_prompt(&self) -> Option<String> {
+        let guard = lock(&self.live.session);
+        let session = guard.as_ref().filter(|session| resumable(session))?;
+        let view = session.run_view();
+        let read = view
+            .sources
+            .iter()
+            .filter(|source| source.status == SourceStatus::Read)
+            .count();
+        let open: Vec<&str> = view
+            .questions
+            .iter()
+            .filter(|question| question.notes == 0)
+            .map(|question| question.text.as_str())
+            .collect();
+        let gathering = session.run().status == RunStatus::Gathering;
+        let timed_out = gathering
+            && view.started_at > 0
+            && view.wall_ms > 0
+            && session.now() - view.started_at >= view.wall_ms;
+        let next = if gathering && !timed_out {
+            let first = if open.is_empty() {
+                "Every sub-question has notes. Fill any gap you see, then call finish_research."
+                    .to_owned()
+            } else {
+                format!(
+                    "These sub-questions have no notes yet: {}. Search and read for them, and call add_note after each useful page.",
+                    open.join(" / ")
+                )
+            };
+            format!(
+                "{first} Do not repeat searches or pages listed below. Call finish_research when the sub-questions are covered or time runs out, then write the report."
+            )
+        } else {
+            "Gathering is over. Call finish_research now, then write the report from the notes it returns.".to_owned()
+        };
+        Some(format!(
+            "This research run was interrupted and is resuming from its saved state: {read} pages read, {} notes kept, {} contradictions recorded. {next}{}",
+            view.notes.len(),
+            view.contradictions.len(),
+            session.run_footer()
+        ))
     }
 
     fn footer(session: &ResearchSession<S, C>) -> String {
@@ -184,7 +358,7 @@ where
     }
 
     fn start(&mut self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
-        if let Some(session) = lock(&self.session).as_ref() {
+        if let Some(session) = lock(&self.live.session).as_ref() {
             return format!(
                 "TOOL RESULT (start_research): A research run is already going in this reply. Carry on with it.{}",
                 Self::footer(session)
@@ -220,7 +394,8 @@ where
         match started {
             Ok(session) => {
                 let footer = Self::footer(&session);
-                *lock(&self.session) = Some(session);
+                self.live.step.open(&id, text.text(STEP_TITLE));
+                *lock(&self.live.session) = Some(session);
                 format!(
                     "TOOL RESULT (start_research): The plan is approved. Search for each sub-question, read the best pages with read_url, and after each useful page call add_note with the exact sentence it says.{footer}"
                 )
@@ -233,7 +408,7 @@ where
     }
 
     fn add_note(&mut self, args: &Value) -> String {
-        let mut guard = lock(&self.session);
+        let mut guard = lock(&self.live.session);
         let Some(session) = guard.as_mut() else {
             return "TOOL RESULT (add_note): There is no research run. Call start_research first."
                 .to_owned();
@@ -254,7 +429,7 @@ where
     }
 
     fn record_contradiction(&mut self, args: &Value) -> String {
-        let mut guard = lock(&self.session);
+        let mut guard = lock(&self.live.session);
         let Some(session) = guard.as_mut() else {
             return "TOOL RESULT (record_contradiction): There is no research run.".to_owned();
         };
@@ -278,7 +453,7 @@ where
 
     fn search_notes(&self, args: &Value) -> String {
         let query = js::string(args.get("query"));
-        if let Some(session) = lock(&self.session).as_ref() {
+        if let Some(session) = lock(&self.live.session).as_ref() {
             let lines: Vec<String> = session
                 .search_notes(&query)
                 .iter()
@@ -359,7 +534,7 @@ where
     }
 
     fn finish(&mut self) -> String {
-        let mut guard = lock(&self.session);
+        let mut guard = lock(&self.live.session);
         let Some(session) = guard.as_mut() else {
             return "TOOL RESULT (finish_research): There is no research run.".to_owned();
         };
@@ -408,7 +583,7 @@ where
     }
 
     fn prepare_wire(&mut self, wire: &mut [WireMessage]) {
-        let guard = lock(&self.session);
+        let guard = lock(&self.live.session);
         let Some(session) = guard.as_ref() else {
             return;
         };
@@ -423,25 +598,25 @@ where
     }
 
     fn loop_limit(&self, base: usize) -> usize {
-        lock(&self.session)
+        lock(&self.live.session)
             .as_ref()
             .map_or(base, |session| session.loop_limit(base))
     }
 
     fn gather_nudge(&mut self) -> Option<String> {
-        let mut guard = lock(&self.session);
+        let mut guard = lock(&self.live.session);
         logged("gather nudge", guard.as_mut()?.gather_nudge()).flatten()
     }
 
     /// Settles a run the turn leaves open: a stopped turn cancels it, any other is written up as its report.
-    fn finish_turn(&mut self, report: &str, aborted: bool) {
-        let mut guard = lock(&self.session);
-        let Some(session) = guard.as_mut() else {
+    fn finish_turn(&mut self, report: &str, aborted: bool, _steps: &mut Vec<SearchStep>) {
+        let mut guard = lock(&self.live.session);
+        let Some(session) = guard
+            .as_mut()
+            .filter(|session| !session.run().status.is_settled())
+        else {
             return;
         };
-        if session.run().status.is_settled() {
-            return;
-        }
         if aborted {
             logged("cancel", session.cancel());
             return;
@@ -449,10 +624,40 @@ where
         logged("stop", session.stop_gathering());
         logged("complete", session.complete_with_report(report, None));
     }
+
+    /// `detachRun`: the step closes on the run as it stands, and the session lets an unsettled run go.
+    fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {
+        self.live.changed();
+        self.live.step.update(|step| step.is_complete = Some(true));
+        let mut guard = lock(&self.live.session);
+        if guard
+            .as_ref()
+            .is_some_and(|session| !session.run().status.is_settled())
+        {
+            *guard = None;
+        }
+    }
+
+    fn sync_steps(&mut self, steps: &mut Vec<SearchStep>, text: &dyn TextLookup) {
+        self.live
+            .step
+            .update(|step| step.content = Some(text.text(STEP_TITLE)));
+        self.live.changed();
+        self.live.step.show(steps);
+    }
 }
 
 struct ResearchHook<S: ResearchStore, C: Clock> {
-    session: Shared<S, C>,
+    live: Live<S, C>,
+}
+
+impl<S: ResearchStore, C: Clock> ResearchHook<S, C> {
+    /// Runs `change` on the run, if there is one, then updates its step.
+    fn change<T>(&self, change: impl FnOnce(&mut ResearchSession<S, C>) -> Option<T>) -> Option<T> {
+        let result = change(lock(&self.live.session).as_mut()?);
+        self.live.changed();
+        result
+    }
 }
 
 impl<S, C> ResearchWebHook for ResearchHook<S, C>
@@ -461,42 +666,35 @@ where
     C: Clock + Send + 'static,
 {
     fn spend_call(&self) -> bool {
-        lock(&self.session)
-            .as_mut()
-            .and_then(|session| logged("spend", session.spend_call()))
+        self.change(|session| logged("spend", session.spend_call()))
             .unwrap_or(false)
     }
 
     fn repeated_search(&self, query: &str, kind: SourceKind) -> Option<Vec<String>> {
-        lock(&self.session).as_ref()?.repeated_search(query, kind)
+        lock(&self.live.session)
+            .as_ref()?
+            .repeated_search(query, kind)
     }
 
     fn record_search(&self, query: &str, kind: SourceKind, urls: Vec<String>) {
-        if let Some(session) = lock(&self.session).as_mut() {
-            logged("search record", session.record_search(query, kind, urls));
-        }
+        self.change(|session| logged("search record", session.record_search(query, kind, urls)));
     }
 
     fn record_contact(&self, url: &str) {
-        if let Some(session) = lock(&self.session).as_mut() {
-            logged("contact record", session.record_contact(url));
-        }
+        self.change(|session| logged("contact record", session.record_contact(url)));
     }
 
     fn record_reading(&self, url: &str) {
-        if let Some(session) = lock(&self.session).as_mut() {
-            logged("reading record", session.record_reading(url));
-        }
+        self.change(|session| logged("reading record", session.record_reading(url)));
     }
 
     fn record_read(&self, page: PageRead) -> Option<String> {
-        let mut guard = lock(&self.session);
-        let source = logged("read record", guard.as_mut()?.record_read(page))??;
+        let source = self.change(|session| logged("read record", session.record_read(page))?)?;
         Some(source.id)
     }
 
     fn run_footer(&self) -> String {
-        lock(&self.session)
+        lock(&self.live.session)
             .as_ref()
             .map(ResearchSession::run_footer)
             .unwrap_or_default()

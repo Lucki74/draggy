@@ -254,6 +254,8 @@ fn test_context() -> RunContext {
 
 fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
     TurnRequest {
+        auto_memory: None,
+        resume_research_prompt: None,
         profile: ModelProfile {
             model: MODEL.to_owned(),
             tool_access: ToolAccess::Native,

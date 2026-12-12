@@ -1023,6 +1023,8 @@ fn turn_request(input: &Value) -> TurnRequest {
     };
     let tools = input["tools"].as_array().cloned().unwrap_or_default();
     TurnRequest {
+        auto_memory: None,
+        resume_research_prompt: None,
         profile: ModelProfile {
             // The engine lists no local model the probe could not identify, so its window has no known maximum.
             max_context: (model.starts_with('@') || tool_access != ToolAccess::Text)
