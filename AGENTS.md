@@ -17,7 +17,7 @@ One repository, one shipping app and a shared core:
 | Folder | What | Check |
 | --- | --- | --- |
 | `app/` | The Draggy app for Windows, macOS and Linux: Tauri 2 shell in Rust (`app/src-tauri/`, crate `draggy-win`) and React renderer (`app/src/`, TypeScript, including the TypeScript agent loop in `app/src/agent/`). Bundled `node` runs stdio MCP servers and MCP npm installs | `npm run check` from `app/`, and the Rust checks in `app/src-tauri/` |
-| `core/` | Shared Rust workspace (agent, engine, providers, tools, documents, MCP, storage). The app shell uses these crates too | `cargo test` in `core/` |
+| `core/` | Shared Rust workspace, one crate per folder in `core/crates/`: `acp` (the `draggy acp` binary), `agent`, `agent-tools`, `api`, `diagnostics`, `documents`, `engine`, `mcp`, `media`, `models`, `providers`, `research`, `storage`, `testkit`, `tools`, `web`. The app shell uses these crates too | `cargo test` in `core/` |
 | `shared/fixtures/` | Golden fixtures read by both vitest and cargo | both suites |
 
 Every path below that starts with `src/`, `src-tauri/` or `scripts/` is relative to `app/`.
