@@ -152,6 +152,62 @@ pub fn current_pid() -> u32 {
     std::process::id()
 }
 
+/// Whether a process with this id is running now. A zombie, ended but not yet waited for, is not.
+#[cfg(target_os = "linux")]
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    // The state letter follows the last ')', since the command name in brackets may hold one.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let (_, rest) = stat.rsplit_once(')')?;
+            rest.trim_start().chars().next()
+        })
+        .is_some_and(|state| state != 'Z')
+}
+
+/// Whether a process with this id is running now. Signal 0 checks without sending; EPERM means it runs as someone else.
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn pid_alive(pid: u32) -> bool {
+    use nix::errno::Errno;
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+
+    let Some(raw) = i32::try_from(pid).ok().filter(|raw| *raw > 0) else {
+        return false;
+    };
+    matches!(kill(Pid::from_raw(raw), None), Ok(()) | Err(Errno::EPERM))
+}
+
+/// Whether a process with this id is running now. Get-Process answers under the restricted tokens where `tasklist` fails.
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let powershell = PathBuf::from(system)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let args = [
+        "-NoProfile".to_owned(),
+        "-NonInteractive".to_owned(),
+        "-Command".to_owned(),
+        format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue) -ne $null"),
+    ];
+    output_blocking(&powershell.to_string_lossy(), &args)
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "True")
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn pid_alive(_pid: u32) -> bool {
+    false
+}
+
 /// Tests: a junction at `link` to the folder `target`. Unlike a symlink it needs no privilege on Windows.
 #[cfg(all(test, windows))]
 pub(crate) fn make_junction(link: &Path, target: &Path) {
@@ -827,6 +883,41 @@ mod tests {
             spawn_hidden_server("sh", &["-c", "echo \"$DRAGGY_ARMED\""], |_| {}).expect("starts");
         let out = server.wait_with_output().await.expect("runs");
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    }
+
+    #[test]
+    fn pid_alive_sees_this_process_and_not_an_ended_one() {
+        assert!(pid_alive(current_pid()));
+        assert!(!pid_alive(0));
+        assert!(!pid_alive(u32::MAX));
+        let (program, args) = if cfg!(windows) {
+            ("cmd", vec!["/c".to_owned(), "exit 0".to_owned()])
+        } else {
+            ("/bin/sh", vec!["-c".to_owned(), "exit 0".to_owned()])
+        };
+        let mut child = spawn_piped_blocking(Path::new(program), &args, None).expect("starts");
+        let pid = child.id();
+        child.wait().expect("ends");
+        assert!(!pid_alive(pid));
+    }
+
+    /// An ended child nobody has waited for yet is a zombie: it has a pid but runs nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pid_alive_reads_a_zombie_as_ended() {
+        let args = ["-c".to_owned(), "exit 0".to_owned()];
+        let mut child = spawn_piped_blocking(Path::new("/bin/sh"), &args, None).expect("starts");
+        let started = Instant::now();
+        while pid_alive(child.id()) && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id()));
+        assert!(!pid_alive(child.id()), "{stat:?}");
+        assert!(
+            stat.is_ok(),
+            "the zombie keeps its /proc entry until it is waited for"
+        );
+        child.wait().expect("ends");
     }
 
     fn limits(limit: usize, head: usize, tail: usize) -> CaptureLimits {

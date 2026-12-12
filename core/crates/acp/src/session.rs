@@ -13,19 +13,21 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
-use draggy_agent::permissions::{Grant, PermissionRule};
+use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_providers::catalog::Catalog;
 use draggy_providers::types::FinishReason;
+use draggy_storage::secrets::{ReadOnlyError, open_saved_keys};
 use draggy_tools::vm::git_guard::{GitGuard, Notice};
 
 use tokio::runtime::Handle;
 
+use crate::connect::{self, Connected, Sources};
 use crate::host::{Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
-use crate::model::{self, HttpModel, Sampling, Target};
+use crate::model::{self, HttpModel, Sampling};
 use crate::stream::{Outcome, Sink, Summary, printable};
 use crate::tools::{self, CliTools, EditorFiles, Tool, Workspace};
 use crate::{Options, sandbox};
@@ -73,7 +75,7 @@ pub enum Refused {
 /// What every prompt of a session shares: the provider, the model, the tools and the folder they work in.
 pub struct Session {
     options: Options,
-    target: Target,
+    connected: Connected,
     client: reqwest::blocking::Client,
     pub cwd: PathBuf,
     offered: Vec<Tool>,
@@ -166,19 +168,31 @@ pub struct Outside {
 }
 
 impl Session {
-    /// Resolves the provider, the folder and the tools. Nothing is sent until the first prompt.
+    /// Resolves the provider, the folder and the tools. Only the running app's local API is asked anything before
+    /// the first prompt: which models it has.
     pub fn open(options: &Options, cwd: &Path, runtime: Handle) -> Result<Self, Refused> {
         let env = |name: &str| std::env::var(name).ok();
-        let target = model::resolve(
-            &options.provider,
-            options.base_url.as_deref(),
+        let data = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")).ok();
+        let keys = || {
+            data.as_deref()
+                .map_or(Err(ReadOnlyError::Missing(PathBuf::new())), open_saved_keys)
+        };
+        let connected = connect::connect(
+            options,
             &Catalog::bundled(),
-            &env,
+            &Sources {
+                env: &env,
+                data: data.as_deref(),
+                keys: &keys,
+                alive: &draggy_tools::spawn::pid_alive,
+                models: &connect::list_models,
+            },
         )
         .map_err(Refused::Usage)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
-        let client =
-            model::client(Duration::from_secs(options.timeout_secs)).map_err(Refused::Failed)?;
+        let no_proxy = model::is_loopback(&connected.target.connection.base_url);
+        let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)
+            .map_err(Refused::Failed)?;
         let offered: Vec<Tool> = tools::catalog()
             .into_iter()
             .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
@@ -217,7 +231,7 @@ impl Session {
         let rules = never_allow_rules(&cwd);
         Ok(Self {
             options: options.clone(),
-            target,
+            connected,
             client,
             cwd,
             offered,
@@ -232,11 +246,12 @@ impl Session {
         &self.offered
     }
 
-    /// Runs one prompt after `history` to its end, or until `halt` stops it, and says how it ended.
+    /// Runs one prompt after `history` in `mode` to its end, or until `halt` stops it, and says how it ended.
     pub fn prompt(
         &self,
         history: &[Message],
         prompt: &str,
+        mode: PermissionMode,
         grants: Vec<Grant>,
         outside: Outside,
         halt: &Halt,
@@ -248,6 +263,8 @@ impl Session {
         } = outside;
         let request = turn_request(
             &self.options,
+            &format!("@{}/{}", self.connected.provider, self.connected.model),
+            mode,
             &self.offered,
             &self.cwd,
             history,
@@ -257,8 +274,8 @@ impl Session {
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
         let mut client = HttpModel {
-            target: self.target.clone(),
-            model: self.options.model.clone(),
+            target: self.connected.target.clone(),
+            model: self.connected.model.clone(),
             sampling: Sampling {
                 max_tokens: self.options.max_tokens,
                 temperature: self.options.temperature,
@@ -269,7 +286,7 @@ impl Session {
         };
         let keys = vec![
             "DRAGGY_API_KEY".to_owned(),
-            model::key_variable(&self.options.provider),
+            self.connected.key_variable.clone(),
         ];
         let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone())
             .with_editor(editor)
@@ -383,6 +400,8 @@ fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
 #[allow(clippy::too_many_arguments)]
 fn turn_request(
     options: &Options,
+    model: &str,
+    mode: PermissionMode,
     offered: &[Tool],
     cwd: &Path,
     history: &[Message],
@@ -402,7 +421,7 @@ fn turn_request(
     let (date, now) = utc_now();
     TurnRequest {
         profile: ModelProfile {
-            model: format!("@{}/{}", options.provider, options.model),
+            model: model.to_owned(),
             tool_access: if offered.is_empty() {
                 ToolAccess::Unavailable
             } else {
@@ -449,7 +468,7 @@ fn turn_request(
         seed: None,
         compaction: None,
         permission: Some(Permission {
-            mode: options.mode,
+            mode,
             grants,
             rules,
             host_commands: !in_vm,
@@ -569,12 +588,14 @@ mod tests {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args) else {
             panic!("expected acp");
         };
         for (in_vm, asks) in [(false, true), (true, false)] {
             let request = turn_request(
                 &options,
+                "@p/q",
+                options.mode,
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
@@ -604,11 +625,13 @@ mod tests {
                 args.push("--network");
             }
             let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
-            let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+            let Ok(crate::Command::Acp(options)) = crate::parse_args(&args) else {
                 panic!("expected acp");
             };
             let request = turn_request(
                 &options,
+                "@p/q",
+                options.mode,
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
@@ -643,11 +666,13 @@ mod tests {
             .and_then(|case| case["expected"].as_str())
             .expect("a mac case");
         let args: Vec<String> = ["acp", "-m", "q"].into_iter().map(str::to_owned).collect();
-        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args) else {
             panic!("expected acp");
         };
         let request = turn_request(
             &options,
+            "@p/q",
+            options.mode,
             &tools::catalog(),
             Path::new("/p"),
             &[],
@@ -715,11 +740,13 @@ mod tests {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args, &|_| None) else {
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args) else {
             panic!("expected acp");
         };
         let request = turn_request(
             &options,
+            "@p/q",
+            options.mode,
             &tools::catalog(),
             Path::new("/p"),
             &[],

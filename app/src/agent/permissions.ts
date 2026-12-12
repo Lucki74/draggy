@@ -378,7 +378,7 @@ export function decide(query: PermissionQuery): Verdict {
     return { decision: "allow", reason: "The user has already allowed this." };
   }
 
-  if (mode === "turbo") {
+  if (mode === "turbo" && !annotations.outsideSandbox) {
     return {
       decision: "allow",
       reason: "Turbo has no limits inside the project folder.",

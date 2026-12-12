@@ -14,7 +14,6 @@ use draggy_agent::agent_loop::{
 use draggy_agent::task_manager::CancelSignal;
 use draggy_providers::adapters::common::{Connection, Stream};
 use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
-use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::errors::from_response_text;
 use draggy_providers::http::{HttpRequest, Method};
 use draggy_providers::types::{
@@ -54,57 +53,6 @@ pub fn key_variable(provider: &str) -> String {
     format!("{name}_API_KEY")
 }
 
-/// Finds the provider, its address and its key. Errors are usage errors, worded for stderr.
-pub fn resolve(
-    provider: &str,
-    base_url: Option<&str>,
-    catalog: &Catalog,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Target, String> {
-    let entry: &CatalogEntry = catalog
-        .find(provider)
-        .ok_or_else(|| format!("Unknown provider `{provider}`."))?;
-    if !matches!(
-        entry.protocol.as_str(),
-        "openai" | "anthropic" | "gemini" | "ollama"
-    ) {
-        return Err(format!(
-            "`{}` signs in through the app, which draggy acp cannot do. Use a provider with an API key.",
-            entry.id
-        ));
-    }
-    let base_url = base_url.map_or_else(|| entry.base_url.clone(), str::to_owned);
-    if base_url.is_empty() {
-        return Err(format!(
-            "`{}` has no default address. Pass --base-url.",
-            entry.id
-        ));
-    }
-    let non_empty =
-        |value: Option<String>| value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    let api_key = non_empty(env("DRAGGY_API_KEY"))
-        .or_else(|| non_empty(env(&key_variable(&entry.id))))
-        .unwrap_or_default();
-    let needs_key = entry.auth != "none" && entry.key_optional != Some(true);
-    if needs_key && api_key.is_empty() {
-        return Err(format!(
-            "No API key for `{}`. Set DRAGGY_API_KEY or {}.",
-            entry.id,
-            key_variable(&entry.id)
-        ));
-    }
-    Ok(Target {
-        protocol: entry.protocol.clone(),
-        connection: Connection {
-            instance_id: Some(entry.id.clone()),
-            base_url,
-            api_key,
-            headers: BTreeMap::new(),
-            entry: Some(entry.clone()),
-        },
-    })
-}
-
 /// The sampling flags a run sends with every request.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Sampling {
@@ -112,11 +60,30 @@ pub struct Sampling {
     pub temperature: Option<f64>,
 }
 
+/// True when `base_url` points at this machine, so an HTTP proxy cannot intercept its traffic.
+pub fn is_loopback(base_url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(base_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|addr| addr.is_loopback())
+}
+
 /// The HTTP client of a run. Its own timeout is the run's limit; the run's deadline stops it sooner.
-pub fn client(limit: Duration) -> Result<reqwest::blocking::Client, String> {
+pub fn client(limit: Duration, no_proxy: bool) -> Result<reqwest::blocking::Client, String> {
     let mut builder = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15).min(limit))
         .timeout(limit);
+    if no_proxy {
+        builder = builder.no_proxy();
+    }
     if let Ok(config) = draggy_web::tls::platform_config() {
         builder = builder.use_preconfigured_tls(config);
     }
@@ -520,44 +487,23 @@ pub fn chain(error: &dyn std::error::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use draggy_providers::catalog::Catalog;
+
     use super::*;
-
-    fn no_env(_: &str) -> Option<String> {
-        None
-    }
-
-    #[test]
-    fn keys_come_from_the_environment() {
-        assert_eq!(key_variable("ollama-cloud"), "OLLAMA_CLOUD_API_KEY");
-        let catalog = Catalog::bundled();
-        let missing = resolve("openai", None, &catalog, &no_env).err().unwrap();
-        assert!(missing.contains("OPENAI_API_KEY"));
-        let env = |name: &str| (name == "OPENAI_API_KEY").then(|| " sk-test ".to_owned());
-        let target = resolve("openai", None, &catalog, &env).ok().unwrap();
-        assert_eq!(target.connection.api_key, "sk-test");
-        let general = |name: &str| (name == "DRAGGY_API_KEY").then(|| "k".to_owned());
-        let target = resolve("openai", None, &catalog, &general).ok().unwrap();
-        assert_eq!(target.connection.api_key, "k");
-    }
-
-    #[test]
-    fn local_providers_need_no_key_and_account_providers_are_refused() {
-        let catalog = Catalog::bundled();
-        assert!(resolve("ollama", None, &catalog, &no_env).is_ok());
-        let account = resolve("claude", None, &catalog, &no_env).err().unwrap();
-        assert!(account.contains("signs in through the app"));
-        let unknown = resolve("nope", None, &catalog, &no_env).err().unwrap();
-        assert!(unknown.contains("Unknown provider"));
-        let custom = resolve("custom", None, &catalog, &no_env).err().unwrap();
-        assert!(custom.contains("--base-url"));
-    }
 
     #[test]
     fn the_request_carries_the_conversation_and_the_tools() {
-        let env = |name: &str| (name == "DRAGGY_API_KEY").then(|| "k".to_owned());
-        let target = resolve("openai", None, &Catalog::bundled(), &env)
-            .ok()
-            .unwrap();
+        let catalog = Catalog::bundled();
+        let target = Target {
+            protocol: "openai".to_owned(),
+            connection: Connection {
+                instance_id: Some("openai".to_owned()),
+                base_url: "https://api.openai.com/v1".to_owned(),
+                api_key: "k".to_owned(),
+                headers: BTreeMap::new(),
+                entry: catalog.find("openai").cloned(),
+            },
+        };
         let request = ChatRequest {
             model: "@openai/gpt-x".to_owned(),
             num_ctx: 0,

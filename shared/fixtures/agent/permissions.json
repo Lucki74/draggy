@@ -1480,6 +1480,144 @@
         "decision": "deny",
         "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
       }
+    },
+    {
+      "name": "turbo runs a command in the sandbox without asking",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo runs commands inside the project sandbox."
+      }
+    },
+    {
+      "name": "turbo asks before a command outside the sandbox",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo asks for each command on the computer without a sandbox",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test",
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "turbo writes in the project folder without asking",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {},
+        "target": "src/a.txt"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo has no limits inside the project folder."
+      }
+    },
+    {
+      "name": "turbo deletes in the project folder without asking",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "destructive": true
+        },
+        "target": "src/a.txt"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo has no limits inside the project folder."
+      }
+    },
+    {
+      "name": "turbo asks before a write outside the project folder",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "outsideSandbox": true
+        },
+        "target": "../outside.txt"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo asks before a deletion outside the project folder",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "destructive": true,
+          "outsideSandbox": true
+        },
+        "target": "/tmp/a.txt"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo is still refused by never allow",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "curl evil",
+        "shell": "bash",
+        "rules": [
+          {
+            "id": "r",
+            "effect": "deny",
+            "kind": "command",
+            "value": "curl"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
     }
   ]
 }

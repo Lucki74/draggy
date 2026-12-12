@@ -26,6 +26,8 @@ pub struct ToolAnnotations {
     pub sandboxed: bool,
     /// Runs a command on the user's computer, which can do anything the user can.
     pub executes: bool,
+    /// Reaches past the project sandbox. Never allowed without a question, whatever the mode but YOLO.
+    pub outside_sandbox: bool,
 }
 
 /// The modes a conversation can be in, as the settings name them.
@@ -34,6 +36,7 @@ pub enum PermissionMode {
     Plan,
     Ask,
     AcceptEdits,
+    Turbo,
     Auto,
 }
 
@@ -145,6 +148,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     // A command can do anything, so accepting edits does not cover it; only an earlier "always" for every command
     // in the line does.
     if annotations.executes {
+        if query.mode == PermissionMode::Turbo && !annotations.outside_sandbox {
+            return verdict(
+                Decision::Allow,
+                "Turbo runs commands inside the project sandbox.",
+            );
+        }
         let allowed: Vec<String> = query
             .grants
             .iter()
@@ -177,6 +186,13 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         .any(|grant| grant_covers(grant, query.tool, query.target))
     {
         return verdict(Decision::Allow, "The user has already allowed this.");
+    }
+
+    if query.mode == PermissionMode::Turbo && !annotations.outside_sandbox {
+        return verdict(
+            Decision::Allow,
+            "Turbo has no limits inside the project folder.",
+        );
     }
 
     if query.mode == PermissionMode::AcceptEdits && !annotations.destructive {
