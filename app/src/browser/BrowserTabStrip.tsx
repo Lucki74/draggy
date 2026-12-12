@@ -19,7 +19,9 @@ interface BrowserTabStripProps {
   onSelectSetup?: () => void;
 }
 
-const TAB = "group flex h-6 max-w-44 min-w-0 flex-shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-pill px-2 text-[0.75rem] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus";
+const TAB = "group flex h-6 min-w-0 flex-shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-pill px-2 text-[0.75rem] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus";
+/** Page titles can be any length, so their tabs are capped; the setup tab's label is short fixed text. */
+const TITLED_TAB = `${TAB} max-w-44`;
 
 /** The user's own tabs, then the agent's while it browses. The agent's pages never mix into the user's. */
 export default function BrowserTabStrip({
@@ -60,7 +62,7 @@ export default function BrowserTabStrip({
               title={tab.url || name}
               onClick={() => onSelect(tab.index)}
               onKeyDown={(event) => choose(event, () => onSelect(tab.index))}
-              className={`${TAB} ${
+              className={`${TITLED_TAB} ${
                 selected
                   ? "bg-surface-canvas text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)]"
                   : "text-text-secondary hover:bg-surface-raised hover:text-text-primary"
@@ -113,7 +115,7 @@ export default function BrowserTabStrip({
             onClick={onSelectAgent}
             onKeyDown={(event) => choose(event, onSelectAgent)}
             data-agent-tab
-            className={`${TAB} ${
+            className={`${TITLED_TAB} ${
               viewingAgent
                 ? "bg-accent-soft text-accent-ink shadow-[inset_0_0_0_1px_var(--accent)]"
                 : "bg-accent-soft/50 text-text-secondary hover:text-text-primary"
