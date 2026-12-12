@@ -1,0 +1,981 @@
+//! The channels of the agent loop the app hosts: the window starts a turn, stops it and answers what it asks. What
+//! the turn does comes back on `agent:event`. The window must be the main one; `ipc_invoke` refuses any other.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use draggy_agent::agent_loop::{
+    ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
+    TurnRequest,
+};
+use draggy_agent::compaction::CompactionState;
+use draggy_agent::effort::Effort;
+use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
+use draggy_agent::prompts::{
+    CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
+};
+use draggy_agent::resume::SearchStep;
+use draggy_agent::skills::{InstalledSkill, Surface};
+use draggy_agent::task_manager::{Message, Seed};
+use draggy_research::types::{Depth, ResearchPlan};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+use tauri::{AppHandle, Manager};
+
+use super::{IpcError, Registry};
+use crate::AppState;
+use crate::agent::commands::CommandPlace;
+use crate::agent::host::AppText;
+use crate::agent::prompts::{PromptBroker, UserReply};
+use crate::agent::tools::{self, ToolSetup};
+use crate::agent::{HostOptions, app_parts, media};
+
+pub fn register_all(registry: &mut Registry) {
+    register!(registry, "agent:run" => run);
+    register!(registry, "agent:abort" => abort);
+    register!(registry, "agent:approve" => approve);
+    register!(registry, "agent:answer" => answer);
+}
+
+/// A turn as the window starts it: the chat, the model as the renderer probed it, and what the turn starts from.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunTurnPayload {
+    chat_id: String,
+    #[serde(default)]
+    workspace_id: String,
+    run_id: Option<String>,
+    correlation_id: Option<String>,
+    model: String,
+    profile: ProfilePayload,
+    messages: Vec<Message>,
+    settings: SettingsPayload,
+    environment: EnvironmentPayload,
+    permission: Option<PermissionPayload>,
+    #[serde(default)]
+    is_continuation: bool,
+    seed: Option<SeedPayload>,
+    compaction: Option<CompactionState>,
+    context_base: Option<ContextBasePayload>,
+    plan: Option<Vec<PlanItem>>,
+    memory: Option<MemoryPayload>,
+    #[serde(default)]
+    skills: Vec<SkillPayload>,
+    #[serde(default)]
+    unattended: bool,
+    /// The words of the user's language, by key.
+    #[serde(default)]
+    strings: HashMap<String, String>,
+    date: String,
+    now: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfilePayload {
+    tool_access: Access,
+    probed: bool,
+    has_thinking: bool,
+    thinking_allowed: bool,
+    native_vision: bool,
+    prompt_profile: Profile,
+    loop_limit: Option<usize>,
+    max_context: Option<i64>,
+    /// A size in tokens, or `"max"`.
+    fixed_context: Option<Value>,
+    constrained_tool_calls: bool,
+    colibri: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Access {
+    Native,
+    Text,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Profile {
+    Compact,
+    Full,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsPayload {
+    effort: String,
+    #[serde(default)]
+    allow_max_in_chat: bool,
+    web_mode: Web,
+    #[serde(default)]
+    custom_instructions: Vec<String>,
+    browser_actions: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Web {
+    On,
+    Off,
+    Auto,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct EnvironmentPayload {
+    has_folder: bool,
+    project_root: Option<String>,
+    can_run_commands: bool,
+    read_only_tools: bool,
+    code_execution: bool,
+    library_ready: bool,
+    has_skills: bool,
+    command_sandbox: Option<Sandbox>,
+    sandbox_network: bool,
+    sandbox_tools: Vec<String>,
+    chat_folder: bool,
+    image_ready: bool,
+    research_model_start: Option<bool>,
+    research_max_depth: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Sandbox {
+    Vm,
+    SettingUp,
+    NotSetUp,
+    Failed,
+    Unavailable,
+    Host,
+    Mac,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PermissionPayload {
+    mode: Mode,
+    #[serde(default)]
+    grants: Vec<GrantPayload>,
+    #[serde(default)]
+    rules: Vec<PermissionRule>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Plan,
+    Ask,
+    AcceptEdits,
+    Turbo,
+    Auto,
+}
+
+#[derive(Debug, Deserialize)]
+struct GrantPayload {
+    tool: String,
+    target: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SeedPayload {
+    content: String,
+    text_content: String,
+    steps: Vec<SearchStep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ContextBasePayload {
+    tokens: f64,
+    chars: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryPayload {
+    path: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SkillPayload {
+    id: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    surface: Option<SkillSurface>,
+    enabled: Option<bool>,
+    model_invocable: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SkillSurface {
+    Chat,
+    Code,
+    Both,
+}
+
+/// What `agent:run` hands the runs: the request, the run's options and its ids.
+struct Turn {
+    run_id: String,
+    chat_id: String,
+    request: TurnRequest,
+    options: HostOptions,
+}
+
+impl RunTurnPayload {
+    /// The turn, without its tools: the registry that lists them needs the app.
+    fn into_turn(self) -> Result<Turn, String> {
+        if self.chat_id.trim().is_empty() {
+            return Err("A turn needs a chat.".to_owned());
+        }
+        if self.model.trim().is_empty() {
+            return Err("A turn needs a model.".to_owned());
+        }
+        let effort = Effort::from_name(&self.settings.effort)
+            .ok_or_else(|| format!("Unknown effort {:?}.", self.settings.effort))?;
+        let fixed_context = match &self.profile.fixed_context {
+            None | Some(Value::Null) => None,
+            Some(Value::String(word)) if word == "max" => Some(FixedContext::Max),
+            Some(size) => Some(FixedContext::Tokens(
+                size.as_i64()
+                    .ok_or_else(|| format!("Unknown fixed context {size}."))?,
+            )),
+        };
+        let environment = &self.environment;
+        let project_root = environment
+            .project_root
+            .clone()
+            .filter(|root| environment.has_folder && !root.trim().is_empty());
+        let access = self.profile.tool_access;
+        let web = self.settings.web_mode != Web::Off && !matches!(access, Access::Unavailable);
+        let mode = self.permission.as_ref().map(|permission| permission.mode);
+        let sandbox = environment.command_sandbox;
+        let commands_allowed = ((environment.has_folder && environment.can_run_commands)
+            || environment.chat_folder)
+            && !environment.read_only_tools
+            && !(cfg!(target_os = "macos") && sandbox.is_none());
+        let commands = if environment.chat_folder && project_root.is_none() {
+            CommandPlace::Vm
+        } else {
+            command_place(sandbox, environment.sandbox_network)
+        };
+        let research_max_depth = environment
+            .research_max_depth
+            .as_deref()
+            .and_then(Depth::parse);
+        let tools = ToolSetup {
+            workspace_id: self.workspace_id.clone(),
+            project_root: project_root.as_ref().map(PathBuf::from),
+            web,
+            browser_actions: self.settings.browser_actions.unwrap_or(true),
+            vision: self.profile.native_vision,
+            commands,
+            can_run_commands: Some(commands_allowed),
+            chat_folder: environment.chat_folder,
+            research_model_start: environment.research_model_start,
+            research_max_depth,
+            image_ready: environment.image_ready,
+            library_ready: environment.library_ready,
+            images: media::chat_images(&self.messages),
+            videos: media::chat_videos(&self.messages),
+            unattended: self.unattended,
+        };
+        let request = TurnRequest {
+            profile: ModelProfile {
+                model: self.model,
+                tool_access: match access {
+                    Access::Native => ToolAccess::Native,
+                    Access::Text => ToolAccess::Text,
+                    Access::Unavailable => ToolAccess::Unavailable,
+                },
+                probed: self.profile.probed,
+                has_thinking: self.profile.has_thinking,
+                thinking_allowed: self.profile.thinking_allowed,
+                native_vision: self.profile.native_vision,
+                prompt_profile: match self.profile.prompt_profile {
+                    Profile::Compact => PromptProfile::Compact,
+                    Profile::Full => PromptProfile::Full,
+                },
+                loop_limit: self.profile.loop_limit,
+                max_context: self.profile.max_context,
+                fixed_context,
+                constrained_tool_calls: self.profile.constrained_tool_calls,
+                colibri: self.profile.colibri,
+            },
+            workspace_id: self.workspace_id,
+            settings: PromptSettings {
+                effort,
+                allow_max_in_chat: self.settings.allow_max_in_chat,
+                web_mode: match self.settings.web_mode {
+                    Web::On => WebMode::On,
+                    Web::Off => WebMode::Off,
+                    Web::Auto => WebMode::Auto,
+                },
+                custom_instructions: self.settings.custom_instructions,
+            },
+            environment: PromptEnvironment {
+                has_folder: environment.has_folder,
+                project_root,
+                code_execution: environment.code_execution,
+                library_ready: environment.library_ready,
+                has_skills: environment.has_skills,
+                command_sandbox: sandbox.map(command_sandbox),
+                sandbox_network: environment.sandbox_network,
+                sandbox_tools: environment.sandbox_tools.clone(),
+            },
+            tools: Vec::new(),
+            prompt_tools: Vec::new(),
+            memory: self.memory.map(|memory| ProjectMemory {
+                path: memory.path,
+                text: memory.text,
+            }),
+            skills: self.skills.into_iter().map(installed_skill).collect(),
+            date: self.date,
+            now: self.now,
+            messages: self.messages,
+            is_continuation: self.is_continuation,
+            seed: self.seed.map(|seed| Seed {
+                content: seed.content,
+                text_content: seed.text_content,
+                steps: seed.steps,
+            }),
+            compaction: self.compaction,
+            permission: self.permission.map(|permission| Permission {
+                mode: permission_mode(permission.mode),
+                grants: permission
+                    .grants
+                    .into_iter()
+                    .map(|grant| Grant {
+                        tool: grant.tool,
+                        target: grant.target,
+                    })
+                    .collect(),
+                rules: permission.rules,
+                host_commands: asks_each_command(sandbox, mode),
+            }),
+            context_base: self.context_base.map(|base| ContextBase {
+                tokens: base.tokens,
+                chars: base.chars,
+            }),
+        };
+        if let Some(correlation_id) = &self.correlation_id {
+            tracing::info!(target: "agent", chat_id = %self.chat_id, %correlation_id, "turn requested");
+        }
+        Ok(Turn {
+            run_id: self.run_id.unwrap_or_else(new_run_id),
+            chat_id: self.chat_id,
+            request,
+            options: HostOptions {
+                tools,
+                text: AppText(Arc::new(self.strings)),
+                sampling: Map::new(),
+                plan: self.plan,
+            },
+        })
+    }
+}
+
+/// Where commands run. A sandbox that is not ready leaves them on this computer, one approval at a time.
+fn command_place(sandbox: Option<Sandbox>, network: bool) -> CommandPlace {
+    match sandbox {
+        Some(Sandbox::Vm | Sandbox::SettingUp) | None if network => CommandPlace::VmOnline,
+        Some(Sandbox::Vm | Sandbox::SettingUp) | None => CommandPlace::Vm,
+        Some(_) => CommandPlace::Host,
+    }
+}
+
+/// `hostPlace` of the web loop: outside YOLO, a command on this computer without a sandbox waits for a yes.
+fn asks_each_command(sandbox: Option<Sandbox>, mode: Option<Mode>) -> bool {
+    mode != Some(Mode::Auto)
+        && matches!(
+            sandbox,
+            Some(Sandbox::NotSetUp | Sandbox::Failed | Sandbox::Unavailable | Sandbox::Mac)
+        )
+}
+
+fn command_sandbox(sandbox: Sandbox) -> CommandSandbox {
+    match sandbox {
+        Sandbox::Vm => CommandSandbox::Vm,
+        Sandbox::SettingUp => CommandSandbox::SettingUp,
+        Sandbox::NotSetUp => CommandSandbox::NotSetUp,
+        Sandbox::Failed => CommandSandbox::Failed,
+        Sandbox::Unavailable => CommandSandbox::Unavailable,
+        Sandbox::Host => CommandSandbox::Host,
+        Sandbox::Mac => CommandSandbox::Mac,
+    }
+}
+
+fn permission_mode(mode: Mode) -> PermissionMode {
+    match mode {
+        Mode::Plan => PermissionMode::Plan,
+        Mode::Ask => PermissionMode::Ask,
+        Mode::AcceptEdits => PermissionMode::AcceptEdits,
+        Mode::Turbo => PermissionMode::Turbo,
+        Mode::Auto => PermissionMode::Auto,
+    }
+}
+
+fn installed_skill(skill: SkillPayload) -> InstalledSkill {
+    InstalledSkill {
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        surface: skill.surface.map(|surface| match surface {
+            SkillSurface::Chat => Surface::Chat,
+            SkillSurface::Code => Surface::Code,
+            SkillSurface::Both => Surface::Both,
+        }),
+        enabled: skill.enabled,
+        model_invocable: skill.model_invocable,
+    }
+}
+
+fn new_run_id() -> String {
+    static FALLBACK: AtomicU64 = AtomicU64::new(1);
+    let mut random = [0u8; 8];
+    if getrandom::fill(&mut random).is_err() {
+        random = FALLBACK.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+    }
+    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("run-{hex}")
+}
+
+/// The first argument as `T`. A shape the channel does not take is refused, never guessed at.
+fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    serde_json::from_value(first).map_err(|error| format!("Invalid request: {error}"))
+}
+
+fn refused(error: String) -> Value {
+    json!({ "success": false, "error": error })
+}
+
+async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let turn = match payload::<RunTurnPayload>(args).and_then(RunTurnPayload::into_turn) {
+        Ok(turn) => turn,
+        Err(error) => return Ok(refused(error)),
+    };
+    let Turn {
+        run_id,
+        chat_id,
+        mut request,
+        options,
+    } = turn;
+    let started = tauri::async_runtime::spawn_blocking(move || {
+        let (definitions, listed) = tools::offered(
+            &app,
+            &options.tools,
+            options.text.clone(),
+            &run_id,
+            &chat_id,
+        );
+        match request.profile.tool_access {
+            ToolAccess::Native => request.tools = definitions,
+            ToolAccess::Text => request.prompt_tools = listed,
+            ToolAccess::Unavailable => {}
+        }
+        let runs = Arc::clone(&app.state::<AppState>().agent);
+        runs.start(&run_id, &chat_id, request, app_parts(&app, options))
+            .map(|_| run_id)
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(match started {
+        Ok(run_id) => json!({ "success": true, "runId": run_id }),
+        Err(error) => refused(error),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AbortPayload {
+    run_id: Option<String>,
+    chat_id: Option<String>,
+}
+
+impl AbortPayload {
+    /// The run when the window names one, else the chat's.
+    fn target(self) -> Option<String> {
+        self.run_id.or(self.chat_id)
+    }
+}
+
+async fn abort(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let target = match payload::<AbortPayload>(args) {
+        Ok(stop) => stop.target(),
+        Err(error) => return Ok(refused(error)),
+    };
+    let aborted = target.is_some_and(|target| app.state::<AppState>().agent.abort(&target));
+    Ok(json!({ "success": true, "aborted": aborted }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+enum ApprovePayload {
+    #[serde(rename = "tool", rename_all = "camelCase")]
+    Tool {
+        approval_id: String,
+        answer: ApprovalAnswer,
+    },
+    #[serde(rename = "research", rename_all = "camelCase")]
+    Research {
+        approval_id: String,
+        plan: Option<ResearchPlan>,
+    },
+}
+
+/// `kind` is left out for a tool's approval.
+fn approval(args: Vec<Value>) -> Result<ApprovePayload, String> {
+    let mut first = args.into_iter().next().unwrap_or(Value::Null);
+    if let Some(fields) = first.as_object_mut() {
+        fields.entry("kind").or_insert_with(|| json!("tool"));
+    }
+    payload(vec![first])
+}
+
+impl ApprovePayload {
+    /// Hands the answer to the turn waiting on it. False when nothing waits on that id.
+    fn resolve(self, prompts: &PromptBroker) -> bool {
+        match self {
+            Self::Tool {
+                approval_id,
+                answer,
+            } => prompts.resolve_approval(&approval_id, answer),
+            Self::Research { approval_id, plan } => {
+                prompts.resolve_research_approval(&approval_id, plan)
+            }
+        }
+    }
+}
+
+async fn approve(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let resolved = match approval(args) {
+        Ok(answer) => answer.resolve(app.state::<AppState>().agent.prompts()),
+        Err(error) => return Ok(refused(error)),
+    };
+    Ok(json!({ "success": true, "resolved": resolved }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnswerPayload {
+    question_id: String,
+    reply: Option<UserReply>,
+}
+
+impl AnswerPayload {
+    fn resolve(self, prompts: &PromptBroker) -> bool {
+        prompts.resolve_answer(&self.question_id, self.reply)
+    }
+}
+
+async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let resolved = match payload::<AnswerPayload>(args) {
+        Ok(answer) => answer.resolve(app.state::<AppState>().agent.prompts()),
+        Err(error) => return Ok(refused(error)),
+    };
+    Ok(json!({ "success": true, "resolved": resolved }))
+}
+
+#[cfg(test)]
+mod tests {
+    use draggy_agent::task_manager::CancelSignal;
+
+    use super::*;
+
+    fn turn_json() -> Value {
+        json!({
+            "chatId": "chat-1",
+            "workspaceId": "ws",
+            "runId": "run-7",
+            "correlationId": "c-1",
+            "model": "@p/model",
+            "profile": {
+                "toolAccess": "native", "probed": true, "hasThinking": true, "thinkingAllowed": true,
+                "nativeVision": false, "promptProfile": "full", "loopLimit": null, "maxContext": 32768,
+                "fixedContext": "max", "constrainedToolCalls": true, "colibri": false
+            },
+            "messages": [{"id": "u1", "role": "user", "content": "Hello"}],
+            "settings": {"effort": "medium", "allowMaxInChat": true, "webMode": "on", "customInstructions": ["Be brief."]},
+            "environment": {
+                "webMode": "on", "hasFolder": true, "projectRoot": "/work/app", "codeExecution": true,
+                "libraryReady": false, "hasSkills": true, "commandSandbox": "notSetUp", "sandboxNetwork": false
+            },
+            "permission": {"mode": "ask", "grants": [{"tool": "write_file", "target": "/work/app/a.txt"}], "rules": []},
+            "isContinuation": false,
+            "seed": null,
+            "compaction": null,
+            "contextBase": {"tokens": 1200.0, "chars": 4000},
+            "plan": [{"id": "p1", "text": "Read", "status": "doing"}],
+            "memory": {"path": "AGENTS.md", "text": "Use tabs."},
+            "skills": [{"id": "s1", "name": "Review", "description": "Reviews", "surface": "code", "path": "/x", "source": "user"}],
+            "unattended": false,
+            "strings": {"approvalNeeded": "Besoin"},
+            "date": "Saturday, December 12, 2026",
+            "now": "10:00"
+        })
+    }
+
+    fn read_turn(value: Value) -> Result<Turn, String> {
+        payload::<RunTurnPayload>(vec![value]).and_then(RunTurnPayload::into_turn)
+    }
+
+    #[test]
+    fn a_run_payload_becomes_the_turn_its_tools_and_its_permission() {
+        let turn = read_turn(turn_json()).expect("turn");
+        assert_eq!(turn.run_id, "run-7");
+        assert_eq!(turn.chat_id, "chat-1");
+        let request = &turn.request;
+        assert_eq!(request.profile.model, "@p/model");
+        assert_eq!(request.profile.tool_access, ToolAccess::Native);
+        assert_eq!(request.profile.prompt_profile, PromptProfile::Full);
+        assert_eq!(request.profile.fixed_context, Some(FixedContext::Max));
+        assert_eq!(request.settings.effort, Effort::Medium);
+        assert_eq!(request.settings.web_mode, WebMode::On);
+        assert_eq!(request.settings.custom_instructions, ["Be brief."]);
+        assert_eq!(
+            request.environment.project_root.as_deref(),
+            Some("/work/app")
+        );
+        assert_eq!(
+            request.environment.command_sandbox,
+            Some(CommandSandbox::NotSetUp)
+        );
+        assert_eq!(request.messages[0].content, "Hello");
+        assert_eq!(
+            request.memory.as_ref().map(|memory| memory.text.as_str()),
+            Some("Use tabs.")
+        );
+        assert_eq!(request.skills[0].surface, Some(Surface::Code));
+        assert_eq!(request.context_base.map(|base| base.chars), Some(4000));
+        let permission = request.permission.as_ref().expect("permission");
+        assert_eq!(permission.mode, PermissionMode::Ask);
+        assert_eq!(
+            permission.grants[0].target.as_deref(),
+            Some("/work/app/a.txt")
+        );
+        // No sandbox is set up, so each command on this computer waits for a yes.
+        assert!(permission.host_commands);
+
+        let setup = &turn.options.tools;
+        assert_eq!(setup.workspace_id, "ws");
+        assert_eq!(setup.project_root, Some(PathBuf::from("/work/app")));
+        assert!(setup.web);
+        assert!(setup.browser_actions);
+        assert_eq!(setup.commands, CommandPlace::Host);
+        assert_eq!(turn.options.plan.as_ref().map(Vec::len), Some(1));
+        assert_eq!(
+            draggy_agent_tools::TextLookup::text(&turn.options.text, "approvalNeeded"),
+            "Besoin"
+        );
+    }
+
+    #[test]
+    fn yolo_and_the_sandbox_run_commands_without_asking_each_one() {
+        let mut value = turn_json();
+        value["permission"]["mode"] = json!("auto");
+        assert!(
+            !read_turn(value)
+                .expect("turn")
+                .request
+                .permission
+                .expect("permission")
+                .host_commands
+        );
+        let mut value = turn_json();
+        value["environment"]["commandSandbox"] = json!("vm");
+        value["environment"]["sandboxNetwork"] = json!(true);
+        let turn = read_turn(value).expect("turn");
+        assert!(!turn.request.permission.expect("permission").host_commands);
+        assert_eq!(turn.options.tools.commands, CommandPlace::VmOnline);
+    }
+
+    #[test]
+    fn a_model_without_tools_gets_no_web_and_a_plain_chat_no_folder() {
+        let mut value = turn_json();
+        value["profile"]["toolAccess"] = json!("unavailable");
+        value["environment"]["hasFolder"] = json!(false);
+        value["runId"] = Value::Null;
+        let turn = read_turn(value).expect("turn");
+        assert!(!turn.options.tools.web);
+        assert_eq!(turn.options.tools.project_root, None);
+        assert_eq!(turn.request.environment.project_root, None);
+        assert!(turn.run_id.starts_with("run-") && turn.run_id.len() == 20);
+    }
+
+    #[test]
+    fn a_payload_the_channel_does_not_take_is_refused() {
+        for (field, bad) in [
+            ("chatId", json!("")),
+            ("model", json!(" ")),
+            ("messages", json!("not a list")),
+        ] {
+            let mut value = turn_json();
+            value[field] = bad;
+            assert!(read_turn(value).is_err(), "{field}");
+        }
+        for (path, bad) in [
+            (["settings", "effort"], json!("extreme")),
+            (["profile", "toolAccess"], json!("psychic")),
+            (["profile", "fixedContext"], json!("huge")),
+            (["permission", "mode"], json!("yolo")),
+            (["environment", "commandSandbox"], json!("cloud")),
+        ] {
+            let mut value = turn_json();
+            value[path[0]][path[1]] = bad;
+            assert!(read_turn(value).is_err(), "{path:?}");
+        }
+        let mut value = turn_json();
+        value.as_object_mut().expect("object").remove("profile");
+        assert!(read_turn(value).is_err());
+        assert!(read_turn(Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_stop_names_the_run_before_the_chat() {
+        let both: AbortPayload =
+            payload(vec![json!({"runId": "run-1", "chatId": "chat-1"})]).expect("abort");
+        assert_eq!(both.target().as_deref(), Some("run-1"));
+        let chat: AbortPayload = payload(vec![json!({"chatId": "chat-1"})]).expect("abort");
+        assert_eq!(chat.target().as_deref(), Some("chat-1"));
+        let none: AbortPayload = payload(vec![json!({})]).expect("abort");
+        assert_eq!(none.target(), None);
+    }
+
+    /// Opens question `id` on a worker, as a turn does, and returns its answer once `answer` has run.
+    fn waited<T: Send + 'static>(
+        ask: impl FnOnce(&PromptBroker, &CancelSignal, &dyn Fn()) -> T + Send + 'static,
+        answer: impl FnOnce(&PromptBroker) -> bool,
+    ) -> (bool, T) {
+        let broker = Arc::new(PromptBroker::default());
+        let (shown, showing) = std::sync::mpsc::sync_channel(1);
+        let worker = {
+            let broker = Arc::clone(&broker);
+            std::thread::spawn(move || {
+                ask(&broker, &CancelSignal::new(), &|| {
+                    shown.send(()).expect("shown")
+                })
+            })
+        };
+        showing.recv().expect("question shown");
+        let resolved = answer(&broker);
+        (resolved, worker.join().expect("worker"))
+    }
+
+    #[test]
+    fn an_approval_reaches_the_waiting_turn() {
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.approval("run", "a1", cancel, show),
+            |broker| {
+                let stale = approval(vec![json!({"approvalId": "gone", "answer": "once"})]);
+                assert!(!stale.expect("tool").resolve(broker));
+                approval(vec![json!({"approvalId": "a1", "answer": "workspace"})])
+                    .expect("tool")
+                    .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(got, Some(ApprovalAnswer::Workspace));
+        assert!(approval(vec![json!({"approvalId": "a1", "answer": "maybe"})]).is_err());
+        assert!(
+            approval(vec![
+                json!({"approvalId": "a1", "kind": "vote", "answer": "no"})
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_research_plan_comes_back_edited_or_cancelled() {
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.research_plan("run", "p1", cancel, show),
+            |broker| {
+                approval(vec![json!({
+                    "approvalId": "p1", "kind": "research",
+                    "plan": {"question": "Which?", "subQuestions": ["A"], "depth": "quick", "sources": ["web"]}
+                })])
+                .expect("research")
+                .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(
+            got.map(|plan| plan.sub_questions),
+            Some(vec!["A".to_owned()])
+        );
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.research_plan("run", "p2", cancel, show),
+            |broker| {
+                approval(vec![
+                    json!({"approvalId": "p2", "kind": "research", "plan": null}),
+                ])
+                .expect("cancelled")
+                .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn an_answer_carries_a_reply_or_a_dismissal() {
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.question("run", "q1", cancel, show),
+            |broker| {
+                payload::<AnswerPayload>(vec![json!({
+                    "questionId": "q1", "reply": {"choices": ["Blue"], "text": ""}
+                })])
+                .expect("reply")
+                .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(
+            got.map(|reply| reply.choices),
+            Some(vec!["Blue".to_owned()])
+        );
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.question("run", "q2", cancel, show),
+            |broker| {
+                payload::<AnswerPayload>(vec![json!({"questionId": "q2", "reply": null})])
+                    .expect("dismissed")
+                    .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(got, None);
+        assert!(payload::<AnswerPayload>(vec![json!({"reply": null})]).is_err());
+    }
+
+    #[test]
+    fn tool_setup_carries_command_gating_chat_folder_and_research_limits() {
+        let chat_in_folder = read_turn(turn_json()).expect("chat in folder");
+        assert_eq!(chat_in_folder.options.tools.can_run_commands, Some(false));
+
+        let mut code_turn = turn_json();
+        code_turn["environment"]["canRunCommands"] = json!(true);
+        code_turn["environment"]["researchModelStart"] = json!(false);
+        code_turn["environment"]["researchMaxDepth"] = json!("quick");
+        let code = read_turn(code_turn).expect("code turn");
+        assert_eq!(code.options.tools.can_run_commands, Some(true));
+        assert_eq!(code.options.tools.research_model_start, Some(false));
+        assert_eq!(code.options.tools.research_max_depth, Some(Depth::Quick));
+
+        let mut scratch = turn_json();
+        scratch["environment"]["hasFolder"] = json!(false);
+        scratch["environment"]["projectRoot"] = Value::Null;
+        scratch["environment"]["chatFolder"] = json!(true);
+        scratch["environment"]["commandSandbox"] = json!("vm");
+        scratch["environment"]["sandboxNetwork"] = json!(true);
+        let scratch_turn = read_turn(scratch).expect("chat folder turn");
+        assert_eq!(scratch_turn.options.tools.can_run_commands, Some(true));
+        assert!(scratch_turn.options.tools.chat_folder);
+        assert_eq!(scratch_turn.options.tools.commands, CommandPlace::Vm);
+    }
+
+    #[test]
+    fn research_approver_adds_and_emits_a_plan_step_before_waiting() {
+        use std::sync::mpsc;
+
+        use draggy_agent::agent_loop::{IdSource, ToolContext};
+        use draggy_agent_tools::research::ResearchApprover;
+        use draggy_research::types::{ResearchPlan, SourceKind};
+
+        use crate::agent::RunContext;
+        use crate::agent::events::{EventBody, EventEmitter, KeptEvents};
+        use crate::agent::tools::AppResearchApprover;
+
+        struct FixedIds(u32);
+        impl IdSource for FixedIds {
+            fn next_id(&mut self) -> String {
+                self.0 += 1;
+                format!("step-{}", self.0)
+            }
+        }
+
+        let kept = Arc::new(KeptEvents::default());
+        let prompts = Arc::new(PromptBroker::default());
+        let run = RunContext {
+            run_id: "run-r".to_owned(),
+            chat_id: "chat-r".to_owned(),
+            cancel: CancelSignal::new(),
+            prompts: Arc::clone(&prompts),
+            events: EventEmitter {
+                run_id: "run-r".to_owned(),
+                chat_id: "chat-r".to_owned(),
+                sink: Arc::clone(&kept) as Arc<dyn crate::agent::events::EventSink>,
+            },
+            windows: Arc::default(),
+            browser_used: Arc::default(),
+        };
+        let approver = AppResearchApprover(run);
+        let plan = ResearchPlan {
+            question: "Which engine is faster?".to_owned(),
+            sub_questions: vec!["Latency | How fast is it?".to_owned()],
+            topics: vec!["Latency".to_owned()],
+            depth: Depth::Quick,
+            sources: vec![SourceKind::Web],
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        let kept_for_thread = Arc::clone(&kept);
+        let worker = std::thread::spawn(move || {
+            let mut steps = Vec::new();
+            let mut ids = FixedIds(0);
+            let cancel = CancelSignal::new();
+            let mut ctx = ToolContext {
+                steps: &mut steps,
+                ids: &mut ids,
+                cancel: &cancel,
+                plan: None,
+                images: Vec::new(),
+            };
+            let text = AppText(Arc::new(HashMap::from([(
+                "researchPlanTitle".to_owned(),
+                "Research plan".to_owned(),
+            )])));
+            let approved = approver.approve_in(&plan, &mut ctx, &text);
+            let _ = done_tx.send((approved, steps));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let events = kept_for_thread.0.lock().expect("kept").clone();
+            if let Some(id) = events.iter().find_map(|event| match &event.body {
+                EventBody::ResearchPlan { id, .. } => Some(id.clone()),
+                _ => None,
+            }) {
+                let has_step = events.iter().any(|event| match &event.body {
+                    EventBody::Steps { steps } => steps.iter().any(|step| {
+                        step.kind == "research_plan"
+                            && step.id.as_deref() == Some(id.as_str())
+                            && step.is_complete == Some(false)
+                            && step.extra.contains_key("researchPlan")
+                    }),
+                    _ => false,
+                });
+                assert!(has_step, "research_plan step must be emitted while waiting");
+                assert!(prompts.resolve_research_approval(&id, None));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for researchPlan event"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        worker.join().expect("worker");
+        let (approved, steps) = done_rx.recv().expect("result");
+        assert!(approved.is_none());
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, "research_plan");
+        assert_eq!(steps[0].is_complete, Some(true));
+        assert_eq!(steps[0].reply, Some(json!("cancelled")));
+    }
+}

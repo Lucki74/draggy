@@ -121,7 +121,7 @@ function release(handle: RunHandle): void {
   handle.unsubscribe = undefined;
 }
 
-function planText(plan: ResearchPlan): string {
+export function planText(plan: ResearchPlan): string {
   const spec = DEPTHS[plan.depth];
   const lines = plan.subQuestions.map((text, index) => `${index + 1}. ${text}`);
   return [
@@ -132,7 +132,7 @@ function planText(plan: ResearchPlan): string {
 }
 
 /** The card sends the edited plan back as JSON; anything unreadable keeps the draft. */
-function editedPlan(text: string, drafted: ResearchPlan): ResearchPlan {
+export function editedPlan(text: string, drafted: ResearchPlan): ResearchPlan {
   try {
     return readPlan({ ...JSON.parse(text), question: drafted.question }) ?? drafted;
   } catch (error) {

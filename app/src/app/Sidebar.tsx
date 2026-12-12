@@ -55,7 +55,20 @@ const MIN_SIDEBAR_WIDTH = 220;
 const MAX_SIDEBAR_WIDTH = 360;
 const DEFAULT_SIDEBAR_WIDTH = 264;
 
-function NavRow({ icon, label, shortcut, onClick }: { icon: IconName; label: string; shortcut?: string; onClick: () => void }) {
+function NavRow({
+  icon,
+  label,
+  shortcut,
+  badge,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  shortcut?: string;
+  /** A small tag after the label, with a longer explanation on hover. */
+  badge?: { text: string; title: string };
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -65,6 +78,18 @@ function NavRow({ icon, label, shortcut, onClick }: { icon: IconName; label: str
       <span className="flex items-center gap-2.5 min-w-0">
         <Icon name={icon} size={16} className="shrink-0 text-text-secondary" />
         <span className="truncate">{label}</span>
+        {badge && (
+          <>
+            <span
+              aria-hidden="true"
+              title={badge.title}
+              className="shrink-0 rounded-pill px-1.5 text-[0.625rem] font-medium leading-4 text-text-tertiary shadow-[inset_0_0_0_1px_var(--rule-control)]"
+            >
+              {badge.text}
+            </span>
+            <span className="sr-only">{badge.title}</span>
+          </>
+        )}
       </span>
       {shortcut && <span className="text-[0.6875rem] text-text-tertiary shrink-0">{shortcut}</span>}
     </button>
@@ -480,7 +505,7 @@ export function Sidebar({
                 onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
               />
               {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut={keyLabel("Mod+K")} onClick={onOpenPalette} />}
-              {mode === "chat" && onViewTalk && <NavRow icon="waveform" label={t("talk")} onClick={onViewTalk} />}
+              {mode === "chat" && onViewTalk && <NavRow icon="waveform" label={t("talk")} badge={{ text: t("wipShort"), title: t("workInProgress") }} onClick={onViewTalk} />}
             </div>
           </div>
 

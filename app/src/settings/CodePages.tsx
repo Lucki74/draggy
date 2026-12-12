@@ -10,8 +10,6 @@ import { effortOptions, webOptions } from "./pages";
 import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
-import LintChecksSection from "./LintChecksSection";
-import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
 import SandboxTierRow from "./SandboxTierRow";
@@ -164,9 +162,7 @@ interface ProjectsPageProps {
   initialProjectId: string | null;
   onAddProject: () => Promise<Workspace | null>;
   onRename: (id: string, name: string) => void;
-  onSetLint?: (id: string, config: ProjectLintConfig) => void;
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
-  onRevokeGrant: (id: string, grant: WorkspaceGrant) => void;
   onRemove: (id: string) => void;
   t: Translate;
 }
@@ -196,7 +192,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
             const tier = tiers.find((info) => info.id === id);
             if (tier && !installing) pick(tier);
           }}
-          description={busy}
+          description={busy ?? null}
           language={language}
           t={t}
         />
@@ -234,9 +230,7 @@ export function ProjectsPage({
   initialProjectId,
   onAddProject,
   onRename,
-  onSetLint,
   onSetPermissionMode,
-  onRevokeGrant,
   onRemove,
   t,
 }: ProjectsPageProps) {
@@ -299,8 +293,6 @@ export function ProjectsPage({
         <Row label={t("projectFolder")} description={project.rootPath ?? ""} />
       </Group>
 
-      {onSetLint && <LintChecksSection project={project} onSave={(config) => onSetLint(project.id, config)} t={t} />}
-
       <Group title={t("permissionMode")}>
         <Block>
           <PermissionChoice
@@ -310,23 +302,6 @@ export function ProjectsPage({
             t={t}
           />
         </Block>
-      </Group>
-
-      <Group title={t("alwaysAllowed")}>
-        {project.grants.length === 0 ? (
-          <Row label={t("nothingAllowedYet")} />
-        ) : (
-          project.grants.map((grant) => (
-            <RuleRow
-              key={`${grant.tool}:${grant.target ?? ""}`}
-              icon={grant.tool === "run_command" ? "terminal" : "file-text"}
-              value={grant.tool === "run_command" ? (grant.target ?? grant.tool) : grant.tool}
-              detail={grant.tool === "run_command" ? undefined : grant.target}
-              onRemove={() => onRevokeGrant(project.id, grant)}
-              t={t}
-            />
-          ))
-        )}
       </Group>
 
       <Group danger>

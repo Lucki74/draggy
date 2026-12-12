@@ -14,7 +14,6 @@ pub mod hooks;
 pub mod image_reference;
 mod js;
 pub mod json;
-pub mod lint;
 pub mod live_turn;
 pub mod parallel_calls;
 pub mod parsing;

@@ -14,6 +14,7 @@ import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
 import { charsPerTokenOf } from "./tokenCount";
 import { measureTurn, runAgentTurn } from "./agentLoop";
+import { runCoreAgentTurn } from "./coreBridge";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
@@ -50,7 +51,6 @@ import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import type { CheckCommand, ProjectLintConfig } from "./lintLoop";
 import { uiText } from "../i18n";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
@@ -66,8 +66,6 @@ export interface TaskHost {
   /** How much a turn may do here, and what the user has already allowed. */
   /** The resolved model for a background role, or null to use the active model. */
   getRoleModel?: (role: "plan" | "summary") => string | null;
-  /** Checks to run after edits, when the project turned them on. */
-  getLint?: () => { config?: ProjectLintConfig; detected: CheckCommand[] } | null;
   getPermission: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
@@ -709,7 +707,6 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         compaction: host.getSession(chatId)?.compaction,
         permission,
         agent: options.agent ?? null,
-        lint: host.getLint?.() ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
         workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
         chatId,
@@ -842,15 +839,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
       };
 
+      // The app's loop runs a turn only when asked to, and not yet a file-defined agent's, which narrows the tools.
+      // It retries quietly itself, so it is not retried here too.
+      const useCore = request.settings.agentRuntime === "core" && Boolean(window.draggy?.agent) && !request.agent;
       let result: Awaited<ReturnType<typeof runAgentTurn>>;
       for (let attempt = 1; ; attempt++) {
         try {
-          result = await runAgentTurn(request, callbacks);
+          result = useCore ? await runCoreAgentTurn(request, callbacks) : await runAgentTurn(request, callbacks);
           break;
         } catch (err: unknown) {
           const kind = err instanceof Error && err.name !== "AbortError" ? classifyTurnError(err.message) : null;
           // Once a tool has run, trying again would run it twice.
-          if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
+          if (useCore || !kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
 
           logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId);
           patch({
