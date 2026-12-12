@@ -1,0 +1,55 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "git_status",
+      "description": "See the project's git state: the branch, how far it is from its upstream, and which files changed. Read-only. Staging, committing and switching branches are separate tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "git_diff",
+      "description": "Show what changed in the project since the last commit, as a unified diff. Give a path for one file, or leave it out for everything. Set staged to see what is staged instead of the working tree. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A file or folder in the project. Leave out for the whole project."
+          },
+          "staged": {
+            "type": "boolean",
+            "description": "Show staged changes instead of unstaged ones."
+          },
+          "untracked": {
+            "type": "boolean",
+            "description": "Also show new files git does not track yet, as additions."
+          }
+        },
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

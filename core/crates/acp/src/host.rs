@@ -1,5 +1,5 @@
-//! The ports a turn needs besides the model and the tools: the editor that answers questions, the event log, and
-//! stand-ins for the engine, skills, ids and the clock, which a turn against a provider does not use.
+//! The ports a turn needs besides the model and the tools: the editor that answers questions, the event log, the
+//! skills on disk, and stand-ins for the engine, ids and the clock, which a turn against a provider does not use.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -12,8 +12,9 @@ use draggy_agent::agent_loop::{
     PlanItem, ToolCall, TurnEvent, TurnHost, TurnObserver,
 };
 use draggy_agent::permissions::Grant;
-use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_manager::Message;
+use draggy_agent_tools::skills::FsSkillSource;
 
 use crate::stream::{Event, Sink};
 
@@ -39,6 +40,8 @@ pub struct Host {
     server_tools: Vec<String>,
     /// Where those commands run, for their questions: the engine's reason says the user's computer either way.
     place: &'static str,
+    /// The plan as the model last wrote it, so a later pass of the turn sees it unchanged.
+    plan: Option<Vec<PlanItem>>,
 }
 
 impl Host {
@@ -55,6 +58,7 @@ impl Host {
             commands,
             server_tools,
             place,
+            plan: None,
         }
     }
 }
@@ -92,10 +96,12 @@ impl TurnHost for Host {
     }
 
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
-        None
+        self.plan.clone()
     }
 
-    fn on_plan(&mut self, _items: &[PlanItem]) {}
+    fn on_plan(&mut self, items: &[PlanItem]) {
+        self.plan = Some(items.to_vec());
+    }
 }
 
 /// Turns the loop's tool hooks into log lines. The timeline snapshots are the app's, and are dropped.
@@ -150,12 +156,15 @@ impl Engine for NoEngine {
     }
 }
 
-/// A turn loads no skills.
-pub struct NoSkills;
+/// The switched-on skills on disk, for a message that starts with a skill's slash command.
+pub struct FsSkillReader(pub FsSkillSource);
 
-impl SkillReader for NoSkills {
-    fn read(&mut self, _workspace_id: &str, _id: &str) -> Option<LoadedSkill> {
-        None
+impl SkillReader for FsSkillReader {
+    fn read(&mut self, workspace_id: &str, id: &str) -> Option<LoadedSkill> {
+        match self.0.lookup(workspace_id, id, None) {
+            SkillLookup::Found { skill, .. } => Some(skill),
+            SkillLookup::Missing { .. } => None,
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{mode_id, mode_of};
 
-const FOLDER: &str = "acp-sessions";
+pub const FOLDER: &str = "acp-sessions";
 /// Characters of the first prompt that title a saved session.
 const TITLE: usize = 80;
 

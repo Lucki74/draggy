@@ -1,6 +1,7 @@
 //! `read_url` from `app/src/tools/builtin.ts`, over `draggy_web::page::read_page`. Every address passes the URL policy
 //! there, redirects included. `search_web` is not here: a later change replaces web search.
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::ToolContext;
@@ -10,14 +11,15 @@ use draggy_web::page::{BlockKind, PageCache, PageRead, PageSource, ReadOutcome, 
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::registry::{TextLookup, ToolGroup};
+use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::{js, patch_step};
 
 pub struct WebGroup<S> {
     specs: Vec<ToolSpec>,
     source: S,
-    cache: PageCache,
+    /// Pages read so far, shared by calls that run at once and, when a host passes one in, by later turns.
+    cache: Arc<Mutex<PageCache>>,
     runtime: Handle,
 }
 
@@ -27,21 +29,96 @@ impl<S: PageSource> WebGroup<S> {
         Self {
             specs: parse_specs(include_str!("../../../../shared/tools/web.json")),
             source,
-            cache: PageCache::new(),
+            cache: Arc::new(Mutex::new(PageCache::new())),
             runtime,
+        }
+    }
+
+    /// Reads through `cache`, which the host keeps across turns.
+    pub fn with_shared_cache(mut self, cache: Arc<Mutex<PageCache>>) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// A page from the cache, else a fetch made without holding the cache, so reads that run at once never wait on
+    /// each other.
+    fn fetch(&self, url: &str, wanted: u64) -> ReadOutcome {
+        let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
+        let now = now_ms();
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if cache.holds(url, now) {
+            let read = read_page(&mut cache, &self.source, url, Some(wanted), now, &pdf);
+            return block_on(&self.runtime, read);
+        }
+        drop(cache);
+        let mut fresh = PageCache::new();
+        let read = read_page(&mut fresh, &self.source, url, Some(wanted), now, &pdf);
+        let outcome = block_on(&self.runtime, read);
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .absorb(fresh);
+        outcome
+    }
+
+    fn read(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
+        let url = js::string(args.get("url"));
+        let wanted = parse_page_arg(args.get("page"));
+        let step_id = ctx.new_id();
+        let mut step = SearchStep {
+            id: Some(step_id.clone()),
+            kind: "reading".to_owned(),
+            content: Some(format!("{} **{url}**", text.text("readingSite"))),
+            is_complete: Some(false),
+            ..SearchStep::default()
+        };
+        step.extra.insert("url".to_owned(), json!(url));
+        step.extra.insert("retryUrl".to_owned(), json!(url));
+        ctx.steps.push(step);
+
+        let outcome = self.fetch(&url, wanted);
+
+        let failed = |step: &mut SearchStep| {
+            step.is_complete = Some(true);
+            step.kind = "error".to_owned();
+        };
+        match outcome {
+            ReadOutcome::Blocked(blocked) if blocked.kind == BlockKind::HumanVerification => {
+                patch_step(ctx.steps, &step_id, failed);
+                let id = ctx.new_id();
+                ctx.steps.push(SearchStep {
+                    id: Some(id),
+                    kind: "error".to_owned(),
+                    content: Some(format!("{} {url}", text.text("pageNeedsVerification"))),
+                    is_complete: Some(true),
+                    ..SearchStep::default()
+                });
+                format!(
+                    "TOOL RESULT (read_url): This page is behind a human-verification challenge (such as Cloudflare) and cannot be read automatically. Do not retry this URL or try to work around the check. Tell the user the page needs them to open it and pass the check themselves, and give them the link: {url}"
+                )
+            }
+            // An address the tools will not fetch. Saying so once, and why, stops the model looking for a way around.
+            ReadOutcome::Blocked(blocked) => {
+                patch_step(ctx.steps, &step_id, failed);
+                let reason = if blocked.reason.is_empty() {
+                    "That address cannot be opened."
+                } else {
+                    &blocked.reason
+                };
+                format!("TOOL RESULT (read_url): {reason}")
+            }
+            ReadOutcome::Page(page) => {
+                patch_step(ctx.steps, &step_id, |step| {
+                    step.is_complete = Some(true);
+                    step.content = Some(format!("{} **{url}**", text.text("readSite")));
+                });
+                format!("TOOL RESULT (read_url):\n{}", format_page_read(&url, &page))
+            }
         }
     }
 }
 
-/// The part a call asks for: a whole number from 1, or 1 for anything else, as `Number(page)` reads it.
-pub fn parse_page_arg(value: Option<&Value>) -> u64 {
-    let page = js::number(value);
-    if page.is_finite() && page.fract() == 0.0 && page >= 1.0 {
-        page as u64
-    } else {
-        1
-    }
-}
+pub use draggy_web::page::parse_page_arg;
 
 /// The title, the facts the page states about itself, and its text, as the model reads a page.
 pub fn format_page_read(url: &str, page: &PageRead) -> String {
@@ -107,86 +184,26 @@ impl<S: PageSource> ToolGroup for WebGroup<S> {
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> String {
-        let url = js::string(args.get("url"));
-        let wanted = parse_page_arg(args.get("page"));
-        let step_id = ctx.new_id();
-        let mut step = SearchStep {
-            id: Some(step_id.clone()),
-            kind: "reading".to_owned(),
-            content: Some(format!("{} **{url}**", text.text("readingSite"))),
-            is_complete: Some(false),
-            ..SearchStep::default()
-        };
-        step.extra.insert("url".to_owned(), json!(url));
-        step.extra.insert("retryUrl".to_owned(), json!(url));
-        ctx.steps.push(step);
+        self.read(args, ctx, text)
+    }
 
-        let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
-        let outcome = block_on(
-            &self.runtime,
-            read_page(
-                &mut self.cache,
-                &self.source,
-                &url,
-                Some(wanted),
-                now_ms(),
-                &pdf,
-            ),
-        );
-
-        let failed = |step: &mut SearchStep| {
-            step.is_complete = Some(true);
-            step.kind = "error".to_owned();
-        };
-        match outcome {
-            ReadOutcome::Blocked(blocked) if blocked.kind == BlockKind::HumanVerification => {
-                patch_step(ctx.steps, &step_id, failed);
-                let id = ctx.new_id();
-                ctx.steps.push(SearchStep {
-                    id: Some(id),
-                    kind: "error".to_owned(),
-                    content: Some(format!("{} {url}", text.text("pageNeedsVerification"))),
-                    is_complete: Some(true),
-                    ..SearchStep::default()
-                });
-                format!(
-                    "TOOL RESULT (read_url): This page is behind a human-verification challenge (such as Cloudflare) and cannot be read automatically. Do not retry this URL or try to work around the check. Tell the user the page needs them to open it and pass the check themselves, and give them the link: {url}"
-                )
-            }
-            // An address the tools will not fetch. Saying so once, and why, stops the model looking for a way around.
-            ReadOutcome::Blocked(blocked) => {
-                patch_step(ctx.steps, &step_id, failed);
-                let reason = if blocked.reason.is_empty() {
-                    "That address cannot be opened."
-                } else {
-                    &blocked.reason
-                };
-                format!("TOOL RESULT (read_url): {reason}")
-            }
-            ReadOutcome::Page(page) => {
-                patch_step(ctx.steps, &step_id, |step| {
-                    step.is_complete = Some(true);
-                    step.content = Some(format!("{} **{url}**", text.text("readSite")));
-                });
-                format!("TOOL RESULT (read_url):\n{}", format_page_read(&url, &page))
-            }
-        }
+    fn concurrent(&self) -> Option<&dyn ConcurrentGroup> {
+        Some(self)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
+impl<S: PageSource> ConcurrentGroup for WebGroup<S> {
+    fn is_concurrent(&self, _name: &str) -> bool {
+        true
+    }
 
-    use super::*;
-
-    #[test]
-    fn a_page_is_a_whole_number_from_one() {
-        assert_eq!(parse_page_arg(None), 1);
-        assert_eq!(parse_page_arg(Some(&json!(3))), 3);
-        assert_eq!(parse_page_arg(Some(&json!("2"))), 2);
-        assert_eq!(parse_page_arg(Some(&json!(0))), 1);
-        assert_eq!(parse_page_arg(Some(&json!(1.5))), 1);
-        assert_eq!(parse_page_arg(Some(&json!("junk"))), 1);
+    fn run_concurrent(
+        &self,
+        _name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> ToolOutcome {
+        ToolOutcome::read(self.read(args, ctx, text))
     }
 }

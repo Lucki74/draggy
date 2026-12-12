@@ -17,8 +17,10 @@ path = "src/main.rs"
 # Checks the images an editor attaches before they are sent.
 base64 = "0.22"
 draggy-agent = { path = "../agent" }
+draggy-agent-tools = { path = "../agent-tools" }
 draggy-diagnostics = { path = "../diagnostics" }
 draggy-mcp = { path = "../mcp" }
+draggy-media = { path = "../media" }
 draggy-providers = { path = "../providers" }
 draggy-storage = { path = "../storage" }
 draggy-tools = { path = "../tools" }

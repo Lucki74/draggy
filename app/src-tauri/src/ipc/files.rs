@@ -12,7 +12,9 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use draggy_documents::office_files::{is_executable_name, write_generated_file};
+use draggy_documents::office_files::{
+    is_executable_name, is_pdf, validate_generated_name, write_generated_file,
+};
 use draggy_storage::{Checkpoint as StoredCheckpoint, CheckpointInput, Storage};
 use draggy_tools::files::{
     Action, Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Query, Recycler,
@@ -886,32 +888,17 @@ fn is_inside(dir: &Path, candidate: &Path) -> bool {
             .all(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
 }
 
-/// The last part of a name the way Node's `path.basename` gives it, for either slash.
-fn base_name(text: &str) -> String {
-    text.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .to_owned()
-}
-
 async fn create_file_channel(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let filename = arg_text(args.first());
     let content = arg_text(args.get(1));
     let chat = opt_text(args.get(2));
-    if is_pdf(&base_name(&filename)) {
+    if validate_generated_name(&filename).is_ok_and(|safe| is_pdf(&safe)) {
         return Ok(create_pdf(&app, filename, content, chat).await);
     }
     run(&app, "create-file", move |s| {
         answer(create_file(s, &filename, &content, chat.as_deref()))
     })
     .await
-}
-
-fn is_pdf(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
 /// Writes a file the model made into the chat's folder, or the shared created-files folder.
@@ -932,7 +919,7 @@ fn file_target(
     filename: &str,
     chat: Option<&str>,
 ) -> Result<(String, PathBuf), String> {
-    let safe = generated_name(filename)?;
+    let safe = validate_generated_name(filename)?;
     let dir = match chat {
         Some(id) => chat_dir(&s.chats, id).ok_or_else(|| "That chat has no folder.".to_owned())?,
         None => created_dir(&s.data),
@@ -940,21 +927,6 @@ fn file_target(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let filepath = dir.join(&safe);
     Ok((safe, filepath))
-}
-
-/// The bare name a generated file is saved under, or why the name is refused.
-fn generated_name(filename: &str) -> Result<String, String> {
-    let safe = base_name(filename);
-    // On Windows a colon names a drive (`D:x.md` joins to that drive's current folder) or an NTFS stream.
-    if safe.is_empty() || safe == "." || safe == ".." || safe.contains(':') {
-        return Err("That file name is not usable.".to_owned());
-    }
-    if is_executable(&safe) {
-        return Err(format!(
-            "Refused to write {safe}: Draggy does not create executable or script files that Windows would run on a double-click. Use a .txt or .md extension instead."
-        ));
-    }
-    Ok(safe)
 }
 
 /// A PDF is printed by WebView2, so the target is resolved first and the print window opens after.
@@ -1309,20 +1281,16 @@ mod tests {
     }
 
     #[test]
-    fn base_name_takes_the_last_part_for_either_slash() {
-        assert_eq!(base_name(r"a\b\c.txt"), "c.txt");
-        assert_eq!(base_name("a/b/"), "b");
-        assert_eq!(base_name(""), "");
-    }
-
-    #[test]
     fn generated_names_with_a_drive_or_stream_are_refused() {
-        assert_eq!(generated_name(r"sub\notes.md").as_deref(), Ok("notes.md"));
-        assert!(generated_name("D:x.md").is_err());
-        assert!(generated_name(r"sub\C:x.md").is_err());
-        assert!(generated_name("notes.txt:hidden").is_err());
-        assert!(generated_name("..").is_err());
-        assert!(generated_name("run.ps1").is_err());
+        assert_eq!(
+            validate_generated_name(r"sub\notes.md").as_deref(),
+            Ok("notes.md")
+        );
+        assert!(validate_generated_name("D:x.md").is_err());
+        assert!(validate_generated_name(r"sub\C:x.md").is_err());
+        assert!(validate_generated_name("notes.txt:hidden").is_err());
+        assert!(validate_generated_name("..").is_err());
+        assert!(validate_generated_name("run.ps1").is_err());
     }
 
     #[test]

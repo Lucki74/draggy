@@ -68,6 +68,17 @@ impl Vm {
     }
 }
 
+impl draggy_agent_tools::CommandRunner for Vm {
+    fn run(
+        &self,
+        root: &Path,
+        request: CommandRequest,
+    ) -> draggy_agent_tools::commands::RunFuture<'_> {
+        let root = root.to_path_buf();
+        Box::pin(async move { Vm::run(self, &root, request).await })
+    }
+}
+
 /// `DRAGGY_SANDBOX_LAUNCHER`, else the launcher that ships with this program or with the installed app.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher() -> Option<PathBuf> {

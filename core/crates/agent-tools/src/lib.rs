@@ -1,18 +1,32 @@
-//! The agent's standalone tools in Rust: plan, skills, web pages, created files, video and chat search.
+//! The agent's tools in Rust: plan, skills, web pages, created files, video, chat search, and for a headless host the
+//! project's files, commands, background tasks, git and MCP servers.
 //! Specs come from `shared/tools/*.json`; `ToolRegistry` runs them for the agent loop.
 
+pub mod commands;
 pub mod documents;
+pub mod files;
+pub mod git;
 mod js;
+pub mod mcp;
 pub mod memory;
 pub mod plan;
 pub mod registry;
 pub mod skills;
 pub mod spec;
+pub mod tasks;
 pub mod video;
 pub mod web;
+pub mod workspace;
 
-pub use registry::{EnglishText, TextLookup, ToolGroup, ToolRegistry};
+pub use commands::{CommandRunner, EditorTerminal};
+pub use files::EditorFiles;
+pub use registry::{
+    ConcurrentGroup, ConcurrentOutcome, EnglishText, TextLookup, ToolGroup, ToolOutcome,
+    ToolRegistry,
+};
 pub use spec::{SpecAnnotations, ToolSpec, parse_specs};
+pub use tasks::{CoreTaskBackend, TaskBackend};
+pub use workspace::{NoCheckpoints, NoRecycler, WorkspaceContext};
 
 use draggy_agent::resume::SearchStep;
 
