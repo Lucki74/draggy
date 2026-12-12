@@ -80,6 +80,21 @@ pub enum EventBody {
         id: String,
         plan: ResearchPlan,
     },
+    /// Whether the subagent of step `step_id` still takes a stop or a message, and the messages it has not read yet.
+    SubagentState {
+        step_id: String,
+        active: bool,
+        pending: Vec<String>,
+    },
+    /// What a child on another model than the turn's spent, so it is priced and capped as that model.
+    ChildMetrics {
+        metrics: GenerationMetrics,
+    },
+    /// A child run on `model` got its slot, or ended.
+    ChildRun {
+        model: String,
+        active: bool,
+    },
     Done {
         result: Box<TurnResult>,
     },
@@ -104,6 +119,8 @@ pub struct TurnResult {
     pub provider_state: Option<ProviderState>,
     pub tool_results: Vec<String>,
     pub out_of_context_info: Option<OutOfContextInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_stop: Option<String>,
 }
 
 impl From<AgentResult> for TurnResult {
@@ -121,6 +138,7 @@ impl From<AgentResult> for TurnResult {
             provider_state: result.provider_state,
             tool_results: result.tool_results,
             out_of_context_info: result.out_of_context_info,
+            budget_stop: result.budget_stop,
         }
     }
 }
