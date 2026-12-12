@@ -1158,6 +1158,11 @@ where
     F: FnOnce(u64) -> Fut,
     Fut: Future<Output = Value>,
 {
+    #[cfg(not(windows))]
+    if let Some(reply) = missing_driver(&app.state::<Panes>()) {
+        ask_for_driver(app);
+        return reply;
+    }
     let since = app.state::<Panes>().agent.borrow().stops();
     if let Err(stopped) = await_control(app, since).await {
         return stopped;
@@ -1169,6 +1174,15 @@ where
         emit(app, "browser-pane-open", Value::Null);
     }
     let reply = run(since).await;
+    // Chrome can be removed while a step waits for it.
+    #[cfg(not(windows))]
+    if reply.pointer("/error/code").and_then(Value::as_str) == Some("driver_not_installed") {
+        if starting {
+            update_session(app, AgentSession::release);
+        }
+        ask_for_driver(app);
+        return reply;
+    }
     let reply = match handoff_kind(&reply) {
         Some(kind) => hand_off(app, since, kind, reply).await,
         None => reply,
@@ -1176,6 +1190,24 @@ where
     let (url, title, preview) = page_facts(app).await;
     update_session(app, |session| session.end_step(url, title, preview));
     reply
+}
+
+/// A step's reply when the agent's Chrome is not set up. It ends the step before the session starts.
+#[cfg(not(windows))]
+fn missing_driver(panes: &Panes) -> Option<Value> {
+    (!crate::browser::driver_available(&panes.data_dir))
+        .then(|| pages::failure("driver_not_installed", None))
+}
+
+/// Opens the pane on its Chrome for Testing setup. Only the main window hears it, never a page.
+#[cfg(not(windows))]
+fn ask_for_driver(app: &AppHandle) {
+    let _ = app.emit_to(
+        EventTarget::webview(MAIN_WINDOW),
+        "browser-driver:needed",
+        Value::Null,
+    );
+    emit(app, "browser-pane-open", Value::Null);
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -2852,6 +2884,16 @@ mod tests {
         let second = FakeCdp::default();
         second.answer("Page.getNavigationHistory", json!({ "currentIndex": 1 }));
         assert!(can_go_back(&second).await);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_step_without_chrome_fails_before_the_session_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let panes = Panes::new(dir.path());
+        let reply = missing_driver(&panes).expect("no Chrome is set up in an empty folder");
+        assert_eq!(reply["error"]["code"], "driver_not_installed");
+        assert!(!panes.agent.borrow().snapshot().active);
     }
 
     #[test]
