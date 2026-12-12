@@ -85,6 +85,7 @@ export async function answerApiRequest(
 
   const environment: ToolEnvironment = {
     webMode: deps.settings.webMode,
+    researchModelStart: deps.settings.researchModelStart !== false,
     codeExecution: false,
     libraryReady: false,
     hasFolder: false,

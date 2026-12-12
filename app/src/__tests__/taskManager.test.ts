@@ -130,6 +130,19 @@ describe("the task manager", () => {
     expect(sent[1].data.after).toBe(sent[0].cid);
   });
 
+  it("resumes an interrupted research run in a turn of its own, once", async () => {
+    const { sessions, host } = createHost();
+    const manager = createTaskManager(host);
+
+    manager.resumeResearch("chat-r", "run-7", "Resume the research on: Q");
+    manager.resumeResearch("chat-r", "run-7", "Resume the research on: Q");
+
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0].request.resumeResearchRunId).toBe("run-7");
+    expect(sessions.get("chat-r")?.messages[0]).toMatchObject({ role: "user", content: "Resume the research on: Q" });
+    pending[0].resolve(finished());
+  });
+
   it("lets the host look again at what the next turn depends on when a turn starts", () => {
     const { host } = createHost();
     const started: number[] = [];

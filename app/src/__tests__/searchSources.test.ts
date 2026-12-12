@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerBuiltinTools } from "../tools/builtin";
 import { resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
-import { createRun } from "../research/run";
-import { activeRun, setRun } from "../research/session";
+import { resumeRunSession } from "../research/session";
+import { gatheringRun, installResearch } from "./helpers/researchSession";
 
 const WEB: ToolEnvironment = { webMode: "on", codeExecution: false, libraryReady: false, hasFolder: false, hasSkills: false, projectRoot: "" };
 
@@ -61,10 +61,12 @@ describe("search_web source parameter", () => {
   });
 
   it("logs the kind in a research run and keeps web and papers repeats apart", async () => {
+    const research = installResearch();
+    await gatheringRun(research, { question: "Q?", subQuestions: ["One"], sources: ["web", "papers"] }, "r1");
     const ctx = context();
-    setRun(ctx, createRun("r1", { question: "Q?", subQuestions: ["One"], depth: "standard", sources: ["web", "papers"] }, Date.now()));
+    await resumeRunSession(ctx, "r1");
     await runTool("search_web", { query: "alphafold", source: "papers" }, ctx, WEB);
-    expect(activeRun(ctx)!.queries[0]).toMatchObject({ kind: "papers" });
+    expect((research.runs.get("r1") as unknown as { queries: { kind: string }[] }).queries[0]).toMatchObject({ kind: "papers" });
     await runTool("search_web", { query: "alphafold" }, ctx, WEB);
     expect(searchWebDetailed).toHaveBeenCalledTimes(1);
     const again = await runTool("search_web", { query: "alphafold", source: "papers" }, ctx, WEB);

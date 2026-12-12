@@ -14,7 +14,7 @@ import { runPipelineQuestion, type PipelineChat, type PipelineTools } from "../.
 import { registerBuiltinTools } from "../tools/builtin";
 import { registerResearchTools } from "../tools/research";
 import { resetRegistry, runTool, toolDefinitions } from "../tools/registry";
-import { activeRun, gatherNudge } from "../research/session";
+import { completeRun, gatherNudge, liveRun } from "../research/session";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 
 type Multihop = {
@@ -218,8 +218,9 @@ describe("research bench pipeline mode", () => {
     resetRegistry,
     toolDefinitions,
     runTool,
-    activeRun,
+    liveRun,
     gatherNudge,
+    completeRun,
   } as unknown as PipelineTools;
   const m04 = multihop.find((entry) => entry.id === "m04")!;
   const RETRIES = "https://docs.brindle.example/4.x/retries";
