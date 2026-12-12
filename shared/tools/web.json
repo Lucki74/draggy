@@ -2,6 +2,37 @@
   {
     "type": "function",
     "function": {
+      "name": "search_web",
+      "description": "Search and return a list of results with titles, URLs and snippets. The source parameter picks where: web (default), papers (academic, with year, authors and DOI), wiki (Wikipedia and Wikidata) or code (GitHub, npm, PyPI, crates.io).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The search query."
+          },
+          "source": {
+            "type": "string",
+            "description": "web (default), papers, wiki or code."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "read_url",
       "description": "Read a web page or PDF as Markdown. Long pages come in parts: pass page to read the next one.",
       "parameters": {

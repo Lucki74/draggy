@@ -31,7 +31,7 @@ use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::video::{
     Frame, Frames, ImportedVideo, MediaVideoBackend, VideoBackend, VideoGroup,
 };
-use draggy_agent_tools::web::WebGroup;
+use draggy_agent_tools::web::{KeylessSearch, SearchBackend, WebGroup};
 use draggy_agent_tools::{
     CommandRunner, CoreTaskBackend, EditorFiles, EditorTerminal, TaskBackend, ToolRegistry,
     ToolSpec, WorkspaceContext,
@@ -43,7 +43,9 @@ use draggy_tools::fs_guard::Guard;
 use draggy_tools::skills::{self as skill_files, Roots, Skills};
 use draggy_tools::tasks::TaskManager;
 use draggy_tools::vm::git_guard::{GitGuard, Notice};
+use draggy_web::http::ReqwestClient;
 use draggy_web::page::{PageCache, ReqwestPageSource};
+use draggy_web::search::{Search, SystemClock};
 
 use tokio::runtime::Handle;
 
@@ -132,6 +134,8 @@ pub struct Session {
     tasks: Option<(Arc<TaskManager>, String)>,
     /// The page reader, and the pages it read, kept across turns.
     web: Option<(ReqwestPageSource, Arc<Mutex<PageCache>>)>,
+    /// Keyless web, paper, wiki and code search, with engine health and its cache kept across turns.
+    search: Option<Arc<dyn SearchBackend>>,
     skills: Shelf,
     /// draggy acp's own store and ffmpeg, for the video tools.
     video: Option<(PathBuf, FfmpegPaths)>,
@@ -426,6 +430,7 @@ impl Session {
             tasks,
             web: ReqwestPageSource::new()
                 .map(|source| (source, Arc::new(Mutex::new(PageCache::new())))),
+            search: keyless_search(data.as_deref()),
             mcp: None,
             offered: Vec::new(),
         };
@@ -503,10 +508,12 @@ impl Session {
         }
         registry = registry.with_group(GitGroup::new(workspace));
         if let Some((source, cache)) = &self.web {
-            registry = registry.with_group(
-                WebGroup::new(source.clone(), self.runtime.clone())
-                    .with_shared_cache(Arc::clone(cache)),
-            );
+            let mut web = WebGroup::new(source.clone(), self.runtime.clone())
+                .with_shared_cache(Arc::clone(cache));
+            if let Some(search) = &self.search {
+                web = web.with_search(Arc::clone(search));
+            }
+            registry = registry.with_group(web);
         }
         registry = registry.with_group(PlanGroup::new());
         if !self.skills.installed.is_empty() {
@@ -717,6 +724,23 @@ fn supports_vision(entry: Option<&draggy_providers::catalog::CatalogEntry>, mode
     caps.capabilities.is_empty() || caps.capabilities.iter().any(|cap| cap == "vision")
 }
 
+/// Keyless search for the session. Engine health is kept in draggy acp's own folder, apart from the app's, since the two
+/// stamp it with different versions and would otherwise clear each other's cooldowns.
+fn keyless_search(data: Option<&Path>) -> Option<Arc<dyn SearchBackend>> {
+    let http = ReqwestClient::new().ok()?;
+    let version = env!("CARGO_PKG_VERSION");
+    let mut search = Search::new(http.clone(), SystemClock);
+    if let Some(data) = data {
+        let file = data.join(crate::store::FOLDER).join("search-health.json");
+        search = search.with_health_file(file, version);
+    }
+    Some(Arc::new(KeylessSearch::new(
+        Arc::new(search),
+        http,
+        version,
+    )))
+}
+
 /// The turn as the app would start it for a provider's model in a project folder.
 #[allow(clippy::too_many_arguments)]
 fn turn_request(
@@ -766,7 +790,11 @@ fn turn_request(
         settings: PromptSettings {
             effort: Effort::Medium,
             allow_max_in_chat: false,
-            web_mode: WebMode::Off,
+            web_mode: if offered.iter().any(|spec| spec.name() == "search_web") {
+                WebMode::On
+            } else {
+                WebMode::Off
+            },
             custom_instructions: instructions,
         },
         environment: PromptEnvironment {
@@ -945,6 +973,38 @@ mod tests {
                 draggy_agent::permissions::PermissionMode::Auto
             );
             assert_eq!(permission.host_commands, asks, "in VM {in_vm}");
+        }
+    }
+
+    #[test]
+    fn web_access_is_on_only_when_search_web_is_offered() {
+        let args: Vec<String> = ["acp", "-m", "q"].into_iter().map(str::to_owned).collect();
+        let Ok(crate::Command::Acp(options)) = crate::parse_args(&args) else {
+            panic!("expected acp");
+        };
+        let web =
+            draggy_agent_tools::parse_specs(include_str!("../../../../shared/tools/web.json"));
+        let read_only: Vec<ToolSpec> = web
+            .iter()
+            .filter(|spec| spec.name() == "read_url")
+            .cloned()
+            .collect();
+        for (offered, mode) in [(web, WebMode::On), (read_only, WebMode::Off)] {
+            let request = turn_request(
+                &options,
+                "@p/q",
+                true,
+                options.mode,
+                &offered,
+                Vec::new(),
+                Path::new("/p"),
+                &[],
+                &message("user", "hi", 0),
+                Vec::new(),
+                Vec::new(),
+                None,
+            );
+            assert_eq!(request.settings.web_mode, mode);
         }
     }
 

@@ -18,14 +18,18 @@ use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
 use draggy_agent_tools::video::{
     ChatVideo, Frame, Frames, ImportedVideo, VideoBackend, VideoGroup,
 };
-use draggy_agent_tools::web::WebGroup;
+use draggy_agent_tools::web::{
+    Found, KeylessSearch, SEARCH_FAILURE_BUDGET, SearchBackend, WebGroup,
+};
 use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
 use draggy_media::{Segment, SegmentKind, Thresholds, VideoIndex, VideoMeta};
 use draggy_storage::{Chat, SearchHit, Storage};
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::skills::Roots;
-use draggy_web::http::HttpError;
+use draggy_web::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use draggy_web::page::{Hop, PageSource, RawPage};
+use draggy_web::search::{Search, Status, SystemClock};
+use draggy_web::sources::SourceResult;
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -243,6 +247,7 @@ fn every_shared_spec_parses_with_its_required_arguments() {
         [
             "update_plan",
             "use_skill",
+            "search_web",
             "read_url",
             "create_file",
             "video_info",
@@ -251,7 +256,7 @@ fn every_shared_spec_parses_with_its_required_arguments() {
             "search_chats"
         ]
     );
-    let create = &specs[3];
+    let create = &specs[4];
     assert_eq!(create.required_args(), ["filename", "content"]);
     assert!(create.annotations.sandboxed && !create.annotations.read_only);
 }
@@ -582,6 +587,231 @@ async fn a_page_read_from_inside_the_runtime_does_not_deadlock() {
     assert_eq!(
         result,
         "TOOL RESULT (read_url): That page could not be fetched."
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Answers every search with the same `Found` and counts the searches it ran.
+struct FakeSearch {
+    found: Found,
+    calls: Arc<AtomicUsize>,
+}
+
+impl SearchBackend for FakeSearch {
+    fn search<'a>(
+        &'a self,
+        _query: &'a str,
+        _source: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Found> + Send + 'a>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(self.found.clone()))
+    }
+}
+
+fn found(results: Vec<SourceResult>, status: Status) -> Found {
+    Found {
+        provider: (!results.is_empty()).then(|| "bing, mojeek".to_owned()),
+        results,
+        tried: vec!["bing".to_owned(), "mojeek".to_owned()],
+        status,
+    }
+}
+
+fn search_registry(
+    found: Found,
+    runtime: &tokio::runtime::Runtime,
+) -> (ToolRegistry, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = FakeSearch {
+        found,
+        calls: Arc::clone(&calls),
+    };
+    let group =
+        WebGroup::new(FakeWeb::default(), runtime.handle().clone()).with_search(Arc::new(backend));
+    (ToolRegistry::new().with_group(group), calls)
+}
+
+fn paper() -> SourceResult {
+    SourceResult {
+        title: "Attention Is All You Need".to_owned(),
+        url: "https://doi.org/10.48550/arxiv.1706.03762".to_owned(),
+        snippet: "The dominant sequence transduction models.".to_owned(),
+        source: "arxiv",
+        year: Some(2017),
+        authors: Some("Ashish Vaswani, Noam Shazeer, Niki Parmar, et al.".to_owned()),
+        doi: Some("10.48550/arxiv.1706.03762".to_owned()),
+        pdf: None,
+    }
+}
+
+#[test]
+fn search_web_is_offered_only_with_a_backend() {
+    let runtime = runtime();
+    let names = |registry: &ToolRegistry| -> Vec<String> {
+        registry
+            .specs()
+            .iter()
+            .map(|spec| spec.name().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(&web_registry(FakeWeb::default(), &runtime)),
+        ["read_url"]
+    );
+    let (registry, _) = search_registry(found(Vec::new(), Status::Empty), &runtime);
+    assert_eq!(names(&registry), ["search_web", "read_url"]);
+}
+
+#[test]
+fn search_web_formats_results_and_shows_searching_then_results() {
+    let runtime = runtime();
+    let (mut registry, _) = search_registry(found(vec![paper()], Status::Ok), &runtime);
+    let mut turn = Turn::default();
+    let result = turn.call(
+        &mut registry,
+        "search_web",
+        json!({ "query": "transformers", "source": " Papers " }),
+    );
+    assert_eq!(
+        result,
+        "TOOL RESULT (search_web, via bing, mojeek):\n[Result #1] Attention Is All You Need\nDomain: doi.org\nURL: https://doi.org/10.48550/arxiv.1706.03762\nSource: arxiv\nYear: 2017\nAuthors: Ashish Vaswani, Noam Shazeer, Niki Parmar, et al.\nDOI: 10.48550/arxiv.1706.03762\nSnippet: The dominant sequence transduction models.\n\nRead the most relevant URL(s) with read_url when you need the full text. If you already have enough to answer, stop calling tools and reply."
+    );
+    let searching = turn.step("searching");
+    assert_eq!(
+        searching.content.as_deref(),
+        Some("Searched for **transformers**")
+    );
+    assert_eq!(searching.is_complete, Some(true));
+    assert_eq!(searching.extra["tool"], "search_web");
+    let results = turn.step("results");
+    assert_eq!(
+        results.content.as_deref(),
+        Some("Search results for **transformers** · bing, mojeek")
+    );
+    let card = &results.results.as_ref().unwrap()[0];
+    assert_eq!(card.extra["year"], 2017);
+    assert_eq!(card.extra["source"], "arxiv");
+}
+
+#[test]
+fn search_web_answers_a_repeat_in_the_turn_from_memory() {
+    let runtime = runtime();
+    let (mut registry, calls) = search_registry(found(vec![paper()], Status::Ok), &runtime);
+    let mut turn = Turn::default();
+    turn.call(
+        &mut registry,
+        "search_web",
+        json!({ "query": "Rust's borrow-checker?" }),
+    );
+    let repeat = turn.call(
+        &mut registry,
+        "search_web",
+        json!({ "query": "rust s borrow checker" }),
+    );
+    assert!(
+        repeat.starts_with("TOOL RESULT (search_web): You already searched for \"rust s borrow checker\" in this turn."),
+        "{repeat}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // The same words in another source are another search.
+    turn.call(
+        &mut registry,
+        "search_web",
+        json!({ "query": "rust s borrow checker", "source": "code" }),
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn search_web_switches_itself_off_after_three_empty_searches() {
+    let runtime = runtime();
+    let (mut registry, calls) = search_registry(found(Vec::new(), Status::Blocked), &runtime);
+    let mut turn = Turn::default();
+    let first = turn.call(&mut registry, "search_web", json!({ "query": "one" }));
+    assert!(first.contains("The search was blocked") && first.contains("(tried bing, mojeek)"));
+    assert!(
+        first.ends_with("do not conclude that nothing exists."),
+        "{first}"
+    );
+    turn.call(&mut registry, "search_web", json!({ "query": "two" }));
+    let third = turn.call(&mut registry, "search_web", json!({ "query": "three" }));
+    assert!(
+        third.ends_with("say which parts you could not check."),
+        "{third}"
+    );
+    let fourth = turn.call(&mut registry, "search_web", json!({ "query": "four" }));
+    assert!(
+        fourth.contains("searching has been switched off for this reply"),
+        "{fourth}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), SEARCH_FAILURE_BUDGET);
+    assert_eq!(
+        turn.steps
+            .iter()
+            .filter(|step| step.kind == "error")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn search_web_and_read_url_may_run_beside_other_calls() {
+    let runtime = runtime();
+    let group = WebGroup::new(FakeWeb::default(), runtime.handle().clone()).with_search(Arc::new(
+        FakeSearch {
+            found: found(Vec::new(), Status::Empty),
+            calls: Arc::default(),
+        },
+    ));
+    let concurrent = group
+        .concurrent()
+        .expect("the web group runs beside other calls");
+    assert!(concurrent.is_concurrent("search_web"));
+    assert!(concurrent.is_concurrent("read_url"));
+}
+
+/// Every engine answers its own result page with one link.
+struct Engines;
+
+impl HttpClient for Engines {
+    fn send(
+        &self,
+        request: HttpRequest,
+    ) -> impl std::future::Future<Output = Result<HttpResponse, HttpError>> + Send {
+        let body = if request.url.starts_with("https://html.duckduckgo.com/") {
+            r#"<div class="result"><a class="result__a" href="https://www.rust-lang.org/">Rust</a><div class="result__snippet">A language.</div></div>"#
+        } else {
+            "<html><body></body></html>"
+        };
+        std::future::ready(Ok(HttpResponse {
+            status: 200,
+            body: body.to_owned(),
+            final_url: request.url,
+        }))
+    }
+}
+
+#[test]
+fn keyless_search_runs_web_search_through_the_engines() {
+    let runtime = runtime();
+    let backend = KeylessSearch::new(
+        Arc::new(Search::new(Engines, SystemClock)),
+        Engines,
+        "3.0.0",
+    );
+    let group =
+        WebGroup::new(FakeWeb::default(), runtime.handle().clone()).with_search(Arc::new(backend));
+    let mut registry = ToolRegistry::new().with_group(group);
+    let mut turn = Turn::default();
+    let result = turn.call(&mut registry, "search_web", json!({ "query": "rust" }));
+    assert!(
+        result.starts_with(
+            "TOOL RESULT (search_web, via duckduckgo):\n[Result #1] Rust\nDomain: rust-lang.org\n"
+        ),
+        "{result}"
     );
 }
 

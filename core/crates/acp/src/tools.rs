@@ -2,7 +2,7 @@
 //! tools come on top and are never filtered here.
 
 /// Every built-in tool, in the order the groups are mounted.
-const ACP_TOOLS: [&str; 18] = [
+const ACP_TOOLS: [&str; 19] = [
     "read_file",
     "write_file",
     "edit_file",
@@ -15,6 +15,7 @@ const ACP_TOOLS: [&str; 18] = [
     "task_input",
     "git_status",
     "git_diff",
+    "search_web",
     "read_url",
     "update_plan",
     "use_skill",
@@ -63,8 +64,10 @@ mod tests {
 
     #[test]
     fn tools_are_chosen_by_name() {
-        assert!(choose("all").unwrap().contains(&"run_command".to_owned()));
-        assert_eq!(choose("all").unwrap().len(), 18);
+        let all = choose("all").unwrap();
+        assert!(all.contains(&"run_command".to_owned()));
+        assert!(all.contains(&"search_web".to_owned()) && all.contains(&"read_url".to_owned()));
+        assert_eq!(all.len(), 19);
         assert!(choose("none").unwrap().is_empty());
         assert_eq!(
             choose("read_file, git_diff,read_file").unwrap(),
