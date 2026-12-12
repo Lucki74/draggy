@@ -30,7 +30,7 @@ Comprobación de tipos, lint y las pruebas (`tsc -b`, `eslint .`, `vitest run`).
 
 | Carpeta | Contiene |
 | --- | --- |
-| `core/` | Espacio de trabajo Rust compartido: motor, proveedores, herramientas, documentos, MCP y almacenamiento |
+| `core/` | Espacio de trabajo Rust compartido, un crate por carpeta en `core/crates/`: `acp` (`draggy acp`), `agent`, `agent-tools`, `api`, `diagnostics`, `documents`, `engine`, `mcp`, `media`, `models`, `providers`, `research`, `storage`, `testkit`, `tools` y `web` |
 | `app/` | La aplicación Draggy para Windows, macOS y Linux: `src-tauri/` para el shell en Rust y `src/` para la interfaz en React |
 | `shared/` | Datos de precios, fixtures e iconos |
 
