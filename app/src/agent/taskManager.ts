@@ -1314,16 +1314,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, queue);
   }
 
-  function sendNow(chatId: string, content: string, attachments?: Attachment[]) {
+  function sendNow(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
     if (runs.has(chatId)) stop(chatId);
-    send(chatId, content, attachments);
+    send(chatId, content, attachments, typedText, agent);
   }
 
+  // Sent now as it would be after the turn: with what the user typed and the agent it was queued for.
   function sendQueuedNow(chatId: string, id: string) {
     const item = queueOf(chatId).find((queued) => queued.id === id);
     if (!item) return;
     removeQueued(chatId, id);
-    sendNow(chatId, item.content, item.attachments);
+    sendNow(chatId, item.content, item.attachments, item.typedText, item.agent);
   }
 
   function steer(chatId: string, content: string) {
