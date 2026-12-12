@@ -38,6 +38,8 @@ export interface ToolEnvironment {
   researchModelStart?: boolean;
   /** The deepest run the user allows. */
   researchMaxDepth?: AppSettings["researchMaxDepth"];
+  /** False where the browser pane has no driver, which takes every browser tool away. Unset means it has one. */
+  browserAvailable?: boolean;
   /** Whether the agent may use the pane beyond reading and plain clicks: coordinates, hover, drag, scroll and the rest. */
   browserActions?: boolean;
   codeExecution: boolean;

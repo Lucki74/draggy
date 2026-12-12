@@ -157,6 +157,22 @@ export default function AppShell({
   });
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [libraryReady, setLibraryReady] = useState(false);
+  // Only Windows has a browser pane driver for now. The user agent answers at once and the main process confirms.
+  const [browserAvailable, setBrowserAvailable] = useState(
+    () => typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    window.draggy
+      ?.browserAvailable?.()
+      .then((reply) => {
+        if (!cancelled) setBrowserAvailable(reply.available);
+      })
+      .catch(swallowed("app", "the main process already logged this call"));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
   const watchingRef = useRef<string | null>(null);
@@ -389,7 +405,8 @@ export default function AppShell({
   const permissionMode = permissionModeOf(active);
   const environment: ToolEnvironment = {
     webMode: effectiveSettings.webMode,
-    browserActions: effectiveSettings.browserActions !== false,
+    browserAvailable,
+    browserActions: browserAvailable && effectiveSettings.browserActions !== false,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),

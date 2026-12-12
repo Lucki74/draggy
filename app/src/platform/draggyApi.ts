@@ -121,6 +121,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     browserClick: (target, options) => ipc.invoke("browser-click", target, options),
     browserSnapshot: (options) => ipc.invoke("browser-snapshot", options),
     browserScreenshot: (options) => ipc.invoke("browser-screenshot", options),
+    browserAvailable: () => ipc.invoke("browser-available"),
     browserType: (target, text, options) => ipc.invoke("browser-type", target, text, options),
     browserPressKey: (key, options) => ipc.invoke("browser-press-key", key, options),
     browserHover: (target) => ipc.invoke("browser-hover", target),

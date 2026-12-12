@@ -208,7 +208,9 @@ const viewImage: ToolSpec = {
     if (!found) return `TOOL RESULT (view_image): There is no picture ${id} in this chat.`;
     const data = await pixelsOf(found);
     if (!data) return `TOOL RESULT (view_image): ${found.id} can no longer be read; the file was moved or deleted.`;
-    ctx.attachImage(data);
+    if (ctx.attachImage(data) === false) {
+      return `TOOL RESULT (view_image): ${found.id}, ${found.label} was not sent: this turn's image budget is used up. Answer from what you have seen.`;
+    }
     return `TOOL RESULT (view_image): ${found.id}, ${found.label}. The image follows this message.`;
   },
 };
