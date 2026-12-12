@@ -282,13 +282,10 @@ describe("the Agent setup tab", () => {
   let finishInstall: (result: { success: boolean; error?: string }) => void;
   let sendProgress: ((progress: Record<string, unknown>) => void) | null;
   let driver: Record<string, ReturnType<typeof vi.fn>>;
-  let needed: (() => void) | null;
 
   beforeEach(() => {
-    localStorage.clear();
     driverStatus = MISSING;
     sendProgress = null;
-    needed = null;
     driver = {
       status: vi.fn(async () => driverStatus),
       install: vi.fn(
@@ -305,25 +302,17 @@ describe("the Agent setup tab", () => {
           sendProgress = null;
         };
       }),
-      onNeeded: vi.fn((callback: () => void) => {
-        needed = callback;
-        return () => {
-          needed = null;
-        };
-      }),
     };
     Object.assign((window as unknown as { draggy: object }).draggy, { browserDriver: driver });
   });
 
-  /** A fresh driver store and pane, so no test inherits another's "Not now" or request. */
+  /** A fresh driver store and pane, so no test inherits another's install. */
   async function renderPane() {
     vi.resetModules();
-    const store = await import("../app/browserDriver");
     const { default: Pane } = await import("../browser/BrowserPane");
     render(<Pane t={t} />);
     await act(async () => {});
     act(() => pushState(PAGE));
-    return store;
   }
 
   const setupTab = () => screen.queryByRole("tab", { name: t("browserSetupTab") });
@@ -356,9 +345,9 @@ describe("the Agent setup tab", () => {
     expect(screen.getByText(t("browserSetupAddress"))).toBeTruthy();
     const facts = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(facts).toEqual([
-      "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download, about 400 MB on disk",
-      "Stored on this computer · /data/browser/chrome-for-testing",
-      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, about 5 minutes after its last step, or when Draggy quits",
+      "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download that unpacks to about 400 MB",
+      "Stored on this computer · /data/browser/chrome-for-testing. The agent's browser profile and cache go next to it and grow as it browses",
+      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, about 5 minutes after its last browser step, when you remove it in Settings, or when Draggy quits",
       "Isolated profile · Separate from your personal Chrome, its cookies and its history",
       "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
     ]);
@@ -415,49 +404,42 @@ describe("the Agent setup tab", () => {
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(setupTab()?.getAttribute("aria-selected")).toBe("false");
     expect(calls.at(-1)).toBe(true);
-    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
 
-    cleanup();
-    await renderPane();
     await openSetup();
     expect(screen.getByText(t("browserSetupTitle"))).toBeTruthy();
     expect(driver.install).not.toHaveBeenCalled();
   });
 
-  it("opens the setup when the agent needs Chrome, and downloads nothing", async () => {
-    const store = await renderPane();
-    store.watchBrowserDriverNeeds(() => {});
-    await act(async () => needed?.());
-    expect(setupTab()?.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText(t("browserSetupTitle"))).toBeTruthy();
-    expect(calls.at(-1)).toBe(false);
-    expect(driver.install).not.toHaveBeenCalled();
+  it("leaves the setup tab for the agent's when the agent starts browsing", async () => {
+    await renderPane();
+    await openSetup();
+    await act(async () => pushAgent(AGENT));
+    expect(setupTab()).toBeNull();
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(screen.getByRole("tab", { name: /Issues/ }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("stays on the user's tab when the agent needs Chrome after Not now", async () => {
-    localStorage.setItem("draggy_browser_setup_dismissed", "1");
-    const store = await renderPane();
-    store.watchBrowserDriverNeeds(() => {});
-    await act(async () => needed?.());
+  it("leaves the setup tab when the user opens a new tab", async () => {
+    await renderPane();
+    await openSetup();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: t("browserNewTab") })));
+    expect(tabCalls.at(-1)).toEqual(["new"]);
     expect(setupTab()?.getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(calls.at(-1)).toBe(true);
-    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
   });
 
   it("states the size while an install from Settings is running", async () => {
     driverStatus = { ...MISSING, state: "installing" };
     await renderPane();
     await openSetup();
-    expect(screen.getAllByRole("listitem")[0].textContent).toContain("A 160 MB download, about 400 MB on disk");
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain("A 160 MB download that unpacks to about 400 MB");
     expect(screen.getByRole("button", { name: t("cancel") })).toBeTruthy();
   });
 
   it("never offers it on Windows, which drives WebView2", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-    const store = await renderPane();
-    store.watchBrowserDriverNeeds(() => {});
-    await act(async () => needed?.());
+    await renderPane();
     expect(setupTab()).toBeNull();
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(calls.at(-1)).toBe(true);

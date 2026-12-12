@@ -340,7 +340,7 @@ describe("an engine install a local model's start began", () => {
   });
 });
 
-describe("the agent trying to browse before Chrome for Testing is set up", () => {
+describe("a user who finished onboarding without Chrome for Testing", () => {
   let api: FakeApi;
   let install: ReturnType<typeof vi.fn>;
   const MISSING = {
@@ -369,39 +369,22 @@ describe("the agent trying to browse before Chrome for Testing is set up", () =>
 
   const browserBody = () => document.querySelector("[data-browser-body]");
 
-  /** The chat hydrates after the first paint, and before that there is no dock to open a pane in, so `send`
-   * repeats for up to a second until the pane shows. */
-  async function sendUntilPaneOpens(send: () => void) {
+  it("gets no popup, and finds Agent setup in the Browser pane once they open it", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(browserBody()).toBeNull();
+    expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
+
+    // The chat hydrates after the first paint, so the request repeats until there is a dock to open the pane in.
     for (let tries = 0; tries < 50 && !browserBody(); tries++) {
       await act(async () => {
-        send();
+        api.browserPaneOpen.emit();
         await new Promise((resolve) => setTimeout(resolve, 20));
       });
     }
-  }
-
-  it("opens the Browser pane on the setup card, and downloads nothing", async () => {
-    render(<App />);
-    await screen.findByRole("radio", { name: "Chat" });
-    expect(browserBody()).toBeNull();
-
-    await sendUntilPaneOpens(() => api.browserDriverNeeded.emit());
-    expect(await screen.findByText(translations.en.browserSetupTitle)).toBeTruthy();
-    expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("button", { name: "Download and enable (209 MB)" })).toBeTruthy();
-    expect(install).not.toHaveBeenCalled();
-  });
-
-  it("asks for nothing after Not now: the pane opened later shows the user's tab", async () => {
-    localStorage.setItem("draggy_browser_setup_dismissed", "1");
-    render(<App />);
-    await screen.findByRole("radio", { name: "Chat" });
-
-    await act(async () => api.browserDriverNeeded.emit());
-    await sendUntilPaneOpens(() => api.browserPaneOpen.emit());
     expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
-    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
     expect(install).not.toHaveBeenCalled();
   });
 });

@@ -1160,7 +1160,6 @@ where
 {
     #[cfg(not(windows))]
     if let Some(reply) = missing_driver(&app.state::<Panes>()) {
-        ask_for_driver(app);
         return reply;
     }
     let since = app.state::<Panes>().agent.borrow().stops();
@@ -1180,7 +1179,6 @@ where
         if starting {
             update_session(app, AgentSession::release);
         }
-        ask_for_driver(app);
         return reply;
     }
     let reply = match handoff_kind(&reply) {
@@ -1197,16 +1195,6 @@ where
 fn missing_driver(panes: &Panes) -> Option<Value> {
     (!crate::browser::driver_available(&panes.data_dir))
         .then(|| pages::failure("driver_not_installed", None))
-}
-
-/// Tells the main window, never a page, that the agent needs Chrome. It opens the setup card unless the user said Not now.
-#[cfg(not(windows))]
-fn ask_for_driver(app: &AppHandle) {
-    let _ = app.emit_to(
-        EventTarget::webview(MAIN_WINDOW),
-        "browser-driver:needed",
-        Value::Null,
-    );
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -2893,7 +2881,9 @@ mod tests {
         assert_eq!(reply["error"]["code"], "driver_not_installed");
         let hint = reply["error"]["hint"].as_str().unwrap();
         assert!(
-            hint.contains("Browser pane") && hint.contains("this turn"),
+            hint.contains("Browser pane")
+                && hint.contains("read_url")
+                && hint.contains("this turn"),
             "{hint}"
         );
     }

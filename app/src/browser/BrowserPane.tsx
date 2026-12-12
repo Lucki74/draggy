@@ -9,13 +9,7 @@ import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
-import {
-  browserDriverSetup,
-  consumeBrowserDriverSetupRequest,
-  dismissBrowserDriverSetup,
-  refreshBrowserDriver,
-  useBrowserDriver,
-} from "../app/browserDriver";
+import { browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
 /** Keys sent to the agent's page as presses rather than text while the user is in control.
@@ -51,16 +45,8 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
     if (!native) void refreshBrowserDriver();
   }, [native]);
 
-  // The agent asked for Chrome for Testing, maybe before this pane was open. Once Chrome is installed the setup
-  // tab goes, and the user's tab comes back.
-  if (driver.setupRequested) {
-    if (!native && paneView !== "setup") setPaneView("setup");
-  } else if (paneView === "setup" && !showSetupTab && driver.status.state !== "loading") {
-    setPaneView("user");
-  }
-  useEffect(() => {
-    if (driver.setupRequested) consumeBrowserDriverSetupRequest();
-  }, [driver.setupRequested]);
+  // Once Chrome is installed the setup tab goes, and the user's tab comes back.
+  if (paneView === "setup" && !showSetupTab && driver.status.state !== "loading") setPaneView("user");
 
   useEffect(() => {
     if (page.error) logRendererEvent("browser", "WARN", "page load failed", { error: page.error, offline: navigator.onLine === false });
@@ -178,15 +164,9 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       <div ref={bodyRef} className="relative min-h-0 flex-1" data-browser-body>
         {showAgent && !native && <AgentViewport t={t} agent={agent} />}
         {showSetup && setup && (
-          <AgentSetupCard
-            t={t}
-            driver={driver}
-            setup={setup}
-            onDismiss={() => {
-              dismissBrowserDriverSetup();
-              setPaneView("user");
-            }}
-          />
+          <div className="flex h-full items-center justify-center overflow-auto bg-surface-canvas p-5">
+            <AgentSetupCard t={t} driver={driver} setup={setup} onNotNow={() => setPaneView("user")} />
+          </div>
         )}
         {!showAgent && !showSetup && !hasPage && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

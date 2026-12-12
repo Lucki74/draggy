@@ -13,13 +13,11 @@ let status: BrowserDriverStatus;
 let finishInstall: (result: BrowserDriverInstallResult) => void;
 let sendProgress: ((progress: BrowserDriverProgress) => void) | null;
 let api: Record<string, ReturnType<typeof vi.fn>>;
-let needed: (() => void) | null;
 
 beforeEach(() => {
   vi.resetModules();
   status = MISSING;
   sendProgress = null;
-  needed = null;
   api = {
     status: vi.fn(async () => status),
     install: vi.fn(
@@ -37,12 +35,6 @@ beforeEach(() => {
       sendProgress = callback;
       return () => {
         sendProgress = null;
-      };
-    }),
-    onNeeded: vi.fn((callback: () => void) => {
-      needed = callback;
-      return () => {
-        needed = null;
       };
     }),
   };
@@ -78,17 +70,24 @@ async function startInstall(store: typeof import("../app/browserDriver")) {
 
 describe("the browser driver store", () => {
   it("shows the status the main process reports", async () => {
-    const { hook } = await mount();
+    const { store, hook } = await mount();
     expect(hook.result.current.status).toEqual(MISSING);
+    expect(store.browserDriverReady(hook.result.current.status)).toBe(false);
   });
 
-  it("offers the agent's browser tools before Chrome is set up, where it can be", async () => {
+  it("offers the agent's browser tools only once Chrome is installed, and the setup only while it is not", async () => {
     const { store } = await mount();
-    expect(store.browserToolsOffered(MISSING)).toBe(true);
-    expect(store.browserToolsOffered({ state: "installing", ...SETUP })).toBe(true);
-    expect(store.browserToolsOffered(READY)).toBe(true);
-    expect(store.browserToolsOffered({ state: "unavailable", reason: "arch" })).toBe(false);
-    expect(store.browserToolsOffered({ state: "loading" })).toBe(false);
+    const installing: BrowserDriverStatus = { state: "installing", ...SETUP };
+    const unavailable: BrowserDriverStatus = { state: "unavailable", reason: "arch" };
+    const webview: BrowserDriverStatus = { state: "ready", engine: "webview2", version: null };
+    expect([MISSING, installing, READY, webview, unavailable].map(store.browserDriverReady)).toEqual([false, false, true, true, false]);
+    expect([MISSING, installing, READY, webview, unavailable].map((status) => store.browserDriverSetup(status) !== null)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("publishes progress while installing, then reads the status again", async () => {
@@ -102,6 +101,7 @@ describe("the browser driver store", () => {
     status = READY;
     await finish({ success: true });
     expect(hook.result.current).toMatchObject({ status: READY, installing: false, progress: null, failure: null });
+    expect(store.browserDriverReady(hook.result.current.status)).toBe(true);
     expect(sendProgress).toBeNull();
   });
 
@@ -128,41 +128,6 @@ describe("the browser driver store", () => {
     const finish = await startInstall(store);
     await finish({ success: false, error: "checksum", detail: "sha256 mismatch" });
     expect(hook.result.current.failure).toBe("checksum");
-  });
-
-  it("opens the pane on the setup when the agent needs Chrome, and downloads nothing", async () => {
-    localStorage.clear();
-    const { store, hook } = await mount();
-    const openPane = vi.fn();
-    const stop = store.watchBrowserDriverNeeds(openPane);
-    api.status.mockClear();
-    await act(async () => needed?.());
-    expect(openPane).toHaveBeenCalledTimes(1);
-    expect(hook.result.current.setupRequested).toBe(true);
-    expect(api.status).toHaveBeenCalled();
-    expect(api.install).not.toHaveBeenCalled();
-
-    act(() => store.consumeBrowserDriverSetupRequest());
-    expect(hook.result.current.setupRequested).toBe(false);
-    stop();
-    expect(needed).toBeNull();
-  });
-
-  it("keeps Not now across restarts: the agent's later attempts open nothing", async () => {
-    localStorage.clear();
-    const { store, hook } = await mount();
-    act(() => store.dismissBrowserDriverSetup());
-
-    vi.resetModules();
-    const again = await mount();
-    const openPane = vi.fn();
-    again.store.watchBrowserDriverNeeds(openPane);
-    await act(async () => needed?.());
-    expect(openPane).not.toHaveBeenCalled();
-    expect(again.hook.result.current.setupRequested).toBe(false);
-    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
-    expect(api.install).not.toHaveBeenCalled();
-    expect(hook.result.current.setupRequested).toBe(false);
   });
 
   it("reads the status again after removing", async () => {

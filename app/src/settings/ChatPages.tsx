@@ -25,6 +25,7 @@ import {
   removeBrowserDriver,
   useBrowserDriver,
 } from "../app/browserDriver";
+import { AgentBrowserFacts } from "../browser/AgentSetupCard";
 
 type Translate = (key: string) => string;
 
@@ -63,7 +64,7 @@ function TrustedSites({ t }: { t: Translate }) {
 }
 
 /** Chrome for Testing for the agent's browser tools on macOS and Linux. Windows drives WebView2, so it has no row. */
-function AgentBrowserRow({ t }: { t: Translate }) {
+export function AgentBrowserRow({ t }: { t: Translate }) {
   const { status, installing, progress, failure } = useBrowserDriver();
   const [asking, setAsking] = useState<"install" | "remove" | null>(null);
   useEffect(() => void refreshBrowserDriver(), []);
@@ -98,9 +99,7 @@ function AgentBrowserRow({ t }: { t: Translate }) {
       {asking === "install" && status.state === "missing" && (
         <ConfirmDialog
           title={t("agentBrowserConfirmTitle")}
-          body={t("agentBrowserConfirmBody")
-            .replace("{version}", status.version)
-            .replace("{size}", browserDriverMegabytes(status.bytes))}
+          body={t("browserSetupIntro")}
           confirmLabel={t("agentBrowserDownload")}
           cancelLabel={t("cancel")}
           tone="primary"
@@ -109,7 +108,9 @@ function AgentBrowserRow({ t }: { t: Translate }) {
             void installBrowserDriver();
           }}
           onCancel={() => setAsking(null)}
-        />
+        >
+          <AgentBrowserFacts t={t} setup={status} />
+        </ConfirmDialog>
       )}
       {asking === "remove" && (
         <ConfirmDialog

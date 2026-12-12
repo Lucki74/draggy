@@ -99,7 +99,7 @@ import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
-import { browserToolsOffered, refreshBrowserDriver, useBrowserDriver, watchBrowserDriverNeeds } from "./browserDriver";
+import { browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 
@@ -159,7 +159,8 @@ export default function AppShell({
   });
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [libraryReady, setLibraryReady] = useState(false);
-  const browserAvailable = browserToolsOffered(useBrowserDriver().status);
+  // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
+  const browserAvailable = browserDriverReady(useBrowserDriver().status);
   useEffect(() => void refreshBrowserDriver(), []);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
@@ -1070,7 +1071,6 @@ export default function AppShell({
     openBrowserRef.current = handleOpenBrowser;
   });
   useEffect(() => window.draggy?.browserPane?.onOpen(() => openBrowserRef.current()), []);
-  useEffect(() => watchBrowserDriverNeeds(() => openBrowserRef.current()), []);
 
   useEffect(() => {
     const handleShortcuts = (e: KeyboardEvent) => {
