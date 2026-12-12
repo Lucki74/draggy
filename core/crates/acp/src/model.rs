@@ -17,8 +17,8 @@ use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
 use draggy_providers::errors::from_response_text;
 use draggy_providers::http::{HttpRequest, Method};
 use draggy_providers::types::{
-    self, ChatMessage, Content, ErrorKind, FinishReason, FunctionSpec, ProviderError, StreamEvent,
-    ToolCallFunction, ToolSpec,
+    self, ChatMessage, Content, ContentPart, ErrorKind, FinishReason, FunctionSpec, ImageUrl,
+    ProviderError, StreamEvent, ToolCallFunction, ToolSpec,
 };
 use serde_json::{Value, json};
 
@@ -157,9 +157,22 @@ fn provider_request(request: &ChatRequest, sampling: Sampling) -> types::ChatReq
 }
 
 fn chat_message(message: &WireMessage) -> ChatMessage {
+    let content = if message.images.is_empty() {
+        Content::Text(message.content.clone())
+    } else {
+        let text = ContentPart::Text {
+            text: message.content.clone(),
+        };
+        let images = message.images.iter().map(|data| ContentPart::ImageUrl {
+            image_url: ImageUrl {
+                url: image_url(data),
+            },
+        });
+        Content::Parts([text].into_iter().chain(images).collect())
+    };
     ChatMessage {
         role: message.role.clone(),
-        content: Some(Content::Text(message.content.clone())),
+        content: Some(content),
         tool_calls: message
             .tool_calls
             .iter()
@@ -179,6 +192,22 @@ fn chat_message(message: &WireMessage) -> ChatMessage {
             .clone()
             .and_then(|state| serde_json::from_value(state).ok()),
     }
+}
+
+/// The data URL for bare base64 image data, typed from its first bytes as `llamaStream.ts` types it.
+fn image_url(base64: &str) -> String {
+    const SIGNATURES: [(&str, &str); 5] = [
+        ("/9j/", "image/jpeg"),
+        ("iVBOR", "image/png"),
+        ("R0lGOD", "image/gif"),
+        ("UklGR", "image/webp"),
+        ("Qk", "image/bmp"),
+    ];
+    let kind = SIGNATURES
+        .iter()
+        .find(|(prefix, _)| base64.starts_with(prefix))
+        .map_or("image/png", |(_, kind)| kind);
+    format!("data:{kind};base64,{base64}")
 }
 
 /// The HTTP request for one generation, in the provider's protocol.
@@ -531,6 +560,69 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert_eq!(body["messages"][0]["content"], "be brief");
         assert_eq!(body["messages"][1]["content"], "hi");
+    }
+
+    #[test]
+    fn images_go_to_every_protocol_as_typed_data() {
+        let mut look = WireMessage::text("user", "what is this");
+        look.images = vec!["/9j/4AAQ".to_owned()];
+        let request = ChatRequest {
+            model: "@p/m".to_owned(),
+            num_ctx: 0,
+            messages: vec![look],
+            tools: None,
+            think: None,
+            thinking_level: None,
+            grammar: None,
+        };
+        let request = provider_request(&request, Sampling::default());
+        for (protocol, image, expected, mime_pointer) in [
+            (
+                "openai",
+                "/messages/0/content/1/image_url/url",
+                "data:image/jpeg;base64,/9j/4AAQ",
+                None,
+            ),
+            (
+                "anthropic",
+                "/messages/0/content/1/source/data",
+                "/9j/4AAQ",
+                Some("/messages/0/content/1/source/media_type"),
+            ),
+            (
+                "gemini",
+                "/contents/0/parts/1/inlineData/data",
+                "/9j/4AAQ",
+                Some("/contents/0/parts/1/inlineData/mimeType"),
+            ),
+            ("ollama", "/messages/0/images/0", "/9j/4AAQ", None),
+        ] {
+            let target = Target {
+                protocol: protocol.to_owned(),
+                connection: Connection {
+                    instance_id: Some(protocol.to_owned()),
+                    base_url: "http://127.0.0.1:9/v1".to_owned(),
+                    api_key: "k".to_owned(),
+                    headers: BTreeMap::new(),
+                    entry: None,
+                },
+            };
+            let http = http_request(&target, "m", &request);
+            let body: Value = serde_json::from_str(http.body.as_deref().unwrap()).unwrap();
+            let sent = body
+                .pointer(image)
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            assert_eq!(sent, expected, "{protocol}: {body}");
+            if let Some(pointer) = mime_pointer {
+                assert_eq!(
+                    body.pointer(pointer).and_then(Value::as_str),
+                    Some("image/jpeg"),
+                    "{protocol}: {body}"
+                );
+            }
+        }
+        assert_eq!(image_url("iVBORw0"), "data:image/png;base64,iVBORw0");
     }
 
     #[test]

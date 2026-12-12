@@ -5,6 +5,7 @@ mod acp;
 mod connect;
 mod host;
 mod model;
+mod prompt;
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "macos", windows)),
     path = "sandbox_none.rs"
@@ -12,6 +13,7 @@ mod model;
 mod sandbox;
 mod session;
 mod setup;
+mod store;
 mod stream;
 mod tools;
 

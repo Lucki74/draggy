@@ -118,6 +118,9 @@ It takes the flags of `draggy run` that choose the model and the agent: `-p`, `-
 - When the editor says it can read and write files, `read_file`, `write_file` and `edit_file` go through the editor, so they see unsaved changes and the editor saves the result. Otherwise they work on the disk.
 - Stopping the reply in the editor cancels the turn, including a permission question that is still open.
 - Commands run as they do with `draggy run`: in the sandbox VM on Linux and on Apple silicon Macs once it is set up, except in `yolo`, otherwise directly on your computer; on Windows only in the sandbox.
+- The model menu in the editor lists the model you chose and the others Draggy knows for that provider: every model of the running app, or the provider's usual models and those pinned in the app. A model you pick applies from the next prompt.
+- Images (PNG, JPEG, WebP and GIF, up to 20 MB each) and files mentioned with `@` go to the model with the prompt. A mentioned file longer than 256 KB is cut, and the model is told to read the rest.
+- After each prompt Draggy saves the session in the `acp-sessions` folder of its data folder, apart from the app's chats, so the editor can open it again later with its conversation.
 
 In Zed, add Draggy as a custom agent in your settings file, then pick it from the new-thread menu of the agent panel:
 
@@ -134,4 +137,4 @@ In Zed, add Draggy as a custom agent in your settings file, then pick it from th
 }
 ```
 
-Not supported yet: images, audio and embedded files in prompts (text and links only), loading or resuming earlier sessions, MCP servers passed by the editor (they are ignored), the editor's terminals, session modes, and the tool calls of earlier prompts. A new prompt sees the earlier prompts and answers only, so the model reads a file again when it needs it. Keys saved in the app are not read.
+Not supported yet: audio in prompts, MCP servers passed by the editor (they are ignored), the editor's terminals, and the tool calls of earlier prompts. A new prompt sees the earlier prompts and answers only, so the model reads a file again when it needs it.

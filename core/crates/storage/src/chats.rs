@@ -173,10 +173,20 @@ impl Storage {
 
     pub fn load_chats(&self) -> Result<Vec<Chat>, StorageError> {
         let conn = self.lock()?;
-        chat_rows(&conn)?
+        chat_rows(&conn, None)?
             .into_iter()
             .map(|row| hydrate(&conn, &self.blob_dir, row))
             .collect()
+    }
+
+    /// One chat by its id, without reading the others. None when no such chat is stored.
+    pub fn load_chat(&self, id: &str) -> Result<Option<Chat>, StorageError> {
+        let conn = self.lock()?;
+        chat_rows(&conn, Some(id))?
+            .into_iter()
+            .next()
+            .map(|row| hydrate(&conn, &self.blob_dir, row))
+            .transpose()
     }
 
     pub fn load_chat_summaries(&self) -> Result<Vec<ChatSummary>, StorageError> {
@@ -442,13 +452,14 @@ fn indexed_text(value: Option<&Value>) -> String {
     }
 }
 
-fn chat_rows(conn: &Connection) -> rusqlite::Result<Vec<ChatRow>> {
+/// Every chat row, or only the one with `id`.
+fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRow>> {
     let mut statement = conn.prepare_cached(
         "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan, pinned, generation, view
-         FROM chats ORDER BY updated_at DESC",
+         FROM chats WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
     )?;
     statement
-        .query_map([], |row: &Row<'_>| {
+        .query_map([id], |row: &Row<'_>| {
             Ok(ChatRow {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -738,5 +749,25 @@ mod tests {
         assert!(storage.search_chats("unrelated").is_empty());
         storage.delete_chat("chat-1").unwrap();
         assert!(storage.search_chats("ingress").is_empty());
+    }
+
+    #[test]
+    fn one_chat_loads_by_its_id_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        for id in ["a", "b"] {
+            let chat: Chat = serde_json::from_value(json!({
+                "id": id,
+                "generation": {"model": format!("model-{id}")},
+                "messages": [{"role": "user", "id": "m1", "content": id}],
+            }))
+            .unwrap();
+            storage.save_chat(&chat).unwrap();
+        }
+        let found = storage.load_chat("b").unwrap().expect("chat b");
+        assert_eq!(found.id.as_deref(), Some("b"));
+        assert_eq!(found.generation, Some(json!({"model": "model-b"})));
+        assert_eq!(found.messages.map(|messages| messages.len()), Some(1));
+        assert_eq!(storage.load_chat("missing").unwrap(), None);
     }
 }

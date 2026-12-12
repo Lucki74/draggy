@@ -169,6 +169,15 @@ impl Notices {
     }
 }
 
+/// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
+pub struct Turn {
+    pub history: Vec<Message>,
+    pub prompt: Message,
+    pub model: String,
+    pub mode: PermissionMode,
+    pub grants: Vec<Grant>,
+}
+
 /// What a prompt takes from its caller: where its events go, who answers its questions, and the editor's files.
 pub struct Outside {
     pub sink: Rc<Sink>,
@@ -238,36 +247,46 @@ impl Session {
         &self.offered
     }
 
-    /// Runs one prompt after `history` in `mode` to its end, or until `halt` stops it, and says how it ended.
-    pub fn prompt(
-        &self,
-        history: &[Message],
-        prompt: &str,
-        mode: PermissionMode,
-        grants: Vec<Grant>,
-        outside: Outside,
-        halt: &Halt,
-    ) -> Summary {
+    /// The model the session was opened with.
+    pub fn model(&self) -> &str {
+        &self.connected.model
+    }
+
+    /// The models the editor may switch to.
+    pub fn models(&self) -> &[String] {
+        &self.connected.models
+    }
+
+    /// The provider the session sends to, as the model profile names it.
+    pub fn provider(&self) -> &str {
+        &self.connected.provider
+    }
+
+    /// Runs one turn to its end, or until `halt` stops it, and says how it ended.
+    pub fn prompt(&self, turn: &Turn, outside: Outside, halt: &Halt) -> Summary {
         let Outside {
             sink,
             asker,
             editor,
         } = outside;
+        let native_vision =
+            supports_vision(self.connected.target.connection.entry.as_ref(), &turn.model);
         let request = turn_request(
             &self.options,
-            &format!("@{}/{}", self.connected.provider, self.connected.model),
-            mode,
+            &format!("@{}/{}", self.connected.provider, turn.model),
+            native_vision,
+            turn.mode,
             &self.offered,
             &self.cwd,
-            history,
-            prompt,
-            grants,
+            &turn.history,
+            &turn.prompt,
+            turn.grants.clone(),
             self.rules.clone(),
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
         let mut client = HttpModel {
             target: self.connected.target.clone(),
-            model: self.connected.model.clone(),
+            model: turn.model.clone(),
             sampling: Sampling {
                 max_tokens: self.options.max_tokens,
                 temperature: self.options.temperature,
@@ -388,16 +407,40 @@ fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
         .collect()
 }
 
+/// Whether `model` takes images. Unknown, local, and catch-all (`""`) catalog entries default to true so
+/// attached images go through; an explicit model pattern that omits `vision` turns it off so switching to
+/// a known text-only model degrades cleanly.
+fn supports_vision(entry: Option<&draggy_providers::catalog::CatalogEntry>, model: &str) -> bool {
+    let Some(entry) = entry else {
+        return true;
+    };
+    let specific: Vec<_> = entry
+        .capability_patterns
+        .iter()
+        .flatten()
+        .filter(|pattern| !pattern.pattern.is_empty())
+        .cloned()
+        .collect();
+    if specific.is_empty() {
+        return true;
+    }
+    let mut narrowed = entry.clone();
+    narrowed.capability_patterns = Some(specific);
+    let caps = draggy_providers::catalog::capabilities_for(Some(&narrowed), model);
+    caps.capabilities.is_empty() || caps.capabilities.iter().any(|cap| cap == "vision")
+}
+
 /// The turn as the app would start it for a provider's model in a project folder.
 #[allow(clippy::too_many_arguments)]
 fn turn_request(
     options: &Options,
     model: &str,
+    native_vision: bool,
     mode: PermissionMode,
     offered: &[Tool],
     cwd: &Path,
     history: &[Message],
-    prompt: &str,
+    prompt: &Message,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     vm_tools: Option<&[String]>,
@@ -422,7 +465,8 @@ fn turn_request(
             probed: true,
             has_thinking: false,
             thinking_allowed: true,
-            native_vision: false,
+            // Known text-only catalog models degrade cleanly; unknown/local models let images through.
+            native_vision,
             prompt_profile: PromptProfile::Full,
             loop_limit: options.max_turns,
             max_context: None,
@@ -453,11 +497,7 @@ fn turn_request(
         skills: Vec::new(),
         date,
         now,
-        messages: history
-            .iter()
-            .cloned()
-            .chain([message("user", prompt, history.len())])
-            .collect(),
+        messages: history.iter().chain([prompt]).cloned().collect(),
         is_continuation: false,
         seed: None,
         compaction: None,
@@ -589,11 +629,12 @@ mod tests {
             let request = turn_request(
                 &options,
                 "@p/q",
+                true,
                 options.mode,
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
-                "hi",
+                &message("user", "hi", 0),
                 Vec::new(),
                 Vec::new(),
                 in_vm.then_some(&[][..]),
@@ -625,11 +666,12 @@ mod tests {
             let request = turn_request(
                 &options,
                 "@p/q",
+                true,
                 options.mode,
                 &tools::catalog(),
                 Path::new("/p"),
                 &[],
-                "hi",
+                &message("user", "hi", 0),
                 Vec::new(),
                 Vec::new(),
                 in_vm.then_some(&[][..]),
@@ -666,11 +708,12 @@ mod tests {
         let request = turn_request(
             &options,
             "@p/q",
+            true,
             options.mode,
             &tools::catalog(),
             Path::new("/p"),
             &[],
-            "hi",
+            &message("user", "hi", 0),
             Vec::new(),
             Vec::new(),
             None,
@@ -740,11 +783,12 @@ mod tests {
         let request = turn_request(
             &options,
             "@p/q",
+            true,
             options.mode,
             &tools::catalog(),
             Path::new("/p"),
             &[],
-            "hi",
+            &message("user", "hi", 0),
             Vec::new(),
             Vec::new(),
             Some(&tools),
@@ -793,5 +837,21 @@ mod tests {
         assert_eq!(date.len(), 10);
         assert!(date.starts_with("20"));
         assert!(now.ends_with(" UTC"));
+    }
+
+    #[test]
+    fn supports_vision_follows_catalog_patterns_and_defaults_to_true() {
+        assert!(supports_vision(None, "local-model"));
+        let catalog = draggy_providers::catalog::Catalog::bundled();
+        let entry = catalog.find("deepseek").expect("deepseek catalog entry");
+        assert!(!supports_vision(Some(entry), "deepseek-chat"));
+        let openai = catalog.find("openai").expect("openai catalog entry");
+        assert!(supports_vision(Some(openai), "gpt-4o"));
+        assert!(supports_vision(Some(openai), "unlisted-custom-model"));
+        assert!(supports_vision(catalog.find("custom"), "mock-model"));
+        assert!(supports_vision(
+            catalog.find("openrouter"),
+            "anthropic/claude-sonnet-4"
+        ));
     }
 }

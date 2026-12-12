@@ -118,6 +118,9 @@ Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `
 - Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
 - Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
 - Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux et sur les Mac Apple silicon une fois installée, sauf en `yolo`, sinon directement sur votre ordinateur ; sous Windows, uniquement dans le bac à sable.
+- Le menu des modèles de l'éditeur affiche le modèle choisi et les autres que Draggy connaît pour ce fournisseur : tous les modèles de l'application en cours d'exécution, ou les modèles habituels du fournisseur et ceux épinglés dans l'application. Le modèle que vous choisissez s'applique à partir de la demande suivante.
+- Les images (PNG, JPEG, WebP et GIF, jusqu'à 20 Mo chacune) et les fichiers mentionnés avec `@` partent au modèle avec la demande. Un fichier mentionné de plus de 256 Ko est coupé, et le modèle est invité à lire la suite.
+- Après chaque demande, Draggy enregistre la session dans le dossier `acp-sessions` de son dossier de données, à part des discussions de l'application, pour que l'éditeur puisse la rouvrir plus tard avec sa conversation.
 
 Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglages, puis choisissez-le dans le menu de nouveau fil du panneau de l'agent :
 
@@ -134,4 +137,4 @@ Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglag
 }
 ```
 
-Pas encore pris en charge : les images, l'audio et les fichiers intégrés dans les demandes (seuls le texte et les liens passent), le chargement ou la reprise de sessions précédentes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur, les modes de session et les appels d'outils des demandes précédentes. Une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin. Les clés enregistrées dans l'application ne sont pas lues.
+Pas encore pris en charge : l'audio dans les demandes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur et les appels d'outils des demandes précédentes. Une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin.
