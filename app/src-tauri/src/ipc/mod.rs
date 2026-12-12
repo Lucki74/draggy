@@ -26,6 +26,7 @@ pub(crate) mod api_server;
 mod app;
 pub(crate) mod browser;
 mod call_log;
+mod chats;
 mod cli_link;
 mod colibri;
 mod commands;
@@ -108,6 +109,7 @@ impl Registry {
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
         storage::register_all(&mut registry);
+        chats::register_all(&mut registry);
         colibri::register_all(&mut registry);
         gguf::register_all(&mut registry);
         hardware::register_all(&mut registry);
@@ -220,9 +222,9 @@ pub async fn ipc_invoke(
     if label == crate::splash::LABEL && !splash::may_call(&channel) {
         return Err("the splash may only call splash channels".to_owned());
     }
-    // Browser channels drive the pane's pages, so only the main window may call them.
-    if channel.starts_with("browser-") && !is_main_window(&label) {
-        return Err("browser channels are only accepted from the main window".to_owned());
+    // Browser channels drive the pane's pages and chat channels write the user's chats, so only the main window may call them.
+    if is_main_window_only(&channel) && !is_main_window(&label) {
+        return Err(format!("{channel} is only accepted from the main window"));
     }
     run(app, channel, args).await
 }
@@ -256,6 +258,10 @@ pub async fn ipc_send(
     run(app, channel, args).await.map(|_| ())
 }
 
+fn is_main_window_only(channel: &str) -> bool {
+    channel.starts_with("browser-") || channel.starts_with("chats:")
+}
+
 /// Only the main window may send; the api-server reply channels rely on this.
 fn is_main_window(label: &str) -> bool {
     label == "main"
@@ -280,12 +286,27 @@ pub fn emit(app: &AppHandle, channel: &str, value: Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_main_window;
+    use super::{is_main_window, is_main_window_only};
 
     #[test]
     fn only_the_main_window_may_send() {
         assert!(is_main_window("main"));
         assert!(!is_main_window("settings"));
         assert!(!is_main_window(""));
+    }
+
+    #[test]
+    fn chat_and_browser_channels_are_main_window_only() {
+        for channel in [
+            "chats:patch-meta",
+            "chats:fork",
+            "chats:queues-import",
+            "chats:folder",
+            "browser-navigate",
+        ] {
+            assert!(is_main_window_only(channel), "{channel}");
+        }
+        assert!(!is_main_window_only("db:load-chats"));
+        assert!(!is_main_window_only("splash:state"));
     }
 }

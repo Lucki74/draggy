@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import type { ChatStateEvent } from "../../types";
 
 /** A stand-in for the preload bridge. Component tests need the whole surface to exist, and only
  * ever care about two or three calls of it. */
@@ -35,6 +36,8 @@ export interface FakeApi {
   browserPaneOpen: Channel<void>;
   /** The engine and model downloads' shared progress channel. */
   ggufProgress: Channel<Record<string, unknown>>;
+  /** Chats whose stored state changed outside the window. */
+  chatState: Channel<ChatStateEvent>;
   /** What the pane told main, in order: rectangles and visibility. */
   paneCalls: unknown[];
   updaterState: Record<string, unknown>;
@@ -72,12 +75,14 @@ export function installFakeDraggyApi(): FakeApi {
   const bootOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
   const ggufProgress = new Channel<Record<string, unknown>>();
+  const chatState = new Channel<ChatStateEvent>();
   const fake: FakeApi = {
     updater,
     mcp,
     bootOpen,
     browserPaneOpen,
     ggufProgress,
+    chatState,
     paneCalls: [],
     updaterState: { status: "idle", version: null, percent: 0, error: null },
     install: vi.fn(async () => ({})),
@@ -213,6 +218,14 @@ export function installFakeDraggyApi(): FakeApi {
         list: async () => ({ success: true, runs: [] }),
         resumable: async () => ({ success: true, runs: [] }),
         onRunUpdated: () => () => {},
+      } as Record<string, unknown>,
+      { get: (target, key) => (key in target ? target[key as string] : stub()) },
+    ),
+    // No stored queues; the field-level writes answer like any other stub.
+    chats: new Proxy(
+      {
+        loadQueues: async () => ({ success: true, queues: {} }),
+        onState: chatState.subscribe,
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : stub()) },
     ),
