@@ -573,6 +573,7 @@ mod tests {
             tools: None,
             think: None,
             thinking_level: None,
+            grammar: None,
         };
         let request = provider_request(&request, Sampling::default());
         for (protocol, image, expected, mime_pointer) in [
