@@ -253,6 +253,7 @@ fn every_shared_spec_parses_with_its_required_arguments() {
             "video_info",
             "video_view",
             "video_frame",
+            "save_memory",
             "search_chats"
         ]
     );
