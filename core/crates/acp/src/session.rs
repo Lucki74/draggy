@@ -849,7 +849,7 @@ pub fn message(role: &str, content: &str, index: usize) -> Message {
         provider_state: None,
         fold: None,
         failed: None,
-        extra: serde_json::Map::new(),
+        ..Message::default()
     }
 }
 

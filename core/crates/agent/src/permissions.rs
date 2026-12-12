@@ -34,7 +34,8 @@ pub struct ToolAnnotations {
 }
 
 /// The modes a conversation can be in, as the settings name them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     Plan,
     Ask,

@@ -2,30 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{ApprovalDelivery, Attachment, QueuedMessage, TaskManager, Turn};
+use super::line::Outgoing;
+use super::{Attachment, QueuedMessage, TaskManager, Turn};
 use crate::js::trim_js;
 
 impl TaskManager {
-    /// Sends the chat's first queued message. A deleted chat drops its queue, since sending would bring it back.
-    pub(super) fn dispatch_next(
-        &mut self,
-        chat_id: &str,
-        now: f64,
-        ids: &mut dyn FnMut() -> String,
-    ) -> Option<Turn> {
-        if !self.sessions.contains_key(chat_id) {
-            self.set_queue(chat_id, Vec::new());
-            return None;
-        }
-        let mut queue = self.queue(chat_id).to_vec();
-        if queue.is_empty() {
-            return None;
-        }
-        let next = queue.remove(0);
-        self.set_queue(chat_id, queue);
-        self.send(chat_id, &next.content, next.attachments, "", now, ids)
-    }
-
     /// The messages waiting in each chat, in send order. A chat with none is absent.
     pub fn queues(&self) -> &BTreeMap<String, Vec<QueuedMessage>> {
         &self.queues
@@ -65,22 +46,29 @@ impl TaskManager {
         title: &str,
         now: f64,
         ids: &mut dyn FnMut() -> String,
-    ) -> Option<Turn> {
+    ) {
         let has_files = attachments.as_ref().is_some_and(|files| !files.is_empty());
         if trim_js(content).is_empty() && !has_files {
-            return None;
+            return;
         }
         if !self.is_running(chat_id) {
-            return self.send(chat_id, content, attachments, title, now, ids);
+            let send = Outgoing {
+                content: content.to_string(),
+                attachments,
+                title: title.to_string(),
+                ..Outgoing::default()
+            };
+            self.send(chat_id, send, now, ids);
+            return;
         }
         let mut queue = self.queue(chat_id).to_vec();
         queue.push(QueuedMessage {
             id: ids(),
             content: content.to_string(),
             attachments,
+            ..QueuedMessage::default()
         });
         self.set_queue(chat_id, queue);
-        None
     }
 
     pub fn edit_queued(&mut self, chat_id: &str, id: &str, content: &str) {
@@ -123,45 +111,45 @@ impl TaskManager {
     pub fn send_now(
         &mut self,
         chat_id: &str,
-        content: &str,
-        attachments: Option<Vec<Attachment>>,
-        title: &str,
+        send: Outgoing,
         now: f64,
         ids: &mut dyn FnMut() -> String,
-    ) -> (Vec<ApprovalDelivery>, Option<Turn>) {
-        let delivered = if self.is_running(chat_id) {
-            self.stop(chat_id)
-        } else {
-            Vec::new()
-        };
-        (
-            delivered,
-            self.send(chat_id, content, attachments, title, now, ids),
-        )
+    ) {
+        if self.is_running(chat_id) {
+            self.stop(chat_id, now, ids);
+        }
+        self.send(chat_id, send, now, ids);
     }
 
-    /// Takes a queued message out of line and sends it now, stopping the running turn.
+    /// Takes a queued message out of line and sends it now, stopping the running turn. It goes with the typed
+    /// text and agent it was queued with, as it would after the turn.
     pub fn send_queued_now(
         &mut self,
         chat_id: &str,
         id: &str,
-        title: &str,
         now: f64,
         ids: &mut dyn FnMut() -> String,
-    ) -> (Vec<ApprovalDelivery>, Option<Turn>) {
+    ) {
         let Some(item) = self
             .queue(chat_id)
             .iter()
             .find(|item| item.id == id)
             .cloned()
         else {
-            return (Vec::new(), None);
+            return;
         };
         self.remove_queued(chat_id, id);
-        self.send_now(chat_id, &item.content, item.attachments, title, now, ids)
+        let send = Outgoing {
+            content: item.content,
+            attachments: item.attachments,
+            typed_text: item.typed_text,
+            agent: item.agent,
+            title: String::new(),
+        };
+        self.send_now(chat_id, send, now, ids);
     }
 
-    /// A note for the running turn to read between passes. With no turn running it waits in the queue instead.
+    /// A note for the running turn to read between passes. With no turn writing a reply it waits in the queue.
     pub fn steer(
         &mut self,
         chat_id: &str,
@@ -169,17 +157,21 @@ impl TaskManager {
         title: &str,
         now: f64,
         ids: &mut dyn FnMut() -> String,
-    ) -> Option<Turn> {
+    ) {
         if trim_js(content).is_empty() {
-            return None;
+            return;
         }
-        if !self.is_running(chat_id) || !self.sessions.contains_key(chat_id) {
-            return self.enqueue(chat_id, content, None, title, now, ids);
+        let writing = self
+            .runs
+            .iter()
+            .any(|run| run.chat_id == chat_id && run.message_id.is_some());
+        if !writing {
+            self.enqueue(chat_id, content, None, title, now, ids);
+            return;
         }
         let mut notes = self.steers.get(chat_id).cloned().unwrap_or_default();
         notes.push(content.to_string());
         self.set_steers(chat_id, notes);
-        None
     }
 
     /// Takes back the note at `index`; false when there is none.
@@ -193,13 +185,13 @@ impl TaskManager {
         true
     }
 
-    /// The notes for the loop to read now. They are taken either way; a turn that was replaced or stopped reads none.
+    /// The notes for the loop to read now. They are taken either way; a turn that was replaced reads none.
     pub fn take_steering(&mut self, turn: &Turn) -> Vec<String> {
         let notes = self.steers.remove(&turn.chat_id).unwrap_or_default();
-        let current = self
-            .runs
-            .iter()
-            .any(|run| run.chat_id == turn.chat_id && run.generation == turn.generation);
-        if current { notes } else { Vec::new() }
+        if self.is_latest(turn) {
+            notes
+        } else {
+            Vec::new()
+        }
     }
 }

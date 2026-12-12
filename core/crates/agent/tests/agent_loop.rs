@@ -573,7 +573,7 @@ fn message(id: &str, role: &str, content: &str) -> Message {
         provider_state: None,
         fold: None,
         failed: None,
-        extra: serde_json::Map::new(),
+        ..Message::default()
     }
 }
 
