@@ -243,7 +243,7 @@ impl ToolRuntime for FakeTools {
         self.nudges.pop_front()
     }
 
-    fn finish_turn(&mut self, report: &str, aborted: bool) {
+    fn finish_turn(&mut self, report: &str, aborted: bool, _steps: &mut Vec<SearchStep>) {
         self.finished.push((report.to_string(), aborted));
     }
 }
@@ -566,6 +566,8 @@ fn profile(access: ToolAccess) -> ModelProfile {
 
 fn request(messages: Vec<Message>) -> TurnRequest {
     TurnRequest {
+        auto_memory: None,
+        resume_research_prompt: None,
         profile: profile(ToolAccess::Text),
         workspace_id: "default".to_string(),
         settings: settings(),

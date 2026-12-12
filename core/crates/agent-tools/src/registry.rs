@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, WireMessage};
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::resume::SearchStep;
+use draggy_agent::task_inbox::english_ended;
 use draggy_agent::tool_channel::ToolDefinition;
 use serde_json::Value;
 
@@ -44,7 +45,7 @@ impl TextLookup for EnglishText {
             "waitingForTask" => "Waiting for task",
             "stoppedTask" => "Stopped task",
             "sentToTask" => "Sent input to task",
-            other => other,
+            other => english_ended(other).unwrap_or(other),
         }
         .to_owned()
     }
@@ -147,8 +148,10 @@ pub trait ToolGroup {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
-    /// The turn is over, with its reply and whether it was stopped.
-    fn finish_turn(&mut self, _report: &str, _aborted: bool) {}
+    /// The turn ended with a reply, or was stopped. A group may update the steps it pushed.
+    fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
+    /// The turn failed or ran out of passes or budget; work it leaves open is let go as it stands.
+    fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
 }
 
 /// Every group a turn may use, with the filters the turn was given.
@@ -545,9 +548,15 @@ impl ToolRuntime for ToolRegistry {
             .find_map(|(group, _)| group.gather_nudge())
     }
 
-    fn finish_turn(&mut self, report: &str, aborted: bool) {
+    fn finish_turn(&mut self, report: &str, aborted: bool, steps: &mut Vec<SearchStep>) {
         for group in &mut self.groups {
-            group.finish_turn(report, aborted);
+            group.finish_turn(report, aborted, steps);
+        }
+    }
+
+    fn detach_turn(&mut self, steps: &mut Vec<SearchStep>) {
+        for group in &mut self.groups {
+            group.detach_turn(steps);
         }
     }
 }

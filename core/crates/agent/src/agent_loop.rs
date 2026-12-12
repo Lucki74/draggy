@@ -18,6 +18,7 @@ use crate::context_fit::{
     read_overflow, wire_texts,
 };
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
+use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
 use crate::live_turn::LiveTurn;
 use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel};
@@ -46,6 +47,7 @@ use crate::subagent::{
     SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, read_spawn,
     subagent_slots, tool_result,
 };
+use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
 use crate::token_count::{TokenCache, chars_per_token_of};
 use crate::tool_channel::{
@@ -877,8 +879,11 @@ pub trait ToolRuntime {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
-    /// The turn is over: its reply, and whether it was stopped or failed. A research run settles here.
-    fn finish_turn(&mut self, _report: &str, _aborted: bool) {}
+    /// The turn ended with a reply, or was stopped. A research run settles here and may update its steps, which the
+    /// turn's result and last patch then carry.
+    fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
+    /// The turn failed or ran out of passes or budget: a research run is let go as it stands, so it can be resumed.
+    fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
     /// The group a tool belongs to; the browser's tools never overlap.
     fn group(&self, _name: &str) -> Option<&str> {
         None
@@ -929,6 +934,24 @@ pub trait TurnHost {
     }
     /// What a child on another model than this turn's spent, so it is priced and capped as that model.
     fn on_child_metrics(&mut self, _metrics: &GenerationMetrics) {}
+    /// Runs the PreToolUse or PostToolUse hooks for a call. `response` is the tool's result, for PostToolUse.
+    fn run_tool_hook(
+        &mut self,
+        _event: HookEvent,
+        _tool: &str,
+        _input: &Value,
+        _response: Option<&str>,
+    ) -> HookDecision {
+        HookDecision::Continue { context: None }
+    }
+    /// Runs the SessionStart or Stop hooks. `stop_hook_active` says a Stop hook already sent the model back this turn.
+    fn run_lifecycle_hook(&mut self, _event: HookEvent, _stop_hook_active: bool) -> HookDecision {
+        HookDecision::Continue { context: None }
+    }
+    /// Background tasks of this chat that ended since the last call, each handed over once.
+    fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
+        Vec::new()
+    }
 }
 
 /// A call waiting for an answer.
@@ -1109,6 +1132,10 @@ pub struct TurnRequest {
     pub context_base: Option<ContextBase>,
     /// Where the turn sits among subagents and what a child it starts may get.
     pub subagent: SubagentConfig,
+    /// The saved memories, rendered with their guide, for the system prompt.
+    pub auto_memory: Option<String>,
+    /// What carries the model on with a research run the app was closed during. It goes on the last user message.
+    pub resume_research_prompt: Option<String>,
 }
 
 /// The time notes a conversation has already stamped, by message id. A stamp stays put so the cached prefix holds.
@@ -1306,6 +1333,7 @@ pub fn prepare_turn(
         tools: &prompt_tools,
         date: &request.date,
         memory: request.memory.as_ref(),
+        auto_memory: request.auto_memory.as_deref(),
         skills: &offered,
         model: Some(request.profile.model.as_str()),
         cloud: None,
@@ -1314,8 +1342,12 @@ pub fn prepare_turn(
         system.push_str("\n\n");
         system.push_str(&loaded_section);
     }
+    if settings.web_mode != WebMode::Off && holds_finished_run(&request.messages) {
+        system.push_str("\n\n");
+        system.push_str(FOLLOW_UP_INSTRUCTION);
+    }
 
-    let wire = build_wire(
+    let mut wire = build_wire(
         request,
         &system,
         native_thinking,
@@ -1324,6 +1356,9 @@ pub fn prepare_turn(
         tail_notes,
         refs,
     );
+    if let Some(resumed) = request.resume_research_prompt.as_deref() {
+        add_resume_prompt(&mut wire, resumed);
+    }
 
     // What the fixed parts of the prompt cost, so the context view can say where the window went.
     let tool_chars = if native_tools {
@@ -1339,7 +1374,11 @@ pub fn prepare_turn(
     let memory_chars = request
         .memory
         .as_ref()
-        .map_or(0, |memory| utf16_len(&render_memory(memory)) as i64);
+        .map_or(0, |memory| utf16_len(&render_memory(memory)) as i64)
+        + request
+            .auto_memory
+            .as_deref()
+            .map_or(0, |text| utf16_len(text) as i64);
     let skill_chars = utf16_len(&describe_skills(&offered)) as i64;
     let loaded_skill_chars = utf16_len(&loaded_section) as i64;
     let summary_chars = request
@@ -1397,6 +1436,35 @@ pub fn prepare_turn(
             id: skill.id,
             name: skill.name,
         }),
+    }
+}
+
+/// `followUpInstruction`: a chat that holds a finished research run answers follow-ups from its notes first.
+pub const FOLLOW_UP_INSTRUCTION: &str = "This chat holds a finished research run. For a follow-up question, call search_notes first: it looks through that run's notes and saved pages. Search the web only when the notes do not cover it.";
+
+/// `holdsFinishedRun`: whether any message carries a research run that has ended.
+pub fn holds_finished_run(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .flat_map(|message| message.steps.iter().flatten())
+        .any(|step| {
+            step.kind == "research_run"
+                && step
+                    .extra
+                    .get("researchRun")
+                    .and_then(|run| run.get("endedAt"))
+                    .is_some()
+        })
+}
+
+/// The saved state of a resumed research run goes with the user's own message, so chat templates that want turns to
+/// alternate still take it.
+fn add_resume_prompt(wire: &mut Vec<WireMessage>, resumed: &str) {
+    match wire.iter_mut().rev().find(|entry| entry.role == "user") {
+        Some(asked) => {
+            asked.content = trim_js(&format!("{}\n\n{resumed}", asked.content)).to_string();
+        }
+        None => wire.push(WireMessage::text("user", resumed)),
     }
 }
 
@@ -1695,7 +1763,22 @@ struct Turn<'a> {
     /// Child runs this turn started, checked against the per-turn cap.
     subagents_started: usize,
     budget_stop: Option<String>,
+    /// The chat's first user message, not a continuation: SessionStart hooks run.
+    first_turn: bool,
+    /// Stop hooks that sent the model back this turn, capped by `can_continue_stop`.
+    stop_continues: u32,
 }
+
+/// What the PreToolUse hooks say about a call.
+enum PreTool {
+    /// Run it, with a note for its result when a hook failed.
+    Run(Option<String>),
+    /// It does not run: this is its result.
+    Settled(String),
+}
+
+/// What the model reads for a call the turn was stopped before.
+const CANCELLED_RESULT: &str = "Tool execution cancelled.";
 
 /// A call's verdict, with what its approval card shows and what "always" would remember.
 struct Checked {
@@ -1801,6 +1884,14 @@ impl<'a> Turn<'a> {
             subagent: request.subagent.clone(),
             subagents_started: 0,
             budget_stop: None,
+            first_turn: !request.is_continuation
+                && request
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == "user")
+                    .count()
+                    <= 1,
+            stop_continues: 0,
             model: request.profile.model.clone(),
             remote,
             loop_limit: request.profile.loop_limit,
@@ -1855,15 +1946,6 @@ impl<'a> Turn<'a> {
     fn run(&mut self) -> Result<AgentResult, TurnError> {
         debug!(target: "agent.loop", model = self.model.as_str(), steps = self.steps.len(), "turn start");
         let outcome = self.body();
-        // User abort cancels any open research run. Engine errors and pass exhaustion leave the run resumable.
-        if self.aborted {
-            self.ports.tools.finish_turn(&self.full_text, true);
-        } else if outcome.is_ok()
-            && self.budget_stop.is_none()
-            && (self.finished || self.passes_left())
-        {
-            self.ports.tools.finish_turn(&self.full_text, false);
-        }
         // Whatever the observer still has queued, including the metrics, is delivered before the turn returns.
         let now = self.ports.clock.now_ms();
         if let Some(batch) = self.events.flush(now) {
@@ -1882,8 +1964,29 @@ impl<'a> Turn<'a> {
             self.push_step(entry);
         }
 
-        self.passes()?;
+        self.session_start();
+        if let Err(error) = self.passes() {
+            // A failed turn is not the user's choice: an open research run is let go as it stands, so it can be
+            // resumed. A stop cancels it.
+            if self.ports.cancel.is_aborted() {
+                self.ports
+                    .tools
+                    .finish_turn(&self.full_text, true, &mut self.steps);
+            } else {
+                self.ports.tools.detach_turn(&mut self.steps);
+            }
+            self.sync_steps();
+            return Err(error);
+        }
 
+        // The tools settle before the result is taken, so the steps they change reach it and the last patch.
+        if self.aborted {
+            self.ports
+                .tools
+                .finish_turn(&self.full_text, true, &mut self.steps);
+        } else if self.budget_stop.is_some() {
+            self.ports.tools.detach_turn(&mut self.steps);
+        }
         if self.aborted || self.budget_stop.is_some() {
             self.finish_incomplete_steps();
             self.patch_now();
@@ -1891,6 +1994,18 @@ impl<'a> Turn<'a> {
         }
 
         let exhausted = !self.finished && !self.passes_left();
+        // The reply is the report. A turn out of passes did not write one, so its run stays open to resume.
+        if self.ports.cancel.is_aborted() {
+            self.ports
+                .tools
+                .finish_turn(&self.full_text, true, &mut self.steps);
+        } else if exhausted {
+            self.ports.tools.detach_turn(&mut self.steps);
+        } else {
+            self.ports
+                .tools
+                .finish_turn(&self.full_text, false, &mut self.steps);
+        }
         if exhausted {
             self.drop_live();
             for step in &mut self.steps {
@@ -1937,6 +2052,127 @@ impl<'a> Turn<'a> {
         Ok(self.result(exhausted))
     }
 
+    /// Hooks belong to the user's own turn; a subagent's calls run without them.
+    fn hooks_on(&self) -> bool {
+        self.subagent.depth == 0
+    }
+
+    /// On the chat's first message, what SessionStart hooks print joins the model's context.
+    fn session_start(&mut self) {
+        if !self.first_turn || !self.hooks_on() {
+            return;
+        }
+        let decision = self
+            .ports
+            .host
+            .run_lifecycle_hook(HookEvent::SessionStart, false);
+        if let HookDecision::Continue {
+            context: Some(context),
+        } = decision
+            && !context.is_empty()
+        {
+            self.wire.push(WireMessage::text("user", context));
+        }
+    }
+
+    /// Background tasks that ended since the model last looked are reported once, before the next request.
+    fn take_task_inbox(&mut self) {
+        let ended = self.ports.host.take_task_inbox();
+        if ended.is_empty() {
+            return;
+        }
+        let host = &*self.ports.host;
+        let text = |key: &str| {
+            let said = host.text(key);
+            match english_ended(key) {
+                Some(english) if said == key => english.to_string(),
+                _ => said,
+            }
+        };
+        let note = describe_ended(&ended, &text);
+        self.wire.push(WireMessage::text("user", note));
+    }
+
+    /// A Stop hook that blocks the finish sends the model back, at most `MAX_STOP_CONTINUES` times a turn. The draft
+    /// stays on screen.
+    fn stop_hook_sends_back(&mut self, pass: &mut Pass) -> bool {
+        if !self.hooks_on() {
+            return false;
+        }
+        let decision = self
+            .ports
+            .host
+            .run_lifecycle_hook(HookEvent::Stop, self.stop_continues > 0);
+        let HookDecision::Deny { message } = decision else {
+            return false;
+        };
+        if !can_continue_stop(self.stop_continues) {
+            return false;
+        }
+        self.stop_continues += 1;
+        if let Some(id) = pass.text_step_id.clone() {
+            let text = pass.text_content.clone();
+            self.patch_step(&id, "content,isComplete", |step| {
+                step.content = Some(text);
+                step.is_complete = Some(true);
+            });
+        }
+        let kept = self.kept_thinking(pass);
+        self.wire.push(WireMessage {
+            role: "assistant".into(),
+            content: if pass.raw.is_empty() {
+                " ".into()
+            } else {
+                pass.raw.clone()
+            },
+            thinking: kept,
+            provider_state: pass.pass_state.as_ref().map(|state| json!(state)),
+            ..WireMessage::default()
+        });
+        self.wire.push(WireMessage::text("user", message));
+        true
+    }
+
+    /// PreToolUse hooks, before the call is checked or run. A deny, or a hook that never answered, keeps the call from
+    /// running; a hook that failed lets it run and says so.
+    fn pre_tool_hook(&mut self, name: &str, args: &Value) -> PreTool {
+        // A call with no readable name matches no tool, so tool hooks skip it.
+        if !self.hooks_on() || name.is_empty() {
+            return PreTool::Run(None);
+        }
+        let decision = self
+            .ports
+            .host
+            .run_tool_hook(HookEvent::PreToolUse, name, args, None);
+        match decision {
+            HookDecision::Deny { message } => PreTool::Settled(message),
+            HookDecision::Unanswered { message, .. } => PreTool::Settled(format!(
+                "This call was blocked because a PreToolUse hook gave no answer ({message}). Tell the user; it stays blocked until they fix or turn off the hook."
+            )),
+            // Stop pressed while the hook ran: the hook was cut short, so it has not allowed anything.
+            _ if self.ports.cancel.is_aborted() => PreTool::Settled(CANCELLED_RESULT.to_string()),
+            HookDecision::Error { message } => PreTool::Run(Some(format!(
+                "\n\nA PreToolUse hook failed, so this call ran without it: {message}"
+            ))),
+            HookDecision::Continue { .. } => PreTool::Run(None),
+        }
+    }
+
+    /// PostToolUse hooks, after a call ran. A deny adds the hook's words to the result.
+    fn post_tool_hook(&mut self, name: &str, args: &Value, output: String) -> String {
+        if !self.hooks_on() || name.is_empty() || self.ports.cancel.is_aborted() {
+            return output;
+        }
+        match self
+            .ports
+            .host
+            .run_tool_hook(HookEvent::PostToolUse, name, args, Some(&output))
+        {
+            HookDecision::Deny { message } => format!("{output}\n\n{message}"),
+            _ => output,
+        }
+    }
+
     fn passes_left(&self) -> bool {
         self.loop_limit.is_none_or(|limit| self.loop_count < limit)
     }
@@ -1964,6 +2200,7 @@ impl<'a> Turn<'a> {
             self.loop_count += 1;
             self.catch_up_on_plan();
             self.take_steering();
+            self.take_task_inbox();
             self.ports.tools.prepare_wire(&mut self.wire);
 
             let mut pass = Pass {
@@ -2748,6 +2985,11 @@ impl<'a> Turn<'a> {
             return;
         }
 
+        // The Stop hook runs first, so a blocked reply keeps its streamed draft on screen.
+        if self.stop_hook_sends_back(pass) {
+            return;
+        }
+
         // Nothing follows this, so it is the reply: it leaves the timeline for the message body.
         if let Some(id) = pass.text_step_id.take() {
             self.drop_step(&id);
@@ -2856,15 +3098,28 @@ impl<'a> Turn<'a> {
                 CallGroup::Parallel(indexes) => indexes,
             };
             // A call that needs an answer or is refused holds back the ones after it, as a serial call would.
-            let mut batch: Vec<(&ToolCall, Checked)> = Vec::new();
+            let mut batch: Vec<(&ToolCall, Option<String>)> = Vec::new();
             for index in indexes {
                 let call = &calls[index];
                 if self.ports.cancel.is_aborted() {
                     return;
                 }
+                let note = match self.pre_tool_hook(&call.name, &call.arguments) {
+                    PreTool::Run(note) => note,
+                    PreTool::Settled(result) => {
+                        if !self.run_batch(std::mem::take(&mut batch)) {
+                            return;
+                        }
+                        self.ports.observer.on_tool_call(call);
+                        if !self.take_native_result(call, result) {
+                            return;
+                        }
+                        continue;
+                    }
+                };
                 let checked = self.check_permission(&call.name, &call.arguments);
                 if checked.verdict.decision == Decision::Allow {
-                    batch.push((call, checked));
+                    batch.push((call, note));
                     continue;
                 }
                 if !self.run_batch(std::mem::take(&mut batch)) {
@@ -2872,7 +3127,7 @@ impl<'a> Turn<'a> {
                 }
                 self.ports.observer.on_tool_call(call);
                 let result = self.settle(&call.name, &call.arguments, checked);
-                if !self.take_native_result(call, result) {
+                if !self.take_native_result(call, with_note(result, note)) {
                     return;
                 }
             }
@@ -2904,12 +3159,12 @@ impl<'a> Turn<'a> {
 
     /// Runs allowed calls together and reads their results back in the order written. False once the turn was
     /// stopped.
-    fn run_batch(&mut self, batch: Vec<(&ToolCall, Checked)>) -> bool {
-        if let [(call, _)] = batch.as_slice() {
+    fn run_batch(&mut self, batch: Vec<(&ToolCall, Option<String>)>) -> bool {
+        if let [(call, note)] = batch.as_slice() {
             self.ports.observer.on_tool_call(call);
             self.count_call(&call.name);
             let result = self.execute(&call.name, &call.arguments);
-            return self.take_native_result(call, result);
+            return self.take_native_result(call, with_note(result, note.clone()));
         }
         if batch.is_empty() {
             return true;
@@ -2944,12 +3199,13 @@ impl<'a> Turn<'a> {
             }
         }
         let mut stopped = false;
-        for ((call, _), result) in batch.iter().zip(results) {
+        for ((call, note), result) in batch.iter().zip(results) {
             let Some(result) = result else {
                 stopped = true;
                 continue;
             };
-            if !self.take_native_result(call, result) {
+            let result = self.post_tool_hook(&call.name, &call.arguments, result);
+            if !self.take_native_result(call, with_note(result, note.clone())) {
                 stopped = true;
             }
         }
@@ -2960,10 +3216,15 @@ impl<'a> Turn<'a> {
     /// on and a model handed an error stops.
     fn run_guarded(&mut self, name: &str, args: &Value) -> String {
         if self.ports.cancel.is_aborted() {
-            return "Tool execution cancelled.".to_string();
+            return CANCELLED_RESULT.to_string();
         }
+        let note = match self.pre_tool_hook(name, args) {
+            PreTool::Run(note) => note,
+            PreTool::Settled(result) => return result,
+        };
         let checked = self.check_permission(name, args);
-        self.settle(name, args, checked)
+        let result = self.settle(name, args, checked);
+        with_note(result, note)
     }
 
     /// A call is counted once it starts; a call a stop held back never does.
@@ -3135,8 +3396,13 @@ impl<'a> Turn<'a> {
         self.execute(name, args)
     }
 
-    /// Runs a tool the turn is allowed to run, and takes any plan it wrote.
+    /// Runs a tool the turn is allowed to run, takes any plan it wrote, then runs the PostToolUse hooks.
     fn execute(&mut self, name: &str, args: &Value) -> String {
+        let output = self.run_allowed(name, args);
+        self.post_tool_hook(name, args, output)
+    }
+
+    fn run_allowed(&mut self, name: &str, args: &Value) -> String {
         if name == RUN_SUBAGENT {
             let mut host = self.ports.subagents.take();
             let result = self.run_subagent(args, host.as_deref_mut());
@@ -3673,6 +3939,14 @@ impl<'a> Turn<'a> {
 }
 
 /// A research result without the run state it ends with; only the newest copy of that is current.
+/// A result with the note a failed PreToolUse hook left, if any.
+fn with_note(result: String, note: Option<String>) -> String {
+    match note {
+        Some(note) => result + &note,
+        None => result,
+    }
+}
+
 fn without_footer(text: &str) -> &str {
     text.rfind("\n\nRESEARCH: ").map_or(text, |at| &text[..at])
 }

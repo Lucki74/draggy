@@ -601,6 +601,7 @@ fn prompts(input: &Value) -> Value {
                 tools: &tools,
                 date: input["date"].as_str().unwrap_or_default(),
                 memory: memory.as_ref(),
+                auto_memory: None,
                 skills: &skills,
                 model: input["model"].as_str(),
                 cloud: None,

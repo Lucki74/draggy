@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ToolContext, WireMessage};
+use draggy_agent::resume::SearchStep;
 use draggy_research::ResearchError;
 use draggy_research::machine::NoteInput;
 use draggy_research::normalize::read_plan;
@@ -434,7 +435,7 @@ where
     }
 
     /// Settles a run the turn leaves open: a stopped turn cancels it, any other is written up as its report.
-    fn finish_turn(&mut self, report: &str, aborted: bool) {
+    fn finish_turn(&mut self, report: &str, aborted: bool, _steps: &mut Vec<SearchStep>) {
         let mut guard = lock(&self.session);
         let Some(session) = guard.as_mut() else {
             return;

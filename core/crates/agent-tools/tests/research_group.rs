@@ -267,7 +267,7 @@ fn a_run_gathers_through_the_web_tools_and_settles_as_done_when_the_turn_ends() 
     assert!(finished.contains("n1 q1"), "{finished}");
     assert!(registry.gather_nudge().is_none());
 
-    registry.finish_turn("The bridge took years [n1].", false);
+    registry.finish_turn("The bridge took years [n1].", false, &mut Vec::new());
     let id = setup.only_run_id();
     let saved = setup
         .storage
@@ -290,7 +290,7 @@ fn a_stopped_turn_cancels_the_run() {
     let mut registry = setup.registry(setup.group(), Pages::default());
     let mut turn = Turn::default();
     turn.call(&mut registry, "start_research", start_args());
-    registry.finish_turn("", true);
+    registry.finish_turn("", true, &mut Vec::new());
     let id = setup.only_run_id();
     let summary = &setup.storage.list_research_runs(None, 10).expect("list")[0];
     assert_eq!(
@@ -374,7 +374,7 @@ fn a_run_resumed_after_a_crash_keeps_its_pages_notes_and_contradictions() {
         "a superseded note settles it: {superseding}"
     );
 
-    registry.finish_turn("Done [n1].", false);
+    registry.finish_turn("Done [n1].", false, &mut Vec::new());
     assert!(
         setup
             .storage
@@ -398,7 +398,7 @@ fn a_follow_up_without_a_run_searches_the_last_finished_run_of_the_chat() {
             "add_note",
             json!({ "sub_question": 1, "claim": "It took years.", "quote": QUOTE, "source_id": "s1" }),
         );
-        registry.finish_turn("Report [n1].", false);
+        registry.finish_turn("Report [n1].", false, &mut Vec::new());
     }
     let mut registry = setup.registry(
         setup.group().with_prior_search(setup.storage.clone()),
