@@ -8,7 +8,7 @@ import { loadProjectMemory } from "../project/load";
 import type { ProjectMemory } from "../project/memory";
 import { loadSkills } from "../skills/skills";
 import { translations } from "../translations";
-import { editedPlan } from "../research/session";
+import { editedPlan, planText } from "../research/session";
 import type { ToolEnvironment } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
 import type { PlanItem } from "../plan/plan";
@@ -106,8 +106,8 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
   let unsubscribe = () => {};
   try {
     return await new Promise<AgentResult>((resolve, reject) => {
-      // Listening first, so no early event of the run is missed.
-      unsubscribe = api.onEvent((event) => {
+      // Listening first, and waiting for the subscription to land so no early event of the run is missed.
+      const subscription = api.onEvent((event) => {
         if (event.runId !== runId) return;
         if (event.type === "done") {
           if (event.result.outOfContextInfo) host.onOutOfContext(true, event.result.outOfContextInfo);
@@ -118,12 +118,15 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
           deliver(event, host, api);
         }
       });
+      unsubscribe = subscription;
       request.signal.addEventListener("abort", stop, { once: true });
-      api.run(payload).then((started) => {
-        if (!started.success) reject(new Error(started.error ?? "The turn could not start."));
-        // A stop pressed while the run was starting found nothing to stop.
-        else if (request.signal.aborted) stop();
-      }, reject);
+      Promise.resolve(subscription.ready)
+        .then(() => api.run(payload))
+        .then((started) => {
+          if (!started.success) reject(new Error(started.error ?? "The turn could not start."));
+          // A stop pressed while the run was starting found nothing to stop.
+          else if (request.signal.aborted) stop();
+        }, reject);
     });
   } finally {
     unsubscribe();
@@ -173,7 +176,7 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi) {
       return;
     case "researchPlan": {
       const drafted = event.plan;
-      const asked = host.requestAnswer?.({ id: event.id, text: drafted.question, options: [APPROVE], multiple: false });
+      const asked = host.requestAnswer?.({ id: event.id, text: planText(drafted), options: [APPROVE], multiple: false });
       void Promise.resolve(asked ?? null).then((reply) =>
         api
           .approve({ approvalId: event.id, kind: "research", plan: approvedPlan(reply, drafted) })

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
@@ -18,7 +19,7 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::task_manager::{Message, Seed};
-use draggy_research::types::ResearchPlan;
+use draggy_research::types::{Depth, ResearchPlan};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -129,6 +130,8 @@ enum Web {
 struct EnvironmentPayload {
     has_folder: bool,
     project_root: Option<String>,
+    can_run_commands: bool,
+    read_only_tools: bool,
     code_execution: bool,
     library_ready: bool,
     has_skills: bool,
@@ -137,6 +140,8 @@ struct EnvironmentPayload {
     sandbox_tools: Vec<String>,
     chat_folder: bool,
     image_ready: bool,
+    research_model_start: Option<bool>,
+    research_max_depth: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -253,14 +258,30 @@ impl RunTurnPayload {
         let web = self.settings.web_mode != Web::Off && !matches!(access, Access::Unavailable);
         let mode = self.permission.as_ref().map(|permission| permission.mode);
         let sandbox = environment.command_sandbox;
+        let commands_allowed = ((environment.has_folder && environment.can_run_commands)
+            || environment.chat_folder)
+            && !environment.read_only_tools
+            && !(cfg!(target_os = "macos") && sandbox.is_none());
+        let commands = if environment.chat_folder && project_root.is_none() {
+            CommandPlace::Vm
+        } else {
+            command_place(sandbox, environment.sandbox_network)
+        };
+        let research_max_depth = environment
+            .research_max_depth
+            .as_deref()
+            .and_then(Depth::parse);
         let tools = ToolSetup {
             workspace_id: self.workspace_id.clone(),
             project_root: project_root.as_ref().map(PathBuf::from),
             web,
             browser_actions: self.settings.browser_actions.unwrap_or(true),
             vision: self.profile.native_vision,
-            commands: command_place(sandbox, environment.sandbox_network),
+            commands,
+            can_run_commands: Some(commands_allowed),
             chat_folder: environment.chat_folder,
+            research_model_start: environment.research_model_start,
+            research_max_depth,
             image_ready: environment.image_ready,
             library_ready: environment.library_ready,
             images: media::chat_images(&self.messages),
@@ -418,8 +439,11 @@ fn installed_skill(skill: SkillPayload) -> InstalledSkill {
 }
 
 fn new_run_id() -> String {
+    static FALLBACK: AtomicU64 = AtomicU64::new(1);
     let mut random = [0u8; 8];
-    let _ = getrandom::fill(&mut random);
+    if getrandom::fill(&mut random).is_err() {
+        random = FALLBACK.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+    }
     let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("run-{hex}")
 }
@@ -829,5 +853,129 @@ mod tests {
         assert!(resolved);
         assert_eq!(got, None);
         assert!(payload::<AnswerPayload>(vec![json!({"reply": null})]).is_err());
+    }
+
+    #[test]
+    fn tool_setup_carries_command_gating_chat_folder_and_research_limits() {
+        let chat_in_folder = read_turn(turn_json()).expect("chat in folder");
+        assert_eq!(chat_in_folder.options.tools.can_run_commands, Some(false));
+
+        let mut code_turn = turn_json();
+        code_turn["environment"]["canRunCommands"] = json!(true);
+        code_turn["environment"]["researchModelStart"] = json!(false);
+        code_turn["environment"]["researchMaxDepth"] = json!("quick");
+        let code = read_turn(code_turn).expect("code turn");
+        assert_eq!(code.options.tools.can_run_commands, Some(true));
+        assert_eq!(code.options.tools.research_model_start, Some(false));
+        assert_eq!(code.options.tools.research_max_depth, Some(Depth::Quick));
+
+        let mut scratch = turn_json();
+        scratch["environment"]["hasFolder"] = json!(false);
+        scratch["environment"]["projectRoot"] = Value::Null;
+        scratch["environment"]["chatFolder"] = json!(true);
+        scratch["environment"]["commandSandbox"] = json!("vm");
+        scratch["environment"]["sandboxNetwork"] = json!(true);
+        let scratch_turn = read_turn(scratch).expect("chat folder turn");
+        assert_eq!(scratch_turn.options.tools.can_run_commands, Some(true));
+        assert!(scratch_turn.options.tools.chat_folder);
+        assert_eq!(scratch_turn.options.tools.commands, CommandPlace::Vm);
+    }
+
+    #[test]
+    fn research_approver_adds_and_emits_a_plan_step_before_waiting() {
+        use std::sync::mpsc;
+
+        use draggy_agent::agent_loop::{IdSource, ToolContext};
+        use draggy_agent_tools::research::ResearchApprover;
+        use draggy_research::types::{ResearchPlan, SourceKind};
+        use draggy_tools::spawn::CancelToken;
+
+        use crate::agent::RunContext;
+        use crate::agent::events::{EventBody, EventEmitter, KeptEvents};
+        use crate::agent::tools::AppResearchApprover;
+
+        struct FixedIds(u32);
+        impl IdSource for FixedIds {
+            fn next(&mut self) -> String {
+                self.0 += 1;
+                format!("step-{}", self.0)
+            }
+        }
+
+        let kept = Arc::new(KeptEvents::default());
+        let prompts = Arc::new(PromptBroker::default());
+        let run = RunContext {
+            run_id: "run-r".to_owned(),
+            chat_id: "chat-r".to_owned(),
+            cancel: CancelSignal::new(),
+            prompts: Arc::clone(&prompts),
+            events: EventEmitter {
+                run_id: "run-r".to_owned(),
+                chat_id: "chat-r".to_owned(),
+                sink: Arc::clone(&kept) as Arc<dyn crate::agent::events::EventSink>,
+            },
+            windows: Arc::default(),
+            browser_used: Arc::default(),
+        };
+        let approver = AppResearchApprover(run);
+        let plan = ResearchPlan {
+            question: "Which engine is faster?".to_owned(),
+            sub_questions: vec!["Latency | How fast is it?".to_owned()],
+            depth: Depth::Quick,
+            sources: vec![SourceKind::Web],
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        let kept_for_thread = Arc::clone(&kept);
+        let worker = std::thread::spawn(move || {
+            let mut steps = Vec::new();
+            let mut ids = FixedIds(0);
+            let cancel = CancelToken::new();
+            let mut ctx = ToolContext {
+                steps: &mut steps,
+                ids: &mut ids,
+                cancel: &cancel,
+                plan: None,
+                images: Vec::new(),
+            };
+            let text = AppText(Arc::new(HashMap::from([(
+                "researchPlanTitle".to_owned(),
+                "Research plan".to_owned(),
+            )])));
+            let approved = approver.approve_in(&plan, &mut ctx, &text);
+            let _ = done_tx.send((approved, steps));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let events = kept_for_thread.take();
+            if let Some(id) = events.iter().find_map(|event| match &event.body {
+                EventBody::ResearchPlan { id, .. } => Some(id.clone()),
+                _ => None,
+            }) {
+                let has_step = events.iter().any(|event| match &event.body {
+                    EventBody::Steps { steps } => steps.iter().any(|step| {
+                        step.kind == "research_plan"
+                            && step.id.as_deref() == Some(id.as_str())
+                            && step.is_complete == Some(false)
+                            && step.extra.contains_key("researchPlan")
+                    }),
+                    _ => false,
+                });
+                assert!(has_step, "research_plan step must be emitted while waiting");
+                assert!(prompts.resolve_research_approval(&id, None));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for researchPlan event"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        worker.join().expect("worker");
+        let (approved, steps) = done_rx.recv().expect("result");
+        assert!(approved.is_none());
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, "research_plan");
+        assert_eq!(steps[0].is_complete, Some(true));
+        assert_eq!(steps[0].reply, Some(json!("cancelled")));
     }
 }

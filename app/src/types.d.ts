@@ -1830,7 +1830,7 @@ declare global {
             | { approvalId: string; kind: "research"; plan: import("./research/run").ResearchPlan | null },
         ) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         answer: (payload: { questionId: string; reply: UserReply | null }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
-        onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => () => void;
+        onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => (() => void) & { ready?: Promise<void> };
       };
       telegram: {
         status: () => Promise<TelegramStatus>;

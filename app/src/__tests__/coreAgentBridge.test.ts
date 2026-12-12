@@ -243,6 +243,23 @@ describe("the app's agent loop behind agentRuntime", () => {
     expect(JSON.stringify(sessions.get("chat-1")?.messages)).toContain("A turn is already running");
   });
 
+  it("waits for the event subscription to be ready before starting the Rust turn", async () => {
+    let releaseReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      releaseReady = resolve;
+    });
+    const originalOnEvent = window.draggy!.agent!.onEvent;
+    window.draggy!.agent!.onEvent = (callback) => Object.assign(originalOnEvent(callback), { ready });
+    const { manager } = createHost("core");
+    manager.send("chat-1", "hi");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.agentCalls.filter((call) => call.channel === "run")).toHaveLength(0);
+    releaseReady();
+    const { emit } = await coreRun();
+    emit({ type: "done", result: RESULT });
+  });
+
   it("keeps the web loop by default and for a file-defined agent", async () => {
     const plain = createHost(undefined);
     plain.manager.send("chat-1", "hi");
