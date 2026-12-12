@@ -3052,7 +3052,18 @@ mod tests {
         assert_eq!(status["reason"], "sandbox");
         assert_eq!(status["installed"], true);
         let reply = missing_driver(&panes).expect("the browser is off for the run");
-        assert_eq!(reply["error"]["code"], "sandbox_blocked");
+        // The shared fixture shows this reply's sentence under the failed step in both runtimes.
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/browser-steps.json"
+        ))
+        .unwrap();
+        let shown = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|case| &case["input"]["reply"])
+            .find(|reply| reply["error"]["code"] == "sandbox_blocked");
+        assert_eq!(Some(&reply), shown);
     }
 
     #[cfg(not(windows))]

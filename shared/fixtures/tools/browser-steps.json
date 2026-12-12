@@ -90,6 +90,45 @@
       }
     },
     {
+      "name": "a step on a system that blocks Chrome's sandbox says so",
+      "input": {
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "sandbox_blocked",
+            "message": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it.",
+            "hint": "Tell the user the agent browser is not available on this system and why. Use read_url or search_web instead, and do not call a browser tool again this turn."
+          }
+        }
+      },
+      "expected": {
+        "browser_navigate": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        },
+        "browser_get_elements": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        },
+        "browser_snapshot": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        },
+        "browser_screenshot": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        },
+        "browser_get_text": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        },
+        "browser_click": {
+          "type": "error",
+          "reason": "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it."
+        }
+      }
+    },
+    {
       "name": "a screenshot names the page it read",
       "input": {
         "reply": {

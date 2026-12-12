@@ -206,7 +206,7 @@ const FAILURES: &[(&str, &str, &str)] = &[
     ),
     (
         "sandbox_blocked",
-        "The agent browser is not available on this system: Chrome's sandbox cannot start here, and Draggy never runs Chrome without it.",
+        "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it.",
         "Tell the user the agent browser is not available on this system and why. Use read_url or search_web instead, and do not call a browser tool again this turn.",
     ),
     (
