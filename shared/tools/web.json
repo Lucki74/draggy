@@ -1,0 +1,33 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "read_url",
+      "description": "Read a web page or PDF as Markdown. Long pages come in parts: pass page to read the next one.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Absolute URL of the page to read."
+          },
+          "page": {
+            "type": "integer",
+            "description": "Optional 1-based part of a long page. Default 1."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

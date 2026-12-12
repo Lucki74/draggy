@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use draggy_storage::secrets::{
     SafeStorageScheme, SecretStore, SecretVault, VaultError, decrypt_safe_storage_v10,
-    read_saved_keys,
+    read_saved_keys, set_saved_field_with_vault, write_private_atomic,
 };
 use draggy_testkit::{cases, files};
 use serde_json::{Map, Value, json};
@@ -766,4 +766,185 @@ fn a_name_the_prototype_holds_reads_as_empty_when_it_is_a_function() {
     let mut store = open_store(dir.path(), &FakeVault::working());
     assert_eq!(store.get("constructor"), json!({}));
     assert_eq!(store.get("toString"), json!({}));
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .expect("dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_saved_field_is_encrypted_owner_only_and_keeps_every_other_owner_and_field() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let vault = FakeVault::working();
+    let mut store = open_store(dir.path(), &vault);
+    assert!(store.set(
+        "provider:openai",
+        &object(json!({"apiKey": "sk-old-0001", "label": "Work"}))
+    ));
+    assert!(store.set("github", &object(json!({"GITHUB_TOKEN": SECRET}))));
+
+    set_saved_field_with_vault(
+        dir.path(),
+        vault.clone(),
+        "provider:openai",
+        "apiKey",
+        "sk-new-0002",
+    )
+    .expect("saved");
+    set_saved_field_with_vault(
+        dir.path(),
+        vault.clone(),
+        "provider:anthropic",
+        "apiKey",
+        "sk-ant-0003",
+    )
+    .expect("saved");
+
+    let mut reread = open_store(dir.path(), &vault);
+    assert_eq!(
+        reread.get("provider:openai"),
+        json!({"apiKey": "sk-new-0002", "label": "Work"})
+    );
+    assert_eq!(reread.get("github"), json!({"GITHUB_TOKEN": SECRET}));
+    assert_eq!(
+        reread.get("provider:anthropic"),
+        json!({"apiKey": "sk-ant-0003"})
+    );
+    let bytes = fs::read(dir.path().join(STORE)).expect("store file");
+    assert!(!String::from_utf8_lossy(&bytes).contains("sk-new-0002"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir.path().join(STORE))
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let names = names_in(dir.path());
+    assert!(
+        !names.iter().any(|name| name.ends_with(".tmp")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_saved_field_creates_the_folder_and_never_names_the_value_in_an_error() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let folder = root.path().join("Draggy");
+    let vault = FakeVault::working();
+    set_saved_field_with_vault(&folder, vault.clone(), "provider:openai", "apiKey", SECRET)
+        .expect("saved");
+    assert_eq!(
+        open_store(&folder, &vault).get("provider:openai")["apiKey"],
+        SECRET
+    );
+
+    let refused = FakeVault {
+        encrypt_fails: true,
+        ..FakeVault::working()
+    };
+    let error =
+        set_saved_field_with_vault(&folder, refused, "provider:openai", "apiKey", "sk-9999")
+            .expect_err("refused");
+    assert!(!error.contains("sk-9999"), "{error}");
+    assert!(error.contains("provider:openai"), "{error}");
+    let unavailable = FakeVault::unavailable();
+    assert!(
+        set_saved_field_with_vault(&folder, unavailable, "provider:openai", "apiKey", "sk-9999")
+            .is_err()
+    );
+    assert_eq!(
+        open_store(&folder, &vault).get("provider:openai")["apiKey"],
+        SECRET
+    );
+}
+
+/// A store that is there but cannot be read, here a link to a folder, fails the save and stays as it was.
+#[cfg(unix)]
+#[test]
+fn a_save_over_a_store_it_cannot_read_fails_and_leaves_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target = dir.path().join("elsewhere");
+    fs::create_dir(&target).expect("target");
+    std::os::unix::fs::symlink(&target, dir.path().join(STORE)).expect("link");
+    let error = set_saved_field_with_vault(
+        dir.path(),
+        FakeVault::working(),
+        "provider:openai",
+        "apiKey",
+        "sk-9999",
+    )
+    .expect_err("refused");
+    assert!(error.contains("Could not read"), "{error}");
+    assert!(!error.contains("sk-9999"), "{error}");
+    let link = fs::symlink_metadata(dir.path().join(STORE)).expect("store");
+    assert!(link.file_type().is_symlink());
+}
+
+#[test]
+fn saves_from_many_threads_at_once_lose_no_key() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let vault = FakeVault::working();
+    let writers: Vec<_> = (0..8)
+        .map(|writer| {
+            let folder = dir.path().to_path_buf();
+            let vault = vault.clone();
+            std::thread::spawn(move || {
+                for round in 0..6 {
+                    set_saved_field_with_vault(
+                        &folder,
+                        vault.clone(),
+                        &format!("provider:p{writer}"),
+                        &format!("key{round}"),
+                        &format!("value-{writer}-{round}"),
+                    )
+                    .expect("saved");
+                }
+            })
+        })
+        .collect();
+    for handle in writers {
+        handle.join().expect("writer");
+    }
+    let mut store = open_store(dir.path(), &vault);
+    for writer in 0..8 {
+        for round in 0..6 {
+            assert_eq!(
+                store.get(&format!("provider:p{writer}"))[format!("key{round}")],
+                format!("value-{writer}-{round}"),
+                "p{writer} key{round}"
+            );
+        }
+    }
+    let names = names_in(dir.path());
+    assert!(
+        !names.iter().any(|name| name.ends_with(".tmp")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_private_write_makes_its_folder_and_leaves_only_the_file() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let path = root.path().join("nested").join("acp.json");
+    write_private_atomic(&path, b"first").expect("written");
+    write_private_atomic(&path, b"second").expect("rewritten");
+    assert_eq!(fs::read(&path).expect("file"), b"second");
+    assert_eq!(names_in(&root.path().join("nested")), ["acp.json"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }

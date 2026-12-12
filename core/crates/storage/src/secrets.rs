@@ -27,6 +27,8 @@ pub use read_only::{ReadOnlyError, SavedKeys, open_saved_keys, read_saved_keys};
 pub use vault::WindowsVault;
 
 const STORE_FILE: &str = "secrets.bin";
+/// Beside the store; only writers take it, so readers and the fixtures never see it.
+const LOCK_FILE: &str = "secrets.bin.lock";
 const BASIC_TEXT: &str = "basic_text";
 /// The owner name that JavaScript's `__proto__` setter swallows when no own key of that name exists.
 const PROTO: &str = "__proto__";
@@ -300,27 +302,40 @@ impl<V: SecretVault> SecretStore<V> {
         self.cache = None;
     }
 
+    /// Reads the file into the cache, as the first use does, but fails when the file is there and cannot be read, so
+    /// a save that follows never writes over credentials it could not see.
+    pub fn load_checked(&mut self) -> io::Result<()> {
+        if self.cache.is_none() {
+            self.cache = Some(self.load()?);
+        }
+        Ok(())
+    }
+
     /// The cache, read from the file on first use.
     fn cache_mut(&mut self) -> &mut Cache {
         if self.cache.is_none() {
-            let loaded = self.load();
+            let loaded = self.load().unwrap_or_default();
             self.cache = Some(loaded);
         }
         self.cache.get_or_insert_with(Cache::default)
     }
 
-    /// The stored map, or an empty one when there is no file, no keystore, or nothing readable in the file.
-    fn load(&self) -> Cache {
+    /// The stored map, or an empty one when there is no file, no keystore, or a file that holds nothing readable.
+    /// A file that could not be read at all is an error and stays where it is.
+    fn load(&self) -> io::Result<Cache> {
         if !self.path.exists() || !self.available() {
-            return Cache::default();
+            return Ok(Cache::default());
         }
         // A store written by another machine or install is lost, not fatal: its credentials are entered again.
-        self.read().unwrap_or_else(|failure| {
+        self.read().or_else(|failure| {
             tracing::warn!(target: "storage.secrets", stage = failure.stage(), "could not read the store");
-            if !matches!(failure, ReadFailure::Read(_)) {
-                self.set_aside();
+            match failure {
+                ReadFailure::Read(error) => Err(error),
+                ReadFailure::Decrypt(_) | ReadFailure::Parse => {
+                    self.set_aside();
+                    Ok(Cache::default())
+                }
             }
-            Cache::default()
         })
     }
 
@@ -377,7 +392,7 @@ impl<V: SecretVault> SecretStore<V> {
                 return false;
             }
         };
-        match write_private(&self.path, &sealed) {
+        match write_private_atomic(&self.path, &sealed) {
             Ok(()) => true,
             Err(error) => {
                 tracing::error!(target: "storage.secrets", stage = "write", error = %error, "could not write the store");
@@ -591,27 +606,111 @@ fn js_order_map(map: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-/// Writes the file with owner-only permissions. The bytes go to a sibling file that is flushed and then renamed over
-/// the target, so a crash or a full disk leaves the old store intact instead of a half-written one.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes the file with owner-only permissions. The bytes go to a uniquely named sibling that is flushed and then
+/// renamed over the target, so a crash, a full disk or a second writer never leaves a half-written file.
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
     let mut name = path.as_os_str().to_owned();
-    name.push(".tmp");
+    name.push(format!(".{}.tmp", hex::encode(nonce)));
     let temp = PathBuf::from(name);
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let written = (|| {
-        let mut file = options.open(&temp)?;
+    let written = options.open(&temp).and_then(|mut file| {
         file.write_all(bytes)?;
         file.sync_all()
-    })();
+    });
     if let Err(error) = written.and_then(|()| fs::rename(&temp, path)) {
         drop(fs::remove_file(&temp));
         return Err(error);
     }
     Ok(())
+}
+
+/// Takes the lock every writer of `secrets.bin` holds, so the app and `draggy acp --setup` never save over each other.
+/// The lock lasts until the returned file is dropped.
+pub fn lock_store(user_data: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(user_data)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(user_data.join(LOCK_FILE))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Saves one field of `owner` in the app's `secrets.bin` under this machine's key, keeping every other owner and field.
+pub fn set_saved_field(
+    user_data: &Path,
+    owner: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
+    let _lock = locked(user_data)?;
+    let key = load_or_create_key(user_data)?;
+    save_field(
+        SecretStore::new(user_data, WindowsVault::new(key)),
+        owner,
+        field,
+        value,
+    )
+}
+
+/// `set_saved_field` with the given keystore.
+pub fn set_saved_field_with_vault<V: SecretVault>(
+    user_data: &Path,
+    vault: V,
+    owner: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
+    let _lock = locked(user_data)?;
+    save_field(SecretStore::new(user_data, vault), owner, field, value)
+}
+
+fn locked(user_data: &Path) -> Result<fs::File, String> {
+    lock_store(user_data).map_err(|error| format!("Could not lock the saved keys: {error}"))
+}
+
+/// Reads the store fresh under the lock, so a save made a moment ago by another process is kept.
+fn save_field<V: SecretVault>(
+    mut store: SecretStore<V>,
+    owner: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
+    if !store.available() {
+        return Err("The keystore is not available, so no key can be saved.".to_owned());
+    }
+    store
+        .load_checked()
+        .map_err(|error| format!("Could not read {}: {error}", store.path().display()))?;
+    let mut fields = match store.get(owner) {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+    fields.insert(field.to_owned(), Value::String(value.to_owned()));
+    if store.set(owner, &fields) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not save {owner}.{field} in {}.",
+            store.path().display()
+        ))
+    }
 }

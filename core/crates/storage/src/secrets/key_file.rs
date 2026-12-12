@@ -79,6 +79,9 @@ fn read_or_create_secret(user_data: &Path) -> Result<Zeroizing<Vec<u8>>, String>
     fs::create_dir_all(user_data).map_err(|e| format!("data folder: {}", e.kind()))?;
     let mut secret = Zeroizing::new(vec![0u8; SECRET_LEN]);
     getrandom::fill(&mut secret).map_err(|_| "no random source".to_owned())?;
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).map_err(|_| "no random source".to_owned())?;
+    let temp = user_data.join(format!("{FILE}.tmp.{}", hex::encode(suffix)));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -86,14 +89,20 @@ fn read_or_create_secret(user_data: &Path) -> Result<Zeroizing<Vec<u8>>, String>
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(&path) {
-        Ok(mut file) => {
-            file.write_all(&secret)
-                .and_then(|()| file.sync_all())
-                .map_err(|e| format!("{FILE} could not be written: {}", e.kind()))?;
-            Ok(secret)
-        }
-        // Another start wrote it first: use that one.
+    let wrote = options.open(&temp).and_then(|mut file| {
+        file.write_all(&secret)?;
+        file.sync_all()
+    });
+    if let Err(error) = wrote {
+        drop(fs::remove_file(&temp));
+        return Err(format!("{FILE} could not be written: {}", error.kind()));
+    }
+    // Publish atomically without overwriting: another concurrent start never sees a 0-byte secrets.key.
+    let linked = fs::hard_link(&temp, &path);
+    drop(fs::remove_file(&temp));
+    match linked {
+        Ok(()) => Ok(secret),
+        // Another start published a complete key first: use that one.
         Err(error) if error.kind() == ErrorKind::AlreadyExists => read_or_create_secret(user_data),
         Err(error) => Err(format!("{FILE} could not be created: {}", error.kind())),
     }
@@ -205,5 +214,27 @@ mod tests {
             Some("0A1B2C3D-0000-1111-2222-333344445555")
         );
         assert_eq!(platform_uuid("nothing here"), None);
+    }
+
+    #[test]
+    fn concurrent_first_starts_share_one_complete_key() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let keys: Vec<[u8; 32]> = std::thread::scope(|scope| {
+                let path = dir.path();
+                let handles: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(move || *load_or_create_for(path, "machine-a").expect("key"))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("thread"))
+                    .collect()
+            });
+            for key in &keys[1..] {
+                assert_eq!(key, &keys[0]);
+            }
+        }
     }
 }

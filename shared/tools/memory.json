@@ -1,0 +1,33 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "search_chats",
+      "description": "Search the user's earlier chats by words. Use it when they refer to something discussed before. Returns chat title, id and a short snippet for each match.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words to look for in past messages."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many chats to return, 5 by default, at most 20."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]
