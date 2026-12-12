@@ -5,6 +5,7 @@ import PlanPanel from "../plan/PlanPanel";
 import DiffPane from "../diff/DiffPane";
 import FilesPane from "../files/FilesPane";
 import BrowserPane from "../browser/BrowserPane";
+import { useBrowserAgent } from "../browser/browserAgent";
 import TerminalPane from "../terminal/TerminalPane";
 import { baseName, isInsideRoot, relativePath } from "../files/tree";
 import { allSessions, closeSession, subscribeSessions } from "../terminal/terminalSessions";
@@ -136,6 +137,12 @@ export function Dock({
     [layout, onLayoutChange],
   );
 
+  const agent = useBrowserAgent();
+  const paneBadges = useMemo<Partial<Record<PaneId, "ember" | "warn">>>(
+    () => (agent.active ? { browser: agent.mode === "needs_user" ? "warn" : "ember" } : {}),
+    [agent.active, agent.mode],
+  );
+
   const paneTitles = useMemo(() => {
     const titles: Partial<Record<PaneId, string>> = {
       plan: t("plan"),
@@ -255,6 +262,7 @@ export function Dock({
       width={width}
       t={t}
       paneTitles={paneTitles}
+      paneBadges={paneBadges}
       renderPane={renderPane}
       onSelectPane={handleSelectPane}
       onClosePane={handleClosePane}

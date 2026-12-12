@@ -1,23 +1,69 @@
 import { useEffect, useRef, useState } from "react";
 import BrowserBar from "../BrowserBar";
 import { EMPTY_BROWSER_STATE, type BrowserState } from "./browserState";
+import BrowserTabStrip from "./BrowserTabStrip";
+import AgentControlBar from "./AgentControlBar";
+import AgentFooter from "./AgentFooter";
+import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
-import { logRendererEvent } from "../logger";
+import { logRendererEvent, swallowed } from "../logger";
+import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
-/** The Browser pane. The page is a native view main lays over the body of this pane; this component
- * only reports where the body is and whether the page should show. A native view draws above all
- * HTML, so the page steps aside while a menu or dialog overlaps it. */
+/** Keys sent to the agent's page as presses rather than text while the user is in control. */
+const PRESSED_KEYS = new Set([
+  "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageUp", "PageDown",
+]);
+
+/** The Browser pane: the user's tabs and, while the agent browses, its own tab. The user's page is a native
+ * view main lays over the body; a native view draws above all HTML, so it steps aside for menus and dialogs. */
 export default function BrowserPane({ t }: { t: (key: string) => string }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<BrowserState>(EMPTY_BROWSER_STATE);
+  const [tabs, setTabs] = useState<BrowserTabItem[]>([]);
+  const agent = useBrowserAgent();
+  const [viewingAgent, setViewingAgent] = useState(false);
+  const native = agentTabIsNative();
   const hasPage = page.loading || (Boolean(page.url) && page.url !== "about:blank");
   // A failed load has no page to show, so the native view steps aside for the error panel.
   const showPage = hasPage && !page.error;
+  const showAgent = viewingAgent && agent.active;
+  // On Windows the agent's tab is a native view too; elsewhere its picture is drawn here instead.
+  const nativeShows = showAgent ? native : showPage;
 
   useEffect(() => {
     if (page.error) logRendererEvent("browser", "WARN", "page load failed", { error: page.error, offline: navigator.onLine === false });
   }, [page.error]);
+
+  useEffect(() => {
+    const api = window.draggy?.browserPane;
+    if (!api) return;
+    void api.tabs("list").then((reply) => setTabs(reply.tabs ?? []), swallowed("browser", "main already logged the tab list call"));
+    return api.onTabs(setTabs);
+  }, []);
+
+  // The agent's tab comes forward as it starts and whenever it needs the user. On Windows the pane has one native
+  // view, so every agent step brings the agent's tab back too.
+  const [before, setBefore] = useState<BrowserAgentState>(agent);
+  if (before !== agent) {
+    setBefore(agent);
+    const started = agent.active && !before.active;
+    const asked = agent.mode === "needs_user" && before.mode !== "needs_user";
+    const stepped = native && agent.active && agent.stepCount !== before.stepCount;
+    if (started || asked || stepped) setViewingAgent(true);
+  }
+
+  // Windows switches the native view between the user's front tab and the agent's.
+  const shownAgent = useRef(false);
+  useEffect(() => {
+    const api = window.draggy?.browserPane;
+    if (!native || !api || shownAgent.current === showAgent) return;
+    shownAgent.current = showAgent;
+    const front = tabs.find((tab) => tab.active);
+    if (showAgent) void api.tabs("select-agent");
+    else if (front) void api.tabs("select", { index: front.index });
+  }, [native, showAgent, tabs]);
 
   useEffect(() => {
     const api = window.draggy?.browserPane;
@@ -34,7 +80,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         last = key;
         api.setBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
       }
-      const next = showPage && rect.width > 0 && rect.height > 0 && !overlapsOverlay(rect);
+      const next = nativeShows && rect.width > 0 && rect.height > 0 && !overlapsOverlay(rect);
       if (next !== shown) {
         shown = next;
         api.setVisible(next);
@@ -56,24 +102,54 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       unsubscribe();
       api.setVisible(false);
     };
-  }, [showPage]);
+  }, [nativeShows]);
+
+  const pane = window.draggy?.browserPane;
+  const selectUserTab = (index: number) => {
+    setViewingAgent(false);
+    void pane?.tabs("select", { index });
+  };
 
   const offline = typeof navigator !== "undefined" && navigator.onLine === false;
 
   return (
-    <div className="flex h-full flex-col bg-surface-canvas">
-      <BrowserBar t={t} embedded onState={setPage} />
-      {page.loading && (
+    <div
+      className="flex h-full flex-col bg-surface-canvas"
+      onKeyDown={(event) => {
+        // Esc stops the agent from its page; a page in the user's hands gets its own Esc.
+        if (event.key !== "Escape" || !showAgent || agent.mode === "takeover") return;
+        event.preventDefault();
+        event.stopPropagation();
+        void window.draggy?.browserAgent.stop();
+      }}
+    >
+      <BrowserTabStrip
+        t={t}
+        tabs={tabs}
+        agent={agent}
+        viewingAgent={showAgent}
+        onSelect={selectUserTab}
+        onClose={(index) => void pane?.tabs("close", { index })}
+        onNew={() => {
+          setViewingAgent(false);
+          void pane?.tabs("new");
+        }}
+        onSelectAgent={() => setViewingAgent(true)}
+      />
+      <BrowserBar t={t} embedded onState={setPage} agent={showAgent ? agent : undefined} />
+      {showAgent && <AgentControlBar t={t} agent={agent} />}
+      {!showAgent && page.loading && (
         <div role="progressbar" aria-label={t("browserLoading")} className="h-0.5 w-full animate-pulse bg-accent-ink" />
       )}
       <div ref={bodyRef} className="relative min-h-0 flex-1" data-browser-body>
-        {!hasPage && (
+        {showAgent && !native && <AgentViewport t={t} agent={agent} />}
+        {!showAgent && !hasPage && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <Icon name="globe-simple" size={20} className="text-text-tertiary" />
             <p className="max-w-64 text-[0.8125rem] leading-5 text-text-secondary">{t("browserEmpty")}</p>
           </div>
         )}
-        {hasPage && page.error && (
+        {!showAgent && hasPage && page.error && (
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <Icon name="warning" size={20} className="text-text-tertiary" />
             <p className="max-w-72 text-[0.8125rem] leading-5 text-text-secondary">
@@ -89,6 +165,64 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
           </div>
         )}
       </div>
+      {showAgent && <AgentFooter t={t} agent={agent} />}
+    </div>
+  );
+}
+
+/** The agent's page on macOS and Linux, drawn from main's latest picture. Once the user takes over, their clicks,
+ * keys and scrolling go to that page. */
+function AgentViewport({ t, agent }: { t: (key: string) => string; agent: BrowserAgentState }) {
+  const inControl = agent.mode === "takeover";
+  const scrolling = useRef(false);
+  const send = (input: BrowserAgentInput) =>
+    window.draggy?.browserAgent.sendInput(input).catch(swallowed("browser", "main already logged the input"));
+
+  return (
+    <div
+      role="img"
+      aria-label={t("browserAgentViewport")}
+      tabIndex={inControl ? 0 : -1}
+      data-agent-viewport
+      onKeyDown={(event) => {
+        if (!inControl) return;
+        const chord = [event.ctrlKey && "Control", event.altKey && "Alt", event.metaKey && "Meta"].filter(Boolean);
+        if (event.key.length === 1 && chord.length === 0) void send({ kind: "type", text: event.key });
+        else if (PRESSED_KEYS.has(event.key) || (event.key.length === 1 && chord.length > 0))
+          void send({ kind: "key", key: [...chord, event.shiftKey && event.key.length > 1 && "Shift", event.key].filter(Boolean).join("+") });
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onWheel={(event) => {
+        if (!inControl || scrolling.current) return;
+        scrolling.current = true;
+        void Promise.resolve(send({ kind: "scroll", dx: event.deltaX, dy: event.deltaY })).finally(() => {
+          scrolling.current = false;
+        });
+      }}
+      className={`absolute inset-0 overflow-auto bg-surface-base shadow-[inset_0_0_0_2px_var(--accent)] outline-none ${inControl ? "cursor-pointer" : ""}`}
+    >
+      {agent.previewDataUrl ? (
+        <img
+          src={agent.previewDataUrl}
+          alt=""
+          draggable={false}
+          onClick={(event) => {
+            if (!inControl) return;
+            const box = event.currentTarget.getBoundingClientRect();
+            if (box.width <= 0 || box.height <= 0) return;
+            event.currentTarget.parentElement?.focus();
+            void send({ kind: "click", x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
+          }}
+          className="block h-auto w-full select-none"
+        />
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+          <Icon name="globe-simple" size={20} className="text-text-tertiary" />
+          <p className="text-[0.8125rem] text-text-secondary">{t("browserAgentWorking")}</p>
+        </div>
+      )}
     </div>
   );
 }

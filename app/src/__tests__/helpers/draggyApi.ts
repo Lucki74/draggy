@@ -275,10 +275,16 @@ export function installFakeDraggyApi(): FakeApi {
         return { success: true };
       },
       onOpen: browserPaneOpen.subscribe,
+      tabs: async () => ({ success: true, tabs: [] }),
+      onTabs: () => () => {},
     },
     browserAgent: {
       stop: async () => ({ success: true }),
       release: async () => ({ success: true }),
+      pause: async () => ({ success: true }),
+      resume: async () => ({ success: true }),
+      takeOver: async () => ({ success: true }),
+      sendInput: async () => ({ success: true }),
       onState: () => () => {},
       onConsent: () => () => {},
       answerConsent: async () => ({ success: true }),

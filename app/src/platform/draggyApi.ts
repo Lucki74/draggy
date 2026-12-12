@@ -401,12 +401,19 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         }),
       setVisible: (visible) => ipc.invoke("browser-pane:visible", Boolean(visible)),
       onOpen: (callback) => subscribe("browser-pane-open", callback),
+      tabs: (action, options) =>
+        ipc.invoke("browser-pane:tab", String(action), { index: options?.index === undefined ? undefined : Number(options.index) }),
+      onTabs: (callback) => subscribe("browser-pane-tabs", callback),
     },
 
-    // The agent drives the Browser pane. The renderer hears which step it is on and can take the pane back.
+    // The agent drives the Browser pane. The renderer hears which step it is on and can pause, take over or stop it.
     browserAgent: {
       stop: () => ipc.invoke("browser-agent:stop"),
       release: () => ipc.invoke("browser-agent:release"),
+      pause: () => ipc.invoke("browser-agent:pause"),
+      resume: () => ipc.invoke("browser-agent:resume"),
+      takeOver: () => ipc.invoke("browser-agent:take-over"),
+      sendInput: (input) => ipc.invoke("browser-agent:input", input),
       onState: (callback) => subscribe("browser-agent-state", callback),
       onConsent: (callback) => subscribe("browser-consent", callback),
       answerConsent: (id, choice) => ipc.invoke("browser-consent:answer", String(id), String(choice)),
