@@ -1,5 +1,5 @@
 // Golden fixtures for the agent state machines: compaction, context breakdown, resume, tool channel, live
-// turns and the task manager. Each case is driven through the TypeScript reference below. core/crates/agent/tests/
+// turns, the task manager and its queue. Each case is driven through the TypeScript reference below. core/crates/agent/tests/
 // agentstate.rs runs the same JSON through the Rust port, so both must agree.
 import fs from "node:fs";
 import path from "node:path";
@@ -63,6 +63,7 @@ import {
 import type { InstalledSkill, LoadedSkill } from "../../types";
 import type { AppSettings, ChatSession, Message, MessageVersion, MetricRow } from "../../types";
 import type { Grant } from "../../agent/permissions";
+import { driveMachine } from "./machineDrivers";
 
 const FIXTURE_DIR = path.resolve(import.meta.dirname, "../../../../shared/fixtures/agentstate");
 
@@ -467,15 +468,22 @@ function projectSession(session: ChatSession) {
   };
 }
 
-async function taskCase(input: Json): Promise<unknown> {
+/** A `turnQueue` case is a task manager case that also pins the queues, the steering notes and what ops returned. */
+async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   const { store, host, recorded, granted } = createHost(
     (input.model ?? null) as string | null,
     (input.workspaceId ?? "default") as string,
     (input.sessions ?? []) as ChatSession[],
   );
+  // The manager reads saved queues when it is made, so a queue left by an earlier case would leak into this one.
+  localStorage.clear();
   const manager = createTaskManager(host);
   const answers: Record<string, unknown> = {};
   const seen: { chatId: string; contents: string[] }[] = [];
+  const returned: unknown[] = [];
+  const steered: { chatId: string; notes: string[] }[] = [];
+  // Queued ids are random, so an op names a queued message by its place in the chat's queue.
+  const queuedId = (op: TaskOp) => manager.queues()[op.chatId as string]?.[op.at as number]?.id ?? "missing";
 
   const turnFor = (chatId: string) => {
     for (let index = pending.length - 1; index >= 0; index--) {
@@ -561,6 +569,42 @@ async function taskCase(input: Json): Promise<unknown> {
       case "stopAll":
         manager.stopAll();
         break;
+      case "forget":
+        manager.forget(op.chatId as string);
+        break;
+      case "enqueue":
+        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never);
+        break;
+      case "editQueued":
+        manager.editQueued(op.chatId as string, queuedId(op), op.content as string);
+        break;
+      case "removeQueued":
+        manager.removeQueued(op.chatId as string, queuedId(op));
+        break;
+      case "moveQueued":
+        manager.moveQueued(op.chatId as string, queuedId(op), op.offset as number);
+        break;
+      case "sendQueuedNow":
+        manager.sendQueuedNow(op.chatId as string, queuedId(op));
+        break;
+      case "sendNow":
+        manager.sendNow(op.chatId as string, op.content as string, op.attachments as never);
+        break;
+      case "steer":
+        manager.steer(op.chatId as string, op.content as string);
+        break;
+      case "unsteer":
+        returned.push(manager.unsteer(op.chatId as string, op.index as number));
+        break;
+      case "takeSteering": {
+        // `oldest` reads through the chat's first turn, which a later send may have replaced.
+        const turn = op.oldest ? pending.find((item) => item.request.chatId === op.chatId) : turnFor(op.chatId as string);
+        steered.push({ chatId: op.chatId as string, notes: turn!.host.takeSteering!() });
+        break;
+      }
+      case "rewindTo":
+        returned.push(manager.rewindTo(op.chatId as string, op.index as number));
+        break;
       default:
         throw new Error(`no task op ${op.op}`);
     }
@@ -570,7 +614,12 @@ async function taskCase(input: Json): Promise<unknown> {
   await flush();
 
   const sessions = [...store.values()].sort((a, b) => a.id.localeCompare(b.id)).map(projectSession);
+  const queues = Object.fromEntries(
+    Object.entries(manager.queues()).map(([chatId, queue]) => [chatId, queue.map(({ content, attachments }) => ({ content, attachments }))]),
+  );
+  const queueState = withQueue ? { queues, steers: manager.pendingSteers(), steered, returned } : {};
   return {
+    ...queueState,
     sessions,
     running: [...manager.running()],
     granted,
@@ -614,10 +663,12 @@ export async function driveCase(area: string, input: Json): Promise<unknown> {
       return asJson(liveTurnCase(input));
     case "taskManager":
       return asJson(await taskCase(input));
+    case "turnQueue":
+      return asJson(await taskCase(input, true));
     case "agentLoop":
       return asJson(loopCase(input));
     default:
-      throw new Error(`no driver for ${area}`);
+      return asJson(await driveMachine(area, input));
   }
 }
 

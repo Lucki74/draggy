@@ -1,0 +1,985 @@
+{
+  "area": "skillDraft",
+  "description": "Skill drafts: when to offer one, what it is built from, and reading the model's draft. Pure functions in src/agent/skillDraft.ts.",
+  "cases": [
+    {
+      "name": "the constants match the reference",
+      "input": {
+        "op": "constants"
+      },
+      "expected": {
+        "SKILL_DRAFT_MIN_TOOL_CALLS": 5,
+        "SKILL_NAME_MAX": 64
+      }
+    },
+    {
+      "name": "no tool calls total zero",
+      "input": {
+        "op": "totalToolCalls"
+      },
+      "expected": 0
+    },
+    {
+      "name": "tool calls are summed",
+      "input": {
+        "op": "totalToolCalls",
+        "toolCalls": {
+          "read_file": 2,
+          "run_command": 3,
+          "edit_file": 0
+        }
+      },
+      "expected": 5
+    },
+    {
+      "name": "offer when suggestions off",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {
+            "skillSuggestions": false
+          },
+          "codeMode": true,
+          "aborted": false,
+          "failed": false,
+          "toolCalls": {
+            "a": 9
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "offer when not in Code",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {},
+          "codeMode": false,
+          "aborted": false,
+          "failed": false,
+          "toolCalls": {
+            "a": 9
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "offer when aborted",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {
+            "skillSuggestions": true
+          },
+          "codeMode": true,
+          "aborted": true,
+          "failed": false,
+          "toolCalls": {
+            "a": 9
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "offer when failed",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {},
+          "codeMode": true,
+          "aborted": false,
+          "failed": true,
+          "toolCalls": {
+            "a": 9
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "offer when four calls",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {},
+          "codeMode": true,
+          "aborted": false,
+          "failed": false,
+          "toolCalls": {
+            "a": 2,
+            "b": 2
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "offer when five calls",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {},
+          "codeMode": true,
+          "aborted": false,
+          "failed": false,
+          "toolCalls": {
+            "a": 2,
+            "b": 3
+          }
+        }
+      },
+      "expected": true
+    },
+    {
+      "name": "offer when no calls recorded",
+      "input": {
+        "op": "shouldOfferSkillDraft",
+        "offer": {
+          "settings": {
+            "skillSuggestions": true
+          },
+          "codeMode": true,
+          "aborted": false,
+          "failed": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "the last real user message is the ask",
+      "input": {
+        "op": "lastAsk",
+        "messages": [
+          {
+            "id": "u5",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "u3",
+            "role": "user",
+            "content": "raw",
+            "textContent": "  shown text  "
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "answer"
+          },
+          {
+            "id": "u11",
+            "role": "user",
+            "content": "Tasks ended",
+            "notice": "tasks_ended"
+          }
+        ]
+      },
+      "expected": "shown text"
+    },
+    {
+      "name": "an empty text content wins over content",
+      "input": {
+        "op": "lastAsk",
+        "messages": [
+          {
+            "id": "u3",
+            "role": "user",
+            "content": "raw",
+            "textContent": ""
+          }
+        ]
+      },
+      "expected": ""
+    },
+    {
+      "name": "a null text content falls back to content",
+      "input": {
+        "op": "lastAsk",
+        "messages": [
+          {
+            "id": "u15",
+            "role": "user",
+            "content": "  from content\n",
+            "textContent": null
+          }
+        ]
+      },
+      "expected": "from content"
+    },
+    {
+      "name": "an empty notice is a real message",
+      "input": {
+        "op": "lastAsk",
+        "messages": [
+          {
+            "id": "u7",
+            "role": "user",
+            "content": "earlier"
+          },
+          {
+            "id": "u4",
+            "role": "user",
+            "content": "kept",
+            "notice": ""
+          }
+        ]
+      },
+      "expected": "kept"
+    },
+    {
+      "name": "no user message is no ask",
+      "input": {
+        "op": "lastAsk",
+        "messages": [
+          {
+            "id": "a",
+            "role": "assistant",
+            "content": "hi"
+          },
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "n",
+            "notice": "hook_note"
+          }
+        ]
+      },
+      "expected": ""
+    },
+    {
+      "name": "no steps is no sequence",
+      "input": {
+        "op": "toolSequence"
+      },
+      "expected": []
+    },
+    {
+      "name": "steps become one line each",
+      "input": {
+        "op": "toolSequence",
+        "steps": [
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "read_file",
+            "content": "src/a.ts"
+          },
+          {
+            "id": "t",
+            "type": "thinking",
+            "content": "no tool"
+          },
+          {
+            "id": "s",
+            "type": "tool_call",
+            "tool": "run_command",
+            "content": "call"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "run_command",
+            "content": "  npm\n\ttest    -- -q \n"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "",
+            "content": "empty tool"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "search",
+            "content": "   "
+          },
+          {
+            "id": "x",
+            "type": "tool_result",
+            "tool": "list_dir"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "write_file",
+            "content": "😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyz-cut-here"
+          }
+        ]
+      },
+      "expected": [
+        "read_file: src/a.ts",
+        "run_command: npm test -- -q",
+        "search",
+        "list_dir",
+        "write_file: 😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxy"
+      ]
+    },
+    {
+      "name": "the sequence stops at 40 lines",
+      "input": {
+        "op": "toolSequence",
+        "steps": [
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_0",
+            "content": "0"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_1",
+            "content": "1"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_2",
+            "content": "2"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_3",
+            "content": "3"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_4",
+            "content": "4"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_5",
+            "content": "5"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_6",
+            "content": "6"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_7",
+            "content": "7"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_8",
+            "content": "8"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_9",
+            "content": "9"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_10",
+            "content": "10"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_11",
+            "content": "11"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_12",
+            "content": "12"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_13",
+            "content": "13"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_14",
+            "content": "14"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_15",
+            "content": "15"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_16",
+            "content": "16"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_17",
+            "content": "17"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_18",
+            "content": "18"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_19",
+            "content": "19"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_20",
+            "content": "20"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_21",
+            "content": "21"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_22",
+            "content": "22"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_23",
+            "content": "23"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_24",
+            "content": "24"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_25",
+            "content": "25"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_26",
+            "content": "26"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_27",
+            "content": "27"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_28",
+            "content": "28"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_29",
+            "content": "29"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_30",
+            "content": "30"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_31",
+            "content": "31"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_32",
+            "content": "32"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_33",
+            "content": "33"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_34",
+            "content": "34"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_35",
+            "content": "35"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_36",
+            "content": "36"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_37",
+            "content": "37"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_38",
+            "content": "38"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_39",
+            "content": "39"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_40",
+            "content": "40"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_41",
+            "content": "41"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_42",
+            "content": "42"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_43",
+            "content": "43"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "tool_44",
+            "content": "44"
+          }
+        ]
+      },
+      "expected": [
+        "tool_0: 0",
+        "tool_1: 1",
+        "tool_2: 2",
+        "tool_3: 3",
+        "tool_4: 4",
+        "tool_5: 5",
+        "tool_6: 6",
+        "tool_7: 7",
+        "tool_8: 8",
+        "tool_9: 9",
+        "tool_10: 10",
+        "tool_11: 11",
+        "tool_12: 12",
+        "tool_13: 13",
+        "tool_14: 14",
+        "tool_15: 15",
+        "tool_16: 16",
+        "tool_17: 17",
+        "tool_18: 18",
+        "tool_19: 19",
+        "tool_20: 20",
+        "tool_21: 21",
+        "tool_22: 22",
+        "tool_23: 23",
+        "tool_24: 24",
+        "tool_25: 25",
+        "tool_26: 26",
+        "tool_27: 27",
+        "tool_28: 28",
+        "tool_29: 29",
+        "tool_30: 30",
+        "tool_31: 31",
+        "tool_32: 32",
+        "tool_33: 33",
+        "tool_34: 34",
+        "tool_35: 35",
+        "tool_36: 36",
+        "tool_37: 37",
+        "tool_38: 38",
+        "tool_39: 39"
+      ]
+    },
+    {
+      "name": "a draft source cuts the ask and lists the tools",
+      "input": {
+        "op": "buildDraftSource",
+        "chatId": "chat-1",
+        "model": "local:qwen",
+        "messages": [
+          {
+            "id": "u1600",
+            "role": "user",
+            "content": "ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask "
+          }
+        ],
+        "steps": [
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "read_file",
+            "content": "a"
+          },
+          {
+            "id": "s",
+            "type": "tool_result",
+            "tool": "edit_file",
+            "content": "b"
+          }
+        ]
+      },
+      "expected": {
+        "chatId": "chat-1",
+        "model": "local:qwen",
+        "ask": "ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ask ",
+        "tools": [
+          "read_file: a",
+          "edit_file: b"
+        ]
+      }
+    },
+    {
+      "name": "a draft source without steps or asks",
+      "input": {
+        "op": "buildDraftSource",
+        "chatId": "c",
+        "model": "m",
+        "messages": []
+      },
+      "expected": {
+        "chatId": "c",
+        "model": "m",
+        "ask": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "draft messages name the ask and tools",
+      "input": {
+        "op": "draftMessages",
+        "source": {
+          "chatId": "c",
+          "model": "m",
+          "ask": "fix the build",
+          "tools": [
+            "read_file: a",
+            "run_command: npm test"
+          ]
+        }
+      },
+      "expected": [
+        {
+          "role": "system",
+          "content": "You write reusable skills for a coding assistant. A skill is a SKILL.md file. Reply with the file only, no code fence and no commentary.\nFormat:\n---\nname: short-lowercase-hyphenated-name\ndescription: One sentence saying what it does and when to use it.\n---\n\n## When to use\n...\n\n## Steps\n1. ...\n\nGeneralise: describe the method, not this one task's file names or values."
+        },
+        {
+          "role": "user",
+          "content": "The user asked:\nfix the build\n\nThe assistant then used these tools, in order:\nread_file: a\nrun_command: npm test\n\nWrite the skill that would let it do this kind of task again."
+        }
+      ]
+    },
+    {
+      "name": "draft messages fill in an unknown ask and no tools",
+      "input": {
+        "op": "draftMessages",
+        "source": {
+          "chatId": "c",
+          "model": "m",
+          "ask": "",
+          "tools": []
+        }
+      },
+      "expected": [
+        {
+          "role": "system",
+          "content": "You write reusable skills for a coding assistant. A skill is a SKILL.md file. Reply with the file only, no code fence and no commentary.\nFormat:\n---\nname: short-lowercase-hyphenated-name\ndescription: One sentence saying what it does and when to use it.\n---\n\n## When to use\n...\n\n## Steps\n1. ...\n\nGeneralise: describe the method, not this one task's file names or values."
+        },
+        {
+          "role": "user",
+          "content": "The user asked:\n(unknown)\n\nThe assistant then used these tools, in order:\n(none recorded)\n\nWrite the skill that would let it do this kind of task again."
+        }
+      ]
+    },
+    {
+      "name": "slug 0",
+      "input": {
+        "op": "slugify",
+        "text": "My Cool Skill!"
+      },
+      "expected": "my-cool-skill"
+    },
+    {
+      "name": "slug 1",
+      "input": {
+        "op": "slugify",
+        "text": "--Hello__World--"
+      },
+      "expected": "hello-world"
+    },
+    {
+      "name": "slug 2",
+      "input": {
+        "op": "slugify",
+        "text": "Kube Deploy"
+      },
+      "expected": "kube-deploy"
+    },
+    {
+      "name": "slug 3",
+      "input": {
+        "op": "slugify",
+        "text": "Ünïcode names"
+      },
+      "expected": "n-code-names"
+    },
+    {
+      "name": "slug 4",
+      "input": {
+        "op": "slugify",
+        "text": "!!!"
+      },
+      "expected": ""
+    },
+    {
+      "name": "slug 5",
+      "input": {
+        "op": "slugify",
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b"
+      },
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "slug 6",
+      "input": {
+        "op": "slugify",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "slug 7",
+      "input": {
+        "op": "slugify",
+        "text": "Release-Notes 2.0"
+      },
+      "expected": "release-notes-2-0"
+    },
+    {
+      "name": "a plain draft parses",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: run-tests\ndescription: Runs the tests.\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "run-tests",
+        "description": "Runs the tests.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a think block is dropped",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "<think>plan\n---\nname: wrong\n---</think>\n---\nname: right\ndescription: The right one.\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "right",
+        "description": "The right one.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "an unclosed think block drops the rest",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: kept\ndescription: Kept.\n---\n\n## Steps\n1. Do it.\n<THINK>more thoughts"
+      },
+      "expected": {
+        "name": "kept",
+        "description": "Kept.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "an upper-case think block is dropped",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "<THINK>x</Think>---\nname: upper\ndescription: Upper.\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "upper",
+        "description": "Upper.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a fenced draft with CRLF parses",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "```Markdown\r\n---\r\nname: Fenced Skill\r\ndescription: From a fence.\r\n---\r\n\r\n## Steps\r\n1. Go.\r\n```"
+      },
+      "expected": {
+        "name": "fenced-skill",
+        "description": "From a fence.",
+        "body": "## Steps\n1. Go."
+      }
+    },
+    {
+      "name": "quoted fields lose their quotes",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: \"Quoted Name\"\ndescription: 'Says   what\tit does.'\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "quoted-name",
+        "description": "Says what it does.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a lone quote reads as empty",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: n\ndescription: \"\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": null
+    },
+    {
+      "name": "only one quote is taken from each end",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: n\ndescription: \"'nested'\"\"\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "n",
+        "description": "'nested'\"",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a quote in the middle stays",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: n\ndescription: it's \"fine\"\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "n",
+        "description": "it's \"fine",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "keys are case-insensitive and need the line start",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nusername: no\n  name: indented\nNAME:   Shout\nDescription:\tTabbed.\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "shout",
+        "description": "Tabbed.",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a carriage return splits frontmatter lines",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: first\rdescription: second other: x\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": {
+        "name": "first",
+        "description": "second",
+        "body": "## Steps\n1. Do it."
+      }
+    },
+    {
+      "name": "a missing description is no draft",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: only-name\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": null
+    },
+    {
+      "name": "a name that slugs to nothing is no draft",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: !!!\ndescription: d\n---\n\n## Steps\n1. Do it."
+      },
+      "expected": null
+    },
+    {
+      "name": "an empty body is no draft",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: n\ndescription: d\n---\n   \n"
+      },
+      "expected": null
+    },
+    {
+      "name": "no frontmatter is no draft",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "name: n\ndescription: d\n\nbody"
+      },
+      "expected": null
+    },
+    {
+      "name": "the body may hold another rule line",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "---\nname: n\ndescription: d\n---\nintro\n---\nmore"
+      },
+      "expected": {
+        "name": "n",
+        "description": "d",
+        "body": "intro\n---\nmore"
+      }
+    },
+    {
+      "name": "text after a fence is not unwrapped",
+      "input": {
+        "op": "parseSkillDraft",
+        "raw": "```\n---\nname: n\ndescription: d\n---\n\n## Steps\n1. Do it.\n```\ntrailing"
+      },
+      "expected": null
+    }
+  ]
+}

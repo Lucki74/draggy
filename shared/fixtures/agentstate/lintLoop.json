@@ -1,0 +1,1169 @@
+{
+  "area": "lintLoop",
+  "description": "Lint loop: detected checks, confirmation, exit codes and failure reports. Pure functions in src/agent/lintLoop.ts.",
+  "cases": [
+    {
+      "name": "the constants match the reference",
+      "input": {
+        "op": "constants"
+      },
+      "expected": {
+        "DEFAULT_RETRY_CAP": 2,
+        "CHECK_TIMEOUT_SECONDS": 300
+      }
+    },
+    {
+      "name": "digest 0 is FNV-1a over UTF-16 units",
+      "input": {
+        "op": "digest",
+        "text": ""
+      },
+      "expected": "811c9dc5"
+    },
+    {
+      "name": "digest 1 is FNV-1a over UTF-16 units",
+      "input": {
+        "op": "digest",
+        "text": "a"
+      },
+      "expected": "e40c292c"
+    },
+    {
+      "name": "digest 2 is FNV-1a over UTF-16 units",
+      "input": {
+        "op": "digest",
+        "text": "hello world"
+      },
+      "expected": "d58b3fa7"
+    },
+    {
+      "name": "digest 3 is FNV-1a over UTF-16 units",
+      "input": {
+        "op": "digest",
+        "text": "😀é中"
+      },
+      "expected": "c8f5b0ea"
+    },
+    {
+      "name": "digest 4 is FNV-1a over UTF-16 units",
+      "input": {
+        "op": "digest",
+        "text": "[package]\nname = \"demo\"\n"
+      },
+      "expected": "811722c8"
+    },
+    {
+      "name": "no manifests mean no checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {}
+      },
+      "expected": []
+    },
+    {
+      "name": "npm scripts carry their pre and post scripts in the body",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": "{\"name\":\"demo\",\"scripts\":{\"prelint\":\"echo pre\",\"lint\":\"eslint .\",\"postlint\":\"echo post\",\"typecheck\":\"tsc -b\",\"test\":\"vitest run\",\"posttest\":\"echo done\"}}"
+        }
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "echo pre\neslint .\necho post"
+        },
+        {
+          "id": "typecheck",
+          "command": "npm run typecheck",
+          "body": "\ntsc -b\n"
+        },
+        {
+          "id": "test",
+          "command": "npm test -- -q",
+          "body": "\nvitest run\necho done"
+        }
+      ]
+    },
+    {
+      "name": "an empty or non-string script is not a check",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": "{\"name\":\"demo\",\"scripts\":{\"lint\":\"\",\"typecheck\":5,\"test\":\"vitest\"}}"
+        }
+      },
+      "expected": [
+        {
+          "id": "test",
+          "command": "npm test -- -q",
+          "body": "\nvitest\n"
+        }
+      ]
+    },
+    {
+      "name": "an unreadable package.json gives no npm checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": "{ not json"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a null package.json gives no npm checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": "null"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "scripts that are a string give no npm checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": "{\"scripts\":\"lint\"}"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "an empty package.json gives no npm checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "package.json": ""
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "an empty Cargo.toml still means clippy and cargo test",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "Cargo.toml": ""
+        }
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "cargo clippy --all-targets -- -D warnings",
+          "body": "Cargo.toml 811c9dc5"
+        },
+        {
+          "id": "test",
+          "command": "cargo test -q",
+          "body": "Cargo.toml 811c9dc5"
+        }
+      ]
+    },
+    {
+      "name": "pyproject with ruff and pytest sections",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "pyproject.toml": "[project]\nname = \"demo\"\n[tool.ruff.lint]\nselect = [\"E\"]\n[tool.pytest.ini_options]\n"
+        }
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "ruff check .",
+          "body": "pyproject.toml 6702e49d"
+        },
+        {
+          "id": "test",
+          "command": "pytest -q --tb=line",
+          "body": "pyproject.toml 6702e49d"
+        }
+      ]
+    },
+    {
+      "name": "pyproject without ruff or pytest has no checks",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "pyproject.toml": "[project]\nname = \"demo\"\n[tool.black]\n"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "pyproject with only pytest",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "pyproject.toml": "[tool.pytest]\n"
+        }
+      },
+      "expected": [
+        {
+          "id": "test",
+          "command": "pytest -q --tb=line",
+          "body": "pyproject.toml d7af34ca"
+        }
+      ]
+    },
+    {
+      "name": "every manifest together keeps npm, then cargo, then python order with no duplicate command",
+      "input": {
+        "op": "detectChecks",
+        "files": {
+          "pyproject.toml": "[tool.ruff]\n[tool.pytest]\n",
+          "Cargo.toml": "[workspace]\n",
+          "package.json": "{\"name\":\"demo\",\"scripts\":{\"lint\":\"eslint .\",\"test\":\"vitest\"}}",
+          "README.md": "ignored"
+        }
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "\neslint .\n"
+        },
+        {
+          "id": "test",
+          "command": "npm test -- -q",
+          "body": "\nvitest\n"
+        },
+        {
+          "id": "lint",
+          "command": "cargo clippy --all-targets -- -D warnings",
+          "body": "Cargo.toml 3ffb1ff8"
+        },
+        {
+          "id": "test",
+          "command": "cargo test -q",
+          "body": "Cargo.toml 3ffb1ff8"
+        },
+        {
+          "id": "lint",
+          "command": "ruff check .",
+          "body": "pyproject.toml ed104bff"
+        },
+        {
+          "id": "test",
+          "command": "pytest -q --tb=line",
+          "body": "pyproject.toml ed104bff"
+        }
+      ]
+    },
+    {
+      "name": "checks are off without a config",
+      "input": {
+        "op": "runnableChecks",
+        "detected": [
+          {
+            "id": "test",
+            "command": "cargo test -q",
+            "body": "Cargo.toml 1"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "checks are off when the loop is disabled",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": false,
+          "confirmed": [
+            {
+              "id": "test",
+              "command": "cargo test -q",
+              "body": "Cargo.toml 1"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "test",
+            "command": "cargo test -q",
+            "body": "Cargo.toml 1"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "nothing detected runs nothing",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": []
+        },
+        "detected": []
+      },
+      "expected": []
+    },
+    {
+      "name": "the confirmed list runs",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": [
+            {
+              "id": "lint",
+              "command": "npm run lint",
+              "body": "\neslint .\n"
+            },
+            {
+              "id": "test",
+              "command": "cargo test -q",
+              "body": "Cargo.toml 1"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": "\neslint .\n"
+          },
+          {
+            "id": "test",
+            "command": "cargo test -q",
+            "body": "Cargo.toml 1"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "\neslint .\n"
+        },
+        {
+          "id": "test",
+          "command": "cargo test -q",
+          "body": "Cargo.toml 1"
+        }
+      ]
+    },
+    {
+      "name": "a changed body voids the confirmation",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": [
+            {
+              "id": "lint",
+              "command": "npm run lint",
+              "body": "\neslint .\n"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": "\neslint . --fix\n"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "a missing body equals an empty one",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": [
+            {
+              "id": "lint",
+              "command": "npm run lint"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": ""
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "a reordered list voids the confirmation",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": [
+            {
+              "id": "test",
+              "command": "cargo test -q",
+              "body": "b"
+            },
+            {
+              "id": "lint",
+              "command": "npm run lint",
+              "body": "a"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": "a"
+          },
+          {
+            "id": "test",
+            "command": "cargo test -q",
+            "body": "b"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "the id does not take part in the confirmation",
+      "input": {
+        "op": "runnableChecks",
+        "config": {
+          "enabled": true,
+          "confirmed": [
+            {
+              "id": "test",
+              "command": "npm run lint",
+              "body": "a"
+            }
+          ]
+        },
+        "detected": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": "a"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "a"
+        }
+      ]
+    },
+    {
+      "name": "background task id 0",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "Still running after 300s. Moved to the background as task abc123. Stop it with stop_task."
+      },
+      "expected": "abc123"
+    },
+    {
+      "name": "background task id 1",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "Moved to the background as task abc.def. More text"
+      },
+      "expected": "abc.def"
+    },
+    {
+      "name": "background task id 2",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "Background task x1."
+      },
+      "expected": "x1"
+    },
+    {
+      "name": "background task id 3",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "multitask abc. here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 4",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "_task abc. here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 5",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "(task abc.\nnext"
+      },
+      "expected": "abc"
+    },
+    {
+      "name": "background task id 6",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "task . here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 7",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "task a.b"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 8",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "Task abc. here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 9",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "task  abc. here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 10",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "task a b. here"
+      },
+      "expected": null
+    },
+    {
+      "name": "background task id 11",
+      "input": {
+        "op": "backgroundTaskId",
+        "result": "task q. next"
+      },
+      "expected": "q"
+    },
+    {
+      "name": "an exit line gives the exit code",
+      "input": {
+        "op": "outcomeOf",
+        "check": {
+          "id": "test",
+          "command": "cargo test -q"
+        },
+        "result": "TOOL RESULT (run_command): Exit code 0.\nok",
+        "body": "ok"
+      },
+      "expected": {
+        "check": {
+          "id": "test",
+          "command": "cargo test -q"
+        },
+        "exitCode": 0,
+        "output": "ok"
+      }
+    },
+    {
+      "name": "a failing exit keeps the body",
+      "input": {
+        "op": "outcomeOf",
+        "check": {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "x"
+        },
+        "result": "TOOL RESULT (run_command): Exit code 1.\nbad",
+        "body": "bad"
+      },
+      "expected": {
+        "check": {
+          "id": "lint",
+          "command": "npm run lint",
+          "body": "x"
+        },
+        "exitCode": 1,
+        "output": "bad"
+      }
+    },
+    {
+      "name": "no exit line is a failure",
+      "input": {
+        "op": "outcomeOf",
+        "check": {
+          "id": "test",
+          "command": "pytest -q --tb=line"
+        },
+        "result": "Still running after 300s. Moved to the background as task t1.",
+        "body": "partial"
+      },
+      "expected": {
+        "check": {
+          "id": "test",
+          "command": "pytest -q --tb=line"
+        },
+        "exitCode": -1,
+        "output": "Did not finish with an exit code.\npartial"
+      }
+    },
+    {
+      "name": "short output is kept whole",
+      "input": {
+        "op": "trimFailure",
+        "output": "short"
+      },
+      "expected": "short"
+    },
+    {
+      "name": "output at the limit is kept whole",
+      "input": {
+        "op": "trimFailure",
+        "output": "abcdefghij",
+        "max": 10
+      },
+      "expected": "abcdefghij"
+    },
+    {
+      "name": "longer output keeps its tail",
+      "input": {
+        "op": "trimFailure",
+        "output": "abcdefghijk",
+        "max": 10
+      },
+      "expected": "...bcdefghijk"
+    },
+    {
+      "name": "the tail counts UTF-16 units",
+      "input": {
+        "op": "trimFailure",
+        "output": "é中😀xyz",
+        "max": 5
+      },
+      "expected": "...😀xyz"
+    },
+    {
+      "name": "the default limit is 4000",
+      "input": {
+        "op": "trimFailure",
+        "output": {
+          "$text": [
+            "HEAD",
+            [
+              "0123456789",
+              500
+            ]
+          ]
+        }
+      },
+      "expected": "...0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    },
+    {
+      "name": "all passing is no report",
+      "input": {
+        "op": "failureReport",
+        "outcomes": [
+          {
+            "check": {
+              "id": "lint",
+              "command": "npm run lint"
+            },
+            "exitCode": 0,
+            "output": "fine"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "no outcomes is no report",
+      "input": {
+        "op": "failureReport",
+        "outcomes": []
+      },
+      "expected": null
+    },
+    {
+      "name": "failures are joined and stripped of ANSI",
+      "input": {
+        "op": "failureReport",
+        "outcomes": [
+          {
+            "check": {
+              "id": "lint",
+              "command": "npm run lint"
+            },
+            "exitCode": 1,
+            "output": "\u001b[31merror\u001b[0m: bad thing\n\u001b[1m2 problems\u001b[22m"
+          },
+          {
+            "check": {
+              "id": "typecheck",
+              "command": "npm run typecheck"
+            },
+            "exitCode": 0,
+            "output": "ok"
+          },
+          {
+            "check": {
+              "id": "test",
+              "command": "cargo test -q"
+            },
+            "exitCode": -1,
+            "output": "Did not finish with an exit code.\nrunning"
+          }
+        ]
+      },
+      "expected": "npm run lint exited 1:\nerror: bad thing\n2 problems\n\ncargo test -q exited -1:\nDid not finish with an exit code.\nrunning"
+    },
+    {
+      "name": "a long failure keeps its last 4000 units",
+      "input": {
+        "op": "failureReport",
+        "outcomes": [
+          {
+            "check": {
+              "id": "test",
+              "command": "npm test -- -q"
+            },
+            "exitCode": 2,
+            "output": {
+              "$text": [
+                "START",
+                [
+                  "line of output\n",
+                  400
+                ],
+                "END"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "npm test -- -q exited 2:\n...output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nline of output\nEND"
+    },
+    {
+      "name": "raw output is cut to 200000 units before ANSI is stripped",
+      "input": {
+        "op": "failureReport",
+        "outcomes": [
+          {
+            "check": {
+              "id": "test",
+              "command": "cargo test -q"
+            },
+            "exitCode": 101,
+            "output": {
+              "$text": [
+                "KEE",
+                [
+                  "\u001b[0m",
+                  50000
+                ],
+                "tail"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "cargo test -q exited 101:\ntail"
+    },
+    {
+      "name": "a pass is a pass",
+      "input": {
+        "op": "nextStep",
+        "passed": true,
+        "attempt": 5
+      },
+      "expected": "pass"
+    },
+    {
+      "name": "the first failure retries",
+      "input": {
+        "op": "nextStep",
+        "passed": false,
+        "attempt": 1
+      },
+      "expected": "retry"
+    },
+    {
+      "name": "the default cap stops at the second failure",
+      "input": {
+        "op": "nextStep",
+        "passed": false,
+        "attempt": 2
+      },
+      "expected": "stop"
+    },
+    {
+      "name": "a higher cap retries longer",
+      "input": {
+        "op": "nextStep",
+        "passed": false,
+        "attempt": 3,
+        "cap": 5
+      },
+      "expected": "retry"
+    },
+    {
+      "name": "a cap of zero stops at once",
+      "input": {
+        "op": "nextStep",
+        "passed": false,
+        "attempt": 0,
+        "cap": 0
+      },
+      "expected": "stop"
+    },
+    {
+      "name": "malformed config 0 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": null
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 1 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 2 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": "on"
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 3 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": true
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 4 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": []
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 5 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": {}
+      },
+      "expected": null
+    },
+    {
+      "name": "malformed config 6 reads as none",
+      "input": {
+        "op": "readLintConfig",
+        "value": {
+          "enabled": "yes"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "an enabled config without a list confirms nothing",
+      "input": {
+        "op": "readLintConfig",
+        "value": {
+          "enabled": true
+        }
+      },
+      "expected": {
+        "enabled": true,
+        "confirmed": []
+      }
+    },
+    {
+      "name": "a config keeps only well-formed confirmed checks",
+      "input": {
+        "op": "readLintConfig",
+        "value": {
+          "enabled": false,
+          "extra": 1,
+          "confirmed": [
+            {
+              "id": "lint",
+              "command": "npm run lint",
+              "body": "eslint"
+            },
+            {
+              "id": "bogus",
+              "command": "x"
+            },
+            {
+              "id": "lint"
+            },
+            null,
+            "text",
+            [
+              1
+            ],
+            {
+              "id": "test",
+              "command": "pytest",
+              "body": 5
+            },
+            {
+              "id": "typecheck",
+              "command": "tsc",
+              "body": "",
+              "other": true
+            }
+          ]
+        }
+      },
+      "expected": {
+        "enabled": false,
+        "confirmed": [
+          {
+            "id": "lint",
+            "command": "npm run lint",
+            "body": "eslint"
+          },
+          {
+            "id": "test",
+            "command": "pytest"
+          },
+          {
+            "id": "typecheck",
+            "command": "tsc",
+            "body": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "a confirmed value that is not a list confirms nothing",
+      "input": {
+        "op": "readLintConfig",
+        "value": {
+          "enabled": true,
+          "confirmed": {
+            "id": "lint",
+            "command": "x"
+          }
+        }
+      },
+      "expected": {
+        "enabled": true,
+        "confirmed": []
+      }
+    },
+    {
+      "name": "ANSI colors and cursor codes are removed",
+      "input": {
+        "op": "stripAnsi",
+        "text": "\u001b[1;31mred\u001b[0m \u001b[?25lhidden\u001b[?25h \u001b[2K\u001b[1Gline \u001b[ \u001b]0;title\u0007 \u001b[38;5;208mx"
+      },
+      "expected": "red hidden line \u001b[ \u001b]0;title\u0007 x"
+    },
+    {
+      "name": "text without escapes is unchanged",
+      "input": {
+        "op": "stripAnsi",
+        "text": "plain [31m text"
+      },
+      "expected": "plain [31m text"
+    },
+    {
+      "name": "exit code 0",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code 0.\nout"
+      },
+      "expected": 0
+    },
+    {
+      "name": "exit code 1",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code -3."
+      },
+      "expected": -3
+    },
+    {
+      "name": "exit code 2",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code 12.5."
+      },
+      "expected": 12
+    },
+    {
+      "name": "exit code 3",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code 007."
+      },
+      "expected": 7
+    },
+    {
+      "name": "exit code 4",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code 1"
+      },
+      "expected": null
+    },
+    {
+      "name": "exit code 5",
+      "input": {
+        "op": "parseExitCode",
+        "result": " TOOL RESULT (run_command): Exit code 1."
+      },
+      "expected": null
+    },
+    {
+      "name": "exit code 6",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (run_command): Exit code abc."
+      },
+      "expected": null
+    },
+    {
+      "name": "exit code 7",
+      "input": {
+        "op": "parseExitCode",
+        "result": "TOOL RESULT (read_file): Exit code 1."
+      },
+      "expected": null
+    },
+    {
+      "name": "a run_command answer is not a refusal",
+      "input": {
+        "op": "isRefusedResult",
+        "result": "TOOL RESULT (run_command): Exit code 1."
+      },
+      "expected": false
+    },
+    {
+      "name": "anything else is a refusal",
+      "input": {
+        "op": "isRefusedResult",
+        "result": "The user denied this command."
+      },
+      "expected": true
+    },
+    {
+      "name": "successful edit 0",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "edit_file",
+        "result": "TOOL RESULT (edit_file): Edited a.ts"
+      },
+      "expected": true
+    },
+    {
+      "name": "successful edit 1",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "write_file",
+        "result": "TOOL RESULT (write_file): Wrote 3 lines"
+      },
+      "expected": true
+    },
+    {
+      "name": "successful edit 2",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "create_file",
+        "result": "TOOL RESULT (create_file): Created b.ts"
+      },
+      "expected": true
+    },
+    {
+      "name": "successful edit 3",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "edit_file",
+        "result": "TOOL RESULT (edit_file): Could not find the text"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 4",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "write_file",
+        "result": "TOOL RESULT (write_file): Failed to write"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 5",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "create_file",
+        "result": "TOOL RESULT (create_file): Error: exists"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 6",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "edit_file",
+        "result": "TOOL RESULT (edit_file): Errors fixed"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 7",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "edit_file",
+        "result": "TOOL RESULT (write_file): Wrote"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 8",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "read_file",
+        "result": "TOOL RESULT (read_file): contents"
+      },
+      "expected": false
+    },
+    {
+      "name": "successful edit 9",
+      "input": {
+        "op": "isSuccessfulEdit",
+        "name": "edit_file",
+        "result": "TOOL RESULT (edit_file):Edited"
+      },
+      "expected": false
+    }
+  ]
+}

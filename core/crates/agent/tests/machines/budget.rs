@@ -1,0 +1,84 @@
+//! The spend cap: `budgetGuard` cases through `draggy_agent::budget`. A case's `utcOffsetMinutes` sets the zone
+//! the day and month start in, as the TypeScript driver sets `TZ`.
+
+use draggy_agent::budget::{
+    BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO, BudgetPeriod, BudgetSettings, BudgetSources,
+    BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop, check_budget,
+    spend_since,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+fn field<T: DeserializeOwned + Default>(input: &Value, name: &str) -> T {
+    match input.get(name) {
+        None | Some(Value::Null) => T::default(),
+        Some(value) => serde_json::from_value(value.clone())
+            .unwrap_or_else(|error| panic!("bad {name}: {error}")),
+    }
+}
+
+/// Whole cents as en-US writes US dollars: "$1,600.25". The fixture keeps every amount to whole cents.
+fn dollars(micros: f64) -> String {
+    let cents = (micros / 10_000.0).round() as i64;
+    let whole = (cents / 100).to_string();
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("${grouped}.{:02}", cents % 100)
+}
+
+fn micros(amount: f64) -> String {
+    format!("{} micros", draggy_agent::json::stringify(&json!(amount)))
+}
+
+pub fn drive(input: &Value) -> Value {
+    let now = input["now"].as_f64().unwrap_or(0.0);
+    let offset = input["utcOffsetMinutes"].as_i64().unwrap_or(0) as i32;
+    let starts = PeriodStarts::fixed_offset(now, offset);
+    let rows: Vec<SpendRow> = field(input, "rows");
+    let budgets: Option<BudgetSettings> = field(input, "budgets");
+    match input["op"].as_str().unwrap_or_default() {
+        "constants" => json!({
+            "BUDGET_WARN_RATIO": BUDGET_WARN_RATIO,
+            "BUDGET_ERROR_PREFIX": BUDGET_ERROR_PREFIX,
+        }),
+        "periodStart" => match field::<Option<BudgetPeriod>>(input, "period") {
+            Some(BudgetPeriod::Daily) => json!(starts.daily),
+            _ => json!(starts.monthly),
+        },
+        "spendSince" => {
+            let provider: Option<String> = field(input, "providerId");
+            let since = input["since"].as_f64().unwrap_or(0.0);
+            json!(spend_since(&rows, since, provider.as_deref()))
+        }
+        "checkBudget" => {
+            let provider: Option<String> = field(input, "providerId");
+            let status = check_budget(&rows, budgets.as_ref(), provider.as_deref(), starts);
+            serde_json::to_value(status).unwrap_or_default()
+        }
+        "budgetMessage" => {
+            let status: BudgetStatus = serde_json::from_value(input["status"].clone())
+                .unwrap_or_else(|error| panic!("bad status: {error}"));
+            let label: Option<String> = field(input, "providerLabel");
+            json!(budget_message(&status, &micros, label.as_deref()))
+        }
+        "budgetStop" => {
+            let running: Vec<RunningSpend> = field(input, "running");
+            let instances = field::<Vec<_>>(input, "instances");
+            let sources = BudgetSources {
+                rows: &rows,
+                instances: &instances,
+                now,
+                starts,
+                money: &dollars,
+            };
+            let model = input["model"].as_str().unwrap_or_default();
+            json!(budget_stop(model, budgets.as_ref(), &running, &sources))
+        }
+        other => panic!("no budget case for {other}"),
+    }
+}
