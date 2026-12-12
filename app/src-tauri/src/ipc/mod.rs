@@ -54,7 +54,7 @@ mod splash;
 mod staging;
 mod storage;
 pub(crate) mod telegram;
-mod terminals;
+pub(crate) mod terminals;
 mod tier;
 mod tts;
 pub mod updater;

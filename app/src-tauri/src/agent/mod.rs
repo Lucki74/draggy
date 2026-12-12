@@ -2,6 +2,7 @@
 //! on the model, the user and the tools; `Runs` starts, tracks and stops them.
 
 pub mod browser;
+pub mod commands;
 pub mod engine;
 pub mod events;
 pub mod host;

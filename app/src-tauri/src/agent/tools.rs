@@ -41,6 +41,8 @@ pub struct ToolSetup {
     pub browser_actions: bool,
     /// The model can read pictures.
     pub vision: bool,
+    /// Where commands run.
+    pub commands: super::commands::CommandPlace,
     /// Nobody is there to answer questions.
     pub unattended: bool,
 }
@@ -117,7 +119,15 @@ pub fn app_registry(
             .with_group(FilesGroup::new(workspace.clone()).with_editor(Some(Box::new(files))))
             .with_group(GitGroup::new(workspace));
     }
-    registry.with_text(text)
+    // Last, so MCP tool names are chosen around every built-in one.
+    super::commands::with_command_tools(
+        registry,
+        app,
+        run,
+        setup.project_root.as_deref(),
+        setup.commands,
+    )
+    .with_text(text)
 }
 
 /// The app's skill library, the user's skills and the project's `.draggy/skills`, with the user's switches.
