@@ -1,0 +1,29 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "update_plan",
+      "description": "Write or update the plan for this task. Send the whole list every time, one step per line, each marked [ ] for still to do, [>] for the one you are on, and [x] for done. Use it for work that takes several steps, and call it again as you finish each one.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "string",
+            "description": "The whole plan, one step per line, for example: [x] Read the config\\n[>] Change the port\\n[ ] Run the tests"
+          }
+        },
+        "required": [
+          "steps"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

@@ -1,0 +1,115 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "video_info",
+      "description": "Read a video's details and timeline: one line per stretch where the picture stays the same or moves. Text only, no frames. Call this first, then look at a narrow range with video_view.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string",
+            "description": "The video's ID from the chat, such as v1."
+          },
+          "start": {
+            "type": "string",
+            "description": "Optional. Where the timeline starts, in seconds or mm:ss."
+          },
+          "end": {
+            "type": "string",
+            "description": "Optional. Where the timeline ends, in seconds or mm:ss."
+          }
+        },
+        "required": [
+          "video"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "video_view",
+      "description": "Look at a range of a video. One frame is shown per distinct stretch, so a still screen costs one frame however long it lasts. The frames follow the result. Keep the range narrow to see detail.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string",
+            "description": "The video's ID from the chat, such as v1."
+          },
+          "start": {
+            "type": "string",
+            "description": "Where to start, in seconds or mm:ss. Defaults to the beginning."
+          },
+          "end": {
+            "type": "string",
+            "description": "Where to stop, in seconds or mm:ss. Defaults to the end."
+          },
+          "max_frames": {
+            "type": "integer",
+            "description": "At most this many frames, 1 to 12. Defaults to 8."
+          },
+          "grid": {
+            "type": "boolean",
+            "description": "Send the frames as one contact sheet instead of separate images."
+          }
+        },
+        "required": [
+          "video"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "video_frame",
+      "description": "Look at one exact frame of a video at full detail, by time or by frame number. Give one of the two.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string",
+            "description": "The video's ID from the chat, such as v1."
+          },
+          "time": {
+            "type": "string",
+            "description": "The moment to show, in seconds or mm:ss."
+          },
+          "frame": {
+            "type": "integer",
+            "description": "The frame number to show, counting from 0."
+          }
+        },
+        "required": [
+          "video"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

@@ -601,6 +601,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-agent-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "draggy-agent",
+ "draggy-documents",
+ "draggy-media",
+ "draggy-storage",
+ "draggy-tools",
+ "draggy-web",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "draggy-api"
 version = "0.1.0"
 dependencies = [
