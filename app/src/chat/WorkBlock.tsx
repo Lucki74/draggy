@@ -617,8 +617,8 @@ export function WorkBlock({
       verb={verb}
       target={target}
       mono={mono}
-      meta={failed ? (view?.result ?? t("stepFailed")) : view?.result}
-      failed={failed}
+      meta={failed ? undefined : view?.result}
+      reason={failed ? (view?.result ?? t("stepFailed")) : undefined}
       active={isActive}
       open={open}
       onToggle={hasDetails ? () => setClicked(!open) : undefined}

@@ -7,7 +7,10 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
+import { stepView } from "../chat/stepView";
+import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
+import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
 
 const ALL_ON: ToolEnvironment = {
   webMode: "on",
@@ -62,6 +65,52 @@ describe("browser tool failures", () => {
 
     expect(result).toContain("No element has that index.");
     expect(result).toContain("Call browser_get_elements again.");
+  });
+
+  it("builds each browser step from the pane's reply as the shared fixture says", async () => {
+    const args: Record<string, Record<string, unknown>> = {
+      browser_navigate: { url: "https://example.org" },
+      browser_click: { index: 3 },
+      browser_type: { index: 1, text: "x" },
+      browser_press_key: { key: "Enter" },
+      browser_hover: { ref: "e1" },
+      browser_drag: { from: "e1", to: "e2" },
+      browser_select_option: { ref: "e1", label: "A" },
+      browser_history: { action: "back" },
+      browser_tabs: { action: "list" },
+      browser_dialog: { action: "accept" },
+    };
+    const methods = ["Navigate", "GetText", "GetElements", "Snapshot", "Screenshot", "Click", "Type", "PressKey", "Hover", "Drag", "Scroll", "SelectOption", "Wait", "History", "Tabs", "Trace", "Dialog"];
+    for (const { name, input, expected } of browserSteps.cases) {
+      stubBrowser(Object.fromEntries(methods.map((method) => [`browser${method}`, vi.fn().mockResolvedValue(input.reply)])));
+      for (const [tool, fields] of Object.entries(expected)) {
+        const { context, steps } = harness();
+        const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
+        await runTool(tool, args[tool] ?? {}, vision, { ...ALL_ON, browserActions: true });
+        expect(steps, `${name}: ${tool}`).toHaveLength(1);
+        expect(steps[0], `${name}: ${tool}`).toMatchObject(fields);
+      }
+    }
+  });
+
+  it("counts a screenshot of a page as reading that site, not a file", async () => {
+    stubBrowser({ browserScreenshot: vi.fn().mockResolvedValue({ ok: true, data: "x", width: 1, height: 1, url: "https://example.org/" }) });
+    const { context, steps } = harness();
+    await runTool("browser_screenshot", {}, { ...context, vision: true, attachImage: () => true } as ToolContext, ALL_ON);
+    expect(summarizeWork(steps, "en", (key) => key).text).toBe("workReadSite");
+  });
+
+  it("shows why a browser step failed and counts it as failed, not as a file read", async () => {
+    stubBrowser({ browserNavigate: vi.fn().mockResolvedValue(failure), browserScreenshot: vi.fn().mockResolvedValue(failure) });
+    const { context, steps } = harness();
+    const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
+    await runTool("browser_navigate", { url: "https://example.org/a/long/path" }, vision, ALL_ON);
+    await runTool("browser_screenshot", {}, vision, ALL_ON);
+    expect(steps.map((step) => stepView(step))).toEqual([
+      { name: "navigatingTo", args: [["url", "example.org"]], result: "No element has that index." },
+      { name: "readingPage", args: [], result: "No element has that index." },
+    ]);
+    expect(summarizeWork(steps, "en", (key) => key)).toEqual({ text: "workFailed_other", failed: 2 });
   });
 
   it("tells the model the user closed the browser, in the words main sends", async () => {
