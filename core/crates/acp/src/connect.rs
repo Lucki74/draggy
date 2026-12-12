@@ -427,7 +427,8 @@ pub fn list_models(base_url: &str, key: &str) -> Listing {
     }
     let response = match request.send() {
         Ok(response) => response,
-        Err(error) if error.is_connect() => return Listing::Unreachable,
+        // Windows loopback TCP connect retries SYN for ~2s, so a closed port can trip PROBE_TIMEOUT before ECONNREFUSED.
+        Err(error) if error.is_connect() || error.is_timeout() => return Listing::Unreachable,
         Err(error) => return Listing::Failed(chain(&error)),
     };
     let status = response.status().as_u16();
