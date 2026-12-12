@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,9 +39,12 @@ use crate::browser::elements;
 use crate::browser::input_watch::{self, AgentInput, Input};
 use crate::browser::observe::{self, Fail, Observer};
 use crate::browser::pages;
-use crate::browser::pane::{self, Bounds, MAX_TABS, Tabs};
+use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
 use crate::browser::policy;
 use crate::browser::safety::{Grants, RateLimit, Standing};
+use crate::browser::session_state::{
+    AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind,
+};
 use crate::browser::trace::Trace;
 use crate::browser::{act, overlay, safety};
 
@@ -64,15 +67,23 @@ const DENY: &str = "deny";
 const ADBLOCK_KEY: &str = "adblockEnabled";
 const SETTINGS_KEY: &str = "draggy_settings";
 const TRACE_KIND: &str = "The trace kind is console or network.";
+const PANE_TAB_ACTION: &str = "The tab action is list, new, select, close or select-agent.";
+/// A sign-in, check or sensitive field the user leaves alone this long gives the agent its failure back.
+const HANDOFF_WAIT: Duration = Duration::from_secs(300);
+/// Page reads for the pane's agent view give up after this, so a stuck page never holds a step.
+const FACTS_WAIT: Duration = Duration::from_secs(3);
+#[cfg(not(windows))]
+const PREVIEW_QUALITY: u32 = 60;
+const RESUMED: &str = "The user finished this in the browser and handed it back. Call browser_snapshot to see the page as it is now.";
 
 /// The pane's tabs, one child webview each, the counter that names new ones, and what the user has
-/// let the agent do. On macOS and Linux the agent's pages live in its own Chrome instead.
+/// let the agent do. On macOS and Linux the agent's pages live in its own Chrome, so its tab set stays empty.
 pub struct Panes {
     data_dir: PathBuf,
     installer: Arc<ChromeInstaller>,
     #[cfg(not(windows))]
     chrome: Arc<ChromeSession>,
-    tabs: Mutex<Tabs<Webview>>,
+    tabs: Mutex<OwnedTabs<Webview>>,
     labels: AtomicU64,
     observer: Arc<Observer>,
     actions: Arc<RateLimit>,
@@ -82,16 +93,14 @@ pub struct Panes {
     consent_seq: AtomicU64,
     #[cfg(windows)]
     dialogs: Mutex<HashMap<String, Arc<DialogState>>>,
-    /// The agent step in flight; a takeover sends `true` to it.
-    run: Mutex<Option<watch::Sender<bool>>>,
+    /// The agent's browsing as the pane's controls see it; steps wait on its changes.
+    agent: watch::Sender<AgentSession>,
     traces: Mutex<HashMap<String, Arc<Mutex<Trace>>>>,
     /// Set by Esc in the pane; the agent's steps fail with `halted` until it passes.
     halted_until: Mutex<Option<Instant>>,
     /// The tabs whose user-input listener is installed.
     #[cfg(windows)]
     watched: Mutex<HashSet<String>>,
-    /// Set once the agent navigates or acts, cleared when the user types an address or takes over.
-    agent_led: Arc<AtomicBool>,
 }
 
 impl Panes {
@@ -111,39 +120,22 @@ impl Panes {
             consent_seq: AtomicU64::default(),
             #[cfg(windows)]
             dialogs: Mutex::default(),
-            run: Mutex::default(),
+            agent: watch::Sender::new(AgentSession::new(cfg!(not(windows)))),
             traces: Mutex::default(),
             halted_until: Mutex::default(),
             #[cfg(windows)]
             watched: Mutex::default(),
-            agent_led: Arc::default(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Tabs<Webview>> {
+    fn lock(&self) -> MutexGuard<'_, OwnedTabs<Webview>> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    fn lead(&self, agent: bool) {
-        self.agent_led.store(agent, Ordering::SeqCst);
-    }
-
-    /// The user's own bar actions take the pane over, so the page they go to is theirs to choose.
-    fn bar_takes_over(&self, action: &str) {
-        if matches!(action, "back" | "forward" | "reload" | "navigate") {
-            self.lead(false);
-        }
-    }
-
-    /// Whether a link the user clicked in the main window may open in the pane. One that may takes the pane over.
-    fn user_opens(&self, url: &Url) -> bool {
-        let allowed =
-            matches!(url.scheme(), "http" | "https") && policy::check_typed(url.as_str()).is_ok();
-        if allowed {
-            self.lead(false);
-        }
-        allowed
-    }
+/// Whether a link the user clicked in the main window may open in their pane tab.
+fn user_opens(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && policy::check_typed(url.as_str()).is_ok()
 }
 
 pub fn register_all(registry: &mut Registry) {
@@ -172,6 +164,11 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-dialog" => answer_dialog);
     register!(registry, "browser-agent:stop" => agent_stop);
     register!(registry, "browser-agent:release" => agent_release);
+    register!(registry, "browser-agent:pause" => agent_pause);
+    register!(registry, "browser-agent:resume" => agent_resume);
+    register!(registry, "browser-agent:take-over" => agent_take_over);
+    register!(registry, "browser-agent:input" => agent_input);
+    register!(registry, "browser-pane:tab" => pane_tab);
     register!(registry, "browser-bar-action" => bar_action);
     register!(registry, "browser-bar-menu" => bar_menu);
     register!(registry, "browser-bar-set-adblock" => bar_set_adblock);
@@ -202,8 +199,10 @@ async fn pane_visible(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let panes = app.state::<Panes>();
     panes.lock().set_visible(args.first().is_some_and(truthy));
     apply_layout(&panes);
-    // A pane that mounts again starts with an empty bar, so it hears where the page is either way.
+    // A pane that mounts again starts with an empty bar and strip, so it hears where the page is either way.
     broadcast_bar_state(&app).await;
+    emit_user_tabs(&app).await;
+    emit_agent_state(&app);
     Ok(json!({ "success": true }))
 }
 
@@ -212,8 +211,26 @@ pub(crate) async fn navigate(app: AppHandle, args: Vec<Value>) -> Result<Value, 
         Ok(url) => url,
         Err(message) => return Ok(pages::failure("refused_url", Some(message))),
     };
-    lead(&app, true);
-    Ok(open_page(&app, &url).await)
+    Ok(agent_step(&app, "navigating", None, |_| async {
+        let reply = open_page(&app, &url).await;
+        refuse_login_wall(&app, reply).await
+    })
+    .await)
+}
+
+/// A navigation that lands on a sign-in form hands over to the user rather than reading on.
+async fn refuse_login_wall(app: &AppHandle, reply: Value) -> Value {
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        return reply;
+    }
+    let Some(cdp) = page_cdp(app) else {
+        return reply;
+    };
+    let url = page_url(&cdp).await;
+    match pages::page_state(&cdp).await {
+        Ok(state) if state.is_login_wall(&url) => pages::failure("login_required", None),
+        _ => reply,
+    }
 }
 
 /// The agent's own headless Chrome loads the page; the user's pane is left alone.
@@ -225,27 +242,24 @@ async fn open_page(app: &AppHandle, url: &Url) -> Value {
     }
 }
 
+/// The agent's own pane tab loads the page, so a tab the user has open is never taken.
 #[cfg(windows)]
 async fn open_page(app: &AppHandle, url: &Url) -> Value {
-    let empty = app.state::<Panes>().lock().views().is_empty();
-    if empty && let Err(failed) = add_tab(app) {
+    let empty = app
+        .state::<Panes>()
+        .lock()
+        .of(TabOwner::Agent)
+        .views()
+        .is_empty();
+    if empty && let Err(failed) = add_tab(app, TabOwner::Agent) {
         return failed;
     }
-    let Some(webview) = front_webview(app) else {
+    let Some(webview) = front_webview(app, TabOwner::Agent) else {
         return pages::failure("pane_unavailable", None);
     };
-    // The renderer shows the pane only once it has a page, so the load starts while the pane opens.
-    emit_load_state(app, &webview, url.as_str(), true, None).await;
-    let (shown, reply) = tokio::join!(show(app), load(&webview, url));
+    let (shown, reply) = tokio::join!(show(app, TabOwner::Agent), load(&webview, url));
     if let Err(failed) = shown {
         return failed;
-    }
-    if reply.get("ok").and_then(Value::as_bool) == Some(false) {
-        let code = reply
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("load_failed");
-        emit_load_state(app, &webview, url.as_str(), false, Some(code)).await;
     }
     reply
 }
@@ -268,7 +282,7 @@ pub(crate) async fn history(app: AppHandle, args: Vec<Value>) -> Result<Value, I
     if !matches!(action, "back" | "forward" | "reload") {
         return Ok(pages::failure("invalid_input", Some(HISTORY_ACTION)));
     }
-    Ok(go_history(&app, action).await)
+    Ok(agent_step(&app, "navigating", None, |_| go_history(&app, action)).await)
 }
 
 #[cfg(not(windows))]
@@ -284,7 +298,7 @@ async fn go_history(app: &AppHandle, action: &str) -> Value {
 
 #[cfg(windows)]
 async fn go_history(app: &AppHandle, action: &str) -> Value {
-    let Some(webview) = front_webview(app) else {
+    let Some(webview) = front_webview(app, TabOwner::Agent) else {
         return pages::failure("not_navigated", None);
     };
     if webview
@@ -294,7 +308,7 @@ async fn go_history(app: &AppHandle, action: &str) -> Value {
     {
         return pages::failure("not_navigated", None);
     }
-    if let Err(failed) = show(app).await {
+    if let Err(failed) = show(app, TabOwner::Agent).await {
         return failed;
     }
     step(&webview, action).await
@@ -368,14 +382,13 @@ async fn new_tab(app: &AppHandle, options: &Value) -> Value {
         },
         None => None,
     };
-    lead(app, true);
-    if let Err(failed) = add_tab(app) {
+    if let Err(failed) = add_tab(app, TabOwner::Agent) {
         return failed;
     }
-    if let Err(failed) = show(app).await {
+    if let Err(failed) = show(app, TabOwner::Agent).await {
         return failed;
     }
-    if let (Some(url), Some(webview)) = (target, front_webview(app)) {
+    if let (Some(url), Some(webview)) = (target, front_webview(app, TabOwner::Agent)) {
         let _ = load(&webview, &url).await;
     }
     json!({ "ok": true })
@@ -386,12 +399,16 @@ async fn select_tab(app: &AppHandle, options: &Value) -> Value {
     let Some(at) = index_of(options.get("index")) else {
         return pages::failure("invalid_tab", None);
     };
-    let selected = app.state::<Panes>().lock().select(at);
+    let selected = app
+        .state::<Panes>()
+        .lock()
+        .of_mut(TabOwner::Agent)
+        .select(at);
     if !selected {
         return pages::failure("invalid_tab", None);
     }
     apply_layout(&app.state::<Panes>());
-    match show(app).await {
+    match show(app, TabOwner::Agent).await {
         Ok(()) => json!({ "ok": true }),
         Err(failed) => failed,
     }
@@ -399,24 +416,41 @@ async fn select_tab(app: &AppHandle, options: &Value) -> Value {
 
 #[cfg(windows)]
 async fn close_tab(app: &AppHandle, options: &Value) -> Value {
+    match index_of(options.get("index")) {
+        Some(at) if close_pane_tab(app, TabOwner::Agent, at) => json!({ "ok": true }),
+        _ => pages::failure("invalid_tab", None),
+    }
+}
+
+/// Closes one of an owner's tabs and forgets what was tracked for it. The owner's last tab stays.
+fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
     let panes = app.state::<Panes>();
-    let closed = index_of(options.get("index")).and_then(|at| panes.lock().close(at));
+    let closed = panes.lock().of_mut(owner).close(at);
     let Some(gone) = closed else {
-        return pages::failure("invalid_tab", None);
+        return false;
     };
-    locked(&panes.dialogs).remove(gone.label());
+    #[cfg(windows)]
+    {
+        locked(&panes.dialogs).remove(gone.label());
+        locked(&panes.watched).remove(gone.label());
+    }
     locked(&panes.traces).remove(gone.label());
-    locked(&panes.watched).remove(gone.label());
     let _ = gone.close();
     apply_layout(&panes);
-    json!({ "ok": true })
+    true
 }
 
 #[cfg(windows)]
 async fn tab_rows(app: &AppHandle) -> Vec<Value> {
+    owner_rows(app, TabOwner::Agent).await
+}
+
+/// One row per tab of an owner, numbered within that owner's tabs.
+async fn owner_rows(app: &AppHandle, owner: TabOwner) -> Vec<Value> {
     let snapshot: Vec<(Webview, bool)> = {
         let panes = app.state::<Panes>();
-        let tabs = panes.lock();
+        let all = panes.lock();
+        let tabs = all.of(owner);
         let front = tabs.front();
         let rows: Vec<(Webview, bool)> = tabs
             .views()
@@ -444,31 +478,38 @@ async fn ensure_page(app: &AppHandle) -> Result<(), Value> {
     }
 }
 
-/// Makes sure there is a tab to show, then that the pane is on screen.
+/// Makes sure the agent has a tab of its own, then that the pane shows it.
 #[cfg(windows)]
 async fn ensure_page(app: &AppHandle) -> Result<(), Value> {
-    let empty = app.state::<Panes>().lock().views().is_empty();
+    let empty = app
+        .state::<Panes>()
+        .lock()
+        .of(TabOwner::Agent)
+        .views()
+        .is_empty();
     if empty {
-        add_tab(app)?;
+        add_tab(app, TabOwner::Agent)?;
     }
-    show(app).await
+    show(app, TabOwner::Agent).await
 }
 
-/// Waits, up to `OPEN_WAIT`, for the renderer to put the pane on screen after asking it to.
-async fn show(app: &AppHandle) -> Result<(), Value> {
-    let ready = app.state::<Panes>().lock().shown();
+/// Waits, up to `OPEN_WAIT`, for the renderer to put the owner's tab on screen after asking it to.
+async fn show(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
+    let ready = app.state::<Panes>().lock().shown(owner);
     if ready {
         return Ok(());
     }
     emit(app, "browser-pane-open", Value::Null);
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
-        let ready = app.state::<Panes>().lock().shown();
+        let ready = app.state::<Panes>().lock().shown(owner);
         if ready {
             return Ok(());
         }
-        // The pane mounts after the open event and misses earlier states, so the front page is resent.
-        if let Some(webview) = front_webview(app) {
+        // The pane mounts after the open event and misses earlier states, so the user's page is resent.
+        if let Some(webview) =
+            front_webview(app, TabOwner::User).filter(|_| owner == TabOwner::User)
+        {
             let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
             let blank = url.is_empty() || url == BLANK;
             emit_load_state(app, &webview, &url, blank, None).await;
@@ -480,14 +521,14 @@ async fn show(app: &AppHandle) -> Result<(), Value> {
     }
 }
 
-fn add_tab(app: &AppHandle) -> Result<(), Value> {
+fn add_tab(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
     let panes = app.state::<Panes>();
-    if panes.lock().views().len() >= MAX_TABS {
+    if panes.lock().of(owner).views().len() >= MAX_TABS {
         return Err(pages::failure("tab_limit", None));
     }
-    let webview = create_tab(app, &panes)
+    let webview = create_tab(app, &panes, owner)
         .map_err(|error| pages::failure("pane_unavailable", Some(&error)))?;
-    let opened = panes.lock().open(webview);
+    let opened = panes.lock().of_mut(owner).open(webview);
     if let Err(extra) = opened {
         let _ = extra.close();
         return Err(pages::failure("tab_limit", None));
@@ -497,8 +538,8 @@ fn add_tab(app: &AppHandle) -> Result<(), Value> {
 }
 
 /// A hidden child webview of the main window, allowed to browse only http, https and about pages, and no private
-/// address while the agent leads.
-fn create_tab(app: &AppHandle, panes: &Panes) -> Result<Webview, String> {
+/// address in the agent's tabs.
+fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview, String> {
     let window = app
         .get_window(MAIN_WINDOW)
         .ok_or("the main window is not open")?;
@@ -508,12 +549,12 @@ fn create_tab(app: &AppHandle, panes: &Panes) -> Result<Webview, String> {
     );
     let blank = Url::parse(BLANK).map_err(|error| error.to_string())?;
     let opener = app.clone();
-    let agent_led = Arc::clone(&panes.agent_led);
+    let agent_owned = owner == TabOwner::Agent;
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
-        .on_navigation(move |url: &Url| may_navigate(url, agent_led.load(Ordering::SeqCst)))
+        .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
         .on_new_window(move |url: Url, _features| {
             let app = opener.clone();
-            tauri::async_runtime::spawn(async move { open_link(&app, url).await });
+            tauri::async_runtime::spawn(async move { open_link(&app, url, owner).await });
             NewWindowResponse::Deny
         });
     // With no CDP events to watch, the bar follows the page through its load events.
@@ -527,6 +568,8 @@ fn create_tab(app: &AppHandle, panes: &Panes) -> Result<Webview, String> {
                 &webview,
                 bar_state(payload.url().as_str(), loading, None),
             );
+            let app = watcher.clone();
+            tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
         })
     };
     let webview = window
@@ -591,6 +634,7 @@ fn watch_tab(app: &AppHandle, webview: &Webview) {
                         || popout_bar_of(&label).is_some()
                     {
                         broadcast_state(&app, &page).await;
+                        emit_user_tabs(&app).await;
                     }
                 }
             }
@@ -654,12 +698,11 @@ async fn install_pre_script(cdp: &WebView2Cdp, label: &str, url: &str) {
 #[cfg(not(windows))]
 fn watch_tab(_app: &AppHandle, _webview: &Webview) {}
 
-#[cfg(windows)]
+/// The user's front tab, the one whose state the bar shows.
 fn front_label(app: &AppHandle) -> Option<String> {
-    front_webview(app).map(|webview| webview.label().to_owned())
+    front_webview(app, TabOwner::User).map(|webview| webview.label().to_owned())
 }
 
-#[cfg(any(windows, test))]
 fn host_of(raw: &str) -> Option<String> {
     Url::parse(raw).ok()?.host_str().map(str::to_owned)
 }
@@ -713,7 +756,7 @@ async fn settle_page(app: &AppHandle, cdp: &WebView2Cdp) {
 /// Puts each tab where the pane says: the front tab at the stored rectangle while shown, the rest hidden.
 fn apply_layout(panes: &Panes) {
     let tabs = panes.lock();
-    for (webview, slot) in tabs.views().iter().zip(tabs.layout()) {
+    for (webview, slot) in tabs.layout() {
         match slot {
             Some(bounds) => {
                 let _ = webview.set_bounds(rect_of(bounds));
@@ -740,8 +783,8 @@ fn window_limit(app: &AppHandle) -> Option<(f64, f64)> {
     Some((size.width, size.height))
 }
 
-fn front_webview(app: &AppHandle) -> Option<Webview> {
-    app.state::<Panes>().lock().current().cloned()
+fn front_webview(app: &AppHandle, owner: TabOwner) -> Option<Webview> {
+    app.state::<Panes>().lock().of(owner).current().cloned()
 }
 
 /// The tab index a renderer sent, read the way `Number(index)` reads it.
@@ -818,6 +861,12 @@ async fn page_title(webview: &Webview) -> String {
     pages::title(&WebView2Cdp::new(webview.clone())).await
 }
 
+/// WKWebView and WebKitGTK pages cannot be asked for their title, so the strip shows the host.
+#[cfg(not(windows))]
+async fn page_title(_webview: &Webview) -> String {
+    String::new()
+}
+
 // The agent's page steps. Reads run straight; acting steps go through `acting`, which applies the
 // rate limit, the site gate and the after-check for a verification page.
 
@@ -830,7 +879,7 @@ type PageCdp = WsSession;
 
 #[cfg(windows)]
 fn page_cdp(app: &AppHandle) -> Option<PageCdp> {
-    front_webview(app).map(|webview| AgentInput::new(WebView2Cdp::new(webview)))
+    front_webview(app, TabOwner::Agent).map(|webview| AgentInput::new(WebView2Cdp::new(webview)))
 }
 
 #[cfg(windows)]
@@ -851,7 +900,7 @@ fn page_cdp(app: &AppHandle) -> Option<PageCdp> {
 /// Installs the user-input listener once per tab and re-arms the page's part of it.
 #[cfg(windows)]
 async fn arm_input(app: &AppHandle, cdp: &PageCdp) {
-    let Some(webview) = front_webview(app) else {
+    let Some(webview) = front_webview(app, TabOwner::Agent) else {
         return;
     };
     let label = webview.label().to_owned();
@@ -892,16 +941,21 @@ fn start_input_watch(app: &AppHandle, webview: Webview) {
     });
 }
 
-/// Esc halts the agent for a while; any press ends the step that is running, if one is.
+/// Esc stops the agent and keeps it off for a while; any other press in its tab takes it over.
 #[cfg(windows)]
 fn on_input(app: &AppHandle, input: Input) {
-    let panes = app.state::<Panes>();
     if input == Input::Escape {
-        *locked(&panes.halted_until) = Some(Instant::now() + input_watch::HALT);
+        halt(app);
+        update_session(app, AgentSession::stop);
+    } else if update_session(app, AgentSession::take_over) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { hide_overlay(&app).await });
     }
-    if let Some(tx) = locked(&panes.run).as_ref() {
-        tx.send_replace(true);
-    }
+}
+
+fn halt(app: &AppHandle) {
+    *locked(&app.state::<Panes>().halted_until) =
+        Some(Instant::now() + crate::browser::input_watch::HALT);
 }
 
 fn halted(app: &AppHandle) -> bool {
@@ -984,7 +1038,12 @@ fn panes_parts(app: &AppHandle) -> (Arc<Observer>, Arc<RateLimit>) {
 }
 
 /// Runs one acting step: the rate limit, the site gate, then the step and a check for a verification page.
-async fn acting<F, Fut>(app: &AppHandle, f: F) -> Value
+async fn acting<F, Fut>(
+    app: &AppHandle,
+    step: &'static str,
+    target_ref: Option<String>,
+    f: F,
+) -> Value
 where
     F: FnOnce(Arc<PageCdp>) -> Fut,
     Fut: Future<Output = Result<Value, Fail>>,
@@ -996,136 +1055,383 @@ where
     if !actions.take() {
         return pages::failure("rate_limited", None);
     }
-    let stop = begin_run(app);
     let gate = app.clone();
-    let out = with_page(app, |cdp| async move {
-        if *stop.borrow() {
-            return pages::failure("user_took_over", None);
-        }
-        let before = pages::evaluate(&*cdp, SIGNATURE)
-            .await
-            .unwrap_or(Value::Null);
-        let url = before
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !site_gate(&gate, url).await {
-            return pages::failure("site_denied", None);
-        }
-        let Some(dialogs) = dialogs_of(&gate) else {
-            return pages::failure("pane_unavailable", None);
-        };
-        paint(&*cdp, None, false, accent(app)).await;
-        // A click that raises an alert never returns until the alert is answered.
-        let mut out = tokio::select! {
-            result = f(cdp.clone()) => match result {
-                Ok(out) => out,
-                Err(failure) => return failure.reply(),
-            },
-            () = dialogs.opened() => json!({}),
-            () = taken_over(stop.clone()) => return pages::failure("user_took_over", None),
-        };
-        sleep(Duration::from_millis(500)).await;
-        if let Some(open) = dialogs.pending() {
-            return json!({
-                "ok": true,
-                "url": page_url(&cdp).await,
-                "dialog": open.to_value(),
-            });
-        }
-        if pages::page_state(&*cdp)
-            .await
-            .is_ok_and(|state| state.is_bot_challenge())
-        {
-            return pages::failure("human_verification", None);
-        }
-        let after = pages::evaluate(&*cdp, SIGNATURE)
-            .await
-            .unwrap_or(Value::Null);
-        let changed = if before.get("url") != after.get("url") {
-            format!(
-                "The page navigated to {}.",
-                after.get("url").and_then(Value::as_str).unwrap_or_default()
-            )
-        } else if before != after {
-            "The page changed in place. Call browser_snapshot to see what is new.".to_owned()
-        } else {
-            "Nothing visibly changed on the page.".to_owned()
-        };
-        if let Some(map) = out.as_object_mut() {
-            map.insert("ok".into(), json!(true));
-            map.insert(
-                "title".into(),
-                after.get("title").cloned().unwrap_or(Value::Null),
-            );
-            map.insert(
-                "url".into(),
-                after.get("url").cloned().unwrap_or(Value::Null),
-            );
-            map.insert("changed".into(), json!(changed));
-        }
-        out
+    agent_step(app, step, target_ref, |since| {
+        with_page(app, move |cdp| async move {
+            let before = pages::evaluate(&*cdp, SIGNATURE)
+                .await
+                .unwrap_or(Value::Null);
+            let url = before
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !site_gate(&gate, url).await {
+                return pages::failure("site_denied", None);
+            }
+            let Some(dialogs) = dialogs_of(&gate) else {
+                return pages::failure("pane_unavailable", None);
+            };
+            paint(&*cdp, None, false, accent(app)).await;
+            // A click that raises an alert never returns until the alert is answered.
+            let mut out = tokio::select! {
+                result = f(cdp.clone()) => match result {
+                    Ok(out) => out,
+                    Err(failure) => return failure.reply(),
+                },
+                () = dialogs.opened() => json!({}),
+                () = interrupted(&gate, since) => return pages::failure("user_took_over", None),
+            };
+            sleep(Duration::from_millis(500)).await;
+            if let Some(open) = dialogs.pending() {
+                return json!({
+                    "ok": true,
+                    "url": page_url(&cdp).await,
+                    "dialog": open.to_value(),
+                });
+            }
+            let state = pages::page_state(&*cdp).await.ok();
+            if state.as_ref().is_some_and(|state| state.is_bot_challenge()) {
+                return pages::failure("human_verification", None);
+            }
+            let after = pages::evaluate(&*cdp, SIGNATURE)
+                .await
+                .unwrap_or(Value::Null);
+            let after_url = after.get("url").and_then(Value::as_str).unwrap_or_default();
+            // Only a step that lands on a sign-in page hands over, so a resumed page does not ask again.
+            if before.get("url") != after.get("url")
+                && state.is_some_and(|state| state.is_login_wall(after_url))
+            {
+                return pages::failure("login_required", None);
+            }
+            let changed = if before.get("url") != after.get("url") {
+                format!(
+                    "The page navigated to {}.",
+                    after.get("url").and_then(Value::as_str).unwrap_or_default()
+                )
+            } else if before != after {
+                "The page changed in place. Call browser_snapshot to see what is new.".to_owned()
+            } else {
+                "Nothing visibly changed on the page.".to_owned()
+            };
+            if let Some(map) = out.as_object_mut() {
+                map.insert("ok".into(), json!(true));
+                map.insert(
+                    "title".into(),
+                    after.get("title").cloned().unwrap_or(Value::Null),
+                );
+                map.insert(
+                    "url".into(),
+                    after.get("url").cloned().unwrap_or(Value::Null),
+                );
+                map.insert("changed".into(), json!(changed));
+            }
+            out
+        })
     })
-    .await;
-    end_run(app);
-    out
+    .await
 }
 
-/// Starts the step a takeover can end. The slot keeps its sender until the step ends.
-fn begin_run(app: &AppHandle) -> watch::Receiver<bool> {
-    lead(app, true);
-    let (tx, rx) = watch::channel(false);
-    *locked(&app.state::<Panes>().run) = Some(tx);
-    rx
-}
-
-fn end_run(app: &AppHandle) {
-    locked(&app.state::<Panes>().run).take();
-}
-
-/// Records whether the agent leads the pane, which decides where its pages may send it. Off Windows the
-/// agent drives its own Chrome, so the user's pane is never led.
-fn lead(app: &AppHandle, agent: bool) {
-    app.state::<Panes>().lead(agent && cfg!(windows));
-}
-
-/// Where a pane page may go. Once the agent leads, a page cannot redirect it to a loopback or private address, which
-/// the agent may not open itself.
-fn may_navigate(url: &Url, agent_led: bool) -> bool {
+/// Where a pane page may go. A page in the agent's tab cannot send it to a loopback or private address,
+/// which the agent may not open itself.
+fn may_navigate(url: &Url, agent_owned: bool) -> bool {
     match url.scheme() {
         "about" => true,
-        "http" | "https" => !agent_led || policy::check(url.as_str()).is_ok(),
+        "http" | "https" => !agent_owned || policy::check(url.as_str()).is_ok(),
         _ => false,
     }
 }
 
-/// Resolves once the user has taken the pane over. A step that ends without one never resolves here.
-async fn taken_over(mut rx: watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow() {
-            return;
-        }
-        if rx.changed().await.is_err() {
-            std::future::pending::<()>().await;
+/// One agent step as the pane shows it: held while the user has the browser, announced, run, then handed to
+/// the user when it reached a sign-in, a check or a sensitive field. `run` gets the stop count it started at.
+async fn agent_step<F, Fut>(
+    app: &AppHandle,
+    step: &'static str,
+    target_ref: Option<String>,
+    run: F,
+) -> Value
+where
+    F: FnOnce(u64) -> Fut,
+    Fut: Future<Output = Value>,
+{
+    let since = app.state::<Panes>().agent.borrow().stops();
+    if let Err(stopped) = await_control(app, since).await {
+        return stopped;
+    }
+    let starting = !app.state::<Panes>().agent.borrow().snapshot().active;
+    update_session(app, |session| session.begin_step(step, target_ref));
+    // The pane opens as the agent starts browsing, so the user can watch and step in.
+    if starting {
+        emit(app, "browser-pane-open", Value::Null);
+    }
+    let reply = run(since).await;
+    let reply = match handoff_kind(&reply) {
+        Some(kind) => hand_off(app, since, kind, reply).await,
+        None => reply,
+    };
+    let (url, title, preview) = page_facts(app).await;
+    update_session(app, |session| session.end_step(url, title, preview));
+    reply
+}
+
+/// The failures only the user can get past. The agent never solves a check or fills a password.
+fn handoff_kind(reply: &Value) -> Option<HandoffKind> {
+    match reply.pointer("/error/code").and_then(Value::as_str)? {
+        "human_verification" => Some(HandoffKind::Captcha),
+        "login_required" => Some(HandoffKind::Login),
+        "needs_user" => Some(HandoffKind::SensitiveField),
+        _ => None,
+    }
+}
+
+/// Waits for the user to deal with the page. Resume gives the model the page as it is now; Stop or
+/// silence gives it a failure.
+async fn hand_off(app: &AppHandle, since: u64, kind: HandoffKind, reply: Value) -> Value {
+    let Some(cdp) = page_cdp(app) else {
+        return reply;
+    };
+    let host = host_of(&page_url(&cdp).await).unwrap_or_default();
+    update_session(app, |session| {
+        session.needs_user(HandoffInfo { kind, host })
+    });
+    let (url, title, preview) = page_facts(app).await;
+    update_session(app, |session| session.show_page(url, title, preview));
+    let rx = app.state::<Panes>().agent.subscribe();
+    match handoff_end(rx, since, HANDOFF_WAIT).await {
+        ControlSignal::Running => json!({
+            "ok": true,
+            "resumed": true,
+            "url": page_url(&cdp).await,
+            "title": pages::title(&cdp).await,
+            "changed": RESUMED,
+        }),
+        ControlSignal::Stopped => pages::failure("user_took_over", None),
+        _ => {
+            update_session(app, AgentSession::resume);
+            reply
         }
     }
 }
 
-async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    if let Some(tx) = locked(&app.state::<Panes>().run).as_ref() {
-        tx.send_replace(true);
+/// How a hand-off ends: `Running` on Resume, `Stopped` on Stop, `NeedsUser` when nobody came within `wait`.
+/// Once the user takes over there is no deadline, as signing in can take a while.
+async fn handoff_end(
+    mut rx: watch::Receiver<AgentSession>,
+    since: u64,
+    wait: Duration,
+) -> ControlSignal {
+    let deadline = sleep(wait);
+    tokio::pin!(deadline);
+    loop {
+        let signal = rx.borrow_and_update().signal(since);
+        match signal {
+            ControlSignal::Running | ControlSignal::Stopped => return signal,
+            ControlSignal::NeedsUser => tokio::select! {
+                changed = rx.changed() => if changed.is_err() { return ControlSignal::Stopped },
+                () = &mut deadline => return ControlSignal::NeedsUser,
+            },
+            ControlSignal::Paused | ControlSignal::Takeover => {
+                if rx.changed().await.is_err() {
+                    return ControlSignal::Stopped;
+                }
+            }
+        }
     }
-    lead(&app, false);
-    hide_overlay(&app).await;
+}
+
+/// Resolves with the first signal that `done` accepts for a step started at `since`.
+async fn signal_where(
+    mut rx: watch::Receiver<AgentSession>,
+    since: u64,
+    done: impl Fn(ControlSignal) -> bool,
+) -> ControlSignal {
+    loop {
+        let signal = rx.borrow_and_update().signal(since);
+        if done(signal) {
+            return signal;
+        }
+        if rx.changed().await.is_err() {
+            return ControlSignal::Stopped;
+        }
+    }
+}
+
+/// Holds a step while the user has paused, taken over or been asked; a Stop fails it.
+async fn await_control(app: &AppHandle, since: u64) -> Result<(), Value> {
+    let rx = app.state::<Panes>().agent.subscribe();
+    match signal_where(rx, since, |signal| {
+        matches!(signal, ControlSignal::Running | ControlSignal::Stopped)
+    })
+    .await
+    {
+        ControlSignal::Running => Ok(()),
+        _ => Err(pages::failure("user_took_over", None)),
+    }
+}
+
+/// Resolves once the user takes over or stops a step that is running. A step that ends first never sees it.
+async fn interrupted(app: &AppHandle, since: u64) {
+    let rx = app.state::<Panes>().agent.subscribe();
+    signal_where(rx, since, |signal| {
+        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped)
+    })
+    .await;
+}
+
+/// Applies a change to the session and tells the main window when it changed anything.
+fn update_session(app: &AppHandle, change: impl FnOnce(&mut AgentSession) -> bool) -> bool {
+    let changed = app.state::<Panes>().agent.send_if_modified(change);
+    if changed {
+        emit_agent_state(app);
+    }
+    changed
+}
+
+/// The session goes to the main window only: a popout bar has no agent to show.
+fn emit_agent_state(app: &AppHandle) {
+    let snapshot = app.state::<Panes>().agent.borrow().snapshot().clone();
+    let _ = app.emit_to(
+        EventTarget::webview(MAIN_WINDOW),
+        "browser-agent-state",
+        snapshot,
+    );
+}
+
+/// The agent's page address, title and, off Windows, a picture of it. Empty when there is no page or it hangs.
+async fn page_facts(app: &AppHandle) -> (String, String, Option<String>) {
+    let Some(cdp) = page_cdp(app) else {
+        return Default::default();
+    };
+    // A page with a dialog open answers no script, so it keeps the last picture.
+    if dialogs_of(app).is_some_and(|state| state.pending().is_some()) {
+        return Default::default();
+    }
+    let read = async {
+        (
+            page_url(&cdp).await,
+            pages::title(&cdp).await,
+            capture_preview(&cdp).await,
+        )
+    };
+    tokio::time::timeout(FACTS_WAIT, read)
+        .await
+        .unwrap_or_default()
+}
+
+/// Off Windows the agent's Chrome has no window, so the pane shows it as a picture.
+#[cfg(not(windows))]
+async fn capture_preview(cdp: &PageCdp) -> Option<String> {
+    let shot = cdp
+        .call(
+            "Page.captureScreenshot",
+            json!({ "format": "jpeg", "quality": PREVIEW_QUALITY }),
+        )
+        .await
+        .ok()?;
+    let data = shot.get("data").and_then(Value::as_str)?;
+    Some(format!("data:image/jpeg;base64,{data}"))
+}
+
+/// On Windows the agent's tab is a real view in the pane, so no picture is needed.
+#[cfg(windows)]
+async fn capture_preview(_cdp: &PageCdp) -> Option<String> {
+    None
+}
+
+/// The pane's Stop: ends the session and keeps the agent off for a while, as Esc does.
+async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    halt(&app);
+    end_session(&app).await;
     Ok(json!({ "success": true }))
+}
+
+async fn end_session(app: &AppHandle) {
+    update_session(app, AgentSession::stop);
+    hide_overlay(app).await;
+}
+
+async fn agent_pause(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": update_session(&app, AgentSession::pause) }))
+}
+
+async fn agent_resume(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": update_session(&app, AgentSession::resume) }))
+}
+
+/// Hands the browser to the user: the agent's frame comes off and its step waits for Resume or Stop.
+async fn agent_take_over(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let taken = update_session(&app, AgentSession::take_over);
+    if taken {
+        hide_overlay(&app).await;
+    }
+    Ok(json!({ "success": taken }))
+}
+
+/// The user's own click, typing, key or scroll on the agent's page while they are in control. Points
+/// arrive as fractions of the picture, so they land the same at any pane size.
+async fn agent_input(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    if app.state::<Panes>().agent.borrow().mode() != AgentMode::Takeover {
+        return Ok(json!({ "success": false }));
+    }
+    let Some(cdp) = page_cdp(&app) else {
+        return Ok(json!({ "success": false }));
+    };
+    let input = args.first().cloned().unwrap_or(Value::Null);
+    let done = relay_input(&cdp, &input).await.is_ok();
+    let (url, title, preview) = page_facts(&app).await;
+    update_session(&app, |session| session.show_page(url, title, preview));
+    Ok(json!({ "success": done }))
+}
+
+async fn relay_input(cdp: &PageCdp, input: &Value) -> Result<(), Fail> {
+    let number = |key: &str| input.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    match input
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    {
+        "click" => {
+            let size = pages::evaluate(cdp, "({ w: innerWidth, h: innerHeight })").await?;
+            let width = size.get("w").and_then(Value::as_f64).unwrap_or(0.0);
+            let height = size.get("h").and_then(Value::as_f64).unwrap_or(0.0);
+            let x = number("x").clamp(0.0, 1.0) * width;
+            let y = number("y").clamp(0.0, 1.0) * height;
+            act::click_at(cdp, x, y, "left", None, &[]).await
+        }
+        "type" => {
+            let text = input
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            cdp.call("Input.insertText", json!({ "text": text }))
+                .await?;
+            Ok(())
+        }
+        "key" => {
+            let key = input.get("key").and_then(Value::as_str).unwrap_or_default();
+            act::press_key(cdp, key, None).await
+        }
+        "scroll" => act::scroll(cdp, number("dx"), number("dy"), None)
+            .await
+            .map(drop),
+        "history" => {
+            let action = input
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let reply = pages::history(cdp, action, HISTORY_PACE).await;
+            match reply.get("ok").and_then(Value::as_bool) {
+                Some(true) => Ok(()),
+                _ => Err(Fail::new("navigation_failed", "")),
+            }
+        }
+        _ => Err(Fail::new("invalid_input", "")),
+    }
 }
 
 /// Stops what the browser is doing for an agent turn, as the window's stop button does.
 pub(crate) fn abort_agent_action(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = agent_stop(app, Vec::new()).await;
-    });
+    tauri::async_runtime::spawn(async move { end_session(&app).await });
 }
 
 /// Takes the agent's frame off the pane once an agent turn that drove it is over.
@@ -1136,8 +1442,9 @@ pub(crate) fn release_agent(app: &AppHandle) {
     });
 }
 
-/// The run that drove the pane is over, so the agent's frame comes off.
+/// The run that drove the pane is over, so the session ends and the agent's frame comes off.
 async fn agent_release(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    update_session(&app, AgentSession::release);
     hide_overlay(&app).await;
     Ok(json!({ "success": true }))
 }
@@ -1170,23 +1477,27 @@ fn text_arg(args: &[Value], at: usize) -> String {
 
 pub(crate) async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let (observer, _) = panes_parts(&app);
-    Ok(with_page(
-        &app,
-        |cdp| async move { settle(observer.snapshot(&*cdp).await) },
-    )
+    Ok(agent_step(&app, "reading", None, |_| {
+        with_page(
+            &app,
+            |cdp| async move { settle(observer.snapshot(&*cdp).await) },
+        )
+    })
     .await)
 }
 
 pub(crate) async fn get_elements(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(with_page(&app, |cdp| async move {
-        match read_json(&cdp, &elements::list_script()).await {
-            Ok(list) => json!({ "ok": true, "elements": list }),
-            Err(failure) => {
-                let mut reply = failure.reply();
-                reply["elements"] = json!([]);
-                reply
+    Ok(agent_step(&app, "reading", None, |_| {
+        with_page(&app, |cdp| async move {
+            match read_json(&cdp, &elements::list_script()).await {
+                Ok(list) => json!({ "ok": true, "elements": list }),
+                Err(failure) => {
+                    let mut reply = failure.reply();
+                    reply["elements"] = json!([]);
+                    reply
+                }
             }
-        }
+        })
     })
     .await)
 }
@@ -1197,8 +1508,10 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
         Err(failure) => return Ok(failure.reply()),
     };
     let (observer, _) = panes_parts(&app);
-    Ok(with_page(&app, |cdp| async move {
-        settle(observer.screenshot(&*cdp, options).await)
+    Ok(agent_step(&app, "reading", None, |_| {
+        with_page(&app, |cdp| async move {
+            settle(observer.screenshot(&*cdp, options).await)
+        })
     })
     .await)
 }
@@ -1283,7 +1596,7 @@ pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, 
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    Ok(with_page(&app, |cdp| async move {
+    Ok(agent_step(&app, "reading", None, |_| with_page(&app, |cdp| async move {
         let text = match reference {
             Some(reference) => match observer.text_of(&*cdp, &reference).await {
                 Ok(text) => text,
@@ -1309,7 +1622,7 @@ pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, 
             "url": pages::evaluate(&*cdp, "location.href").await.ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
             "text": text,
         })
-    })
+    }))
     .await)
 }
 
@@ -1333,10 +1646,12 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
     let color = accent(&app);
-    Ok(acting(&app, move |cdp| async move {
+    let shown_ref = by_ref.clone();
+    Ok(acting(&app, "clicking", shown_ref, move |cdp| async move {
         let point = match (&by_ref, by_index) {
             (Some(reference), _) => {
                 let entry = observer.resolve(&*cdp, reference).await?;
+                update_session(&gate, |session| session.label_target(&entry.name));
                 if let Some(why) = safety::risky_action(&entry.role, &entry.name, "") {
                     confirm(&gate, &cdp, &why).await?;
                 }
@@ -1404,30 +1719,37 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
         .unwrap_or(false);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
-    Ok(acting(&app, move |cdp| async move {
-        let entry = observer.resolve(&*cdp, &target).await?;
-        let object = observe::object_of(&*cdp, entry.backend_id).await?;
-        if let Some(what) = safety::sensitive_field(&act::field_attrs(&*cdp, &object).await?) {
-            return Err(Fail::new(
-                "needs_user",
-                format!(
-                    "That is {what}. Ask the user to fill it in themselves in the browser pane."
-                ),
-            ));
-        }
-        if submit {
-            confirm(&gate, &cdp, "submits a form").await?;
-        }
-        let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
-        Ok(json!({ "value": value, "landed": landed }))
-    })
+    Ok(acting(
+        &app,
+        "typing",
+        Some(target.clone()),
+        move |cdp| async move {
+            let entry = observer.resolve(&*cdp, &target).await?;
+            // The field's name only: what is typed never reaches the pane's status line.
+            update_session(&gate, |session| session.label_target(&entry.name));
+            let object = observe::object_of(&*cdp, entry.backend_id).await?;
+            if let Some(what) = safety::sensitive_field(&act::field_attrs(&*cdp, &object).await?) {
+                return Err(Fail::new(
+                    "needs_user",
+                    format!(
+                        "That is {what}. Ask the user to fill it in themselves in the browser pane."
+                    ),
+                ));
+            }
+            if submit {
+                confirm(&gate, &cdp, "submits a form").await?;
+            }
+            let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
+            Ok(json!({ "value": value, "landed": landed }))
+        },
+    )
     .await)
 }
 
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
-    Ok(acting(&app, move |cdp| async move {
+    Ok(acting(&app, "pressing", None, move |cdp| async move {
         act::press_key(&*cdp, &key, repeat.as_ref()).await?;
         sleep(Duration::from_millis(300)).await;
         Ok(json!({}))
@@ -1439,7 +1761,11 @@ pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let target = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let color = accent(&app);
-    Ok(acting(&app, move |cdp| async move {
+    let shown_ref = target
+        .as_str()
+        .filter(|value| observe::is_ref(value))
+        .map(str::to_owned);
+    Ok(acting(&app, "hovering", shown_ref, move |cdp| async move {
         let (x, y) = locate(&observer, &cdp, &target).await?;
         act::hover(&*cdp, x, y).await?;
         paint(&*cdp, Some((x, y)), false, color).await;
@@ -1452,7 +1778,7 @@ pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
-    Ok(acting(&app, move |cdp| async move {
+    Ok(acting(&app, "dragging", None, move |cdp| async move {
         let a = locate(&observer, &cdp, &from).await?;
         let b = locate(&observer, &cdp, &to).await?;
         act::drag(&*cdp, a, b).await?;
@@ -1472,7 +1798,7 @@ pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let dy = options.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let to = options.get("to").and_then(Value::as_str).map(str::to_owned);
     let (observer, _) = panes_parts(&app);
-    Ok(acting(&app, move |cdp| async move {
+    Ok(acting(&app, "scrolling", None, move |cdp| async move {
         let position = match reference {
             Some(reference) => {
                 observer.point_of(&*cdp, &reference).await?;
@@ -1507,11 +1833,16 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
         .and_then(Value::as_str)
         .map(str::to_owned);
     let (observer, _) = panes_parts(&app);
-    Ok(acting(&app, move |cdp| async move {
-        let entry = observer.resolve(&*cdp, &reference).await?;
-        let object = observe::object_of(&*cdp, entry.backend_id).await?;
-        act::select_option(&*cdp, &object, value.as_deref(), label.as_deref()).await
-    })
+    Ok(acting(
+        &app,
+        "selecting",
+        Some(reference.clone()),
+        move |cdp| async move {
+            let entry = observer.resolve(&*cdp, &reference).await?;
+            let object = observe::object_of(&*cdp, entry.backend_id).await?;
+            act::select_option(&*cdp, &object, value.as_deref(), label.as_deref()).await
+        },
+    )
     .await)
 }
 
@@ -1529,7 +1860,7 @@ pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         .map(str::to_owned);
     let ms = options.get("ms").cloned();
     let timeout = options.get("timeoutMs").cloned();
-    Ok(acting(&app, move |cdp| async move {
+    Ok(acting(&app, "waiting", None, move |cdp| async move {
         let spent = act::wait(
             &*cdp,
             text.as_deref(),
@@ -1728,7 +2059,7 @@ fn dialogs_of(app: &AppHandle) -> Option<Arc<DialogState>> {
 /// The dialog tracker of the page in the front tab, started on first use.
 #[cfg(windows)]
 fn dialogs_of(app: &AppHandle) -> Option<Arc<DialogState>> {
-    let webview = front_webview(app)?;
+    let webview = front_webview(app, TabOwner::Agent)?;
     let label = webview.label().to_owned();
     let panes = app.state::<Panes>();
     if let Some(state) = locked(&panes.dialogs).get(&label) {
@@ -1794,10 +2125,9 @@ async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> 
 /// Types into a numbered field. A password or payment field is left to the user.
 async fn type_by_index(app: &AppHandle, index: i64, text: &str) -> Value {
     let text = text.to_owned();
-    acting(
-        app,
-        move |cdp| async move { type_at(&*cdp, index, &text).await },
-    )
+    acting(app, "typing", None, move |cdp| async move {
+        type_at(&*cdp, index, &text).await
+    })
     .await
 }
 
@@ -1906,10 +2236,18 @@ pub async fn popout_bar_call(
 }
 
 async fn bar_action(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let Some(webview) = front_webview(&app) else {
+    // An address typed into an empty pane opens the user's first tab.
+    let empty = front_webview(&app, TabOwner::User).is_none();
+    if empty && text_arg(&args, 0) == "navigate" && add_tab(&app, TabOwner::User).is_err() {
+        return Ok(json!({ "success": false }));
+    }
+    show_owner(&app, TabOwner::User);
+    let Some(webview) = front_webview(&app, TabOwner::User) else {
         return Ok(json!({ "success": false }));
     };
-    bar_action_on(&app, webview, args).await
+    let reply = bar_action_on(&app, webview, args).await;
+    emit_user_tabs(&app).await;
+    reply
 }
 
 /// Runs one bar action against one page, then pushes that page's state to its bar.
@@ -1920,7 +2258,6 @@ async fn bar_action_on(
 ) -> Result<Value, IpcError> {
     let action = text_arg(&args, 0);
     let value = text_arg(&args, 1);
-    app.state::<Panes>().bar_takes_over(&action);
     let done = match action.as_str() {
         "back" | "forward" | "reload" => {
             step(&webview, &action).await;
@@ -1995,7 +2332,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_new_window(move |url: Url, _features| {
             let app = opener.clone();
-            tauri::async_runtime::spawn(async move { open_link(&app, url).await });
+            tauri::async_runtime::spawn(async move { open_link(&app, url, TabOwner::User).await });
             NewWindowResponse::Deny
         });
     let page = window
@@ -2094,34 +2431,27 @@ fn place_child(app: &AppHandle, label: &str, x: f64, y: f64, width: f64, height:
     }
 }
 
-/// A link that asks for a new window. While the agent drives it opens a tab the agent can see; otherwise it
-/// replaces the page the person is on. Private addresses are refused while the agent drives.
-async fn open_link(app: &AppHandle, url: Url) {
+/// A link that asks for a new window. From the agent's tab it opens another agent tab; from the user's it
+/// replaces the page the person is on. The agent's tabs refuse private addresses.
+async fn open_link(app: &AppHandle, url: Url, owner: TabOwner) {
     if !matches!(url.scheme(), "http" | "https") {
         return;
     }
-    // Only Windows shares the native browser pane with the agent; on macOS and Linux the user pane is always user-owned.
-    let driving = cfg!(windows) && locked(&app.state::<Panes>().run).is_some();
-    let allowed = if driving {
-        policy::check(url.as_str())
-    } else {
-        policy::check_typed(url.as_str())
+    let allowed = match owner {
+        TabOwner::Agent => policy::check(url.as_str()),
+        TabOwner::User => policy::check_typed(url.as_str()),
     };
     if allowed.is_err() {
         return;
     }
-    if driving {
-        if add_tab(app).is_err() {
-            return;
-        }
-        let newest = app.state::<Panes>().lock().views().last().cloned();
-        if let Some(webview) = newest {
-            load(&webview, &url).await;
-        }
-    } else if let Some(webview) = front_webview(app) {
+    if owner == TabOwner::Agent && add_tab(app, owner).is_err() {
+        return;
+    }
+    if let Some(webview) = front_webview(app, owner) {
         load(&webview, &url).await;
     }
     broadcast_bar_state(app).await;
+    emit_user_tabs(app).await;
 }
 
 /// A link the main window asked to open (window.open or a navigation away from the app). It goes to the
@@ -2132,19 +2462,26 @@ pub fn open_from_main_window(app: &AppHandle, url: Url) {
 }
 
 async fn open_main_link(app: &AppHandle, url: Url) {
-    if !app.state::<Panes>().user_opens(&url) {
+    if !user_opens(&url) {
         return;
     }
-    let empty = app.state::<Panes>().lock().views().is_empty();
-    if empty && add_tab(app).is_err() {
+    let empty = app
+        .state::<Panes>()
+        .lock()
+        .of(TabOwner::User)
+        .views()
+        .is_empty();
+    if empty && add_tab(app, TabOwner::User).is_err() {
         return;
     }
-    if let Some(webview) = front_webview(app) {
+    show_owner(app, TabOwner::User);
+    if let Some(webview) = front_webview(app, TabOwner::User) {
         emit_load_state(app, &webview, url.as_str(), true, None).await;
         load(&webview, &url).await;
     }
-    let _ = show(app).await;
+    let _ = show(app, TabOwner::User).await;
     broadcast_bar_state(app).await;
+    emit_user_tabs(app).await;
 }
 
 /// Opens the page's own web address in the system browser, and nothing else.
@@ -2159,11 +2496,52 @@ async fn open_current(app: &AppHandle, webview: &Webview) {
     }
 }
 
-/// Pushes the front page's state to the main window's bar.
+/// Pushes the user's front page state to the main window's bar.
 async fn broadcast_bar_state(app: &AppHandle) {
-    if let Some(webview) = front_webview(app) {
+    if let Some(webview) = front_webview(app, TabOwner::User) {
         broadcast_state(app, &webview).await;
     }
+}
+
+/// Puts the owner's front tab on screen. The user's bar and strip always act in the user's tabs.
+fn show_owner(app: &AppHandle, owner: TabOwner) {
+    let panes = app.state::<Panes>();
+    panes.lock().show(owner);
+    apply_layout(&panes);
+}
+
+/// Sends the user's tabs to the strip. The agent's tabs never appear in it.
+async fn emit_user_tabs(app: &AppHandle) {
+    let rows = owner_rows(app, TabOwner::User).await;
+    let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), "browser-pane-tabs", rows);
+}
+
+/// The strip's actions on the user's tabs, and on Windows the switch to the agent's own tab.
+async fn pane_tab(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let action = text_arg(&args, 0);
+    let options = args.get(1).cloned().unwrap_or(Value::Null);
+    let index = index_of(options.get("index"));
+    let panes = app.state::<Panes>();
+    let done = match action.as_str() {
+        "list" => true,
+        "new" => add_tab(&app, TabOwner::User).is_ok(),
+        "select" => index.is_some_and(|at| panes.lock().of_mut(TabOwner::User).select(at)),
+        "close" => index.is_some_and(|at| close_pane_tab(&app, TabOwner::User, at)),
+        "select-agent" => {
+            show_owner(&app, TabOwner::Agent);
+            return Ok(json!({ "success": true }));
+        }
+        _ => return Ok(pages::failure("invalid_input", Some(PANE_TAB_ACTION))),
+    };
+    if done && action != "list" {
+        show_owner(&app, TabOwner::User);
+        broadcast_bar_state(&app).await;
+    }
+    let tabs = owner_rows(&app, TabOwner::User).await;
+    if done && action != "list" {
+        emit_user_tabs(&app).await;
+    }
+    Ok(json!({ "success": done, "tabs": tabs }))
 }
 
 /// Pushes one page's state to the bar that belongs to it: the main window's bar, or a popout's.
@@ -2222,8 +2600,13 @@ fn bar_state(url: &str, loading: bool, error: Option<&str>) -> Value {
     })
 }
 
+/// Sends a page's state to its bar. Only the user's front tab speaks for the main window's bar.
 fn emit_bar_state(app: &AppHandle, webview: &Webview, state: Value) {
-    let target = popout_bar_of(webview.label()).unwrap_or_else(|| MAIN_WINDOW.to_owned());
+    let target = match popout_bar_of(webview.label()) {
+        Some(bar) => bar,
+        None if front_label(app).as_deref() == Some(webview.label()) => MAIN_WINDOW.to_owned(),
+        None => return,
+    };
     let _ = app.emit_to(EventTarget::webview(target), "browser-bar-state", state);
 }
 
@@ -2301,7 +2684,7 @@ mod menu_bounds_tests {
 }
 
 async fn bar_set_adblock(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let target = front_webview(&app);
+    let target = front_webview(&app, TabOwner::User);
     set_adblock(&app, &args, target).await
 }
 
@@ -2368,7 +2751,7 @@ fn front_trace(app: &AppHandle) -> Option<Arc<Mutex<Trace>>> {
 
 #[cfg(windows)]
 fn front_trace(app: &AppHandle) -> Option<Arc<Mutex<Trace>>> {
-    let webview = front_webview(app)?;
+    let webview = front_webview(app, TabOwner::Agent)?;
     let _ = dialogs_of(app);
     Some(trace_of(app, &webview))
 }
@@ -2492,16 +2875,111 @@ mod tests {
         assert_eq!(cdp.params_of("Runtime.evaluate").len(), 1);
     }
 
+    fn live_session() -> watch::Sender<AgentSession> {
+        let tx = watch::Sender::new(AgentSession::new(true));
+        tx.send_modify(|session| {
+            session.begin_step("clicking", None);
+        });
+        tx
+    }
+
+    fn interrupts(signal: ControlSignal) -> bool {
+        matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped)
+    }
+
     #[tokio::test]
-    async fn a_takeover_ends_a_waiting_step() {
-        let (tx, rx) = watch::channel(false);
-        let waiting = tokio::spawn(taken_over(rx));
-        tx.send_replace(true);
-        waiting.await.expect("the step ends");
+    async fn a_takeover_ends_a_running_step() {
+        let tx = live_session();
+        let waiting = tokio::spawn(signal_where(tx.subscribe(), 0, interrupts));
+        tx.send_modify(|session| {
+            session.take_over();
+        });
+        assert_eq!(waiting.await.unwrap(), ControlSignal::Takeover);
+    }
+
+    #[tokio::test]
+    async fn a_pause_lets_the_running_step_finish() {
+        let tx = live_session();
+        tx.send_modify(|session| {
+            session.pause();
+        });
+        let waiting = tokio::spawn(signal_where(tx.subscribe(), 0, interrupts));
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "a pause does not cut a step short");
+        tx.send_modify(|session| {
+            session.stop();
+        });
+        assert_eq!(waiting.await.unwrap(), ControlSignal::Stopped);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handoff_ends_on_resume_stop_or_silence() {
+        let tx = live_session();
+        tx.send_modify(|session| {
+            session.needs_user(HandoffInfo {
+                kind: HandoffKind::Captcha,
+                host: "a.test".into(),
+            });
+        });
+        let resumed = tokio::spawn(handoff_end(tx.subscribe(), 0, HANDOFF_WAIT));
+        tokio::task::yield_now().await;
+        tx.send_modify(|session| {
+            session.resume();
+        });
+        assert_eq!(resumed.await.unwrap(), ControlSignal::Running);
+
+        tx.send_modify(|session| {
+            session.needs_user(HandoffInfo {
+                kind: HandoffKind::Login,
+                host: "a.test".into(),
+            });
+        });
+        let ignored = handoff_end(tx.subscribe(), 0, HANDOFF_WAIT).await;
+        assert_eq!(
+            ignored,
+            ControlSignal::NeedsUser,
+            "nobody came before the deadline"
+        );
+
+        let stopped = tokio::spawn(handoff_end(tx.subscribe(), 0, HANDOFF_WAIT));
+        tokio::task::yield_now().await;
+        tx.send_modify(|session| {
+            session.stop();
+        });
+        assert_eq!(stopped.await.unwrap(), ControlSignal::Stopped);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_user_who_took_over_has_no_deadline() {
+        let tx = live_session();
+        tx.send_modify(|session| {
+            session.needs_user(HandoffInfo {
+                kind: HandoffKind::Login,
+                host: "a.test".into(),
+            });
+            session.take_over();
+        });
+        let signing_in = tokio::spawn(handoff_end(tx.subscribe(), 0, HANDOFF_WAIT));
+        tokio::time::sleep(HANDOFF_WAIT * 3).await;
+        assert!(!signing_in.is_finished());
+        tx.send_modify(|session| {
+            session.resume();
+        });
+        assert_eq!(signing_in.await.unwrap(), ControlSignal::Running);
     }
 
     #[test]
-    fn a_page_the_agent_led_cannot_redirect_the_pane_to_a_private_address() {
+    fn only_checks_sign_ins_and_sensitive_fields_go_to_the_user() {
+        let kind = |code: &str| handoff_kind(&pages::failure(code, None));
+        assert_eq!(kind("human_verification"), Some(HandoffKind::Captcha));
+        assert_eq!(kind("login_required"), Some(HandoffKind::Login));
+        assert_eq!(kind("needs_user"), Some(HandoffKind::SensitiveField));
+        assert_eq!(kind("needs_confirmation"), None);
+        assert_eq!(handoff_kind(&json!({ "ok": true })), None);
+    }
+
+    #[test]
+    fn a_page_in_the_agents_tab_cannot_redirect_it_to_a_private_address() {
         let to = |raw: &str| Url::parse(raw).expect("url");
         for private in [
             "http://127.0.0.1:8080/admin",
@@ -2522,30 +3000,20 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_link_the_user_clicks_opens_a_local_address_after_the_agent_browsed() {
-        let panes = Panes::new(&std::env::temp_dir());
+    fn a_chat_link_the_user_clicks_opens_a_local_address_in_their_tab() {
         let local = Url::parse("http://localhost:5173/").expect("url");
-        panes.lead(true);
-        assert!(panes.user_opens(&local));
-        assert!(may_navigate(&local, panes.agent_led.load(Ordering::SeqCst)));
-        panes.lead(true);
-        assert!(!panes.user_opens(&Url::parse("file:///etc/passwd").expect("url")));
-        assert!(panes.agent_led.load(Ordering::SeqCst));
+        assert!(user_opens(&local));
+        assert!(may_navigate(&local, false));
+        assert!(!user_opens(&Url::parse("file:///etc/passwd").expect("url")));
     }
 
     #[test]
-    fn the_users_bar_actions_take_the_pane_from_the_agent() {
+    fn the_agent_starts_idle_with_the_captioner_off() {
         let panes = Panes::new(&std::env::temp_dir());
-        for action in ["back", "forward", "reload", "navigate"] {
-            panes.lead(true);
-            panes.bar_takes_over(action);
-            assert!(!panes.agent_led.load(Ordering::SeqCst), "{action}");
-        }
-        for action in ["stop", "external", "popout"] {
-            panes.lead(true);
-            panes.bar_takes_over(action);
-            assert!(panes.agent_led.load(Ordering::SeqCst), "{action}");
-        }
+        let session = panes.agent.borrow();
+        assert!(!session.snapshot().active);
+        assert!(!session.snapshot().vision_captioner);
+        assert_eq!(session.snapshot().isolated, cfg!(not(windows)));
     }
 
     #[test]
@@ -2605,6 +3073,25 @@ mod popout_routing_tests {
         assert!(may_call("browser-popout-bar-1", "browser-bar-set-adblock"));
         assert!(!may_call("browser-popout-bar-1", "browser-action"));
         assert!(!may_call("browser-popout-bar-1", "browser-navigate"));
+    }
+
+    const AGENT_CONTROLS: [&str; 5] = [
+        "browser-agent:pause",
+        "browser-agent:resume",
+        "browser-agent:take-over",
+        "browser-agent:input",
+        "browser-pane:tab",
+    ];
+
+    #[test]
+    fn the_agent_controls_belong_to_the_main_window_alone() {
+        let registered = crate::ipc::Registry::build().channels();
+        for channel in AGENT_CONTROLS {
+            assert!(registered.contains(&channel), "{channel} is served");
+            assert!(channel.starts_with("browser-") && !channel.starts_with("browser-bar-"));
+            assert!(may_call(MAIN_WINDOW, channel));
+            assert!(!may_call("browser-popout-bar-1", channel), "{channel}");
+        }
     }
 
     #[test]
