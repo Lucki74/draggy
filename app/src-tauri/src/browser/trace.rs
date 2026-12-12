@@ -2,8 +2,12 @@
 //! debug a web app. Nothing here reaches disk or the logs. Query strings are dropped from URLs.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
+
+use super::cdp::Cdp;
 
 /// The most lines and requests kept; the oldest go first.
 pub const MAX: usize = 200;
@@ -180,6 +184,38 @@ fn str_at(value: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The page events the trace keeps, the same on every platform.
+pub const EVENTS: [&str; 5] = [
+    "Runtime.consoleAPICalled",
+    "Runtime.exceptionThrown",
+    "Network.requestWillBeSent",
+    "Network.responseReceived",
+    "Network.loadingFailed",
+];
+
+/// Feeds the page's console and network events into the trace. The tasks keep the page driver alive,
+/// since its event senders live there. Events before the first trace request are not seen.
+pub fn pump<C: Cdp + 'static>(cdp: Arc<C>, trace: Arc<Mutex<Trace>>) {
+    for event in EVENTS {
+        let mut rx = cdp.subscribe(event);
+        let trace = trace.clone();
+        let keep = cdp.clone();
+        tauri::async_runtime::spawn(async move {
+            let _keep = keep;
+            loop {
+                match rx.recv().await {
+                    Ok(params) => trace
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .handle(event, &params),
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]

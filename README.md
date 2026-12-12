@@ -26,9 +26,11 @@ Draggy is a desktop app that runs AI models on your own computer and uses them a
 If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. If you've used Claude Code or Codex, Draggy is the same kind of agent, built to run on local models.
 
 - Local models need no setup. Draggy suggests a GGUF model that fits your hardware, downloads it and runs it through an embedded `llama.cpp`, with CUDA, Metal, Vulkan or ROCm.
-- The agent's commands run in a sandbox that sees only the project folder and has no network unless you turn it on. On Windows that's a WSL container, on macOS and Linux a small Debian virtual machine.
+- On Windows, macOS and Linux alike, the agent's commands run in a sandbox that sees only the project folder and has no network unless you turn it on. On Windows that's a WSL container, on macOS and Linux a small Debian virtual machine. You pick how many tools it comes with: Minimal, Standard or Full.
 - Every edit is an undoable diff, and you choose how much the agent may do from five permission modes.
 - You can still use a ChatGPT or Claude plan you already pay for, an API key, or a server you already run such as Ollama or LM Studio.
+- Web search needs no API key. By default Draggy asks several search engines in waves and merges their results.
+- `draggy acp` runs the same agent inside Zed and other editors that speak the Agent Client Protocol.
 - Skills, instructions and MCP servers can be imported from Claude Code and Codex.
 - There is no account and no telemetry. What Draggy sends, and to whom, is on the [privacy page](https://docs.draggy.org/privacy).
 
@@ -79,6 +81,8 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - GPU acceleration with CUDA, Metal, Vulkan or ROCm
 - Large MoE models from disk, through colibri
 - External runtimes, cloud APIs, and ChatGPT or Claude plans
+- Providers in two panes, with several API keys per provider and named custom OpenAI-compatible endpoints
+- Favorite models in the model menu of the message box
 - A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
 
 </details>
@@ -88,8 +92,10 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <br/>
 
 - A coding agent with undoable diffs
-- A sandbox for the agent's commands on Windows, macOS and Linux
-- Subagents with their own context
+- A sandbox for the agent's commands on Windows, macOS and Linux, with Minimal, Standard or Full tools
+- Draggy's documentation mounted read only in the sandbox
+- Subagents with their own context, each with a conversation you can open and send messages to while it runs
+- `draggy acp` for Zed and other ACP editors
 - Hooks that run your own commands before and after tool calls
 - Separate chat and code workspaces
 
@@ -99,7 +105,9 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <summary><b>Chats and research</b></summary>
 <br/>
 
-- Rewind to an earlier message, fork a chat or export a session
+- Rewind to an earlier message, fork a chat, or export and import a whole session as a `.draggy-session` file
+- Web search with no API key: Automatic, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo or Startpage
+- A Memory page where you read and edit what the assistant remembers about you and your projects
 - A folder for every chat, where the model saves files and runs code
 - Deep research
 - Document generation
@@ -133,14 +141,14 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 ## Install
 
 <details open>
-<summary><b>Installers and the command line tool</b></summary>
+<summary><b>Installers and ACP</b></summary>
 <br/>
 
 You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
 
-Draggy also comes with the `draggy` command line tool. The Windows installer asks whether to add it, the `.deb` and `.rpm` put it in `/usr/bin`, and on macOS and with the AppImage, Settings, General has a Command line tool row that adds it. How to use it is in [Command line](https://docs.draggy.org/cli).
+To use Draggy's agent in Zed or another ACP editor, you need the `draggy` program, which runs `draggy acp`. Each release has it on its own as `draggy-acp-windows-x86_64.zip`, `draggy-acp-darwin-aarch64.tar.gz` and `draggy-acp-linux-x86_64.tar.gz`, with their hashes in `SHA256SUMS.txt`. The Linux `.deb` and `.rpm` also install `/usr/bin/draggy`, and on macOS and with the AppImage, Settings, General has a Command line tool row that links it. The Windows installer no longer ships `draggy.exe` or changes your `Path`. Setup and the Zed settings are in [Editor integration (ACP)](https://docs.draggy.org/acp).
 
-Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch.
+Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch, and Updates from main for the latest dev build.
 
 </details>
 
@@ -154,7 +162,7 @@ In every permission mode but YOLO, the commands the agent runs go to a sandbox t
 - Linux: a small Debian virtual machine. It needs `/dev/kvm`, open to your user.
 - macOS: the same Debian virtual machine, on Apple silicon.
 
-Draggy downloads the sandbox's disk once and checks it against a hash built into Draggy. Where the sandbox can't start, a line above the message box says why, and every command asks you first. YOLO has no sandbox and reaches the whole computer. The details are in [Permissions](https://docs.draggy.org/permissions#sandbox).
+Draggy downloads the sandbox's disk once and checks it against a hash built into Draggy. Under Pre-loaded tools you pick Minimal, Standard or Full, depending on how much the agent needs, such as LibreOffice for Office files in Full. Where the sandbox can't start, a line above the message box says why, and every command asks you first. YOLO has no sandbox and reaches the whole computer. The details are in [Permissions](https://docs.draggy.org/permissions#sandbox).
 
 </details>
 

@@ -99,6 +99,18 @@ describe("BrowserPane", () => {
     expect(calls.at(-1)).toBe(true);
   });
 
+  it("retries a failed page through the bar's navigate action", async () => {
+    const browserNavigate = vi.fn();
+    const draggy = (window as unknown as { draggy: { browserBar: { action: ReturnType<typeof vi.fn> } } }).draggy;
+    Object.assign(draggy, { browserNavigate });
+    render(<BrowserPane t={t} />);
+    act(() => pushState({ ...PAGE, error: "net::ERR_NAME_NOT_RESOLVED" }));
+
+    await act(async () => screen.getByRole("button", { name: t("browserRetry") }).click());
+    expect(draggy.browserBar.action).toHaveBeenCalledWith("navigate", PAGE.url);
+    expect(browserNavigate).not.toHaveBeenCalled();
+  });
+
   it("stays put for a layer somewhere else in the window", () => {
     render(<BrowserPane t={t} />);
     act(() => pushState(PAGE));

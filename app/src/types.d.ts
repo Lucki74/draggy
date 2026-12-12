@@ -1607,6 +1607,28 @@ export interface ExchangeRates {
 /** The sets of tools a sandbox image comes with: Minimal is the developer basics, Standard and Full add more. */
 export type SandboxTierId = "minimal" | "standard" | "full";
 
+/** What the agent's browser tools drive. Windows uses WebView2; macOS and Linux use a pinned Chrome for Testing the
+ * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac. */
+export type BrowserDriverStatus =
+  | { state: "ready"; engine: "webview2" | "chrome-for-testing"; version: string | null }
+  | { state: "missing"; version: string; bytes: number; platform: string; sha256: string }
+  | { state: "installing" }
+  | { state: "unavailable"; reason: "arch" };
+
+/** How far a Chrome for Testing install is, in bytes for the download and in the archive's own units for unpacking. */
+export interface BrowserDriverProgress {
+  phase: "download" | "extract";
+  received: number;
+  total: number;
+}
+
+/** How an install ended. `cancelled` is the user's own Cancel and not a failure. */
+export interface BrowserDriverInstallResult {
+  success: boolean;
+  error?: "offline" | "cancelled" | "http" | "checksum" | "busy" | "failed";
+  detail?: string;
+}
+
 /** One tier as the pin describes it, with no network call. */
 export interface SandboxTierInfo {
   id: SandboxTierId;
@@ -2484,6 +2506,15 @@ declare global {
         revokeSite: (origin: string) => Promise<{ success: boolean }>;
       };
 
+
+      browserDriver: {
+        status: () => Promise<BrowserDriverStatus>;
+        /** Resolves when the install ends, which can take minutes. */
+        install: () => Promise<BrowserDriverInstallResult>;
+        cancel: () => Promise<{ success: boolean }>;
+        remove: () => Promise<{ success: boolean; error?: string }>;
+        onProgress: (callback: (progress: BrowserDriverProgress) => void) => Unsubscribe;
+      };
 
       mcp: {
         catalogue: () => Promise<{
