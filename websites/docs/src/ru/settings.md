@@ -13,7 +13,7 @@ section: customize
 | General | Тему, размер текста, язык интерфейса (английский, французский, испанский или русский), строку со скоростью и памятью под каждым ответом, а в macOS и в AppImage для Linux ещё и [инструмент командной строки](doc:cli) `draggy` |
 | Models | Все установленные модели, обозреватель Hugging Face для добавления новых, [окно контекста](doc:glossary#context-window), [порог сжатия](doc:glossary#compaction) и кнопку Unload, а также модель для изображений (локальная или облачная) и размер изображения |
 | Providers | Серверы на этом компьютере, ключи API и входы в тарифы |
-| Web search | Automatic, DuckDuckGo, Startpage, Brave Search, Brave Search API или SearXNG |
+| Web search | Automatic, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo или Startpage |
 | Statistics | Стоимость, токены и ответы во времени, использованная доля лимитов каждой подписки, скорость по моделям, бюджеты и редактируемые цены. Локальные ответы считаются по тарифу OpenRouter для модели, на которой они основаны |
 | Data | Что хранится, и очистка истории |
 | Diagnostics | Папка журналов и Export diagnostics для отчётов об ошибках. Экспорт заменяет вашу домашнюю папку и имя пользователя |

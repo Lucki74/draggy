@@ -1,11 +1,15 @@
-//! Parses paper, wiki and code search bodies and merges papers by DOI.
-//! Each parser takes the response body as text. No HTTP happens here, and the arXiv feed is read without an XML crate.
+//! Paper, wiki and code search over public APIs: the requests, the body parsers, and the merge of papers by DOI.
+//! The arXiv feed is read without an XML crate.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::http::{HttpClient, HttpError, HttpRequest, Method};
 use crate::js::{encode_uri_component, is_js_space, js_trim, to_js_string};
+use crate::policy::UrlPolicy;
+use crate::search::Status;
 
 const TITLE_MAX: usize = 200;
 const SNIPPET_MAX: usize = 300;
@@ -535,4 +539,469 @@ pub fn parse_crates(body: &str) -> Result<Vec<SourceResult>, serde_json::Error> 
             }
         })
         .collect())
+}
+
+const TIMEOUT: Duration = Duration::from_secs(12);
+const PER_PROVIDER: usize = 6;
+const RESULT_CAP: usize = 10;
+const JSON_ACCEPT: &str = "application/json";
+
+/// The service keys a source search sends. Empty means none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceKeys {
+    pub openalex: String,
+    pub github: String,
+}
+
+/// What a source search returned: the rows, the source that answered, the services asked, and the status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceOutcome {
+    pub results: Vec<SourceResult>,
+    pub provider: Option<&'static str>,
+    pub tried: Vec<&'static str>,
+    pub status: Status,
+}
+
+/// Everything one search reads.
+struct Deps<'a, H> {
+    http: &'a H,
+    version: &'a str,
+    keys: &'a SourceKeys,
+}
+
+/// One answer per service, in the order the service list gives them.
+type Answers = Vec<Result<Vec<SourceResult>, String>>;
+
+/// One request. A 404 is an answer with nothing in it (`None`), a 403 or 429 is a rate limit, and any other
+/// failure is an error. The text of an error never includes the query.
+async fn request<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    host: &str,
+    url: String,
+    accept: &str,
+) -> Result<Option<String>, String> {
+    if !UrlPolicy::new().is_fetchable_url(&url, false) {
+        return Err("url refused".to_owned());
+    }
+    let mut headers = vec![
+        (
+            "User-Agent".to_owned(),
+            format!("Draggy/{} (+https://draggy.org)", deps.version),
+        ),
+        ("Accept".to_owned(), accept.to_owned()),
+    ];
+    if host == "api.github.com" && !deps.keys.github.is_empty() {
+        headers.push((
+            "Authorization".to_owned(),
+            format!("Bearer {}", deps.keys.github),
+        ));
+    }
+    let request = HttpRequest {
+        method: Method::Get,
+        url,
+        headers,
+        timeout: TIMEOUT,
+        follow_redirects: true,
+        page: false,
+    };
+    let response = match deps.http.send(request).await {
+        Ok(response) => response,
+        Err(error) => {
+            let name = match error {
+                HttpError::Timeout => "timeout",
+                HttpError::Failed(_) => "failed",
+            };
+            tracing::warn!(target: "net.sources", host, error = name, "request failed");
+            return Err(format!("{host} {name}"));
+        }
+    };
+    tracing::info!(target: "net.sources", host, status = response.status, "request answered");
+    match response.status {
+        403 | 429 => Err(format!("{host} limited {}", response.status)),
+        404 => Ok(None),
+        200..=299 => Ok(Some(response.body)),
+        status => Err(format!("{host} answered {status}")),
+    }
+}
+
+/// Parses a body. A 404 gives an empty answer, which is what an empty list means to the merge.
+fn parsed<T: Default>(
+    body: Option<String>,
+    parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
+) -> Result<T, String> {
+    match body {
+        None => Ok(T::default()),
+        Some(text) => parse(&text).map_err(|_| "unreadable body".to_owned()),
+    }
+}
+
+async fn openalex<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let key = if deps.keys.openalex.is_empty() {
+        String::new()
+    } else {
+        format!("&api_key={}", encode_uri_component(&deps.keys.openalex))
+    };
+    let fields = "display_name,doi,id,publication_year,authorships,abstract_inverted_index,primary_location,open_access";
+    let url = format!(
+        "https://api.openalex.org/works?search={}&per-page={PER_PROVIDER}&select={fields}{key}",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "api.openalex.org", url, JSON_ACCEPT).await?,
+        parse_openalex,
+    )
+}
+
+async fn arxiv<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://export.arxiv.org/api/query?search_query=all:{}&max_results={PER_PROVIDER}",
+        encode_uri_component(query)
+    );
+    let body = request(deps, "export.arxiv.org", url, "application/atom+xml").await?;
+    Ok(body.map_or_else(Vec::new, |xml| parse_arxiv(&xml)))
+}
+
+async fn crossref<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://api.crossref.org/works?query={}&rows={PER_PROVIDER}&select=DOI,title,author,issued,URL,abstract",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "api.crossref.org", url, JSON_ACCEPT).await?,
+        parse_crossref,
+    )
+}
+
+/// The summary replaces the search snippet and link for one row. A failed summary keeps the row as it was.
+async fn with_summary<H: HttpClient>(deps: &Deps<'_, H>, row: SourceResult) -> SourceResult {
+    let url = format!(
+        "https://en.wikipedia.org/api/rest_v1/page/summary/{}",
+        encode_uri_component(&row.title.replace(' ', "_"))
+    );
+    let body = request(deps, "en.wikipedia.org", url, JSON_ACCEPT).await;
+    match body.and_then(|body| parsed(body, parse_wiki_summary)) {
+        Ok(Some(summary)) => SourceResult {
+            snippet: summary.snippet,
+            url: summary.url,
+            ..row
+        },
+        Ok(None) => row,
+        Err(error) => {
+            tracing::debug!(target: "net.sources", error, "summary skipped");
+            row
+        }
+    }
+}
+
+async fn wikipedia<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={PER_PROVIDER}&format=json&origin=*",
+        encode_uri_component(query)
+    );
+    let mut found: Vec<SourceResult> = parsed(
+        request(deps, "en.wikipedia.org", url, JSON_ACCEPT).await?,
+        parse_wiki_search,
+    )?;
+    // A summary is a cleaner snippet than the search fragment, so only the top two are upgraded.
+    let rest = found.split_off(found.len().min(2));
+    let mut top = Vec::with_capacity(found.len() + rest.len());
+    for row in found {
+        top.push(with_summary(deps, row).await);
+    }
+    top.extend(rest);
+    Ok(top)
+}
+
+async fn wikidata<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://www.wikidata.org/w/api.php?action=wbsearchentities&search={}&language=en&limit=4&format=json&origin=*",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "www.wikidata.org", url, JSON_ACCEPT).await?,
+        parse_wikidata,
+    )
+}
+
+async fn github<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://api.github.com/search/repositories?q={}&per_page={PER_PROVIDER}",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "api.github.com", url, JSON_ACCEPT).await?,
+        parse_github,
+    )
+}
+
+async fn npm<H: HttpClient>(deps: &Deps<'_, H>, query: &str) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://registry.npmjs.org/-/v1/search?text={}&size=4",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "registry.npmjs.org", url, JSON_ACCEPT).await?,
+        parse_npm,
+    )
+}
+
+/// PyPI has no search API, so only an exact package name can be looked up. Anything else is no answer.
+fn pypi_name(query: &str) -> Option<String> {
+    let name = query.trim().to_lowercase();
+    let mut chars = name.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit());
+    let rest_ok = chars
+        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '_' | '-'));
+    (first_ok && rest_ok).then_some(name)
+}
+
+async fn pypi<H: HttpClient>(deps: &Deps<'_, H>, query: &str) -> Result<Vec<SourceResult>, String> {
+    let Some(name) = pypi_name(query) else {
+        return Ok(Vec::new());
+    };
+    let url = format!("https://pypi.org/pypi/{}/json", encode_uri_component(&name));
+    parsed(
+        request(deps, "pypi.org", url, JSON_ACCEPT).await?,
+        parse_pypi,
+    )
+}
+
+async fn crates<H: HttpClient>(
+    deps: &Deps<'_, H>,
+    query: &str,
+) -> Result<Vec<SourceResult>, String> {
+    let url = format!(
+        "https://crates.io/api/v1/crates?q={}&per_page=4",
+        encode_uri_component(query)
+    );
+    parsed(
+        request(deps, "crates.io", url, JSON_ACCEPT).await?,
+        parse_crates,
+    )
+}
+
+/// Asks every service of a source at once and merges what answered. `kind` is "papers", "wiki" or "code"; anything
+/// else finds nothing. A service that is rate limited or down counts as unavailable only when nothing else answered.
+pub async fn search_source<H: HttpClient>(
+    http: &H,
+    kind: &str,
+    query: &str,
+    version: &str,
+    keys: &SourceKeys,
+) -> SourceOutcome {
+    let deps = Deps {
+        http,
+        version,
+        keys,
+    };
+    let deps = &deps;
+    let text = query.trim();
+    let nothing = |status| SourceOutcome {
+        results: Vec::new(),
+        provider: None,
+        tried: Vec::new(),
+        status,
+    };
+    if text.is_empty() {
+        return nothing(Status::Empty);
+    }
+    let (name, tried, answers): (&'static str, Vec<&'static str>, Answers) = match kind {
+        "papers" => {
+            let (openalex, arxiv, crossref) = tokio::join!(
+                openalex(deps, text),
+                arxiv(deps, text),
+                crossref(deps, text)
+            );
+            (
+                "papers",
+                vec!["openalex", "arxiv", "crossref"],
+                vec![openalex, arxiv, crossref],
+            )
+        }
+        "wiki" => {
+            let (wikipedia, wikidata) = tokio::join!(wikipedia(deps, text), wikidata(deps, text));
+            (
+                "wiki",
+                vec!["wikipedia", "wikidata"],
+                vec![wikipedia, wikidata],
+            )
+        }
+        "code" => {
+            let (github, npm, pypi, crates) = tokio::join!(
+                github(deps, text),
+                npm(deps, text),
+                pypi(deps, text),
+                crates(deps, text)
+            );
+            (
+                "code",
+                vec!["github", "npm", "pypi", "crates"],
+                vec![github, npm, pypi, crates],
+            )
+        }
+        _ => return nothing(Status::Empty),
+    };
+
+    let mut answered: Vec<Vec<SourceResult>> = Vec::new();
+    let mut failed = 0;
+    for (id, answer) in tried.iter().zip(answers) {
+        match answer {
+            Ok(rows) => answered.push(rows),
+            Err(error) => {
+                failed += 1;
+                tracing::info!(target: "net.sources", provider = id, error, "provider failed");
+            }
+        }
+    }
+    let merged = if name == "papers" {
+        merge_papers(&answered)
+    } else {
+        answered.concat()
+    };
+    let results: Vec<SourceResult> = merged.into_iter().take(RESULT_CAP).collect();
+    if results.is_empty() {
+        let status = if failed > 0 {
+            Status::Unavailable
+        } else {
+            Status::Empty
+        };
+        return SourceOutcome {
+            results,
+            provider: None,
+            tried,
+            status,
+        };
+    }
+    SourceOutcome {
+        results,
+        provider: Some(name),
+        tried,
+        status: Status::Ok,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::{Future, ready};
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::http::HttpResponse;
+
+    #[test]
+    fn pypi_takes_only_exact_package_names() {
+        assert_eq!(pypi_name("  Requests "), Some("requests".to_owned()));
+        assert_eq!(
+            pypi_name("zope.interface"),
+            Some("zope.interface".to_owned())
+        );
+        assert_eq!(pypi_name("python tools"), None);
+        assert_eq!(pypi_name("-leading"), None);
+        assert_eq!(pypi_name(""), None);
+    }
+
+    /// GitHub answers one repository; every other service is rate limited. Records each request.
+    #[derive(Default)]
+    struct OnlyGithub(Mutex<Vec<HttpRequest>>);
+
+    impl HttpClient for OnlyGithub {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
+            let github = request.url.starts_with("https://api.github.com/");
+            let final_url = request.url.clone();
+            self.0.lock().unwrap().push(request);
+            ready(Ok(if github {
+                HttpResponse {
+                    status: 200,
+                    body: r#"{"items":[{"full_name":"a/b","html_url":"https://github.com/a/b","description":"d","language":"Rust","stargazers_count":3}]}"#.to_owned(),
+                    final_url,
+                }
+            } else {
+                HttpResponse {
+                    status: 429,
+                    body: String::new(),
+                    final_url,
+                }
+            }))
+        }
+    }
+
+    #[test]
+    fn a_code_search_merges_what_answered_and_sends_the_github_key() {
+        let http = OnlyGithub::default();
+        let keys = SourceKeys {
+            openalex: String::new(),
+            github: "token".to_owned(),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(search_source(&http, "code", "serde", "3.0.0", &keys));
+        assert_eq!(outcome.status, Status::Ok);
+        assert_eq!(outcome.provider, Some("code"));
+        assert_eq!(outcome.tried, ["github", "npm", "pypi", "crates"]);
+        assert_eq!(outcome.results[0].url, "https://github.com/a/b");
+        let sent = http.0.lock().unwrap();
+        let github = sent
+            .iter()
+            .find(|request| request.url.starts_with("https://api.github.com/"))
+            .unwrap();
+        assert!(
+            github
+                .headers
+                .contains(&("Authorization".to_owned(), "Bearer token".to_owned()))
+        );
+        assert!(github.headers.contains(&(
+            "User-Agent".to_owned(),
+            "Draggy/3.0.0 (+https://draggy.org)".to_owned()
+        )));
+    }
+
+    #[test]
+    fn every_service_down_is_unavailable_and_an_unknown_kind_is_empty() {
+        let http = OnlyGithub::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let papers = runtime.block_on(search_source(
+            &http,
+            "papers",
+            "q",
+            "1",
+            &SourceKeys::default(),
+        ));
+        assert_eq!(papers.status, Status::Unavailable);
+        assert!(papers.results.is_empty());
+        let other = runtime.block_on(search_source(
+            &http,
+            "maps",
+            "q",
+            "1",
+            &SourceKeys::default(),
+        ));
+        assert_eq!(other.status, Status::Empty);
+        assert!(other.tried.is_empty());
+    }
 }

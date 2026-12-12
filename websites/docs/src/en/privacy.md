@@ -11,7 +11,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | What | Where |
 | --- | --- |
 | Model downloads | Hugging Face (huggingface.co). Engines come from GitHub |
-| Web searches | The provider you pick. Automatic tries several in turn. |
+| Web searches | The provider you pick. Automatic asks a few at once. |
 | Pages read or opened | That site |
 | Result icons | Each result's own site, not a favicon service |
 | Pictures in answers | That site, after you click. Pictures from upload.wikimedia.org, commons.wikimedia.org, images.pexels.com, cdn.pixabay.com and live.staticflickr.com load right away, with no referrer |

@@ -10,17 +10,20 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "cookies", "http2"] }
+base64 = "0.22"
 encoding_rs = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7"
 scraper = "0.27"
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["net", "time"] }
+tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
 tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+tempfile = "3"

@@ -1,20 +1,19 @@
-//! Parses provider responses, API JSON and scraped pages alike, then normalises them.
+//! Parses scraped result pages, then normalises them.
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
 use scraper::Html;
-use serde_json::{Value, json};
+use serde_json::Value;
 use url::Url;
 
 use super::{Provider, RESULT_LIMIT, SearchResult, dom};
 use crate::http::HttpError;
-use crate::js::{js_trim, text_or_empty, truthy, utf16_prefix};
+use crate::js::{js_trim, text_or_empty, utf16_prefix};
 
-/// Why a provider gave no results. The messages are the ones the CJS reports.
+/// Why an engine gave no results.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
-    #[error("{name} returned {status}")]
-    Status { name: &'static str, status: u16 },
     #[error("blocked: {0}")]
     Blocked(String),
     #[error("invalid body")]
@@ -23,7 +22,7 @@ pub enum ProviderError {
     Http(#[from] HttpError),
 }
 
-/// The results in one provider response. `page_url` is the URL that was requested, which scraped links resolve against.
+/// The results in one engine's page. `page_url` is the address that answered, which scraped links resolve against.
 pub fn parse_response(
     provider: Provider,
     page_url: &str,
@@ -31,41 +30,19 @@ pub fn parse_response(
     body: &str,
 ) -> Result<Vec<SearchResult>, ProviderError> {
     match provider {
-        Provider::Searxng => parse_searxng(status, body),
-        Provider::Brave => parse_brave(status, body),
         Provider::DuckDuckGo => parse_page(page_url, status, body, dom::duckduckgo_rows),
         Provider::Startpage => parse_page(page_url, status, body, dom::startpage_rows),
         Provider::DuckDuckGoLite => parse_page(page_url, status, body, dom::lite_rows),
         Provider::BraveHtml => parse_page(page_url, status, body, dom::brave_html_rows),
         Provider::Ecosia => parse_page(page_url, status, body, dom::ecosia_rows),
         Provider::Yahoo => parse_page(page_url, status, body, dom::yahoo_rows),
+        Provider::Bing => parse_page(page_url, status, body, dom::bing_rows),
+        Provider::Mojeek => parse_page(page_url, status, body, dom::mojeek_rows),
     }
 }
 
-fn parse_searxng(status: u16, body: &str) -> Result<Vec<SearchResult>, ProviderError> {
-    check_throttled(status, body)?;
-    check_status("SearXNG", status)?;
-    let parsed = parse_json(body)?;
-    let entries = entries_at(&parsed, &["results"])?;
-    Ok(normalise_results(&Value::Array(mapped(
-        entries,
-        ["title", "url", "content"],
-    )?)))
-}
-
-fn parse_brave(status: u16, body: &str) -> Result<Vec<SearchResult>, ProviderError> {
-    check_throttled(status, body)?;
-    check_status("Brave", status)?;
-    let parsed = parse_json(body)?;
-    let entries = entries_at(&parsed, &["web", "results"])?;
-    Ok(normalise_results(&Value::Array(mapped(
-        entries,
-        ["title", "url", "description"],
-    )?)))
-}
-
 /// A scraped page. Links resolve against its `<base href>`. Page scripts do not run here, so a page that fills in with JavaScript parses empty (see mod.rs).
-/// An empty page answered with 202, 403 or 429 is a throttle (DuckDuckGo answers bursts with a bare 202), so it counts as a block and not as an empty web.
+/// An empty page answered with 202, 403 or 429 is a throttle (DuckDuckGo answers bursts with a bare 202, Mojeek a 403), so it counts as a block and not as an empty web.
 fn parse_page(
     page_url: &str,
     status: u16,
@@ -85,8 +62,11 @@ fn parse_page(
         if page.path().starts_with("/_bv/") {
             return Err(ProviderError::Blocked("captcha".to_owned()));
         }
-        // Startpage serves an Anubis proof-of-work page with 200 and no block wording.
-        if dom::has(&document, "#anubis_challenge, #anubis_version") {
+        // Startpage serves an Anubis proof-of-work page with 200 and no block wording; Bing's challenge page holds a captcha frame.
+        if dom::has(
+            &document,
+            "#anubis_challenge, #anubis_version, #b_captcha, iframe[src*='challenges.cloudflare.com']",
+        ) {
             return Err(ProviderError::Blocked("captcha".to_owned()));
         }
         let (title, text) = dom::page_text(&document);
@@ -97,7 +77,7 @@ fn parse_page(
     Ok(normalise_results(&Value::Array(rows)))
 }
 
-/// Names a block page from its title and text, or None. The phrases are the CJS list, matched case-insensitively.
+/// Names a block page from its title and text, or None. The phrases are matched case-insensitively.
 pub fn block_reason(title: &str, text: &str) -> Option<&'static str> {
     const RULES: [(&str, &[&str]); 3] = [
         (
@@ -108,6 +88,7 @@ pub fn block_reason(title: &str, text: &str) -> Option<&'static str> {
                 "anomaly in the request",
                 "automated requests",
                 "unusual activity",
+                "automated queries",
             ],
         ),
         (
@@ -141,28 +122,6 @@ pub fn block_reason(title: &str, text: &str) -> Option<&'static str> {
         .map(|(reason, _)| *reason)
 }
 
-/// An API that answers 202 with nothing is throttling, not reporting an empty web.
-fn check_throttled(status: u16, body: &str) -> Result<(), ProviderError> {
-    if status == 202 && js_trim(body).is_empty() {
-        return Err(ProviderError::Blocked("rate-limited".to_owned()));
-    }
-    Ok(())
-}
-
-fn check_status(name: &'static str, status: u16) -> Result<(), ProviderError> {
-    if (200..300).contains(&status) {
-        Ok(())
-    } else {
-        Err(ProviderError::Status { name, status })
-    }
-}
-
-/// `response.json()` reads UTF-8 and drops a leading byte order mark, so this does too.
-fn parse_json(body: &str) -> Result<Value, ProviderError> {
-    let text = body.strip_prefix('\u{FEFF}').unwrap_or(body);
-    serde_json::from_str(text).map_err(|_| ProviderError::InvalidBody)
-}
-
 static NULL: Value = Value::Null;
 
 /// `value[key]`, which is undefined (null here) for anything that is not an object.
@@ -171,29 +130,6 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
         .as_object()
         .and_then(|map| map.get(key))
         .unwrap_or(&NULL)
-}
-
-/// `(body?.a?.b || []).map(...)`: a falsy list is empty, and anything else that is not an array is an invalid body.
-fn entries_at(body: &Value, path: &[&str]) -> Result<Vec<Value>, ProviderError> {
-    let value = path.iter().fold(body, |current, key| field(current, key));
-    if !truthy(value) {
-        return Ok(Vec::new());
-    }
-    value.as_array().cloned().ok_or(ProviderError::InvalidBody)
-}
-
-/// Maps each API entry to `{ title, url, snippet }`. A null entry throws in the CJS, so it is an invalid body here.
-fn mapped(entries: Vec<Value>, keys: [&str; 3]) -> Result<Vec<Value>, ProviderError> {
-    let [title, url, snippet] = keys;
-    entries
-        .iter()
-        .map(|entry| {
-            if entry.is_null() {
-                return Err(ProviderError::InvalidBody);
-            }
-            Ok(json!({ "title": field(entry, title), "url": field(entry, url), "snippet": field(entry, snippet) }))
-        })
-        .collect()
 }
 
 /// Keeps entries with a title and an http(s) url, unwraps redirector links, drops repeated urls and caps the list.
@@ -224,12 +160,29 @@ pub fn normalise_results(raw: &Value) -> Vec<SearchResult> {
     results
 }
 
-/// DuckDuckGo links go through a redirector. The real destination is in its `uddg` parameter, and that is what the model should see.
+/// DuckDuckGo, Yahoo and Bing links go through a redirector. The real destination is what the model should see.
 pub fn unwrap_redirect(url: &str) -> String {
     let Ok(parsed) = Url::parse(url) else {
         return url.to_owned();
     };
     let host = parsed.host_str().unwrap_or_default();
+    // Bing keeps the destination in `u`, as `a1` and then URL-safe base64.
+    if (host == "www.bing.com" || host == "bing.com") && parsed.path() == "/ck/a" {
+        let decoded = parsed
+            .query_pairs()
+            .find(|(key, _)| key.as_ref() == "u")
+            .and_then(|(_, value)| {
+                let encoded = value.strip_prefix("a1")?.trim_end_matches('=').to_owned();
+                let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(encoded)
+                    .ok()?;
+                String::from_utf8(bytes).ok()
+            });
+        return match decoded {
+            Some(target) if is_http_url(&target) => target,
+            _ => url.to_owned(),
+        };
+    }
     // Yahoo keeps the destination percent-encoded in a `/RU=.../` path segment.
     if host == "r.search.yahoo.com" {
         let target = parsed

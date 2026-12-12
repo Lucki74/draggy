@@ -1,21 +1,19 @@
 {
   "area": "web",
-  "description": "The net.search events a search logs, per step of an ordered op list. An answer logs 'search answered' with the provider, result count and time taken; an empty page logs 'search empty'; a failure logs 'provider failed' with its message, the query cut out and the rest cut at 120 units. Steps share one cache and pacing history on a virtual clock, so durations include the wait for a provider's gap. A cache hit logs nothing, and no logged text holds the query. Each step gives the status, the provider, whether it came from the cache, the providers called and its events.",
+  "description": "Ordered op lists through Search::run, as search-run.json, with the net events each step logs. Engine errors are logged with the query cut out and cut at 120 UTF-16 units. Events of one wave come in wave order, then a soft block (an engine empty while another in its wave answered) is logged once the wave is in.",
   "cases": [
     {
-      "name": "an answer logs the provider, its result count and the time taken",
+      "name": "an answer logs the engine, its result count and the time taken",
       "input": {
         "ops": [
           {
             "query": "rare zq9417",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "body": "{\"results\":[{\"title\":\"A\",\"url\":\"https://a.example/\",\"content\":\"one\"},{\"title\":\"B\",\"url\":\"https://b.example/\",\"content\":\"two\"}]}"
+              "bing": {
+                "body": "<!DOCTYPE html><html><body><ol id=\"b_results\"><li class=\"b_algo\"><h2><a href=\"https://a.example/\">Page A</a></h2><div class=\"b_caption\"><p>About a.</p></div></li><li class=\"b_algo\"><h2><a href=\"https://b.example/\">Page B</a></h2><div class=\"b_caption\"><p>About b.</p></div></li></ol></body></html>"
               }
             }
           }
@@ -25,10 +23,10 @@
         "steps": [
           {
             "status": "ok",
-            "provider": "searxng",
+            "provider": "bing",
             "cached": false,
             "called": [
-              "searxng"
+              "bing"
             ],
             "logs": [
               {
@@ -36,7 +34,7 @@
                 "scope": "net.search",
                 "message": "search answered",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "bing",
                   "results": 2,
                   "durationMs": 0
                 }
@@ -47,22 +45,26 @@
       }
     },
     {
-      "name": "a failing provider logs its error with the query cut out, then the next provider answers",
+      "name": "a failing engine logs its error with the query cut out, then the next wave answers",
       "input": {
         "ops": [
           {
             "query": "rare zq9417",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "mojeek"
             },
             "responses": {
-              "searxng": {
-                "error": "GET https://searx.test:8080/search?q=rare+zq9417&format=json failed for rare zq9417"
+              "mojeek": {
+                "error": "fetch failed for https://www.mojeek.com/search?q=rare%20zq9417"
               },
               "duckduckgo": {
-                "body": "<div class=\"result\"><a class=\"result__a\" href=\"https://x.example/one\">One</a><div class=\"result__snippet\">first</div></div>"
+                "body": "<!DOCTYPE html><html><body><div class=\"result\"><a class=\"result__a\" href=\"https://a.example/\">Page A</a><div class=\"result__snippet\">About a.</div></div></body></html>"
+              },
+              "startpage": {
+                "body": "<!DOCTYPE html><html><body></body></html>"
+              },
+              "duckduckgo-lite": {
+                "error": "socket hang up"
               }
             }
           }
@@ -75,8 +77,10 @@
             "provider": "duckduckgo",
             "cached": false,
             "called": [
-              "searxng",
-              "duckduckgo"
+              "mojeek",
+              "duckduckgo",
+              "startpage",
+              "duckduckgo-lite"
             ],
             "logs": [
               {
@@ -84,9 +88,9 @@
                 "scope": "net.search",
                 "message": "provider failed",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "mojeek",
                   "durationMs": 0,
-                  "error": "GET https://searx.test:8080/search?q=[query]&format=json failed for [query]"
+                  "error": "fetch failed for https://www.mojeek.com/search?q=[query]"
                 }
               },
               {
@@ -98,63 +102,33 @@
                   "results": 1,
                   "durationMs": 0
                 }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "an empty answer logs search empty and moves on",
-      "input": {
-        "ops": [
-          {
-            "query": "rare zq9417",
-            "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
-            },
-            "responses": {
-              "searxng": {
-                "body": "{\"results\":[]}"
               },
-              "duckduckgo": {
-                "body": "<div class=\"result\"><a class=\"result__a\" href=\"https://x.example/one\">One</a><div class=\"result__snippet\">first</div></div>"
-              }
-            }
-          }
-        ]
-      },
-      "expected": {
-        "steps": [
-          {
-            "status": "ok",
-            "provider": "duckduckgo",
-            "cached": false,
-            "called": [
-              "searxng",
-              "duckduckgo"
-            ],
-            "logs": [
               {
                 "level": "info",
                 "scope": "net.search",
                 "message": "search empty",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "startpage",
                   "results": 0,
                   "durationMs": 0
                 }
               },
               {
-                "level": "info",
+                "level": "warn",
                 "scope": "net.search",
-                "message": "search answered",
+                "message": "provider failed",
                 "data": {
-                  "provider": "duckduckgo",
-                  "results": 1,
-                  "durationMs": 0
+                  "provider": "duckduckgo-lite",
+                  "durationMs": 0,
+                  "error": "socket hang up"
+                }
+              },
+              {
+                "level": "warn",
+                "scope": "net.search",
+                "message": "provider empty while others answered",
+                "data": {
+                  "provider": "startpage"
                 }
               }
             ]
@@ -167,18 +141,22 @@
       "input": {
         "ops": [
           {
-            "query": "rare zq9417",
+            "query": "q",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "error": "upstream said the request was refused by the gateway, which keeps the long reason text going well past the limit of one hundred and twenty units"
+              "bing": {
+                "error": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
               },
               "duckduckgo": {
-                "body": "<div class=\"result\"><a class=\"result__a\" href=\"https://x.example/one\">One</a><div class=\"result__snippet\">first</div></div>"
+                "body": "<!DOCTYPE html><html><body><div class=\"result\"><a class=\"result__a\" href=\"https://a.example/\">Page A</a><div class=\"result__snippet\">About a.</div></div></body></html>"
+              },
+              "startpage": {
+                "body": "<!DOCTYPE html><html><body><div class=\"w-gl__result\"><a class=\"w-gl__result-title\" href=\"https://a.example/\"><h3>Page A</h3></a><p class=\"w-gl__description\">About a.</p></div></body></html>"
+              },
+              "duckduckgo-lite": {
+                "body": "<!DOCTYPE html><html><body><table><tr><td><a class=\"result-link\" href=\"https://a.example/\">Page A</a></td></tr><tr><td class=\"result-snippet\">About a.</td></tr></table></body></html>"
               }
             }
           }
@@ -188,11 +166,13 @@
         "steps": [
           {
             "status": "ok",
-            "provider": "duckduckgo",
+            "provider": "duckduckgo, startpage, duckduckgo-lite",
             "cached": false,
             "called": [
-              "searxng",
-              "duckduckgo"
+              "bing",
+              "duckduckgo",
+              "startpage",
+              "duckduckgo-lite"
             ],
             "logs": [
               {
@@ -200,9 +180,9 @@
                 "scope": "net.search",
                 "message": "provider failed",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "bing",
                   "durationMs": 0,
-                  "error": "upstream said the request was refused by the gateway, which keeps the long reason text going well past the limit of one "
+                  "error": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
                 }
               },
               {
@@ -214,6 +194,26 @@
                   "results": 1,
                   "durationMs": 0
                 }
+              },
+              {
+                "level": "info",
+                "scope": "net.search",
+                "message": "search answered",
+                "data": {
+                  "provider": "startpage",
+                  "results": 1,
+                  "durationMs": 0
+                }
+              },
+              {
+                "level": "info",
+                "scope": "net.search",
+                "message": "search answered",
+                "data": {
+                  "provider": "duckduckgo-lite",
+                  "results": 1,
+                  "durationMs": 0
+                }
               }
             ]
           }
@@ -221,23 +221,26 @@
       }
     },
     {
-      "name": "a status failure logs the status the provider returned",
+      "name": "a block logs the reason and the cooldown it starts",
       "input": {
         "ops": [
           {
-            "query": "rare zq9417",
+            "query": "q",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "status": 500,
-                "body": "oops"
+              "bing": {
+                "body": "<html><head><title>Captcha</title></head><body>Please verify you are human.</body></html>"
               },
               "duckduckgo": {
-                "body": "<div class=\"result\"><a class=\"result__a\" href=\"https://x.example/one\">One</a><div class=\"result__snippet\">first</div></div>"
+                "body": "<!DOCTYPE html><html><body><div class=\"result\"><a class=\"result__a\" href=\"https://a.example/\">Page A</a><div class=\"result__snippet\">About a.</div></div></body></html>"
+              },
+              "startpage": {
+                "body": "<!DOCTYPE html><html><body><div class=\"w-gl__result\"><a class=\"w-gl__result-title\" href=\"https://a.example/\"><h3>Page A</h3></a><p class=\"w-gl__description\">About a.</p></div></body></html>"
+              },
+              "duckduckgo-lite": {
+                "body": "<!DOCTYPE html><html><body><table><tr><td><a class=\"result-link\" href=\"https://a.example/\">Page A</a></td></tr><tr><td class=\"result-snippet\">About a.</td></tr></table></body></html>"
               }
             }
           }
@@ -247,21 +250,23 @@
         "steps": [
           {
             "status": "ok",
-            "provider": "duckduckgo",
+            "provider": "duckduckgo, startpage, duckduckgo-lite",
             "cached": false,
             "called": [
-              "searxng",
-              "duckduckgo"
+              "bing",
+              "duckduckgo",
+              "startpage",
+              "duckduckgo-lite"
             ],
             "logs": [
               {
                 "level": "warn",
                 "scope": "net.search",
-                "message": "provider failed",
+                "message": "provider blocked",
                 "data": {
-                  "provider": "searxng",
-                  "durationMs": 0,
-                  "error": "SearXNG returned 500"
+                  "provider": "bing",
+                  "reason": "captcha",
+                  "cooldownMs": 30000
                 }
               },
               {
@@ -270,6 +275,26 @@
                 "message": "search answered",
                 "data": {
                   "provider": "duckduckgo",
+                  "results": 1,
+                  "durationMs": 0
+                }
+              },
+              {
+                "level": "info",
+                "scope": "net.search",
+                "message": "search answered",
+                "data": {
+                  "provider": "startpage",
+                  "results": 1,
+                  "durationMs": 0
+                }
+              },
+              {
+                "level": "info",
+                "scope": "net.search",
+                "message": "search answered",
+                "data": {
+                  "provider": "duckduckgo-lite",
                   "results": 1,
                   "durationMs": 0
                 }
@@ -284,24 +309,20 @@
       "input": {
         "ops": [
           {
-            "query": "rare zq9417",
+            "query": "q",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "body": "{\"results\":[{\"title\":\"A\",\"url\":\"https://a.example/\",\"content\":\"one\"}]}"
+              "bing": {
+                "body": "<!DOCTYPE html><html><body><ol id=\"b_results\"><li class=\"b_algo\"><h2><a href=\"https://a.example/\">Page A</a></h2><div class=\"b_caption\"><p>About a.</p></div></li></ol></body></html>"
               }
             }
           },
           {
-            "query": "rare zq9417",
+            "query": "Q",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {}
           }
@@ -311,10 +332,10 @@
         "steps": [
           {
             "status": "ok",
-            "provider": "searxng",
+            "provider": "bing",
             "cached": false,
             "called": [
-              "searxng"
+              "bing"
             ],
             "logs": [
               {
@@ -322,7 +343,7 @@
                 "scope": "net.search",
                 "message": "search answered",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "bing",
                   "results": 1,
                   "durationMs": 0
                 }
@@ -331,7 +352,7 @@
           },
           {
             "status": "ok",
-            "provider": "searxng",
+            "provider": "bing",
             "cached": true,
             "called": [],
             "logs": []
@@ -340,161 +361,28 @@
       }
     },
     {
-      "name": "an outage logs one failure from every provider and no empty event",
+      "name": "an engine held back by its gap logs the time it waited",
       "input": {
         "ops": [
           {
-            "query": "rare zq9417",
+            "query": "one",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "error": "offline"
-              },
-              "duckduckgo": {
-                "error": "offline"
-              },
-              "startpage": {
-                "error": "offline"
-              },
-              "duckduckgo-lite": {
-                "error": "offline"
-              },
-              "brave-html": {
-                "error": "offline"
-              },
-              "ecosia": {
-                "error": "offline"
-              },
-              "yahoo": {
-                "error": "offline"
-              }
-            }
-          }
-        ]
-      },
-      "expected": {
-        "steps": [
-          {
-            "status": "unavailable",
-            "provider": null,
-            "cached": false,
-            "called": [
-              "searxng",
-              "duckduckgo",
-              "startpage",
-              "duckduckgo-lite",
-              "brave-html",
-              "ecosia",
-              "yahoo"
-            ],
-            "logs": [
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "searxng",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "duckduckgo",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "startpage",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "duckduckgo-lite",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "brave-html",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "ecosia",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              },
-              {
-                "level": "warn",
-                "scope": "net.search",
-                "message": "provider failed",
-                "data": {
-                  "provider": "yahoo",
-                  "durationMs": 0,
-                  "error": "offline"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "a provider held back by its gap logs the time it waited",
-      "input": {
-        "ops": [
-          {
-            "query": "first question",
-            "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
-            },
-            "responses": {
-              "searxng": {
-                "body": "{\"results\":[{\"title\":\"A\",\"url\":\"https://a.example/\",\"content\":\"one\"}]}"
+              "bing": {
+                "body": "<!DOCTYPE html><html><body><ol id=\"b_results\"><li class=\"b_algo\"><h2><a href=\"https://a.example/\">Page A</a></h2><div class=\"b_caption\"><p>About a.</p></div></li></ol></body></html>"
               }
             }
           },
           {
-            "at": 1000100,
-            "query": "second question",
+            "query": "two",
             "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
+              "searchProvider": "bing"
             },
             "responses": {
-              "searxng": {
-                "body": "{\"results\":[{\"title\":\"B\",\"url\":\"https://b.example/\",\"content\":\"two\"}]}"
+              "bing": {
+                "body": "<!DOCTYPE html><html><body><ol id=\"b_results\"><li class=\"b_algo\"><h2><a href=\"https://a.example/\">Page A</a></h2><div class=\"b_caption\"><p>About a.</p></div></li></ol></body></html>"
               }
             }
           }
@@ -504,10 +392,10 @@
         "steps": [
           {
             "status": "ok",
-            "provider": "searxng",
+            "provider": "bing",
             "cached": false,
             "called": [
-              "searxng"
+              "bing"
             ],
             "logs": [
               {
@@ -515,7 +403,7 @@
                 "scope": "net.search",
                 "message": "search answered",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "bing",
                   "results": 1,
                   "durationMs": 0
                 }
@@ -524,10 +412,10 @@
           },
           {
             "status": "ok",
-            "provider": "searxng",
+            "provider": "bing",
             "cached": false,
             "called": [
-              "searxng"
+              "bing"
             ],
             "logs": [
               {
@@ -535,9 +423,9 @@
                 "scope": "net.search",
                 "message": "search answered",
                 "data": {
-                  "provider": "searxng",
+                  "provider": "bing",
                   "results": 1,
-                  "durationMs": 800
+                  "durationMs": 900
                 }
               }
             ]
@@ -546,16 +434,12 @@
       }
     },
     {
-      "name": "an empty query logs nothing and calls no provider",
+      "name": "an empty query logs nothing and calls no engine",
       "input": {
         "ops": [
           {
-            "query": "   ",
-            "config": {
-              "searchProvider": "auto",
-              "searxngUrl": "http://searx.test:8080",
-              "braveApiKey": ""
-            },
+            "query": "  ",
+            "config": {},
             "responses": {}
           }
         ]

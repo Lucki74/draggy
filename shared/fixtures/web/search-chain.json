@@ -1,6 +1,6 @@
 {
   "area": "web",
-  "description": "buildChain: the order providers are tried in, for each provider preference and set of configured credentials.",
+  "description": "The engine order before health ranking. A chosen engine goes first and the others keep their order. Empty, unknown and retired choices (the Brave Search API and SearXNG) mean the automatic order.",
   "cases": [
     {
       "name": "default",
@@ -13,7 +13,9 @@
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
@@ -29,14 +31,16 @@
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
-      "name": "unknown provider falls back to the automatic chain",
+      "name": "unknown provider falls back to the automatic order",
       "input": {
         "config": {
-          "searchProvider": "bing"
+          "searchProvider": "altavista"
         }
       },
       "expected": [
@@ -45,31 +49,16 @@
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
-      "name": "SearXNG configured goes first",
+      "name": "a retired brave API choice means auto",
       "input": {
         "config": {
-          "searxngUrl": "http://localhost:8080"
-        }
-      },
-      "expected": [
-        "searxng",
-        "duckduckgo",
-        "startpage",
-        "duckduckgo-lite",
-        "brave-html",
-        "ecosia",
-        "yahoo"
-      ]
-    },
-    {
-      "name": "an empty SearXNG url is not configured",
-      "input": {
-        "config": {
-          "searxngUrl": ""
+          "searchProvider": "brave"
         }
       },
       "expected": [
@@ -78,43 +67,27 @@
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
-      "name": "a Brave key goes first when SearXNG is absent",
+      "name": "a retired SearXNG choice means auto",
       "input": {
         "config": {
-          "braveApiKey": "BSA-x"
+          "searchProvider": "searxng"
         }
       },
       "expected": [
-        "brave",
         "duckduckgo",
         "startpage",
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
-      ]
-    },
-    {
-      "name": "SearXNG beats Brave when both are configured",
-      "input": {
-        "config": {
-          "searxngUrl": "http://searx.test",
-          "braveApiKey": "BSA-x"
-        }
-      },
-      "expected": [
-        "searxng",
-        "brave",
-        "duckduckgo",
-        "startpage",
-        "duckduckgo-lite",
-        "brave-html",
-        "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
@@ -130,61 +103,9 @@
         "duckduckgo-lite",
         "brave-html",
         "ecosia",
-        "yahoo"
-      ]
-    },
-    {
-      "name": "an explicit brave choice without a key is not offered",
-      "input": {
-        "config": {
-          "searchProvider": "brave"
-        }
-      },
-      "expected": [
-        "duckduckgo",
-        "startpage",
-        "duckduckgo-lite",
-        "brave-html",
-        "ecosia",
-        "yahoo"
-      ]
-    },
-    {
-      "name": "an explicit brave choice with a key is tried first",
-      "input": {
-        "config": {
-          "searchProvider": "brave",
-          "searxngUrl": "http://searx.test",
-          "braveApiKey": "BSA-x"
-        }
-      },
-      "expected": [
-        "brave",
-        "searxng",
-        "duckduckgo",
-        "startpage",
-        "duckduckgo-lite",
-        "brave-html",
-        "ecosia",
-        "yahoo"
-      ]
-    },
-    {
-      "name": "an explicit SearXNG choice is tried first",
-      "input": {
-        "config": {
-          "searchProvider": "searxng",
-          "searxngUrl": "http://searx.test"
-        }
-      },
-      "expected": [
-        "searxng",
-        "duckduckgo",
-        "startpage",
-        "duckduckgo-lite",
-        "brave-html",
-        "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
       ]
     },
     {
@@ -200,7 +121,45 @@
         "startpage",
         "brave-html",
         "ecosia",
-        "yahoo"
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit bing choice is tried first",
+      "input": {
+        "config": {
+          "searchProvider": "bing"
+        }
+      },
+      "expected": [
+        "bing",
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit mojeek choice is tried first",
+      "input": {
+        "config": {
+          "searchProvider": "mojeek"
+        }
+      },
+      "expected": [
+        "mojeek",
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing"
       ]
     }
   ]

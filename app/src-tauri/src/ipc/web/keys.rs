@@ -1,5 +1,5 @@
-//! Keys for the search providers, kept in the keystore. The renderer only
-//! writes a key and reads back whether one is set (Brave also gets the last four characters).
+//! Keys for the search sources and Telegram, kept in the keystore. The renderer only
+//! writes a key and reads back whether one is set.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -19,7 +19,6 @@ pub struct Slot {
     this_run: Mutex<String>,
 }
 
-pub static BRAVE: Slot = Slot::new("search:brave");
 pub static TELEGRAM: Slot = Slot::new("telegram:bot");
 pub static OPENALEX: Slot = Slot::new("search:openalex");
 pub static GITHUB: Slot = Slot::new("search:github");
@@ -77,23 +76,13 @@ impl Slot {
         }
     }
 
-    /// Whether a key is set and whether a keystore is open. `with_hint` adds the last four characters (Brave).
-    pub fn status(&self, app: &AppHandle, with_hint: bool) -> Value {
-        let key = self.key(app);
-        let mut out = json!({
-            "hasKey": !key.is_empty(),
+    /// Whether a key is set and whether a keystore is open. Nothing of the key itself.
+    pub fn status(&self, app: &AppHandle) -> Value {
+        json!({
+            "hasKey": !self.key(app).is_empty(),
             "keystore": with_store(app, |_| ()).is_some(),
-        });
-        if with_hint {
-            out["keyHint"] = json!(hint(&key));
-        }
-        out
+        })
     }
-}
-
-fn hint(key: &str) -> String {
-    let tail: Vec<char> = key.chars().rev().take(4).collect();
-    tail.into_iter().rev().collect()
 }
 
 fn diag(app: &AppHandle) -> Arc<Diagnostics> {
@@ -135,16 +124,4 @@ pub fn stored(app: &AppHandle, owner: &str) -> String {
     with_store(app, |store| store.get(owner, FIELD))
         .flatten()
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hint;
-
-    #[test]
-    fn hint_is_the_last_four_characters() {
-        assert_eq!(hint("abcdefgh"), "efgh");
-        assert_eq!(hint("abc"), "abc");
-        assert_eq!(hint(""), "");
-    }
 }

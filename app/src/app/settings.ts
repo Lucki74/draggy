@@ -10,6 +10,7 @@ import { turnPricer } from "../stats/pricing";
 import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
+import { SEARCH_PROVIDER_IDS } from "../settings/pages";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
@@ -48,7 +49,6 @@ export const defaultSettings: AppSettings = {
   interfaceSounds: false,
   voiceRate: 1,
   searchProvider: "auto",
-  searxngUrl: "",
   researchModelStart: true,
   researchMaxDepth: "deep",
   researchKeep: "forever",
@@ -112,9 +112,8 @@ export function resolveTheme(setting: AppSettings["theme"], prefersDark: boolean
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-let legacyBraveKey = "";
-
 const VOICE_MIGRATED_KEY = "draggy.voiceEngineDefault";
+const SEARCH_PROVIDERS = new Set<string>(SEARCH_PROVIDER_IDS);
 const VALID_LANGUAGES =new Set(["en", "fr", "es", "ru"]);
 
 /** Read synchronously from localStorage rather than awaited from sqlite: the first paint needs the
@@ -133,18 +132,30 @@ export function migrateImageModel(value: unknown): AppSettings["imageModel"] {
 
 export function loadSettings(): AppSettings {
   const saved = localStorage.getItem(SETTINGS_KEY);
-  const parsed = saved ? safeJsonParse<Partial<AppSettings> & { braveApiKey?: string }>(saved) : null;
+  const parsed = saved
+    ? safeJsonParse<Partial<AppSettings> & { braveApiKey?: unknown; searxngUrl?: unknown }>(saved)
+    : null;
   if (!parsed) {
     writeLocalStorage(VOICE_MIGRATED_KEY, "1");
     return defaultSettings;
   }
-  // Earlier versions kept the Brave key here in the clear; it leaves for the keystore on the first save.
-  if ("braveApiKey" in parsed) {
-    legacyBraveKey = String(parsed.braveApiKey || "").trim();
-    delete parsed.braveApiKey;
-  }
 
   let migrated = false;
+  // Search needs no key or server now: the Brave Search API and SearXNG are gone. A saved choice of
+  // either runs the automatic engines, and someone who had set a SearXNG address is told once.
+  if (!SEARCH_PROVIDERS.has(String(parsed.searchProvider ?? "auto"))) {
+    parsed.searchProvider = "auto";
+    migrated = true;
+  }
+  if ("searxngUrl" in parsed) {
+    if (typeof parsed.searxngUrl === "string" && parsed.searxngUrl.trim()) parsed.searxngRemoved = true;
+    delete parsed.searxngUrl;
+    migrated = true;
+  }
+  if ("braveApiKey" in parsed) {
+    delete parsed.braveApiKey;
+    migrated = true;
+  }
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
   }
@@ -303,24 +314,9 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
 
   useEffect(() => {
     window.draggy
-      ?.setSearchConfig({
-        searchProvider: settings.searchProvider,
-        searxngUrl: settings.searxngUrl,
-      })
+      ?.setSearchConfig({ searchProvider: settings.searchProvider })
       .catch(swallowed("app", "the main process already logged this call"));
-  }, [settings.searchProvider, settings.searxngUrl]);
-
-  useEffect(() => {
-    const key = legacyBraveKey;
-    legacyBraveKey = "";
-    const api = window.draggy;
-    if (!key || !api?.braveKeyStatus) return;
-    // Main has usually moved it already, from its own copy; a key set since then is never replaced.
-    void api
-      .braveKeyStatus()
-      .then((status) => (status.hasKey ? undefined : api.setBraveKey(key)))
-      .catch(swallowed("app", "the main process already logged this call"));
-  }, []);
+  }, [settings.searchProvider]);
 
   // Like the updater, the price refresh is the main process's to schedule. It is the only thing that
   // reaches the network for costs, so it waits for the first-run choice too.
