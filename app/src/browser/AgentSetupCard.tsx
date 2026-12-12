@@ -20,7 +20,7 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
     .replace("{version}", setup.version)
     .replace("{size}", browserDriverMegabytes(setup.bytes))
     .replace("{disk}", browserDriverMegabytes(setup.diskBytes));
-  // Only the folder path breaks anywhere; a long path has no spaces to wrap at.
+  // Only the folder path breaks inside a word, where it has no space to wrap at; the rest of the text wraps at spaces.
   const [beforeFolder, afterFolder] = t("browserSetupFactStoredDetail").split("{folder}");
   const facts: { icon: IconName; tone: string; title: string; detail: React.ReactNode }[] = [
     { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: verified },
@@ -31,7 +31,7 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
       detail: (
         <>
           {beforeFolder}
-          <span className="break-all">{setup.folder}</span>
+          <span className="wrap-anywhere">{setup.folder}</span>
           {afterFolder}
         </>
       ),

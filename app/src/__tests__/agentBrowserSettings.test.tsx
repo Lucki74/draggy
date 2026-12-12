@@ -83,9 +83,9 @@ describe("the agent browser row in Settings", () => {
       "Isolated profile · Separate from your personal Chrome, its cookies and its history",
       "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
     ]);
-    // Only the folder path may break inside a word; the measurement in a real engine is in the pull request.
-    expect(within(dialog).getByText(MISSING.folder).className).toContain("break-all");
-    expect(dialog.querySelectorAll(".break-all")).toHaveLength(1);
+    // Only the folder path may break inside a word, and only where it has no space to wrap at; measured in real engines.
+    expect(within(dialog).getByText(MISSING.folder).className).toContain("wrap-anywhere");
+    expect(dialog.querySelectorAll(".break-all, .wrap-anywhere")).toHaveLength(1);
     expect(driver.install).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: english("agentBrowserDownload") })));
     expect(driver.install).toHaveBeenCalledTimes(1);
