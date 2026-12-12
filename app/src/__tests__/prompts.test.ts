@@ -208,6 +208,23 @@ describe("where commands run", () => {
   });
 });
 
+describe("the web part of a prompt-tools model's prompt", () => {
+  const PROMPT_TOOLS = { nativeTools: false, nativeThinking: false };
+  beforeAll(() => {
+    registerBuiltinTools();
+  });
+
+  it("leaves the browser workflow out when the pane has no driver", () => {
+    const prompt = buildSystemPrompt(SETTINGS, PROMPT_TOOLS, { ...CHAT, browserAvailable: false });
+    expect(prompt).not.toContain("browser_navigate");
+    expect(prompt).toContain("search_web");
+  });
+
+  it("keeps the browser workflow where the pane has a driver", () => {
+    expect(buildSystemPrompt(SETTINGS, PROMPT_TOOLS, CHAT)).toContain("browser_navigate");
+  });
+});
+
 describe("who is answering", () => {
   it("names a local model without a canned reply", () => {
     const prompt = buildSystemPrompt(SETTINGS, MODE, CHAT, null, [], "qwen3:8b");

@@ -77,19 +77,30 @@ export function readPage(corpus, url, page = 1) {
   };
 }
 
-/** The slice of window.draggy the web tools use, served from the corpus. */
+/** The slice of window.draggy the web and research tools use, served from the corpus. Research runs are
+ * kept in memory, so a finished run can be saved and found again within one bench process. */
 export function replayApi(corpus, log = []) {
   const answer = (query) => {
     const results = search(corpus, query);
     log.push({ tool: "search_web", query, urls: results.map((r) => r.url) });
     return { results, provider: "replay", tried: ["replay"], status: results.length ? "ok" : "empty" };
   };
+  const runs = new Map();
   return {
     searchWebDetailed: async (query) => answer(query),
     searchSource: async (query) => answer(query),
     readUrl: async (url, page) => {
       log.push({ tool: "read_url", url });
       return readPage(corpus, url, page);
+    },
+    research: {
+      save: async (record) => {
+        runs.set(record.id, record);
+        return { success: true };
+      },
+      list: async () => ({ success: true, runs: [...runs.values()] }),
+      get: async (id) => ({ success: true, run: runs.get(id) ?? null }),
+      search: async () => ({ success: true, hits: [] }),
     },
   };
 }

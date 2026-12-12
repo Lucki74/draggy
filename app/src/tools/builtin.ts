@@ -14,6 +14,9 @@ const browserFailure = (result: BrowserResult<object> | undefined) =>
     : "No answer from the browser.";
 
 const webEnabled = (environment: { webMode: string }) => environment.webMode !== "off";
+/** The browser tools also need a pane driver, which only Windows has for now. Unset means available. */
+const browserEnabled = (environment: { webMode: string; browserAvailable?: boolean }) =>
+  webEnabled(environment) && environment.browserAvailable !== false;
 
 /** How many empty searches before searching is switched off for the turn. A model that gets one
  * empty answer rewords the same question indefinitely. */
@@ -324,7 +327,7 @@ const browserNavigate: ToolSpec = {
   required: ["url"],
   usage:
     '{"url": "https://example.com"} → opens a stateful browser session',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const url = String(args.url);
     const stepId = ctx.newId();
@@ -376,7 +379,7 @@ const browserGetElements: ToolSpec = {
   required: [],
   usage:
     "{} → indexed clickable elements, links and inputs",
-  available: webEnabled,
+  available: browserEnabled,
   run: async (_args, ctx) => {
     const stepId = ctx.newId();
 
@@ -437,7 +440,7 @@ const browserSnapshot: ToolSpec = {
   },
   required: [],
   usage: '{} → refs for everything on the page, or {"scope": "e4"} → only what is inside e4',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const stepId = ctx.newId();
     ctx.pushStep({ id: stepId, type: "scanned", content: ctx.t("scanningPage"), isComplete: false });
@@ -479,7 +482,7 @@ const browserScreenshot: ToolSpec = {
   },
   required: [],
   usage: '{} → the visible part of the page, or {"mode": "element", "ref": "e3"} → one element',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     if (!ctx.vision || !ctx.attachImage) {
       return "TOOL RESULT (browser_screenshot): This model cannot look at images. Use browser_snapshot to read the page instead.";
@@ -496,15 +499,17 @@ const browserScreenshot: ToolSpec = {
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_screenshot): Failed: ${browserFailure(result)}`;
-    ctx.attachImage(result.data);
+    if (ctx.attachImage(result.data) === false) {
+      return `TOOL RESULT (browser_screenshot): Captured ${result.width}x${result.height} of ${result.url}, but the image was not sent: this turn's image budget is used up. Use browser_snapshot to read the page or answer from what you have seen.`;
+    }
     return `TOOL RESULT (browser_screenshot): Captured ${result.width}x${result.height} of ${result.url}. The image follows this message.`;
   },
 };
 
 /** Hover, drag, scroll and coordinate clicks drive the page more freely than a ref click does, so
  * they wait for the user's say-so. */
-const actionsOn = (environment: { webMode: string; browserActions?: boolean }) =>
-  webEnabled(environment) && environment.browserActions === true;
+const actionsOn = (environment: { webMode: string; browserAvailable?: boolean; browserActions?: boolean }) =>
+  browserEnabled(environment) && environment.browserActions === true;
 
 const ACTIONS_OFF =
   "Failed: The extra browser actions are switched off. Use refs from browser_snapshot with browser_click, browser_type and browser_press_key, or ask the user to turn on Browser actions in Settings.";
@@ -591,7 +596,7 @@ const browserClick: ToolSpec = {
   required: [],
   usage:
     '{"ref": "e7"} → clicks that ref, {"index": 0} → clicks the element at that index, or {"x": 320, "y": 140} → clicks that point of the last screenshot',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const ref = text(args.ref) ?? null;
     const x = number(args.x);
@@ -649,7 +654,7 @@ const browserType: ToolSpec = {
   required: ["text"],
   usage:
     '{"ref": "e4", "text": "hello", "clear": true, "submit": true} → replaces the field with hello and presses Enter',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const ref = text(args.ref);
     const target = ref ?? Number(args.index);
@@ -701,7 +706,7 @@ const browserPressKey: ToolSpec = {
   },
   required: ["key"],
   usage: '{"key": "Enter"} → presses a key, or {"key": "ArrowDown", "repeat": 3} → presses it three times',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const key = String(args.key);
     const repeat = number(args.repeat);
@@ -982,7 +987,7 @@ const traceTool = (name: "browser_console" | "browser_network", kind: "console" 
   },
   required: [],
   usage: kind === "console" ? "{} → the latest console lines" : '{"onlyFailed": true} → requests that failed',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const result = await browserAction(ctx, ctx.t(kind === "console" ? "bsConsole" : "bsNetwork"), async () =>
       api()?.browserTrace(kind, { limit: number(args.limit), onlyFailed: args.onlyFailed === true }),
@@ -1023,7 +1028,7 @@ const browserDialog: ToolSpec = {
   },
   required: ["action"],
   usage: '{"action": "accept"} → presses OK on the open dialog',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const action = String(args.action) as "accept" | "dismiss";
     const result = await browserAction(ctx, ctx.t(action === "accept" ? "bsDialogAccept" : "bsDialogDismiss"), async () => api()?.browserDialog(action, text(args.text)));
@@ -1055,7 +1060,7 @@ const browserGetText: ToolSpec = {
   required: [],
   usage:
     '{} → the text of the current browser page, or {"ref": "e5"} → the text of that element',
-  available: webEnabled,
+  available: browserEnabled,
   run: async (args, ctx) => {
     const stepId = ctx.newId();
 
@@ -1101,7 +1106,7 @@ const browserClose: ToolSpec = {
   required: [],
   usage:
     "{} → closes the browser session",
-  available: webEnabled,
+  available: browserEnabled,
   run: async () => {
     await api()?.browserClose();
     return `TOOL RESULT (browser_close): Browser session closed.`;

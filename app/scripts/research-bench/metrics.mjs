@@ -34,7 +34,39 @@ export function citationPrecision(citations, corpus) {
 /** Recall, approximated offline: sentences of the answer that carry a [n] marker over all sentences. */
 export function citationRecall(body) {
   const sentences = body.split(/(?<=[.!?])\s+/).filter((s) => s.split(/\s+/).length >= 3);
-  return { cited: sentences.filter((s) => /\[\d+\]/.test(s)).length, total: sentences.length };
+  return {
+    cited: sentences.filter((sentence) => /\[(?:n?\d+(?:\s*,\s*n?\d+)*)\]/.test(sentence)).length,
+    total: sentences.length,
+  };
+}
+
+/** The note ids a pipeline answer cites, such as n1 from [n1] or [n1, n2], once each in order. */
+export const extractNoteRefs = (text) => {
+  const refs = new Set();
+  for (const bracket of text.matchAll(/\[(n\d+(?:\s*,\s*n\d+)*)\]/g)) {
+    for (const part of bracket[1].matchAll(/n\d+/g)) refs.add(part[0]);
+  }
+  return [...refs];
+};
+
+/** Pipeline precision: cited notes whose quote is found in the corpus page of their source, over all cited ids.
+ * An id with no note counts against it. sources is the number of pages the supported notes come from. */
+export function pipelineCitationPrecision(text, run, corpus) {
+  const notes = new Map((run?.notes ?? []).map((note) => [note.id, note]));
+  const urls = new Map((run?.sources ?? []).map((source) => [source.id, source.url]));
+  const refs = extractNoteRefs(text);
+  const pages = new Set();
+  let supported = 0;
+  for (const ref of refs) {
+    const note = notes.get(ref);
+    const url = note && urls.get(note.sourceId);
+    const page = url && corpus.byUrl.get(url);
+    if (page && normalise(note.quote).length >= 8 && normalise(page.body).includes(normalise(note.quote))) {
+      supported += 1;
+      pages.add(url);
+    }
+  }
+  return { supported, total: refs.length, sources: pages.size };
 }
 
 export const fillTemplate = (template, values) =>

@@ -18,3 +18,16 @@ pub mod policy;
 pub mod safety;
 pub mod scriptlets;
 pub mod trace;
+
+/// True where the browser pane has a driver. Only WebView2 has one until the cross-platform driver lands.
+pub const fn driver_available() -> bool {
+    cfg!(windows)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_driver_is_there_on_windows_only() {
+        assert_eq!(super::driver_available(), cfg!(windows));
+    }
+}
