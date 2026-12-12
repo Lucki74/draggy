@@ -6,7 +6,7 @@ use serde_json::Value;
 /// The most tabs the pane keeps open.
 pub const MAX_TABS: usize = 8;
 
-/// A rectangle in logical window pixels.
+/// A rectangle in the window's physical pixels, as the pane measures it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
     pub x: f64,

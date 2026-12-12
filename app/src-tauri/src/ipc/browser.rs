@@ -12,8 +12,8 @@ use regex::Regex;
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{
-    AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, Position, Rect, Size,
-    Url, Webview, WebviewUrl,
+    AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, PhysicalPosition,
+    PhysicalSize, Position, Rect, Size, Url, Webview, WebviewUrl,
 };
 use tauri_plugin_opener::OpenerExt;
 #[cfg(windows)]
@@ -771,16 +771,14 @@ fn apply_layout(panes: &Panes) {
 
 fn rect_of(bounds: Bounds) -> Rect {
     Rect {
-        position: Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
-        size: Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
+        position: Position::Physical(PhysicalPosition::new(bounds.x as i32, bounds.y as i32)),
+        size: Size::Physical(PhysicalSize::new(bounds.width as u32, bounds.height as u32)),
     }
 }
 
 fn window_limit(app: &AppHandle) -> Option<(f64, f64)> {
-    let window = app.get_window(MAIN_WINDOW)?;
-    let scale = window.scale_factor().ok()?;
-    let size = window.inner_size().ok()?.to_logical::<f64>(scale);
-    Some((size.width, size.height))
+    let size = app.get_window(MAIN_WINDOW)?.inner_size().ok()?;
+    Some((f64::from(size.width), f64::from(size.height)))
 }
 
 fn front_webview(app: &AppHandle, owner: TabOwner) -> Option<Webview> {

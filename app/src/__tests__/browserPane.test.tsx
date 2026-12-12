@@ -118,6 +118,12 @@ describe("BrowserPane", () => {
     expect(calls.at(-1)).toBe(false);
   });
 
+  it("places the page in screen pixels, so zoom and display scaling keep it on the pane", () => {
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    render(<BrowserPane t={t} />);
+    expect(calls).toContainEqual({ x: 1200, y: 120, width: 600, height: 900 });
+  });
+
   it("shows the page once one has loaded, and hides it again on unmount", () => {
     const { unmount } = render(<BrowserPane t={t} />);
     act(() => pushState(PAGE));

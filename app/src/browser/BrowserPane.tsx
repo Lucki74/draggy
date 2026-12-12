@@ -73,13 +73,16 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
 
     let shown: boolean | null = null;
     let last = "";
+    let scaleQuery: MediaQueryList | undefined;
 
     const sync = () => {
       const rect = body.getBoundingClientRect();
-      const key = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+      // Main places the page in screen pixels: page zoom and display scaling are both in devicePixelRatio.
+      const scale = window.devicePixelRatio || 1;
+      const key = `${rect.left},${rect.top},${rect.width},${rect.height},${scale}`;
       if (key !== last) {
         last = key;
-        api.setBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+        api.setBounds({ x: rect.left * scale, y: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
       }
       const next = nativeShows && rect.width > 0 && rect.height > 0 && !overlapsOverlay(rect);
       if (next !== shown) {
@@ -88,7 +91,18 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       }
     };
 
+    // A move to a screen with another scale changes the ratio without resizing anything.
+    const onScale = () => {
+      sync();
+      watchScale();
+    };
+    const watchScale = () => {
+      scaleQuery = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+      scaleQuery?.addEventListener("change", onScale, { once: true });
+    };
+
     sync();
+    watchScale();
     const observer = new ResizeObserver(sync);
     observer.observe(body);
     // A dock sliding in or the window resizing moves the body without resizing it.
@@ -98,6 +112,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
 
     return () => {
       observer.disconnect();
+      scaleQuery?.removeEventListener("change", onScale);
       window.removeEventListener("resize", sync);
       document.removeEventListener("transitionend", sync, true);
       unsubscribe();
