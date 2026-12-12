@@ -260,11 +260,15 @@ impl Runs {
         build: BuildParts,
     ) -> Result<AgentResult, TurnError> {
         let mut parts = build(context);
-        let mut tail_notes = self
-            .tables()
-            .tail_notes
-            .remove(&context.chat_id)
-            .unwrap_or_default();
+        let mut guard = TailGuard {
+            runs: self,
+            chat_id: context.chat_id.clone(),
+            notes: self
+                .tables()
+                .tail_notes
+                .remove(&context.chat_id)
+                .unwrap_or_default(),
+        };
         let mut observer = context.events.clone();
         let mut ids = AppIdSource {
             prefix: context.run_id.clone(),
@@ -284,11 +288,7 @@ impl Runs {
             cancel: &context.cancel,
         };
         let mut pause = |ms: u64| pause(ms, &context.cancel);
-        let outcome = run_turn_with_quiet_retry(request, &mut tail_notes, ports, &mut pause);
-        self.tables()
-            .tail_notes
-            .insert(context.chat_id.clone(), tail_notes);
-        outcome
+        run_turn_with_quiet_retry(request, &mut guard.notes, ports, &mut pause)
     }
 
     /// Forgets a run that has ended. Its open questions end with it.
@@ -331,12 +331,33 @@ impl Runs {
         true
     }
 
-    /// Stops every turn, as the app quits.
+    /// Stops every turn and waits briefly for their threads to unwind before the gateway and engines shut down.
     pub fn abort_all(&self) {
         let running: Vec<String> = self.tables().runs.keys().cloned().collect();
         for run_id in running {
             self.abort(&run_id);
         }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.tables().runs.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Restores a chat's tail notes even if a turn unwinds on a panic, so the local KV prefix is kept.
+struct TailGuard<'a> {
+    runs: &'a Runs,
+    chat_id: String,
+    notes: TailNotes,
+}
+
+impl Drop for TailGuard<'_> {
+    fn drop(&mut self) {
+        let notes = std::mem::take(&mut self.notes);
+        self.runs
+            .tables()
+            .tail_notes
+            .insert(self.chat_id.clone(), notes);
     }
 }
 

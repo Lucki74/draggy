@@ -109,7 +109,7 @@ pub fn app_registry(
             registry = registry.with_group(research);
         }
     }
-    if setup.web && crate::browser::driver_available() {
+    if setup.web && crate::ipc::browser::driver_available(app) {
         registry = registry.with_group(super::browser::BrowserGroup::new(
             app.clone(),
             run.clone(),

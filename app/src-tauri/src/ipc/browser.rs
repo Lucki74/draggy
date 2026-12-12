@@ -1203,8 +1203,12 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
+pub(crate) fn driver_available(app: &AppHandle) -> bool {
+    crate::browser::driver_available(&app.state::<Panes>().data_dir)
+}
+
 async fn browser_available(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let available = crate::browser::driver_available(&app.state::<Panes>().data_dir);
+    let available = driver_available(&app);
     Ok(json!({ "available": available }))
 }
 

@@ -62,6 +62,7 @@ impl ModelClient for GatewayModelClient {
         }
         Ok(Box::new(Chunks {
             reply,
+            utf8: Utf8Stream::default(),
             decoder: SseDecoder::default(),
             ready: VecDeque::new(),
             finished: false,
@@ -412,9 +413,56 @@ fn image_url(base64: &str) -> String {
     format!("data:{kind};base64,{base64}")
 }
 
+/// Incremental UTF-8 decoder: holds an incomplete multi-byte character across network chunks
+/// so non-ASCII text split at a chunk boundary never turns into replacement characters.
+#[derive(Default)]
+struct Utf8Stream {
+    carry: Vec<u8>,
+}
+
+impl Utf8Stream {
+    fn push(&mut self, bytes: &[u8]) -> String {
+        self.carry.extend_from_slice(bytes);
+        let mut out = String::new();
+        loop {
+            match std::str::from_utf8(&self.carry) {
+                Ok(valid) => {
+                    out.push_str(valid);
+                    self.carry.clear();
+                    break;
+                }
+                Err(error) => {
+                    let up_to = error.valid_up_to();
+                    if up_to > 0 {
+                        out.push_str(&String::from_utf8_lossy(&self.carry[..up_to]));
+                        self.carry.drain(..up_to);
+                    }
+                    match error.error_len() {
+                        Some(invalid_len) => {
+                            out.push('\u{FFFD}');
+                            self.carry.drain(..invalid_len);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        if self.carry.is_empty() {
+            return String::new();
+        }
+        let rest = std::mem::take(&mut self.carry);
+        String::from_utf8_lossy(&rest).into_owned()
+    }
+}
+
 /// The loop's chunks, read from the gateway's stream as it arrives.
 struct Chunks {
     reply: Reply,
+    utf8: Utf8Stream,
     decoder: SseDecoder,
     ready: VecDeque<Result<ModelChunk, TurnError>>,
     finished: bool,
@@ -436,13 +484,20 @@ impl Iterator for Chunks {
                 None => return None,
                 Some(Frame::Head(_)) => {}
                 Some(Frame::Bytes(bytes)) => {
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    self.ready
-                        .extend(self.decoder.push(&text).into_iter().map(Ok));
-                    self.finished = self.decoder.finished;
+                    let text = self.utf8.push(&bytes);
+                    if !text.is_empty() {
+                        self.ready
+                            .extend(self.decoder.push(&text).into_iter().map(Ok));
+                        self.finished = self.decoder.finished;
+                    }
                 }
                 Some(Frame::End(ended)) => {
                     self.finished = true;
+                    let tail = self.utf8.finish();
+                    if !tail.is_empty() {
+                        self.ready
+                            .extend(self.decoder.push(&tail).into_iter().map(Ok));
+                    }
                     self.ready.extend(self.decoder.close().into_iter().map(Ok));
                     if let Err(error) = ended {
                         self.ready.push_back(Err(transport_failure(error)));
@@ -1018,5 +1073,42 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn utf8_character_split_across_chunks_decodes_cleanly() {
+        let sse = format!("{}{}", text_delta("café 🚀"), "data: [DONE]\n\n");
+        let raw = sse.as_bytes();
+        let accent = raw
+            .windows(2)
+            .position(|pair| pair == "é".as_bytes())
+            .expect("accent byte");
+        let rocket = raw
+            .windows(4)
+            .position(|quad| quad == "🚀".as_bytes())
+            .expect("rocket byte");
+        let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+        sender
+            .send(Frame::Bytes(raw[..accent + 1].to_vec()))
+            .expect("part 1");
+        sender
+            .send(Frame::Bytes(raw[accent + 1..rocket + 2].to_vec()))
+            .expect("part 2");
+        sender
+            .send(Frame::Bytes(raw[rocket + 2..].to_vec()))
+            .expect("part 3");
+        sender.send(Frame::End(Ok(()))).expect("end");
+        let chunks = Chunks {
+            reply: Reply::new(receiver, Arc::new(AtomicBool::new(false))),
+            utf8: Utf8Stream::default(),
+            decoder: SseDecoder::default(),
+            ready: VecDeque::new(),
+            finished: false,
+            cancel: CancelSignal::new(),
+        };
+        let text: String = chunks
+            .map(|chunk| chunk.expect("ok chunk").content)
+            .collect();
+        assert_eq!(text, "café 🚀");
     }
 }
