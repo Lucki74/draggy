@@ -1,0 +1,652 @@
+{
+  "area": "research",
+  "description": "Quote grounding, query and URL normalisation, topic labels and plan reading from app/src/research, plus the Rust-only duplicate note check.",
+  "cases": [
+    {
+      "name": "curly quotes and dashes fold",
+      "fn": "normaliseForMatch",
+      "input": "It’s the “best” — really–truly!",
+      "expected": "its the best really truly"
+    },
+    {
+      "name": "apostrophes vanish",
+      "fn": "normaliseForMatch",
+      "input": "Don't stop ‘believin’ ′prime",
+      "expected": "dont stop believin prime"
+    },
+    {
+      "name": "nfkc and case",
+      "fn": "normaliseForMatch",
+      "input": "ＦＵＬＬ width Ⅰ ﬁne Café ÉCOLE",
+      "expected": "full width i fine café école"
+    },
+    {
+      "name": "whitespace runs and nbsp",
+      "fn": "normaliseForMatch",
+      "input": "  a  b\t\tc\n\nd　e  ",
+      "expected": "a b c d e"
+    },
+    {
+      "name": "punctuation and symbols",
+      "fn": "normaliseForMatch",
+      "input": "±25% of 200 kPa (rev. A) → 3.3 V; x=y+z",
+      "expected": "25 of 200 kpa rev a 3 3 v x y z"
+    },
+    {
+      "name": "cyrillic and digits",
+      "fn": "normaliseForMatch",
+      "input": "Привет, МИР 2026!",
+      "expected": "привет мир 2026"
+    },
+    {
+      "name": "empty",
+      "fn": "normaliseForMatch",
+      "input": "",
+      "expected": ""
+    },
+    {
+      "name": "quote found as whole words",
+      "fn": "quoteAppears",
+      "input": {
+        "quote": "the latest stable release",
+        "page": "Hello. The latest stable release is 3.4 today."
+      },
+      "expected": true
+    },
+    {
+      "name": "quote inside a longer word misses",
+      "fn": "quoteAppears",
+      "input": {
+        "quote": "test case here",
+        "page": "pretest case here"
+      },
+      "expected": false
+    },
+    {
+      "name": "two word quote never appears",
+      "fn": "quoteAppears",
+      "input": {
+        "quote": "stable release",
+        "page": "stable release"
+      },
+      "expected": false
+    },
+    {
+      "name": "typography differences still match",
+      "fn": "quoteAppears",
+      "input": {
+        "quote": "It's the “best” option — by far",
+        "page": "It’s the \"best\" option - by far, they said."
+      },
+      "expected": true
+    },
+    {
+      "name": "ratio full",
+      "fn": "bestMatchRatio",
+      "input": {
+        "quote": "one two three four",
+        "page": "zero one two three four five"
+      },
+      "expected": 1
+    },
+    {
+      "name": "ratio partial",
+      "fn": "bestMatchRatio",
+      "input": {
+        "quote": "one two three four five",
+        "page": "one two three x four five"
+      },
+      "expected": 0.6
+    },
+    {
+      "name": "ratio empty quote",
+      "fn": "bestMatchRatio",
+      "input": {
+        "quote": "!!",
+        "page": "anything"
+      },
+      "expected": 0
+    },
+    {
+      "name": "ratio no overlap",
+      "fn": "bestMatchRatio",
+      "input": {
+        "quote": "alpha beta gamma",
+        "page": "delta epsilon"
+      },
+      "expected": 0
+    },
+    {
+      "name": "judge verified",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "All releases from 3.0.0 onward are MPL-2.0",
+        "page": "Changelog. All releases from 3.0.0 onward are MPL-2.0. Before that MIT."
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "judge near",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "the retry default is five attempts with backoff",
+        "page": "In 4.x the retry default is five attempts, and backoff is exponential."
+      },
+      "expected": "near"
+    },
+    {
+      "name": "judge short quote unverified",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "five attempts",
+        "page": "five attempts"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "judge unverified",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "the moon is made of cheese",
+        "page": "The sky is blue because of Rayleigh scattering."
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "query key drops filler and sorts",
+      "fn": "normaliseQuery",
+      "input": "What is the Best way to compare Rust vs Go?",
+      "expected": "best compare go rust way"
+    },
+    {
+      "name": "query key dedupes",
+      "fn": "normaliseQuery",
+      "input": "rust RUST Rust's rust-lang",
+      "expected": "lang rust s"
+    },
+    {
+      "name": "query key nfkc",
+      "fn": "normaliseQuery",
+      "input": "Ｒｕｓｔ café — versus 2026",
+      "expected": "2026 café rust"
+    },
+    {
+      "name": "query key only filler",
+      "fn": "normaliseQuery",
+      "input": "what is the",
+      "expected": ""
+    },
+    {
+      "name": "url tracking params",
+      "fn": "canonicalUrl",
+      "input": "https://www.Example.com/a/b/?utm_source=x&id=3&fbclid=abc#frag",
+      "expected": "example.com/a/b?id=3"
+    },
+    {
+      "name": "url all params tracking",
+      "fn": "canonicalUrl",
+      "input": "https://example.com/page?utm_medium=a&gclid=b&ref=c&ref_src=d&mc_cid=e&mc_eid=f",
+      "expected": "example.com/page"
+    },
+    {
+      "name": "url root path",
+      "fn": "canonicalUrl",
+      "input": "https://example.com/",
+      "expected": "example.com/"
+    },
+    {
+      "name": "url trailing slashes",
+      "fn": "canonicalUrl",
+      "input": "http://docs.example.org/guide///",
+      "expected": "docs.example.org/guide"
+    },
+    {
+      "name": "url params kept re-encoded",
+      "fn": "canonicalUrl",
+      "input": "https://example.com/s?q=a%20b&UTM_x=1&lang=en",
+      "expected": "example.com/s?q=a+b&lang=en"
+    },
+    {
+      "name": "url params untouched",
+      "fn": "canonicalUrl",
+      "input": "https://example.com/s?q=a%20b&x=1",
+      "expected": "example.com/s?q=a%20b&x=1"
+    },
+    {
+      "name": "url port and case",
+      "fn": "canonicalUrl",
+      "input": "https://WWW.Example.COM:8080/Path/",
+      "expected": "example.com/Path"
+    },
+    {
+      "name": "url not a url",
+      "fn": "canonicalUrl",
+      "input": "  not a url  ",
+      "expected": "not a url"
+    },
+    {
+      "name": "url empty query",
+      "fn": "canonicalUrl",
+      "input": "https://example.com/x?",
+      "expected": "example.com/x"
+    },
+    {
+      "name": "topic skips filler",
+      "fn": "topicOf",
+      "input": "What does the Quillmark license allow?",
+      "expected": "Quillmark license"
+    },
+    {
+      "name": "topic only filler",
+      "fn": "topicOf",
+      "input": "What is it?",
+      "expected": "It"
+    },
+    {
+      "name": "topic punctuation",
+      "fn": "topicOf",
+      "input": "(pricing): \"cost\" per month.",
+      "expected": "Pricing cost"
+    },
+    {
+      "name": "topic empty",
+      "fn": "topicOf",
+      "input": "?!",
+      "expected": ""
+    },
+    {
+      "name": "topic accented first letter",
+      "fn": "topicOf",
+      "input": "école fees in Paris",
+      "expected": "École fees"
+    },
+    {
+      "name": "day of timestamp",
+      "fn": "dayOf",
+      "input": "2024-03-01T10:00:00Z",
+      "expected": "2024-03-01"
+    },
+    {
+      "name": "day of plain text",
+      "fn": "dayOf",
+      "input": "March 2024",
+      "expected": "March 2024"
+    },
+    {
+      "name": "day of short",
+      "fn": "dayOf",
+      "input": "2024-03",
+      "expected": "2024-03"
+    },
+    {
+      "name": "plan from lines with topics and markers",
+      "fn": "readPlan",
+      "input": {
+        "question": "  How good is X?  ",
+        "subQuestions": "1. Speed | How fast is it?\n- Cost | What does it cost?\n* How fast is it?\n\n2) Plain question here",
+        "depth": "quick",
+        "sources": "web, papers wiki,bogus"
+      },
+      "expected": {
+        "question": "How good is X?",
+        "subQuestions": [
+          "How fast is it?",
+          "What does it cost?",
+          "Plain question here"
+        ],
+        "topics": [
+          "Speed",
+          "Cost",
+          "Plain question"
+        ],
+        "depth": "quick",
+        "sources": [
+          "web",
+          "papers",
+          "wiki"
+        ]
+      }
+    },
+    {
+      "name": "plan arrays and given topics",
+      "fn": "readPlan",
+      "input": {
+        "question": "Q",
+        "subQuestions": [
+          "A one",
+          "B two",
+          "C three",
+          "D four",
+          "E five",
+          "F six",
+          "G seven"
+        ],
+        "topics": [
+          "Alpha",
+          " ",
+          3
+        ],
+        "depth": "standard",
+        "sources": [
+          "code",
+          "web"
+        ]
+      },
+      "expected": {
+        "question": "Q",
+        "subQuestions": [
+          "A one",
+          "B two",
+          "C three",
+          "D four",
+          "E five",
+          "F six"
+        ],
+        "topics": [
+          "Alpha",
+          "B two",
+          "C three",
+          "D four",
+          "E five",
+          "F six"
+        ],
+        "depth": "standard",
+        "sources": [
+          "web",
+          "code"
+        ]
+      }
+    },
+    {
+      "name": "plan unknown depth and no sources",
+      "fn": "readPlan",
+      "input": {
+        "question": "Why is the sky blue?",
+        "subQuestions": "",
+        "depth": "huge"
+      },
+      "expected": {
+        "question": "Why is the sky blue?",
+        "subQuestions": [
+          "Why is the sky blue?"
+        ],
+        "topics": [
+          "Sky blue"
+        ],
+        "depth": "standard",
+        "sources": [
+          "web"
+        ]
+      }
+    },
+    {
+      "name": "plan no question",
+      "fn": "readPlan",
+      "input": {
+        "question": "   ",
+        "subQuestions": "a"
+      },
+      "expected": null
+    },
+    {
+      "name": "plan long label is not a topic",
+      "fn": "readPlan",
+      "input": {
+        "question": "Q",
+        "subQuestions": "This label is far too long to be a short topic at all | the question",
+        "depth": "deep"
+      },
+      "expected": {
+        "question": "Q",
+        "subQuestions": [
+          "This label is far too long to be a short topic at all | the question"
+        ],
+        "topics": [
+          "This label"
+        ],
+        "depth": "deep",
+        "sources": [
+          "web"
+        ]
+      }
+    },
+    {
+      "name": "plan empty after pipe",
+      "fn": "readPlan",
+      "input": {
+        "question": "Q",
+        "subQuestions": "Topic |\n | Bare text\nLabel |   ",
+        "depth": "deep"
+      },
+      "expected": {
+        "question": "Q",
+        "subQuestions": [
+          "Topic |",
+          "| Bare text",
+          "Label |"
+        ],
+        "topics": [
+          "Topic |",
+          "| Bare",
+          "Label |"
+        ],
+        "depth": "deep",
+        "sources": [
+          "web"
+        ]
+      }
+    },
+    {
+      "name": "plan number question",
+      "fn": "readPlan",
+      "input": {
+        "question": 42,
+        "subQuestions": null,
+        "sources": null
+      },
+      "expected": {
+        "question": "42",
+        "subQuestions": [
+          "42"
+        ],
+        "topics": [
+          "42"
+        ],
+        "depth": "standard",
+        "sources": [
+          "web"
+        ]
+      }
+    },
+    {
+      "name": "same quote same question and source repeats",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "sourceId": "s2",
+            "claim": "Sky",
+            "quote": "Short waves scatter more strongly",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n3",
+          "subQuestion": 1,
+          "sourceId": "s1",
+          "claim": "Something else entirely here.",
+          "quote": "All releases from 3.0.0 onward are MPL‑2.0!",
+          "confidence": "single_source"
+        }
+      },
+      "expected": "n1"
+    },
+    {
+      "name": "same quote for another sub-question is new",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "sourceId": "s2",
+            "claim": "Sky",
+            "quote": "Short waves scatter more strongly",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n3",
+          "subQuestion": 2,
+          "sourceId": "s1",
+          "claim": "Something else entirely here.",
+          "quote": "All releases from 3.0.0 onward are MPL-2.0",
+          "confidence": "single_source"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "reworded claim from the same source repeats",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "sourceId": "s2",
+            "claim": "Sky",
+            "quote": "Short waves scatter more strongly",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n3",
+          "subQuestion": 3,
+          "sourceId": "s1",
+          "claim": "In version 3.0, Quillmark switched its license to MPL-2.0!",
+          "quote": "another quote of words",
+          "confidence": "single_source"
+        }
+      },
+      "expected": "n1"
+    },
+    {
+      "name": "short identical claims are not compared",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "sourceId": "s2",
+            "claim": "Sky",
+            "quote": "Short waves scatter more strongly",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n3",
+          "subQuestion": 3,
+          "sourceId": "s9",
+          "claim": "Sky",
+          "quote": "different quote words",
+          "confidence": "single_source"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "related but different claim is new",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "sourceId": "s2",
+            "claim": "Sky",
+            "quote": "Short waves scatter more strongly",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n3",
+          "subQuestion": 1,
+          "sourceId": "s3",
+          "claim": "Quillmark used the MIT license before version 3.0.",
+          "quote": "Earlier releases used the MIT license",
+          "confidence": "single_source"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "same claim from another source corroborates",
+      "fn": "isDuplicateNote",
+      "input": {
+        "notes": [
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "sourceId": "s1",
+            "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "confidence": "single_source"
+          }
+        ],
+        "candidate": {
+          "id": "n2",
+          "subQuestion": 1,
+          "sourceId": "s2",
+          "claim": "Quillmark switched its license to MPL-2.0 in version 3.0.",
+          "quote": "All releases from 3.0.0 onward are MPL-2.0",
+          "confidence": "single_source"
+        }
+      },
+      "expected": null
+    }
+  ]
+}

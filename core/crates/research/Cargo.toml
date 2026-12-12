@@ -1,0 +1,23 @@
+[package]
+name = "draggy-research"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+draggy-storage = { path = "../storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+draggy-testkit = { path = "../testkit" }
+tempfile = "3"

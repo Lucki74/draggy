@@ -1,0 +1,134 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "start_research",
+      "description": "Start a research run for a question that needs several sources. Draft the sub-questions that together answer it; the user approves the plan before any search runs. Then search, read pages and record what you learn with add_note.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "The question to research, in the user's words."
+          },
+          "sub_questions": {
+            "type": "string",
+            "description": "The sub-questions, one per line, each as \"Topic | question\" where the topic is one or two words, like \"Pricing | What does it cost per month?\"."
+          },
+          "depth": {
+            "type": "string",
+            "description": "How deep to go: quick, standard, deep."
+          },
+          "sources": {
+            "type": "string",
+            "description": "Where to look, comma separated: web, papers, wiki, code. Pass the same word as search_web's source parameter to search each one."
+          }
+        },
+        "required": [
+          "question",
+          "sub_questions"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "add_note",
+      "description": "Record one fact from a page you read during research, with the exact sentence that supports it. Only noted facts can be cited in the report.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sub_question": {
+            "type": "number",
+            "description": "The number of the sub-question this answers."
+          },
+          "claim": {
+            "type": "string",
+            "description": "What you learned, in one sentence of your own."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The exact sentence from the page, copied word for word."
+          },
+          "source_id": {
+            "type": "string",
+            "description": "The source id read_url gave, such as s1."
+          },
+          "confidence": {
+            "type": "string",
+            "description": "confirmed, single_source or disputed."
+          }
+        },
+        "required": [
+          "claim",
+          "quote",
+          "source_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_notes",
+      "description": "Look through the notes of this research run by keyword before searching the web again.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words to look for in the notes."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "finish_research",
+      "description": "End gathering and get the checked notes and sources to write the report from. Cite notes by id in square brackets, like [n1].",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

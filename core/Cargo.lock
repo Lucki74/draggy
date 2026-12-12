@@ -760,6 +760,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-research"
+version = "0.1.0"
+dependencies = [
+ "draggy-storage",
+ "draggy-testkit",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
 name = "draggy-storage"
 version = "0.1.0"
 dependencies = [
