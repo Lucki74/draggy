@@ -1418,7 +1418,7 @@ export interface ChatMetaPatch {
   pinned?: boolean;
   workspaceId?: string;
   view?: import("./chat/transcriptView").TranscriptView | null;
-  generation?: ChatSession["generation"];
+  generation?: ChatSession["generation"] | null;
   plan?: PlanItem[] | null;
 }
 
@@ -2363,7 +2363,7 @@ declare global {
         /** Stores a chat unless one with its id is already stored, which is left as it is. */
         create: (chat: ChatSession) => Promise<{ success: boolean; created?: boolean; error?: string }>;
         /** Copies a stored chat up to a message into a new chat, as the window's fork does. */
-        fork: (request: { chatId: string; index: number; newId: string; title: string }) => Promise<{
+        fork: (request: { chatId: string; index?: number; messageId?: string; newId: string; title: string }) => Promise<{
           success: boolean;
           chat?: ChatSession;
           /** The wording of the user message the fork started from. */
@@ -2376,7 +2376,7 @@ declare global {
           appended?: boolean;
           error?: string;
         }>;
-        /** Removes one message, such as a notice the user closed. */
+        /** Removes one notice message the user closed, leaving ordinary messages untouched. */
         dismissNotice: (chatId: string, messageId: string) => Promise<{ success: boolean; removed?: boolean; error?: string }>;
         /** Every stored queue by chat id. */
         loadQueues: () => Promise<{ success: boolean; queues?: Record<string, StoredQueueItem[]>; error?: string }>;

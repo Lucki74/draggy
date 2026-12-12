@@ -1,5 +1,6 @@
 //! Writes that touch part of a chat: the fields the user sets, a turn's transcript and loop state, and one message.
-//! Each leaves every other column as stored, so a turn and the user can write the same chat without undoing each other.
+//! Metadata patches and turn saves touch disjoint columns, so a rename or pin cannot be undone by a turn ending.
+//! Because `save_turn_state` replaces the transcript, notices added while a turn runs must go through the turn.
 
 use std::collections::HashSet;
 
@@ -12,6 +13,7 @@ use crate::chats::{
     Chat, Message, compaction_text, insert_message, plan_text, replace_messages, save_in, stamp,
     unique_message_id,
 };
+use crate::queues;
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 use crate::{Storage, StorageError};
 
@@ -109,6 +111,7 @@ impl Storage {
             if chat_exists(&tx, id)? {
                 return Ok(false);
             }
+            queues::delete_rows(&tx, id)?;
             save_in(&tx, &self.blob_dir, chat)?;
             tx.commit()?;
             Ok(true)
@@ -168,6 +171,30 @@ impl Storage {
                 "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
                 params![chat_id, message_id],
             )?;
+            tx.commit()?;
+            Ok(removed > 0)
+        })
+    }
+
+    /// Removes one notice message only, leaving ordinary user and assistant messages untouched.
+    pub fn delete_notice_message(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<bool, StorageError> {
+        self.write("deleteNoticeMessage", |conn| {
+            let tx = conn.transaction()?;
+            let removed = tx.execute(
+                "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2
+                 AND json_extract(payload, '$.notice') IS NOT NULL",
+                params![chat_id, message_id],
+            )?;
+            if removed > 0 {
+                tx.execute(
+                    "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
+                    params![chat_id, message_id],
+                )?;
+            }
             tx.commit()?;
             Ok(removed > 0)
         })
@@ -361,5 +388,21 @@ mod tests {
             stored(&storage, "c").messages.map(|list| list.len()),
             Some(1)
         );
+    }
+
+    #[test]
+    fn delete_notice_message_only_removes_notices() {
+        let (_dir, storage) = seeded();
+        let notice: Message = serde_json::from_value(json!({
+            "id": "n1", "role": "assistant", "content": "heads up", "notice": true,
+        }))
+        .unwrap();
+        assert!(storage.append_message("c", &notice, 2000.0).unwrap());
+        assert!(!storage.delete_notice_message("c", "m1").unwrap());
+        assert!(storage.delete_notice_message("c", "n1").unwrap());
+        assert!(!storage.delete_notice_message("c", "n1").unwrap());
+        let messages = stored(&storage, "c").messages.unwrap_or_default();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].id, "m1");
     }
 }

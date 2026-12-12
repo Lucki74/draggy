@@ -65,7 +65,10 @@ async fn chats_create(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 #[serde(rename_all = "camelCase")]
 struct ForkRequest {
     chat_id: String,
-    index: usize,
+    #[serde(default)]
+    index: Option<usize>,
+    #[serde(default)]
+    message_id: Option<String>,
     new_id: String,
     title: String,
 }
@@ -102,9 +105,21 @@ fn fork_chat(
     new_id: &mut dyn FnMut() -> String,
 ) -> Result<Option<(Chat, Option<String>)>, serde_json::Error> {
     let session: ChatSession = serde_json::from_value(serde_json::to_value(source)?)?;
+    let index = match (&request.message_id, request.index) {
+        (Some(message_id), _) => match session
+            .messages
+            .iter()
+            .position(|message| message.id == *message_id)
+        {
+            Some(found) => found,
+            None => return Ok(None),
+        },
+        (None, Some(index)) => index,
+        (None, None) => return Ok(None),
+    };
     let Some(fork) = fork_at(
         &session,
-        request.index,
+        index,
         &request.new_id,
         &request.title,
         now,
@@ -156,7 +171,7 @@ async fn chats_dismiss_notice(app: AppHandle, args: Vec<Value>) -> Result<Value,
     let chat_id = js_string(args.first());
     let message_id = js_string(args.get(1));
     with_storage(&app, "chats", closed(), move |storage| {
-        let removed = storage.delete_message(&chat_id, &message_id)?;
+        let removed = storage.delete_notice_message(&chat_id, &message_id)?;
         Ok(json!({ "success": true, "removed": removed }))
     })
     .await
@@ -189,7 +204,8 @@ mod tests {
     fn request(index: usize) -> ForkRequest {
         ForkRequest {
             chat_id: "c".into(),
-            index,
+            index: Some(index),
+            message_id: None,
             new_id: "fork".into(),
             title: "Fork".into(),
         }
@@ -243,6 +259,37 @@ mod tests {
         );
         assert!(
             fork_chat(&source(), &request(9), 5.0, &mut next_id)
+                .expect("reads")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_fork_by_message_id_finds_its_position_in_the_stored_chat() {
+        let mut count = 0;
+        let mut next_id = || {
+            count += 1;
+            format!("copy-{count}")
+        };
+        let by_id = ForkRequest {
+            chat_id: "c".into(),
+            index: Some(0),
+            message_id: Some("m3".into()),
+            new_id: "fork-id".into(),
+            title: "Fork by id".into(),
+        };
+        let (chat, draft) = fork_chat(&source(), &by_id, 5.0, &mut next_id)
+            .expect("forks")
+            .expect("found m3");
+        assert_eq!(draft.as_deref(), Some("second"));
+        assert_eq!(chat.messages.unwrap_or_default().len(), 2);
+
+        let missing = ForkRequest {
+            message_id: Some("missing".into()),
+            ..by_id
+        };
+        assert!(
+            fork_chat(&source(), &missing, 5.0, &mut next_id)
                 .expect("reads")
                 .is_none()
         );

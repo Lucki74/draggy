@@ -17,8 +17,7 @@ const QUEUE_SCHEMA: &str = r#"
     position  INTEGER NOT NULL,
     id        TEXT NOT NULL,
     payload   TEXT NOT NULL,
-    PRIMARY KEY (chat_id, position),
-    UNIQUE (chat_id, id)
+    PRIMARY KEY (chat_id, position)
   );
 "#;
 
@@ -78,7 +77,8 @@ impl Storage {
     }
 
     /// Takes in queues kept elsewhere, such as the window's storage. A chat that is gone or already has a
-    /// stored queue is skipped, so running it again changes nothing. Returns how many queues were taken.
+    /// stored queue is skipped; the caller removes the old copy after a confirmed import so a queue that
+    /// later drains is not imported again. Returns how many queues were taken.
     pub fn import_queues(
         &self,
         queues: &BTreeMap<String, Vec<StoredQueueItem>>,
@@ -206,5 +206,26 @@ mod tests {
         assert!(!storage.load_queues().unwrap().contains_key("c"));
         storage.clear_chats().unwrap();
         assert!(storage.load_queues().unwrap().is_empty());
+    }
+
+    #[test]
+    fn duplicate_queue_ids_save_and_reused_chat_ids_start_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        let chat: Chat = serde_json::from_value(json!({"id": "c", "messages": []})).unwrap();
+        storage.save_chat(&chat).unwrap();
+        storage
+            .save_queue("c", &[item("dup"), item("dup")])
+            .unwrap();
+        assert_eq!(storage.load_queues().unwrap()["c"].len(), 2);
+
+        // Simulate a 1.2.7 delete that left queue rows behind, then recreate under the same id.
+        storage
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM chats WHERE id = 'c'", [])
+            .unwrap();
+        assert!(storage.create_chat_if_missing(&chat).unwrap());
+        assert!(!storage.load_queues().unwrap().contains_key("c"));
     }
 }
