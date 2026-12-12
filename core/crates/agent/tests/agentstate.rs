@@ -27,6 +27,7 @@ use draggy_agent::prompts::{PromptSkill, describe_skills};
 use draggy_agent::resume::{
     RESUME_BUDGET, SearchStep, build_resume_message, describe_completed_work, join_continuation,
 };
+use draggy_agent::settle::settle_session;
 use draggy_agent::skills::{
     LoadedSkill, loaded_skill_ids, render_invoked_skill, render_loaded_skills, render_skill,
     skill_invocation,
@@ -73,6 +74,7 @@ fn drive(area: &str, input: &Value) -> Value {
         "liveTurn" => live_turn(input),
         "taskManager" => task_manager(input, false),
         "turnQueue" => task_manager(input, true),
+        "settle" => to_value(&settle_session(typed(&input["session"], "session"))),
         "agentLoop" => agent_loop(input),
         other => machines::drive(other, input),
     }

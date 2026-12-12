@@ -38,7 +38,7 @@ fn typed<T: DeserializeOwned>(value: Value, fallback: impl FnOnce() -> T) -> T {
     })
 }
 
-fn truthy(value: Option<&Value>) -> bool {
+pub(crate) fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,

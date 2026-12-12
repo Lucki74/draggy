@@ -64,6 +64,7 @@ import type { InstalledSkill, LoadedSkill } from "../../types";
 import type { AppSettings, ChatSession, Message, MessageVersion, MetricRow, PermissionMode } from "../../types";
 import type { Grant } from "../../agent/permissions";
 import { driveMachine } from "./machineDrivers";
+import { settleSession } from "../../storage";
 
 const FIXTURE_DIR = path.resolve(import.meta.dirname, "../../../../shared/fixtures/agentstate");
 
@@ -837,6 +838,8 @@ export async function driveCase(area: string, input: Json): Promise<unknown> {
       return asJson(await taskCase(input));
     case "turnQueue":
       return asJson(await taskCase(input, true));
+    case "settle":
+      return asJson(settleSession(input.session as ChatSession));
     case "agentLoop":
       return asJson(loopCase(input));
     default:
