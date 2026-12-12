@@ -205,11 +205,13 @@ impl Editor {
     }
 
     /// The next request from the agent, whatever its method, so a test sees every request in order.
+    #[cfg(not(windows))]
     fn next_request(&mut self) -> Value {
         self.until(|message| message.get("method").is_some() && message.get("id").is_some())
     }
 
     /// Whether nothing at all arrives for `quiet`.
+    #[cfg(not(windows))]
     fn silent_for(&mut self, quiet: Duration) -> bool {
         match self.lines.recv_timeout(quiet) {
             Ok(line) => {
