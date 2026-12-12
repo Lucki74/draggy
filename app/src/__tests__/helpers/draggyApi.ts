@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import type { ChatStateEvent } from "../../types";
 import type { CoreAgentEvent } from "../../agent/coreBridge";
 
 /** A stand-in for the preload bridge. Component tests need the whole surface to exist, and only
@@ -36,6 +37,8 @@ export interface FakeApi {
   browserPaneOpen: Channel<void>;
   /** The engine and model downloads' shared progress channel. */
   ggufProgress: Channel<Record<string, unknown>>;
+  /** Chats whose stored state changed outside the window. */
+  chatState: Channel<ChatStateEvent>;
   /** What the pane told main, in order: rectangles and visibility. */
   paneCalls: unknown[];
   updaterState: Record<string, unknown>;
@@ -78,6 +81,7 @@ export function installFakeDraggyApi(): FakeApi {
   const bootOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
   const ggufProgress = new Channel<Record<string, unknown>>();
+  const chatState = new Channel<ChatStateEvent>();
   const agentEvents = new Channel<CoreAgentEvent>();
   const fake: FakeApi = {
     updater,
@@ -85,6 +89,7 @@ export function installFakeDraggyApi(): FakeApi {
     bootOpen,
     browserPaneOpen,
     ggufProgress,
+    chatState,
     paneCalls: [],
     updaterState: { status: "idle", version: null, percent: 0, error: null },
     install: vi.fn(async () => ({})),
@@ -240,6 +245,14 @@ export function installFakeDraggyApi(): FakeApi {
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : stub()) },
     ),
+    // No stored queues; the field-level writes answer like any other stub.
+    chats: new Proxy(
+      {
+        loadQueues: async () => ({ success: true, queues: {} }),
+        onState: chatState.subscribe,
+      } as Record<string, unknown>,
+      { get: (target, key) => (key in target ? target[key as string] : stub()) },
+    ),
     library: {
       stats: async () => ({ stats: null }),
       list: async () => ({ success: true, sources: [] }),
@@ -277,10 +290,16 @@ export function installFakeDraggyApi(): FakeApi {
         return { success: true };
       },
       onOpen: browserPaneOpen.subscribe,
+      tabs: async () => ({ success: true, tabs: [] }),
+      onTabs: () => () => {},
     },
     browserAgent: {
       stop: async () => ({ success: true }),
       release: async () => ({ success: true }),
+      pause: async () => ({ success: true }),
+      resume: async () => ({ success: true }),
+      takeOver: async () => ({ success: true }),
+      sendInput: async () => ({ success: true }),
       onState: () => () => {},
       onConsent: () => () => {},
       answerConsent: async () => ({ success: true }),

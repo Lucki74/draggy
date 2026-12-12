@@ -1,0 +1,92 @@
+import { Icon } from "../ui/icons/Icon";
+import { IconButton } from "../ui/IconButton";
+import type { BrowserAgentState, BrowserTabItem } from "../types";
+import { MAX_BROWSER_TABS, hostOf } from "./browserAgent";
+
+interface BrowserTabStripProps {
+  t: (key: string) => string;
+  tabs: BrowserTabItem[];
+  agent: BrowserAgentState;
+  viewingAgent: boolean;
+  onSelect: (index: number) => void;
+  onClose: (index: number) => void;
+  onNew: () => void;
+  onSelectAgent: () => void;
+}
+
+const TAB = "group flex h-6 max-w-44 min-w-0 flex-shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-pill px-2 text-[0.75rem] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus";
+
+/** The user's own tabs, then the agent's while it browses. The agent's pages never mix into the user's. */
+export default function BrowserTabStrip({ t, tabs, agent, viewingAgent, onSelect, onClose, onNew, onSelectAgent }: BrowserTabStripProps) {
+  const needsYou = agent.mode === "needs_user";
+  const agentName = t("browserAgentTab").replace("{title}", agent.title || hostOf(agent.url) || t("browserAgentWorking"));
+  const choose = (event: React.KeyboardEvent, run: () => void) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      run();
+    }
+  };
+
+  return (
+    <div className="flex h-8 w-full flex-shrink-0 items-center gap-1 border-b border-rule bg-surface-base px-1.5">
+      <div role="tablist" aria-label={t("browserTabs")} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        {tabs.map((tab) => {
+          const selected = !viewingAgent && tab.active;
+          const name = tab.title || hostOf(tab.url) || t("browserNewTab");
+          return (
+            <div
+              key={tab.index}
+              role="tab"
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              title={tab.url || name}
+              onClick={() => onSelect(tab.index)}
+              onKeyDown={(event) => choose(event, () => onSelect(tab.index))}
+              className={`${TAB} ${
+                selected
+                  ? "bg-surface-canvas text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)]"
+                  : "text-text-secondary hover:bg-surface-raised hover:text-text-primary"
+              }`}
+            >
+              <Icon name="globe-simple" size={12} className="flex-shrink-0 text-text-tertiary" />
+              <span className="truncate">{name}</span>
+              {tabs.length > 1 && (
+                <button
+                  type="button"
+                  tabIndex={selected ? 0 : -1}
+                  aria-label={`${t("browserCloseTab")} ${name}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onClose(tab.index);
+                  }}
+                  className={`flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary focus:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {agent.active && (
+          <div
+            role="tab"
+            aria-selected={viewingAgent}
+            tabIndex={viewingAgent ? 0 : -1}
+            onClick={onSelectAgent}
+            onKeyDown={(event) => choose(event, onSelectAgent)}
+            data-agent-tab
+            className={`${TAB} ${
+              viewingAgent
+                ? "bg-accent-soft text-accent-ink shadow-[inset_0_0_0_1px_var(--accent)]"
+                : "bg-accent-soft/50 text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            <span aria-hidden className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${needsYou ? "bg-warn" : "bg-accent motion-safe:animate-pulse"}`} />
+            <span className="truncate">{agentName}</span>
+          </div>
+        )}
+      </div>
+      <IconButton name="plus" size="sm" label={t("browserNewTab")} disabled={tabs.length >= MAX_BROWSER_TABS} onClick={onNew} />
+    </div>
+  );
+}

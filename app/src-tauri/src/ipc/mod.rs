@@ -27,6 +27,7 @@ pub(crate) mod api_server;
 mod app;
 pub(crate) mod browser;
 mod call_log;
+mod chats;
 mod cli_link;
 mod colibri;
 mod commands;
@@ -110,6 +111,7 @@ impl Registry {
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
         storage::register_all(&mut registry);
+        chats::register_all(&mut registry);
         colibri::register_all(&mut registry);
         gguf::register_all(&mut registry);
         hardware::register_all(&mut registry);
@@ -236,6 +238,10 @@ fn refusal(label: &str, channel: &str) -> Option<&'static str> {
     if channel.starts_with("browser-") && !is_main_window(label) {
         return Some("browser channels are only accepted from the main window");
     }
+    // Chat channels write the user's chats and queues, so only the main window may call them.
+    if channel.starts_with("chats:") && !is_main_window(label) {
+        return Some("chat channels are only accepted from the main window");
+    }
     // Agent channels run tools and answer the user's approvals, so only the main window may call them.
     if channel.starts_with("agent:") && !is_main_window(label) {
         return Some("agent channels are only accepted from the main window");
@@ -325,5 +331,50 @@ mod tests {
         assert!(is_main_window("main"));
         assert!(!is_main_window("settings"));
         assert!(!is_main_window(""));
+    }
+
+    #[test]
+    fn only_the_main_window_may_pause_take_over_or_drive_the_agents_page() {
+        for channel in [
+            "browser-agent:pause",
+            "browser-agent:resume",
+            "browser-agent:take-over",
+            "browser-agent:input",
+            "browser-pane:tab",
+        ] {
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for other in [
+                "settings",
+                "splash",
+                "browser-pane-3",
+                "browser-popout-bar-1",
+                "",
+            ] {
+                assert!(refusal(other, channel).is_some(), "{other} {channel}");
+            }
+        }
+    }
+
+    #[test]
+    fn chat_and_browser_channels_are_main_window_only() {
+        for channel in [
+            "chats:patch-meta",
+            "chats:fork",
+            "chats:queues-import",
+            "chats:folder",
+            "browser-navigate",
+        ] {
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for label in [
+                "splash",
+                "browser-pane-1",
+                "browser-popout-bar-1",
+                "settings",
+            ] {
+                assert!(refusal(label, channel).is_some(), "{label} {channel}");
+            }
+        }
+        assert_eq!(refusal("settings", "db:load-chats"), None);
+        assert_eq!(refusal("splash", "splash:state"), None);
     }
 }
