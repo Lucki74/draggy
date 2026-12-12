@@ -245,6 +245,8 @@ impl SubagentRegistry {
         let Some(mut child) = self.children().remove(step_id) else {
             return;
         };
+        // A parent that unwinds leaves its child running, and the run's own stop no longer finds it here.
+        child.cancel.abort();
         prompts.cancel_for(&child.child_run_id);
         child.inbox.clear();
         child.show(step_id, false);

@@ -1174,3 +1174,63 @@ fn a_subagent_life_reads_as_the_window_expects() {
         serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
     assert_eq!(saved, recording);
 }
+
+#[test]
+fn a_parent_that_panics_stops_its_running_child() {
+    use draggy_agent::agent_loop::Permission;
+    use draggy_agent::subagent::{ChildRunSpec, SubagentHost};
+
+    let harness = Harness::new();
+    let gateway = Gateway::default().with_route("Task one", vec![Answer::Hang(Vec::new())]);
+    let child_cancel = Arc::new(Mutex::new(None));
+    let real = child_parts(&gateway, harness.folder.path());
+    let kept = Arc::clone(&child_cancel);
+    let build: BuildChild = Arc::new(move |run: &RunContext| {
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(run.cancel.clone());
+        real(run)
+    });
+    let request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    let mut host = super::subagent::AppSubagentHost {
+        run: test_context(),
+        slots: Arc::clone(&harness.runs.slots),
+        subagents: Arc::clone(&harness.runs.subagents),
+        children: Children {
+            build,
+            text: AppText::default(),
+            unattended: false,
+            profiles: HashMap::new(),
+        },
+        request: &request,
+    };
+    let spec = ChildRunSpec {
+        step_id: "s1".to_owned(),
+        task: "Task one".to_owned(),
+        label: "Task one".to_owned(),
+        groups: vec!["files".to_owned()],
+        read_only: false,
+        read_only_tools: false,
+        model: MODEL.to_owned(),
+        parent_model: MODEL.to_owned(),
+        slots: 1,
+        loop_limit: 4,
+        permission: Permission {
+            mode: PermissionMode::Auto,
+            grants: Vec::new(),
+            rules: Vec::new(),
+            host_commands: false,
+        },
+        cancel: CancelSignal::new(),
+        parent_spent: None,
+    };
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        host.run(spec, &mut |_| panic!("a broken parent"))
+    }));
+    assert!(unwound.is_err());
+    let cancel = child_cancel
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .expect("the child started");
+    assert!(cancel.is_aborted(), "the orphaned child keeps running");
+    harness.assert_settled();
+}
