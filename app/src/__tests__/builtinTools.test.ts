@@ -7,6 +7,7 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
+import { stepView } from "../chat/stepView";
 import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
 import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
@@ -97,6 +98,19 @@ describe("browser tool failures", () => {
     const { context, steps } = harness();
     await runTool("browser_screenshot", {}, { ...context, vision: true, attachImage: () => true } as ToolContext, ALL_ON);
     expect(summarizeWork(steps, "en", (key) => key).text).toBe("workReadSite");
+  });
+
+  it("shows why a browser step failed and counts it as failed, not as a file read", async () => {
+    stubBrowser({ browserNavigate: vi.fn().mockResolvedValue(failure), browserScreenshot: vi.fn().mockResolvedValue(failure) });
+    const { context, steps } = harness();
+    const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
+    await runTool("browser_navigate", { url: "https://example.org/a/long/path" }, vision, ALL_ON);
+    await runTool("browser_screenshot", {}, vision, ALL_ON);
+    expect(steps.map((step) => stepView(step))).toEqual([
+      { name: "navigatingTo", args: [["url", "example.org"]], result: "No element has that index." },
+      { name: "readingPage", args: [], result: "No element has that index." },
+    ]);
+    expect(summarizeWork(steps, "en", (key) => key)).toEqual({ text: "workFailed_other", failed: 2 });
   });
 
   it("tells the model the user closed the browser, in the words main sends", async () => {
