@@ -38,6 +38,7 @@ export const defaultSettings: AppSettings = {
   colibriLossy: false,
   webMode: "on",
   browserActions: true,
+  agentRuntime: "web",
   voiceName: "",
   voiceModel: "",
   voiceEngine: "neural",
@@ -179,6 +180,10 @@ export function loadSettings(): AppSettings {
       parsed[key] = "on";
       migrated = true;
     }
+  }
+  if ("agentRuntime" in parsed && parsed.agentRuntime !== "web" && parsed.agentRuntime !== "core") {
+    parsed.agentRuntime = "web";
+    migrated = true;
   }
   if ("permissionRules" in parsed && !Array.isArray(parsed.permissionRules)) {
     parsed.permissionRules = [];

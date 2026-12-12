@@ -78,6 +78,13 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
+    agent: {
+      run: (request) => ipc.invoke("agent:run", request),
+      abort: (target) => ipc.invoke("agent:abort", target),
+      approve: (payload) => ipc.invoke("agent:approve", payload),
+      answer: (payload) => ipc.invoke("agent:answer", payload),
+      onEvent: (callback) => subscribe("agent:event", callback),
+    },
     telegram: {
       status: () => ipc.invoke("telegram:status"),
       // Write-only: the status says whether a token is saved, never what it is.

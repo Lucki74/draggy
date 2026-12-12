@@ -1,0 +1,269 @@
+import type { AgentHost, AgentRequest, AgentResult, OutOfContextInfo } from "./agentLoop";
+import { chooseChannel } from "./toolChannel";
+import type { LiveTurn } from "./liveTurn";
+import { getModelInfo, hasCapability, needsTextModeTools, recalledCapabilities } from "../llama";
+import type { GenerationMetrics } from "../llama";
+import { colibriEngine, thinkingAllowed, toolLoopLimit } from "../slowMode";
+import { loadProjectMemory } from "../project/load";
+import type { ProjectMemory } from "../project/memory";
+import { loadSkills } from "../skills/skills";
+import { translations } from "../translations";
+import { editedPlan } from "../research/session";
+import type { ToolEnvironment } from "../tools/registry";
+import type { ResearchPlan } from "../research/run";
+import type { PlanItem } from "../plan/plan";
+import type { ProviderState } from "../ai/providers";
+import { swallowed } from "../logger";
+import { generateId } from "../utils";
+import type { AppSettings, ApprovalAnswer, CompactionState, InstalledSkill, Message, PermissionRule, SearchStep, UserQuestion, UserReply } from "../types";
+
+/** `AgentEvent` of `src-tauri/src/agent/events.rs`: one event of a turn the app runs, named by its run and chat. */
+export type CoreAgentEvent = { runId: string; chatId: string } & CoreEventBody;
+
+export type CoreEventBody =
+  | { type: "patch"; content: string; textContent: string; steps: SearchStep[] }
+  | { type: "steps"; steps: SearchStep[] }
+  | { type: "outOfContext"; value: boolean }
+  | { type: "metrics"; metrics: GenerationMetrics }
+  | { type: "live"; live: LiveTurn }
+  | { type: "grant"; tool: string; target: string | null }
+  | { type: "plan"; items: PlanItem[] }
+  | { type: "approval"; id: string; tool: string; target: string | null; reason: string }
+  | { type: "question"; id: string; question: UserQuestion }
+  | { type: "researchPlan"; id: string; plan: ResearchPlan }
+  | { type: "done"; result: CoreTurnResult }
+  | { type: "failed"; message: string };
+
+/** `TurnResult` of `events.rs`. */
+export interface CoreTurnResult {
+  content: string;
+  textContent: string;
+  steps: SearchStep[];
+  metrics: GenerationMetrics | null;
+  outOfContext: boolean;
+  loops: number;
+  exhausted: boolean;
+  aborted: boolean;
+  toolCalls: Record<string, number>;
+  providerState: ProviderState | null;
+  toolResults: string[];
+  outOfContextInfo: OutOfContextInfo | null;
+}
+
+/** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
+export interface CoreModelProfile {
+  toolAccess: "native" | "text" | "unavailable";
+  probed: boolean;
+  hasThinking: boolean;
+  thinkingAllowed: boolean;
+  nativeVision: boolean;
+  promptProfile: "compact" | "full";
+  loopLimit: number | null;
+  maxContext: number | null;
+  fixedContext: number | "max" | null;
+  constrainedToolCalls: boolean;
+  colibri: boolean;
+}
+
+/** What `agent:run` takes: `RunTurnPayload` of `src-tauri/src/ipc/agent.rs`. */
+export interface CoreRunRequest {
+  runId: string;
+  chatId: string;
+  workspaceId: string;
+  correlationId?: string;
+  model: string;
+  profile: CoreModelProfile;
+  messages: Message[];
+  settings: Pick<AppSettings, "effort" | "allowMaxInChat" | "webMode" | "customInstructions" | "browserActions">;
+  environment: ToolEnvironment;
+  permission: { mode: import("../types").PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
+  isContinuation: boolean;
+  seed: { content: string; textContent: string; steps: SearchStep[] } | null;
+  compaction: CompactionState | null;
+  contextBase: { tokens: number; chars: number } | null;
+  plan: PlanItem[] | null;
+  memory: ProjectMemory | null;
+  skills: InstalledSkill[];
+  unattended: boolean;
+  /** Every string of the user's language, by key; the Rust tools fall back to English for the rest. */
+  strings: Record<string, string>;
+  date: string;
+  now: string;
+}
+
+/** The card's approve choice, as `start_research` reads it. */
+const APPROVE = "approve";
+
+/** `runAgentTurn` with the loop in the app: the turn runs in Rust, its events reach `host` as the web loop's would,
+ * and the user's answers go back to the waiting turn. Rust retries quietly itself, so the caller does not. */
+export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): Promise<AgentResult> {
+  const api = window.draggy?.agent;
+  if (!api) throw new Error("The app's agent loop is not available.");
+  const runId = `run-${generateId()}`;
+  const chatId = request.chatId ?? runId;
+  const payload = await turnPayload(request, host, runId, chatId);
+  const stop = () => void api.abort({ runId, chatId }).catch(swallowed("agent", "a turn that is already over needs no stop"));
+  let unsubscribe = () => {};
+  try {
+    return await new Promise<AgentResult>((resolve, reject) => {
+      // Listening first, so no early event of the run is missed.
+      unsubscribe = api.onEvent((event) => {
+        if (event.runId !== runId) return;
+        if (event.type === "done") {
+          if (event.result.outOfContextInfo) host.onOutOfContext(true, event.result.outOfContextInfo);
+          resolve(agentResult(event.result));
+        } else if (event.type === "failed") {
+          reject(new Error(event.message));
+        } else {
+          deliver(event, host, api);
+        }
+      });
+      request.signal.addEventListener("abort", stop, { once: true });
+      api.run(payload).then((started) => {
+        if (!started.success) reject(new Error(started.error ?? "The turn could not start."));
+        // A stop pressed while the run was starting found nothing to stop.
+        else if (request.signal.aborted) stop();
+      }, reject);
+    });
+  } finally {
+    unsubscribe();
+    request.signal.removeEventListener("abort", stop);
+  }
+}
+
+type CoreAgentApi = NonNullable<NonNullable<Window["draggy"]>["agent"]>;
+
+/** Hands an event of the running turn to the host. A question is answered back to Rust once the user answers it. */
+function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi) {
+  const sent = swallowed("agent", "an answer to a turn that ended is dropped");
+  switch (event.type) {
+    case "patch":
+      host.onPatch({ content: event.content, textContent: event.textContent, steps: event.steps });
+      return;
+    case "steps":
+      host.onSteps(event.steps);
+      return;
+    case "outOfContext":
+      host.onOutOfContext(event.value);
+      return;
+    case "metrics":
+      host.onMetrics?.(event.metrics);
+      return;
+    case "live":
+      host.onLive?.(event.live);
+      return;
+    case "grant":
+      host.onGrant?.(event.target === null ? { tool: event.tool } : { tool: event.tool, target: event.target });
+      return;
+    case "plan":
+      host.onPlan?.(event.items);
+      return;
+    case "approval": {
+      const asked: Promise<ApprovalAnswer> =
+        host.requestApproval?.({ id: event.id, tool: event.tool, target: event.target, reason: event.reason }) ?? Promise.resolve("no");
+      void asked.then((answer) =>
+        api.approve({ approvalId: event.id, kind: "tool", answer: coreAnswer(answer) }).catch(sent),
+      );
+      return;
+    }
+    case "question":
+      void Promise.resolve(host.requestAnswer?.(event.question) ?? null).then((reply) =>
+        api.answer({ questionId: event.id, reply }).catch(sent),
+      );
+      return;
+    case "researchPlan": {
+      const drafted = event.plan;
+      const asked = host.requestAnswer?.({ id: event.id, text: drafted.question, options: [APPROVE], multiple: false });
+      void Promise.resolve(asked ?? null).then((reply) =>
+        api
+          .approve({ approvalId: event.id, kind: "research", plan: approvedPlan(reply, drafted) })
+          .catch(sent),
+      );
+      return;
+    }
+  }
+}
+
+/** The Rust loop has no sandbox setup on the card yet, so that answer refuses the call. */
+function coreAnswer(answer: ApprovalAnswer): Exclude<ApprovalAnswer, "sandbox"> {
+  return answer === "sandbox" ? "no" : answer;
+}
+
+function approvedPlan(reply: UserReply | null, drafted: ResearchPlan): ResearchPlan | null {
+  return reply?.choices.includes(APPROVE) ? editedPlan(reply.text, drafted) : null;
+}
+
+function agentResult(result: CoreTurnResult): AgentResult {
+  return {
+    content: result.content,
+    textContent: result.textContent,
+    steps: result.steps,
+    metrics: result.metrics,
+    outOfContext: result.outOfContext,
+    loops: result.loops,
+    exhausted: result.exhausted,
+    aborted: result.aborted,
+    toolCalls: result.toolCalls,
+    toolResults: result.toolResults,
+    ...(result.providerState ? { providerState: result.providerState } : {}),
+  };
+}
+
+/** What the Rust loop starts from. The renderer knows the model's probe, the project's memory and the skills on the
+ * shelf; the tools, their registry and the prompt are worked out in Rust. */
+async function turnPayload(request: AgentRequest, host: AgentHost, runId: string, chatId: string): Promise<CoreRunRequest> {
+  const { model, settings, environment } = request;
+  const info = await getModelInfo(model);
+  // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
+  const nativeTools = info ? hasCapability(info, "tools") : chooseChannel(await recalledCapabilities(model)) === "native";
+  const { colibri, slow } = await colibriEngine(model);
+  const loopLimit = toolLoopLimit(slow, Infinity);
+  const [memory, skills] = await Promise.all([
+    environment.hasFolder && environment.projectRoot && request.workspaceId
+      ? loadProjectMemory(request.workspaceId, environment.projectRoot)
+      : null,
+    environment.hasSkills ? loadSkills(request.workspaceId || "default", environment.hasFolder ? "code" : "chat") : [],
+  ]);
+  const clock = new Date();
+  return {
+    runId,
+    chatId,
+    workspaceId: request.workspaceId ?? "",
+    correlationId: request.correlationId,
+    model,
+    profile: {
+      toolAccess: needsTextModeTools(info) ? "unavailable" : nativeTools ? "native" : "text",
+      probed: info !== null,
+      hasThinking: hasCapability(info, "thinking"),
+      thinkingAllowed: thinkingAllowed(slow, settings),
+      nativeVision: hasCapability(info, "vision"),
+      promptProfile: info?.promptProfile ?? "compact",
+      loopLimit: Number.isFinite(loopLimit) ? loopLimit : null,
+      maxContext: info?.contextLength ?? null,
+      fixedContext: settings.fixedContextSize ?? null,
+      constrainedToolCalls: settings.constrainedToolCalls !== false,
+      colibri,
+    },
+    messages: request.messages,
+    settings: {
+      effort: settings.effort,
+      allowMaxInChat: settings.allowMaxInChat,
+      webMode: settings.webMode,
+      customInstructions: settings.customInstructions,
+      browserActions: settings.browserActions,
+    },
+    environment,
+    permission: request.permission ?? null,
+    isContinuation: Boolean(request.isContinuation),
+    seed: request.seed ?? null,
+    compaction: request.compaction ?? null,
+    contextBase: request.contextBase ?? null,
+    plan: host.getPlan?.() ?? null,
+    memory,
+    skills,
+    unattended: false,
+    strings: Object.fromEntries(Object.keys(translations.en).map((key) => [key, host.t(key)])),
+    date: clock.toLocaleDateString(),
+    now: clock.toLocaleTimeString(),
+  };
+}
