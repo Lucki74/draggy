@@ -118,6 +118,8 @@ Acepta las opciones de `draggy run` que eligen el modelo y el agente: `-p`, `-m`
 - Cuando el editor indica que puede leer y escribir archivos, `read_file`, `write_file` y `edit_file` pasan por él: ven los cambios sin guardar y es el editor quien guarda el resultado. Si no, trabajan sobre el disco.
 - Detener la respuesta en el editor cancela el turno, incluida una pregunta de permiso que siga abierta.
 - Los comandos se ejecutan igual que con `draggy run`: en la VM aislada en Linux y en los Mac con Apple silicon una vez preparada, salvo en `yolo`; si no, directamente en tu ordenador; en Windows, solo en el entorno aislado.
+- Los servidores MCP que el editor envía con una sesión arrancan con ella y se detienen cuando Draggy termina: los locales (`stdio`) como programas en la carpeta del proyecto, y los remotos por HTTP con streaming (streamable HTTP) con las cabeceras que da el editor. Sus herramientas se suman a las de Draggy. Draggy no se fía de que un servidor diga que una herramienta solo lee, así que esa llamada se trata como una herramienta que hace cambios. Los servidores que usan SSE se omiten, y Draggy dice qué servidores no arrancaron.
+- Cuando el editor ofrece terminales, un comando que se ejecuta en tu ordenador se ejecuta en un terminal del editor en cuanto lo permites, así que lo sigues allí. Los comandos de la VM aislada se quedan en la VM y su salida vuelve como texto.
 - El menú de modelos del editor muestra el modelo que elegiste y los demás que Draggy conoce para ese proveedor: todos los modelos de la aplicación en marcha, o los modelos habituales del proveedor y los fijados en la aplicación. El modelo que elijas se aplica desde la siguiente petición.
 - Las imágenes (PNG, JPEG, WebP y GIF, hasta 20 MB cada una) y los archivos que mencionas con `@` llegan al modelo con la petición. Un archivo mencionado de más de 256 KB se corta, y se le dice al modelo que lea el resto.
 - Después de cada petición, Draggy guarda la sesión en la carpeta `acp-sessions` de su carpeta de datos, aparte de los chats de la aplicación, para que el editor pueda volver a abrirla más tarde con su conversación.
@@ -137,4 +139,4 @@ En Zed, añade Draggy como agente personalizado en tu archivo de configuración 
 }
 ```
 
-Todavía no se admite: audio en las peticiones, servidores MCP que envía el editor (se ignoran), los terminales del editor ni las llamadas a herramientas de peticiones anteriores. Una nueva petición solo ve las peticiones y respuestas anteriores, así que el modelo vuelve a leer un archivo cuando lo necesita.
+Todavía no se admite: audio en las peticiones, servidores MCP por SSE ni las llamadas a herramientas de peticiones anteriores. Una nueva petición solo ve las peticiones y respuestas anteriores, así que el modelo vuelve a leer un archivo cuando lo necesita.

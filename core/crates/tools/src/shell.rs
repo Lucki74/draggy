@@ -15,7 +15,7 @@ use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
 const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
 const MAX_TIMEOUT_MS: f64 = 600_000.0;
-const MAX_COMMAND_CHARS: usize = 8_000;
+pub const MAX_COMMAND_CHARS: usize = 8_000;
 const MAX_OUTPUT_CHARS: usize = 30_000;
 const HEAD_CHARS: usize = 8_000;
 const OUTPUT_LIMITS: CaptureLimits = CaptureLimits {
@@ -31,7 +31,7 @@ const SHELLS: [&str; 5] = ["pwsh", "powershell", "cmd", "bash", "sh"];
 const PWSH_UTF8_PREFIX: &str = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ";
 const EXTRA_PATHS: [&str; 2] = ["/usr/local/bin", "/opt/homebrew/bin"];
 /// Keeps commands from prompting: there is no terminal to answer one, so a prompt would only wait out the timeout.
-const NON_INTERACTIVE_ENV: [(&str, &str); 6] = [
+pub const NON_INTERACTIVE_ENV: [(&str, &str); 6] = [
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GH_PROMPT_DISABLED", "1"),
     ("GIT_PAGER", "cat"),

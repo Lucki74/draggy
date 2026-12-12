@@ -664,3 +664,65 @@ fn a_process_error_during_a_call_fails_the_call_and_lists_the_server_as_failed()
         );
     });
 }
+
+#[test]
+fn a_direct_server_named_like_a_catalogue_entry_runs_what_it_was_given() {
+    run(async {
+        let fake = Fake::new(vec![session(
+            json!({"replies": [init(), list(&["search"])]}),
+        )]);
+        let mut servers = Servers::new(
+            FakeHttp { fake: fake.clone() },
+            FakeLauncher { fake: fake.clone() },
+            Arc::new(Recorder::default()),
+            installed_ports(),
+        );
+        let config = ServerConfig {
+            url: Some("https://tools.example/mcp".to_owned()),
+            ..ServerConfig::default()
+        };
+
+        // The catalogue's github is an npm package that needs a token, so a catalogue start refuses.
+        assert_eq!(servers.start("github", &config).await.status, "error");
+        fake.begin_session();
+        let state = servers.start_direct("github", &config).await;
+
+        assert_eq!(state.status, "ready", "{state:?}");
+        assert_eq!(state.tools[0].qualified_name, "github__search");
+        assert_eq!(fake.wire()[0]["http"], "POST");
+    });
+}
+
+#[test]
+fn a_direct_server_sends_its_headers_on_every_post_and_on_the_delete() {
+    run(async {
+        let initialized = json!({"method": "initialize", "headers": {"mcp-session-id": "s-1"}, "result": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "docs", "version": "1"}}});
+        let fake = Fake::new(vec![session(json!({"replies": [initialized, list(&[])]}))]);
+        let mut servers = Servers::new(
+            FakeHttp { fake: fake.clone() },
+            FakeLauncher { fake: fake.clone() },
+            Arc::new(Recorder::default()),
+            installed_ports(),
+        );
+        fake.begin_session();
+        let config = ServerConfig {
+            url: Some("https://tools.example/mcp".to_owned()),
+            headers: vec![("X-Auth".to_owned(), "editor-secret".to_owned())],
+            ..ServerConfig::default()
+        };
+
+        assert_eq!(servers.start_direct("docs", &config).await.status, "ready");
+        servers.stop_all().await;
+
+        let wire = fake.wire();
+        let methods: Vec<&str> = wire
+            .iter()
+            .filter_map(|entry| entry["http"].as_str())
+            .collect();
+        assert_eq!(methods, ["POST", "POST", "POST", "DELETE"], "{wire:?}");
+        for entry in &wire {
+            assert_eq!(entry["headers"]["x-auth"], "editor-secret", "{entry}");
+        }
+    });
+}

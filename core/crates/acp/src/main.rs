@@ -4,6 +4,7 @@
 mod acp;
 mod connect;
 mod host;
+mod mcp;
 mod model;
 mod prompt;
 #[cfg_attr(

@@ -118,6 +118,8 @@ Il accepte les options de `draggy run` qui choisissent le modèle et l'agent : `
 - Quand l'éditeur indique qu'il sait lire et écrire les fichiers, `read_file`, `write_file` et `edit_file` passent par lui : ils voient les modifications non enregistrées, et c'est l'éditeur qui enregistre le résultat. Sinon, ils travaillent sur le disque.
 - Arrêter la réponse dans l'éditeur annule le tour, y compris une question d'autorisation encore ouverte.
 - Les commandes s'exécutent comme avec `draggy run` : dans la VM du bac à sable sous Linux et sur les Mac Apple silicon une fois installée, sauf en `yolo`, sinon directement sur votre ordinateur ; sous Windows, uniquement dans le bac à sable.
+- Les serveurs MCP que l'éditeur transmet avec une session démarrent avec elle et s'arrêtent quand Draggy se termine : les serveurs locaux (`stdio`) comme programmes dans le dossier du projet, et les serveurs distants en HTTP streamable avec les en-têtes que donne l'éditeur. Leurs outils s'ajoutent à ceux de Draggy. Draggy ne se fie pas à un serveur qui dit qu'un outil ne fait que lire : un tel appel est traité comme un outil qui modifie des éléments. Les serveurs en SSE sont ignorés, et Draggy indique quels serveurs n'ont pas démarré.
+- Quand l'éditeur propose des terminaux, une commande qui s'exécute sur votre ordinateur s'exécute dans un terminal de l'éditeur dès que vous l'autorisez, et vous la suivez là. Les commandes de la VM du bac à sable restent dans la VM, et leur sortie revient sous forme de texte.
 - Le menu des modèles de l'éditeur affiche le modèle choisi et les autres que Draggy connaît pour ce fournisseur : tous les modèles de l'application en cours d'exécution, ou les modèles habituels du fournisseur et ceux épinglés dans l'application. Le modèle que vous choisissez s'applique à partir de la demande suivante.
 - Les images (PNG, JPEG, WebP et GIF, jusqu'à 20 Mo chacune) et les fichiers mentionnés avec `@` partent au modèle avec la demande. Un fichier mentionné de plus de 256 Ko est coupé, et le modèle est invité à lire la suite.
 - Après chaque demande, Draggy enregistre la session dans le dossier `acp-sessions` de son dossier de données, à part des discussions de l'application, pour que l'éditeur puisse la rouvrir plus tard avec sa conversation.
@@ -137,4 +139,4 @@ Dans Zed, ajoutez Draggy comme agent personnalisé dans votre fichier de réglag
 }
 ```
 
-Pas encore pris en charge : l'audio dans les demandes, les serveurs MCP transmis par l'éditeur (ils sont ignorés), les terminaux de l'éditeur et les appels d'outils des demandes précédentes. Une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin.
+Pas encore pris en charge : l'audio dans les demandes, les serveurs MCP en SSE et les appels d'outils des demandes précédentes. Une nouvelle demande ne voit que les demandes et les réponses précédentes, et le modèle relit donc un fichier quand il en a besoin.

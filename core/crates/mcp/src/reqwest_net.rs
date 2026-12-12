@@ -5,6 +5,9 @@ use std::time::Duration;
 
 use crate::net::{Http, Method, NetError, Request, Response};
 
+/// As many redirects as reqwest's default policy follows.
+const MAX_REDIRECTS: usize = 10;
+
 /// Sends MCP and registry requests over one shared connection pool.
 #[derive(Clone)]
 pub struct ReqwestHttp {
@@ -14,7 +17,28 @@ pub struct ReqwestHttp {
 impl ReqwestHttp {
     /// Builds the client. The only failure is the TLS backend refusing to start.
     pub fn new() -> Result<Self, String> {
+        Self::with_redirects(reqwest::redirect::Policy::default())
+    }
+
+    /// A client that follows a redirect only within the first request's origin, so headers sent to one server never
+    /// reach another.
+    pub fn new_same_origin() -> Result<Self, String> {
+        Self::with_redirects(reqwest::redirect::Policy::custom(|attempt| {
+            let same = attempt
+                .previous()
+                .first()
+                .is_some_and(|first| first.origin() == attempt.url().origin());
+            if same && attempt.previous().len() < MAX_REDIRECTS {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+    }
+
+    fn with_redirects(policy: reqwest::redirect::Policy) -> Result<Self, String> {
         let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
+            .redirect(policy)
             .connect_timeout(Duration::from_secs(15))
             .user_agent(concat!("Draggy/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -111,6 +135,29 @@ mod tests {
         assert!(response.ok());
         assert_eq!(response.header("x-probe"), Some("yes"));
         assert_eq!(response.body, "ok");
+    }
+
+    #[tokio::test]
+    async fn a_same_origin_client_stops_at_a_redirect_to_another_origin() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let other = elsewhere.local_addr().expect("addr").port();
+        let reached = tokio::spawn(async move { elsewhere.accept().await.is_ok() });
+        let reply: &'static str = Box::leak(
+            format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{other}/mcp\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .into_boxed_str(),
+        );
+        let port = serve_once(reply).await;
+
+        let http = ReqwestHttp::new_same_origin().expect("client");
+        let response = http
+            .send(get(format!("http://127.0.0.1:{port}/mcp")))
+            .await
+            .expect("response");
+
+        assert_eq!(response.status, 302);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!reached.is_finished(), "the other origin was contacted");
+        reached.abort();
     }
 
     #[tokio::test]
