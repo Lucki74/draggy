@@ -1894,8 +1894,9 @@ declare global {
         BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number }>
       >;
       browserScreenshot: (options?: { mode?: "viewport" | "full" | "element"; ref?: string; marks?: boolean }) => Promise<
-        BrowserResult<{ data: string; width: number; height: number; url: string }>
+        BrowserResult<{ data: string; width: number; height: number; scale?: number; cssWidth?: number; cssHeight?: number; url: string }>
       >;
+      browserAvailable?: () => Promise<{ available: boolean }>;
       browserType: (
         target: number | string,
         text: string,

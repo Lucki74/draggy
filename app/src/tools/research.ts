@@ -240,7 +240,7 @@ const finishResearch: ToolSpec = {
     const sources = run.sources.filter((source) => cited.has(source.id));
     const gaps = coverage(run).filter((entry) => !entry.enough).map((entry) => `${entry.subQuestion}. ${entry.text}`);
     const parts = [
-      "TOOL RESULT (finish_research): Write the report now. Answer the question first, then one section per sub-question. Cite every fact with its note id like [n1]; do not cite anything else. Write the report in the reply when it fits. When the user asked for a file, or it would run past about 1,500 words, write it with create_file and keep the reply to a short summary.",
+      "TOOL RESULT (finish_research): Write the report now, directly in your reply. Answer the question first, then one section per sub-question. Cite every fact with its note id like [n1]; do not cite anything else.",
       `Notes:\n${kept.map((note) => `${note.id} q${note.subQuestion} ${note.confidence}: ${note.claim}`).join("\n") || "(none)"}`,
       `Sources:\n${sources.map((source) => `${source.id} ${source.title} ${source.url}`).join("\n") || "(none)"}`,
     ];

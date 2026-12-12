@@ -36,4 +36,10 @@ export function replayApi(
   searchWebDetailed: (query: string) => Promise<{ results: Hit[]; provider: string; tried: string[]; status: "ok" | "empty" }>;
   searchSource: (query: string) => Promise<{ results: Hit[]; provider: string; tried: string[]; status: "ok" | "empty" }>;
   readUrl: (url: string, page?: number) => Promise<ReplayPage>;
+  research: {
+    save: (record: { id: string }) => Promise<{ success: boolean }>;
+    list: () => Promise<{ success: boolean; runs: unknown[] }>;
+    get: (id: string) => Promise<{ success: boolean; run: unknown | null }>;
+    search: () => Promise<{ success: boolean; hits: never[] }>;
+  };
 };
