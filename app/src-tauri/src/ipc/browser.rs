@@ -1218,7 +1218,7 @@ where
     };
     // Chrome can be removed while a step waits for it, and its launch can find the sandbox blocked.
     #[cfg(not(windows))]
-    if let Some(code @ ("driver_not_installed" | "sandbox_blocked")) =
+    if let Some("driver_not_installed" | "sandbox_blocked") =
         reply.pointer("/error/code").and_then(Value::as_str)
     {
         if let Some(status) = step_blocked(&app.state::<Panes>(), &reply) {
