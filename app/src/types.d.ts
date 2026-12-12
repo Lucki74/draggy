@@ -2269,6 +2269,9 @@ declare global {
           query: string,
           options?: { runId?: string; limit?: number },
         ) => Promise<{ success: boolean; hits?: import("./research/library").RunHit[] }>;
+        resumable: (workspaceId?: string) => Promise<{ success: boolean; runs?: import("./research/library").RunSummary[] }>;
+        onRunUpdated: (callback: (update: import("./research/library").ResearchRunUpdate) => void) => Unsubscribe;
+        session: import("./research/library").ResearchSessionApi;
       };
 
       library: {

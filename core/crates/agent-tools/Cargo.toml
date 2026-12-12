@@ -15,6 +15,7 @@ draggy-agent = { path = "../agent" }
 draggy-documents = { path = "../documents" }
 draggy-mcp = { path = "../mcp" }
 draggy-media = { path = "../media" }
+draggy-research = { path = "../research" }
 draggy-storage = { path = "../storage" }
 draggy-tools = { path = "../tools" }
 draggy-web = { path = "../web" }

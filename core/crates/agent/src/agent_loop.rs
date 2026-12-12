@@ -867,6 +867,13 @@ pub trait ToolRuntime {
     fn loop_limit(&self, base: usize) -> usize {
         base
     }
+    /// What to tell a model that answered without a tool call while a research run still gathers, or `None` to let
+    /// the answer stand.
+    fn gather_nudge(&mut self) -> Option<String> {
+        None
+    }
+    /// The turn is over: its reply, and whether it was stopped or failed. A research run settles here.
+    fn finish_turn(&mut self, _report: &str, _aborted: bool) {}
     /// The group a tool belongs to; the browser's tools never overlap.
     fn group(&self, _name: &str) -> Option<&str> {
         None
@@ -1800,6 +1807,12 @@ impl<'a> Turn<'a> {
     fn run(&mut self) -> Result<AgentResult, TurnError> {
         debug!(target: "agent.loop", model = self.model.as_str(), steps = self.steps.len(), "turn start");
         let outcome = self.body();
+        // User abort cancels any open research run. Engine errors and pass exhaustion leave the run resumable.
+        if self.aborted {
+            self.ports.tools.finish_turn(&self.full_text, true);
+        } else if outcome.is_ok() && (self.finished || self.passes_left()) {
+            self.ports.tools.finish_turn(&self.full_text, false);
+        }
         // Whatever the observer still has queued, including the metrics, is delivered before the turn returns.
         let now = self.ports.clock.now_ms();
         if let Some(batch) = self.events.flush(now) {
@@ -2580,6 +2593,39 @@ impl<'a> Turn<'a> {
     /// The reply with no tool call: asked for an answer or an action once if it lacks them, else it is the reply.
     fn answer_without_tools(&mut self, pass: &mut Pass) {
         self.drop_file_step(pass);
+
+        // A research run with empty sub-questions and time left is not over because the model stopped calling tools.
+        if self.passes_left()
+            && let Some(nudge) = self.ports.tools.gather_nudge()
+        {
+            if !trim_js(&pass.text_content).is_empty() {
+                let text = pass.text_content.clone();
+                self.show_text(pass, &text);
+                if let Some(id) = pass.text_step_id.clone() {
+                    self.patch_step(&id, "content,isComplete", |step| {
+                        step.content = Some(text.clone());
+                        step.is_complete = Some(true);
+                    });
+                }
+                self.full_content.push_str(&pass.raw);
+                self.full_content.push('\n');
+                self.patch_now();
+            }
+            let kept = self.kept_thinking(pass);
+            self.wire.push(WireMessage {
+                role: "assistant".into(),
+                content: if pass.raw.is_empty() {
+                    " ".into()
+                } else {
+                    pass.raw.clone()
+                },
+                thinking: kept,
+                provider_state: pass.pass_state.as_ref().map(|state| json!(state)),
+                ..WireMessage::default()
+            });
+            self.wire.push(WireMessage::text("user", nudge));
+            return;
+        }
 
         if trim_js(&pass.text_content).is_empty()
             && !self.answer_asked

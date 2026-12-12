@@ -82,3 +82,57 @@ export function toRecord(
     notes: run.notes,
   };
 }
+
+/** What a call on a live Rust research run answers. The run fields come with every answer that succeeded. */
+export interface ResearchSessionReply {
+  success: boolean;
+  error?: string;
+  runId?: string;
+  status?: RunStatus;
+  run?: import("./runView").ResearchRunView;
+  footer?: string;
+  [field: string]: unknown;
+}
+
+/** Pushed on `research:run-updated` after a live run changed. */
+export interface ResearchRunUpdate {
+  runId: string;
+  status: RunStatus;
+  run: import("./runView").ResearchRunView;
+}
+
+/** A page a live run is told about, as `recordRead` takes it. */
+export interface ResearchPageRead {
+  url: string;
+  title?: string;
+  text?: string;
+  site?: string;
+  published?: string;
+  author?: string;
+  kind?: string;
+  ok: boolean;
+  oaProvider?: string;
+  rescuedUrl?: string;
+}
+
+/** The research runs kept by the Rust session in draggy.db, one call per step of a run. */
+export interface ResearchSessionApi {
+  start: (options: { id?: string; plan: ResearchPlan; workspaceId?: string; chatId?: string }) => Promise<ResearchSessionReply>;
+  approve: (runId: string, plan?: ResearchPlan) => Promise<ResearchSessionReply>;
+  resume: (runId: string) => Promise<ResearchSessionReply>;
+  spend: (runId: string) => Promise<ResearchSessionReply>;
+  repeatSearch: (runId: string, query: string, kind?: string) => Promise<ResearchSessionReply>;
+  recordSearch: (runId: string, query: string, kind: string, urls: string[]) => Promise<ResearchSessionReply>;
+  recordReading: (runId: string, url: string) => Promise<ResearchSessionReply>;
+  recordRead: (runId: string, page: ResearchPageRead) => Promise<ResearchSessionReply>;
+  addNote: (runId: string, args: Record<string, unknown>) => Promise<ResearchSessionReply>;
+  recordContradiction: (runId: string, firstNote: string, secondNote: string, summary: string) => Promise<ResearchSessionReply>;
+  searchNotes: (runId: string, query: string) => Promise<ResearchSessionReply>;
+  nudge: (runId: string) => Promise<ResearchSessionReply>;
+  finish: (runId: string) => Promise<ResearchSessionReply>;
+  complete: (runId: string, report: string, reportRef?: string) => Promise<ResearchSessionReply>;
+  stop: (runId: string) => Promise<ResearchSessionReply>;
+  cancel: (runId: string) => Promise<ResearchSessionReply>;
+  detach: (runId: string) => Promise<ResearchSessionReply>;
+  prepareWire: (runId: string, wire: { role: string; content: string }[]) => Promise<ResearchSessionReply>;
+}

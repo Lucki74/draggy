@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use draggy_documents::office_pdf::read_pdf;
 use draggy_web::http::ReqwestClient;
+use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{
     BlockKind, PageCache, PageRead, ReadOutcome, ReqwestPageSource, parse_page_arg, read_page,
 };
@@ -238,6 +239,17 @@ fn page_json(page: PageRead) -> Value {
     out.insert("pageCount".to_owned(), json!(page.page_count));
     out.insert("page".to_owned(), json!(page.page));
     out.insert("pageNote".to_owned(), json!(page.page_note));
+    if let Some(rescue) = page.rescue {
+        out.insert(
+            "oaRescue".to_owned(),
+            json!({
+                "provider": rescue.provider,
+                "originalUrl": rescue.original_url,
+                "rescuedUrl": rescue.rescued_url,
+                "doi": rescue.doi,
+            }),
+        );
+    }
     Value::Object(out)
 }
 
@@ -264,7 +276,7 @@ fn read_json(outcome: ReadOutcome, url: &str) -> Value {
     }
 }
 
-async fn get_page_content(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+async fn get_page_content(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let url = text(args.first());
     let page = parse_page_arg(args.get(1));
     let Some(source) = PAGE_SOURCE.get_or_init(ReqwestPageSource::new).as_ref() else {
@@ -275,17 +287,52 @@ async fn get_page_content(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         ));
     };
     let pages = PAGE_CACHE.get_or_init(|| tokio::sync::Mutex::new(PageCache::new()));
-    let mut cache = pages.lock().await;
     let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
-    let outcome = read_page(
-        &mut cache,
-        source,
-        &url,
-        Some(page),
-        SystemClock.now_ms(),
-        &pdf,
-    )
-    .await;
+    let now = SystemClock.now_ms();
+    let outcome = {
+        let mut cache = pages.lock().await;
+        if cache.holds(&url, now) {
+            Some(read_page(&mut cache, source, &url, Some(page), now, &pdf).await)
+        } else {
+            None
+        }
+    };
+    let outcome = match outcome {
+        Some(cached) => cached,
+        None => {
+            // Fetch and rescue outside the shared cache lock so parallel reads never stall behind one slow paper.
+            let keys = SourceKeys {
+                openalex: keys::OPENALEX.key(&app),
+                github: String::new(),
+            };
+            let mut fresh = PageCache::new();
+            let outcome =
+                read_page_with_rescue(&mut fresh, source, &keys, &url, Some(page), now, &pdf).await;
+            pages.lock().await.absorb(fresh);
+            outcome
+        }
+    };
+    if let ReadOutcome::Page(PageRead {
+        rescue: Some(rescue),
+        ..
+    }) = &outcome
+    {
+        // Core tracing is not routed to the app logs, so the rescue is logged here, by host only.
+        let host = |address: &str| {
+            tauri::Url::parse(address)
+                .ok()
+                .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        };
+        app.state::<AppState>().diag.info(
+            "net.oa_rescue",
+            "page read from an open-access copy",
+            Some(json!({
+                "provider": rescue.provider,
+                "from": host(&rescue.original_url),
+                "to": host(&rescue.rescued_url),
+            })),
+        );
+    }
     Ok(read_json(outcome, &url))
 }
 
@@ -319,6 +366,31 @@ mod tests {
         assert_eq!(value["provider"], "bing, mojeek");
         outcome.cached = true;
         assert_eq!(search_outcome_json(&outcome)["cached"], true);
+    }
+
+    #[test]
+    fn a_rescued_page_names_its_open_access_copy() {
+        let page = PageRead {
+            title: "Paper".to_owned(),
+            text: "Body".to_owned(),
+            url: "https://publisher.example/p".to_owned(),
+            canonical_url: "https://arxiv.org/html/2401.01234".to_owned(),
+            meta: draggy_web::page::PageMeta::default(),
+            page_count: 1,
+            page: 1,
+            page_note: String::new(),
+            rescue: Some(draggy_web::page::OaRescue {
+                provider: "arxiv",
+                original_url: "https://publisher.example/p".to_owned(),
+                rescued_url: "https://arxiv.org/html/2401.01234".to_owned(),
+                doi: None,
+            }),
+        };
+        assert_eq!(
+            page_json(page)["oaRescue"],
+            json!({ "provider": "arxiv", "originalUrl": "https://publisher.example/p",
+                "rescuedUrl": "https://arxiv.org/html/2401.01234", "doi": null })
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! Handlers for the library channels: a folder index in library.db, searched by keyword and vector and fused by rank.
 
 mod chunk;
-pub(super) mod research;
 mod scan;
 mod store;
 

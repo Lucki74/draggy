@@ -544,6 +544,8 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     }
     ipc::telegram::stop();
     ipc::api_server::stop_all();
+    // Live research runs are left open in the ledger, so the next launch can resume them.
+    ipc::research::SESSIONS.detach_all();
     tauri::async_runtime::block_on(state.engines.shutdown());
     terminals::stop_all();
     tauri::async_runtime::block_on(terminals::vm::stop_all());
