@@ -1134,19 +1134,6 @@ export default function AppShell({
     return () => window.removeEventListener("keydown", handleBackground);
   }, []);
 
-  // Ctrl+\ closes the active pane in the dock.
-  useEffect(() => {
-    const handleClosePane = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey || e.shiftKey || e.key !== "\\") return;
-      if (currentDockLayout.active) {
-        e.preventDefault();
-        updateDockLayout(closePane(currentDockLayout, currentDockLayout.active));
-      }
-    };
-    window.addEventListener("keydown", handleClosePane);
-    return () => window.removeEventListener("keydown", handleClosePane);
-  }, [currentDockLayout, updateDockLayout]);
-
   const [paletteQuery, setPaletteQuery] = useState("");
   const paletteHits = useChatRecall(paletteQuery);
   const paletteRecall = useMemo<PaletteItem[]>(

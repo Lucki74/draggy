@@ -443,13 +443,13 @@ describe("closing the Browser pane", () => {
     expect(closes()).toBe(1);
   });
 
-  it("tells main when the close shortcut takes it away", async () => {
+  it("tells main once when the close shortcut takes it away", async () => {
     await openBrowser();
     await act(async () => {
       fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
     });
     expect(screen.queryByRole("tab", { name: /Browser/ })).toBeNull();
-    expect(closes()).toBeGreaterThan(0);
+    expect(closes()).toBe(1);
   });
 
   it("says nothing while the pane stays in the dock", async () => {
