@@ -2096,26 +2096,47 @@ async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
 
 /// Asks the user through the main window and waits for the answer. No answer in time is a deny.
 async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> String {
-    let (id, waiting) = {
-        let panes = app.state::<Panes>();
-        let seq = panes.consent_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let id = format!("consent-{seq}");
-        let (tx, rx) = oneshot::channel();
-        locked(&panes.consents).insert(id.clone(), tx);
-        (id, rx)
-    };
+    let panes = app.state::<Panes>().inner();
+    let seq = panes.consent_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), || {
+        emit(app, "browser-consent", Value::Null);
+    });
     emit(
         app,
         "browser-consent",
-        json!({ "id": id, "kind": kind, "host": host, "detail": detail }),
+        json!({ "id": asked.id, "kind": kind, "host": host, "detail": detail }),
     );
     match tokio::time::timeout(CONSENT_WAIT, waiting).await {
         Ok(Ok(choice)) => choice,
-        _ => {
-            let panes = app.state::<Panes>();
-            locked(&panes.consents).remove(&id);
-            emit(app, "browser-consent", Value::Null);
-            DENY.to_owned()
+        _ => DENY.to_owned(),
+    }
+}
+
+/// A consent the user has not answered yet. Dropping it, when the wait times out or the step is cut off by the pane
+/// closing, takes the card down.
+struct PendingConsent<'a, F: FnMut()> {
+    panes: &'a Panes,
+    id: String,
+    withdraw: F,
+}
+
+impl<'a, F: FnMut()> PendingConsent<'a, F> {
+    fn ask(panes: &'a Panes, id: String, withdraw: F) -> (Self, oneshot::Receiver<String>) {
+        let (tx, rx) = oneshot::channel();
+        locked(&panes.consents).insert(id.clone(), tx);
+        let asked = Self {
+            panes,
+            id,
+            withdraw,
+        };
+        (asked, rx)
+    }
+}
+
+impl<F: FnMut()> Drop for PendingConsent<'_, F> {
+    fn drop(&mut self) {
+        if locked(&self.panes.consents).remove(&self.id).is_some() {
+            (self.withdraw)();
         }
     }
 }
@@ -2938,6 +2959,35 @@ mod tests {
         assert!(answer_consent(&panes, "consent-1", "bogus"));
         assert_eq!(rx.try_recv().ok().as_deref(), Some(DENY));
         assert!(!answer_consent(&panes, "consent-1", "always"));
+    }
+
+    #[test]
+    fn a_consent_left_unanswered_takes_its_card_down_once() {
+        let panes = Panes::new(&std::env::temp_dir());
+        let withdrawn = std::cell::Cell::new(0);
+        let withdraw = || withdrawn.set(withdrawn.get() + 1);
+        let (cut_off, _waiting) = PendingConsent::ask(&panes, "consent-1".to_owned(), withdraw);
+        drop(cut_off);
+        assert!(locked(&panes.consents).is_empty());
+        assert_eq!(
+            withdrawn.get(),
+            1,
+            "a step cut off mid-question clears its card"
+        );
+        assert!(
+            !answer_consent(&panes, "consent-1", "always"),
+            "a late Always records nothing"
+        );
+
+        let (answered, mut waiting) = PendingConsent::ask(&panes, "consent-2".to_owned(), withdraw);
+        assert!(answer_consent(&panes, "consent-2", "once"));
+        drop(answered);
+        assert_eq!(waiting.try_recv().ok().as_deref(), Some("once"));
+        assert_eq!(
+            withdrawn.get(),
+            1,
+            "an answered card was already taken down"
+        );
     }
 
     #[test]
