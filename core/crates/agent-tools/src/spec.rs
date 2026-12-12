@@ -27,6 +27,7 @@ impl From<SpecAnnotations> for ToolAnnotations {
             open_world: flags.open_world,
             sandboxed: flags.sandboxed,
             executes: flags.executes,
+            ..Self::default()
         }
     }
 }
