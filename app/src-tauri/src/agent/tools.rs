@@ -37,6 +37,10 @@ pub struct ToolSetup {
     pub project_root: Option<PathBuf>,
     /// Web access is on.
     pub web: bool,
+    /// The user's Browser actions switch: the extra browser tools beyond the snapshot refs.
+    pub browser_actions: bool,
+    /// The model can read pictures.
+    pub vision: bool,
     /// Nobody is there to answer questions.
     pub unattended: bool,
 }
@@ -93,6 +97,14 @@ pub fn app_registry(
             }
             registry = registry.with_group(research);
         }
+    }
+    if setup.web && crate::browser::driver_available() {
+        registry = registry.with_group(super::browser::BrowserGroup::new(
+            app.clone(),
+            run.clone(),
+            setup.browser_actions,
+            setup.vision,
+        ));
     }
     if let Some(root) = &setup.project_root {
         let workspace = WorkspaceContext::new(root.clone(), runtime);
@@ -228,7 +240,10 @@ fn strip_bullet(line: &str) -> &str {
     let after = if let Some(rest) = rest.strip_prefix(['-', '*']) {
         rest
     } else {
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let digits = rest.len()
+            - rest
+                .trim_start_matches(|letter: char| letter.is_ascii_digit())
+                .len();
         match rest[digits..].strip_prefix(['.', ')']) {
             Some(rest) if digits > 0 => rest,
             _ => return line,

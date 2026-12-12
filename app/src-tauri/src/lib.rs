@@ -410,12 +410,11 @@ pub fn run() {
                 Arc::clone(&diag),
                 &data_dir,
             )?);
-            let browser = app.handle().clone();
             let agent = Arc::new(agent::Runs::new(
                 Arc::new(agent::events::TauriEventSink {
                     app: app.handle().clone(),
                 }),
-                Box::new(move || ipc::browser::abort_agent_action(&browser)),
+                Box::new(agent::AppBrowser(app.handle().clone())),
             ));
             app.manage(AppState {
                 agent,

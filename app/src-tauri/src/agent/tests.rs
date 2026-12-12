@@ -297,26 +297,39 @@ fn parts(run: &RunContext, serve: Serve, root: &Path) -> TurnParts {
     }
 }
 
+/// Counts what the runs did to the browser: stops, then releases.
+#[derive(Default)]
+struct Browser(Mutex<(u32, u32)>);
+
+impl super::BrowserHooks for Arc<Browser> {
+    fn stop(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0 += 1;
+    }
+
+    fn release(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1 += 1;
+    }
+}
+
 struct Harness {
     runs: Arc<Runs>,
     sink: Arc<KeptEvents>,
-    browser_stops: Arc<Mutex<u32>>,
+    browser: Arc<Browser>,
     folder: tempfile::TempDir,
 }
 
 impl Harness {
     fn new() -> Self {
         let sink = Arc::new(KeptEvents::default());
-        let browser_stops = Arc::new(Mutex::new(0));
-        let stops = Arc::clone(&browser_stops);
+        let browser = Arc::new(Browser::default());
         let runs = Arc::new(Runs::new(
             Arc::clone(&sink) as Arc<dyn super::events::EventSink>,
-            Box::new(move || *stops.lock().unwrap_or_else(PoisonError::into_inner) += 1),
+            Box::new(Arc::clone(&browser)),
         ));
         Self {
             runs,
             sink,
-            browser_stops,
+            browser,
             folder: tempfile::tempdir().expect("temp folder"),
         }
     }
@@ -502,6 +515,14 @@ fn stopping_a_turn_mid_stream_ends_it_at_once() {
     // The loop sends snapshots as new tokens arrive, so a stalled stream's last words wait in its batch; the result
     // carries them.
     harness.wait_for(|body| matches!(body, EventBody::Steps { .. }));
+    let second = turn_request(harness.folder.path(), PermissionMode::Auto);
+    let busy = harness.runs.start(
+        "run-2",
+        "chat-1",
+        second,
+        build(&gateway, harness.folder.path(), false),
+    );
+    assert!(busy.is_err(), "a chat runs one turn at a time");
     std::thread::sleep(Duration::from_millis(50));
     let stopped = Instant::now();
     assert!(harness.runs.abort("chat-1"));
@@ -525,12 +546,14 @@ fn stopping_a_turn_mid_stream_ends_it_at_once() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    // The run drove the browser, so stopping it stops the browser and its end takes the agent's frame off.
     assert_eq!(
         *harness
-            .browser_stops
+            .browser
+            .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner),
-        1
+        (1, 1)
     );
     assert!(!harness.runs.abort("chat-1"));
 }
@@ -566,4 +589,24 @@ fn a_failure_after_a_tool_ran_is_not_retried() {
     let failed = harness.ended().expect_err("failed");
     assert!(failed.contains("503"), "{failed}");
     assert_eq!(gateway.bodies().len(), 2);
+}
+
+#[test]
+fn a_turn_that_panics_still_ends() {
+    let harness = Harness::new();
+    let request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    harness
+        .runs
+        .start(
+            "run-1",
+            "chat-1",
+            request,
+            Box::new(|_| panic!("a broken part")),
+        )
+        .expect("started");
+    assert_eq!(
+        harness.ended().expect_err("failed"),
+        "The turn stopped on an internal error."
+    );
+    assert!(!harness.runs.is_running("chat-1"));
 }

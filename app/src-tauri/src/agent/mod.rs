@@ -1,6 +1,7 @@
 //! The agent loop of `draggy-agent`, hosted in the app. Each turn runs on its own named thread, since the loop blocks
 //! on the model, the user and the tools; `Runs` starts, tracks and stops them.
 
+pub mod browser;
 pub mod engine;
 pub mod events;
 pub mod host;
@@ -9,13 +10,15 @@ pub mod prompts;
 pub mod tools;
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{
-    Engine, MessageRefs, ModelClient, Ports, TailNotes, ToolRuntime, TurnHost, TurnRequest,
+    AgentResult, Engine, MessageRefs, ModelClient, Ports, TailNotes, ToolRuntime, TurnError,
+    TurnHost, TurnRequest,
 };
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::SkillReader;
@@ -125,23 +128,43 @@ struct Tables {
     tail_notes: HashMap<String, TailNotes>,
 }
 
+/// What a run that drove the browser pane does to it as it stops or ends.
+pub trait BrowserHooks: Send + Sync {
+    /// Stops the action the browser is taking.
+    fn stop(&self);
+    /// Takes the agent's frame off the pane once the run is over.
+    fn release(&self);
+}
+
+/// The app's browser pane.
+pub struct AppBrowser(pub AppHandle);
+
+impl BrowserHooks for AppBrowser {
+    fn stop(&self) {
+        crate::ipc::browser::abort_agent_action(&self.0);
+    }
+
+    fn release(&self) {
+        crate::ipc::browser::release_agent(&self.0);
+    }
+}
+
 /// Every turn the app is running.
 pub struct Runs {
     prompts: Arc<PromptBroker>,
     sink: Arc<dyn EventSink>,
     windows: Arc<Mutex<Windows>>,
-    /// Stops whatever the browser is doing for the agent.
-    stop_browser: Box<dyn Fn() + Send + Sync>,
+    browser: Box<dyn BrowserHooks>,
     tables: Mutex<Tables>,
 }
 
 impl Runs {
-    pub fn new(sink: Arc<dyn EventSink>, stop_browser: Box<dyn Fn() + Send + Sync>) -> Self {
+    pub fn new(sink: Arc<dyn EventSink>, browser: Box<dyn BrowserHooks>) -> Self {
         Self {
             prompts: Arc::default(),
             sink,
             windows: Arc::default(),
-            stop_browser,
+            browser,
             tables: Mutex::default(),
         }
     }
@@ -206,8 +229,34 @@ impl Runs {
         })
     }
 
-    /// Runs one turn on the calling thread and reports how it ended.
+    /// Runs one turn on the calling thread and reports how it ended. A turn that panics still ends, so its chat is
+    /// never left looking busy.
     fn run(&self, context: &RunContext, request: &TurnRequest, build: BuildParts) {
+        let outcome =
+            std::panic::catch_unwind(AssertUnwindSafe(|| self.turn(context, request, build)));
+        if context.browser_used.load(Ordering::SeqCst) {
+            self.browser.release();
+        }
+        self.finish(&context.run_id);
+        context.events.emit(match outcome {
+            Ok(Ok(result)) => EventBody::Done {
+                result: Box::new(result.into()),
+            },
+            Ok(Err(error)) => EventBody::Failed {
+                message: error.to_string(),
+            },
+            Err(_) => EventBody::Failed {
+                message: "The turn stopped on an internal error.".to_owned(),
+            },
+        });
+    }
+
+    fn turn(
+        &self,
+        context: &RunContext,
+        request: &TurnRequest,
+        build: BuildParts,
+    ) -> Result<AgentResult, TurnError> {
         let mut parts = build(context);
         let mut tail_notes = self
             .tables()
@@ -234,19 +283,10 @@ impl Runs {
         };
         let mut pause = |ms: u64| pause(ms, &context.cancel);
         let outcome = run_turn_with_quiet_retry(request, &mut tail_notes, ports, &mut pause);
-        drop(parts);
         self.tables()
             .tail_notes
             .insert(context.chat_id.clone(), tail_notes);
-        self.finish(&context.run_id);
-        context.events.emit(match outcome {
-            Ok(result) => EventBody::Done {
-                result: Box::new(result.into()),
-            },
-            Err(error) => EventBody::Failed {
-                message: error.to_string(),
-            },
-        });
+        outcome
     }
 
     /// Forgets a run that has ended. Its open questions end with it.
@@ -284,7 +324,7 @@ impl Runs {
         cancel.abort();
         self.prompts.cancel_for(&run_id);
         if browser_used {
-            (self.stop_browser)();
+            self.browser.stop();
         }
         true
     }

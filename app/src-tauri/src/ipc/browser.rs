@@ -207,7 +207,7 @@ async fn pane_visible(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     Ok(json!({ "success": true }))
 }
 
-async fn navigate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn navigate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let url = match policy::check(args.first().and_then(Value::as_str).unwrap_or("")) {
         Ok(url) => url,
         Err(message) => return Ok(pages::failure("refused_url", Some(message))),
@@ -250,7 +250,7 @@ async fn open_page(app: &AppHandle, url: &Url) -> Value {
     reply
 }
 
-async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let action = args.first().and_then(Value::as_str).unwrap_or("");
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let reply = match action {
@@ -263,7 +263,7 @@ async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(reply)
 }
 
-async fn history(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn history(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let action = args.first().and_then(Value::as_str).unwrap_or("");
     if !matches!(action, "back" | "forward" | "reload") {
         return Ok(pages::failure("invalid_input", Some(HISTORY_ACTION)));
@@ -302,7 +302,7 @@ async fn go_history(app: &AppHandle, action: &str) -> Value {
 
 /// The pane's agent driver ends with this; the pane itself stays where it is. The agent's own Chrome
 /// quits, so its pages and memory go with the session.
-async fn close_pane(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn close_pane(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     #[cfg(not(windows))]
     chrome(&app).shutdown().await;
     #[cfg(windows)]
@@ -1128,6 +1128,14 @@ pub(crate) fn abort_agent_action(app: &AppHandle) {
     });
 }
 
+/// Takes the agent's frame off the pane once an agent turn that drove it is over.
+pub(crate) fn release_agent(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = agent_release(app, Vec::new()).await;
+    });
+}
+
 /// The run that drove the pane is over, so the agent's frame comes off.
 async fn agent_release(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     hide_overlay(&app).await;
@@ -1160,7 +1168,7 @@ fn text_arg(args: &[Value], at: usize) -> String {
         .to_owned()
 }
 
-async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let (observer, _) = panes_parts(&app);
     Ok(with_page(
         &app,
@@ -1169,7 +1177,7 @@ async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> 
     .await)
 }
 
-async fn get_elements(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn get_elements(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(with_page(&app, |cdp| async move {
         match read_json(&cdp, &elements::list_script()).await {
             Ok(list) => json!({ "ok": true, "elements": list }),
@@ -1183,7 +1191,7 @@ async fn get_elements(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
     .await)
 }
 
-async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let options = match observe::ScreenshotOptions::from_value(args.first()) {
         Ok(options) => options,
         Err(failure) => return Ok(failure.reply()),
@@ -1258,7 +1266,7 @@ pub async fn shutdown(app: &AppHandle) {
     panes.chrome.shutdown().await;
 }
 
-async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let options = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let reference = options
@@ -1301,7 +1309,7 @@ async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await)
 }
 
-async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target = args.first().cloned().unwrap_or(Value::Null);
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let by_ref = target
@@ -1368,7 +1376,7 @@ async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await)
 }
 
-async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target_value = args.first().cloned().unwrap_or(Value::Null);
     let text = text_arg(&args, 1);
     let Some(target) = target_value
@@ -1412,7 +1420,7 @@ async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     .await)
 }
 
-async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
     Ok(acting(&app, move |cdp| async move {
@@ -1423,7 +1431,7 @@ async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     .await)
 }
 
-async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let color = accent(&app);
@@ -1436,7 +1444,7 @@ async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await)
 }
 
-async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
@@ -1449,7 +1457,7 @@ async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await)
 }
 
-async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let options = args.first().cloned().unwrap_or(Value::Null);
     let reference = options
         .get("ref")
@@ -1473,7 +1481,7 @@ async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await)
 }
 
-async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let reference = args
         .first()
         .and_then(Value::as_str)
@@ -1503,7 +1511,7 @@ async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
     .await)
 }
 
-async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let options = args.first().cloned().unwrap_or(Value::Null);
     let text = options
         .get("text")
@@ -1672,7 +1680,7 @@ async fn grants_revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
     Ok(json!({ "success": true }))
 }
 
-async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(accept) = dialog_accepts(args.first().and_then(Value::as_str)) else {
         return Ok(pages::failure(
             "invalid_input",
@@ -2330,7 +2338,7 @@ fn trace_limit(value: Option<&Value>) -> usize {
     number.clamp(1.0, 200.0) as usize
 }
 
-async fn trace(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn trace(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let kind = args.first().and_then(Value::as_str).unwrap_or("");
     if !matches!(kind, "console" | "network") {
         return Ok(pages::failure("invalid_input", Some(TRACE_KIND)));
