@@ -128,6 +128,10 @@ const addNoteTool: ToolSpec = {
     quote: { type: "string", description: "The exact sentence from the page, copied word for word." },
     source_id: { type: "string", description: "The source id read_url gave, such as s1." },
     confidence: { type: "string", description: "confirmed, single_source or disputed." },
+    supersedes: {
+      type: "string",
+      description: "The id of an older note this one replaces, such as n2, when a better page settles a contradiction.",
+    },
   },
   required: ["claim", "quote", "source_id"],
   usage: '{"sub_question": 1, "claim": "...", "quote": "...", "source_id": "s1"} → the note id',
@@ -156,6 +160,25 @@ const addNoteTool: ToolSpec = {
     syncRun(ctx);
     return `TOOL RESULT (add_note): Saved as ${note.id}.${runFooter(ctx)}`;
   },
+};
+
+// Contradictions are kept by the Rust research session; this renderer run has nowhere to put one, so it stays hidden here.
+const recordContradiction: ToolSpec = {
+  name: "record_contradiction",
+  group: "web",
+  description:
+    "Record that two notes of this research disagree, so the report says which claim is disputed. When a page settles it, add a note with supersedes.",
+  parameters: {
+    first_note: { type: "string", description: "The id of one note, such as n1." },
+    second_note: { type: "string", description: "The id of the note that disagrees with it, such as n3." },
+    summary: { type: "string", description: "What the two notes disagree about, in one sentence." },
+  },
+  required: ["first_note", "second_note", "summary"],
+  usage: '{"first_note": "n1", "second_note": "n3", "summary": "..."} → the contradiction id',
+  annotations: READ_ONLY,
+  available: () => false,
+  run: async () =>
+    "TOOL RESULT (record_contradiction): Contradictions are not kept in this research run. Say in the report which claims disagree.",
 };
 
 const searchNotes: ToolSpec = {
@@ -250,7 +273,7 @@ const finishResearch: ToolSpec = {
   },
 };
 
-export const RESEARCH_TOOLS: ToolSpec[] = [startResearch, addNoteTool, searchNotes, finishResearch];
+export const RESEARCH_TOOLS: ToolSpec[] = [startResearch, addNoteTool, recordContradiction, searchNotes, finishResearch];
 
 export function registerResearchTools(): void {
   registerTools(RESEARCH_TOOLS);

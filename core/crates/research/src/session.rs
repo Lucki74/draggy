@@ -35,6 +35,9 @@ pub struct PageRead {
     pub author: Option<String>,
     pub kind: SourceKind,
     pub ok: bool,
+    /// The open-access service and copy read in place of `url`, when the page was rescued.
+    pub oa_provider: Option<String>,
+    pub rescued_url: Option<String>,
 }
 
 /// The answer to a `finish_research` call.
@@ -353,6 +356,8 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
                 SourceStatus::Failed
             },
             snapshot_hash: kept.as_deref().map(hash_text),
+            oa_provider: page.oa_provider,
+            rescued_url: page.rescued_url,
         };
         self.commit(event, kept.as_deref().map(|text| (text, metadata.as_str())))?;
         let source = find_source(&self.run, &page.url).cloned();
@@ -754,6 +759,8 @@ fn read_step<S: ResearchStore, C: Clock, W: ResearchWeb>(
                 author: page.author,
                 kind: SourceKind::Web,
                 ok: true,
+                oa_provider: None,
+                rescued_url: None,
             },
             None,
         ),

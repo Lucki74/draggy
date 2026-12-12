@@ -66,12 +66,53 @@
           "confidence": {
             "type": "string",
             "description": "confirmed, single_source or disputed."
+          },
+          "supersedes": {
+            "type": "string",
+            "description": "The id of an older note this one replaces, such as n2, when a better page settles a contradiction."
           }
         },
         "required": [
           "claim",
           "quote",
           "source_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "record_contradiction",
+      "description": "Record that two notes of this research disagree, so the report says which claim is disputed. When a page settles it, add a note with supersedes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "first_note": {
+            "type": "string",
+            "description": "The id of one note, such as n1."
+          },
+          "second_note": {
+            "type": "string",
+            "description": "The id of the note that disagrees with it, such as n3."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What the two notes disagree about, in one sentence."
+          }
+        },
+        "required": [
+          "first_note",
+          "second_note",
+          "summary"
         ]
       }
     },

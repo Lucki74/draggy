@@ -138,6 +138,20 @@ pub struct PageMeta {
     pub modified: Option<String>,
     pub language: Option<String>,
     pub canonical: Option<String>,
+    /// Paper identifiers a publisher page states in its citation tags, used to find an open-access copy.
+    pub doi: Option<String>,
+    pub arxiv_id: Option<String>,
+    pub pmid: Option<String>,
+}
+
+/// Where a paper's text came from when the address asked for gave only a paywall or an error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OaRescue {
+    /// `arxiv`, `europepmc` or `openalex`.
+    pub provider: &'static str,
+    pub original_url: String,
+    pub rescued_url: String,
+    pub doi: Option<String>,
 }
 
 fn replace_numeric(text: &str, hex: bool) -> String {
@@ -175,7 +189,7 @@ fn replace_numeric(text: &str, hex: bool) -> String {
 }
 
 /// Decodes the entities the CJS decodes, in its order, so `&amp;lt;` becomes `&lt;` and no further.
-fn decode_entities(value: &str) -> String {
+pub(crate) fn decode_entities(value: &str) -> String {
     replace_numeric(&replace_numeric(value, true), false)
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
@@ -376,6 +390,18 @@ pub fn extract_metadata(html: &str, page_url: &str) -> PageMeta {
         canonical: canonical_href
             .or_else(|| meta.get("og:url").map(String::as_str))
             .and_then(|href| resolve_url(href, page_url)),
+        doi: [
+            "citation_doi",
+            "prism.doi",
+            "bepress_citation_doi",
+            "dc.identifier",
+        ]
+        .iter()
+        .filter_map(|key| meta.get(*key))
+        .map(|value| crate::sources::normalise_doi(value))
+        .find(|doi| !doi.is_empty()),
+        arxiv_id: tagged("citation_arxiv_id"),
+        pmid: tagged("citation_pmid"),
     }
 }
 
@@ -809,6 +835,8 @@ pub struct PageRead {
     pub page_count: usize,
     pub page: usize,
     pub page_note: String,
+    /// Set when the text is an open-access copy read in place of `url`.
+    pub rescue: Option<OaRescue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -832,6 +860,7 @@ struct Stored {
     meta: PageMeta,
     pages: Vec<String>,
     needs_browser: bool,
+    rescue: Option<OaRescue>,
 }
 
 impl Stored {
@@ -854,6 +883,14 @@ impl Stored {
                 format!("{note} {BROWSER_NOTE}")
             };
         }
+        if let Some(rescue) = &self.rescue {
+            let said = rescue_note(rescue);
+            note = if note.is_empty() {
+                said
+            } else {
+                format!("{said} {note}")
+            };
+        }
         PageRead {
             title: self.meta.title.clone().unwrap_or_default(),
             text: if beyond {
@@ -867,8 +904,17 @@ impl Stored {
             page_count: count,
             page: if beyond { page } else { index },
             page_note: note,
+            rescue: self.rescue.clone(),
         }
     }
+}
+
+/// Tells the model the text is an open-access copy, and which address to cite.
+fn rescue_note(rescue: &OaRescue) -> String {
+    format!(
+        "The page at the original address gave no readable article, so this is the open-access copy at {} (found through {}). Cite the original address.",
+        rescue.rescued_url, rescue.provider
+    )
 }
 
 /// The paging cache: 24 reads, 30 minutes each, oldest dropped first.
@@ -917,6 +963,45 @@ impl PageCache {
         Some(&self.entries[at].2)
     }
 
+    /// Keeps the read of `candidate` under `original` as its open-access rescue, and returns its first page.
+    pub(crate) fn rescue_as(
+        &mut self,
+        candidate: &str,
+        original: &str,
+        rescue: OaRescue,
+        now: u64,
+    ) -> Option<PageRead> {
+        let mut stored = self.get(candidate, now)?.clone();
+        original.clone_into(&mut stored.url);
+        stored.canonical_url.clone_from(&rescue.rescued_url);
+        stored.rescue = Some(rescue);
+        let shaped = stored.shape(1);
+        self.put(original, stored, now);
+        Some(shaped)
+    }
+
+    /// Keeps Markdown built from a paper API under `original` as its open-access rescue, and returns its first page.
+    pub(crate) fn put_rescued_text(
+        &mut self,
+        original: &str,
+        markdown: &str,
+        meta: PageMeta,
+        rescue: OaRescue,
+        now: u64,
+    ) -> PageRead {
+        let stored = Stored {
+            url: original.to_owned(),
+            canonical_url: rescue.rescued_url.clone(),
+            meta,
+            pages: split_pages(markdown, PAGE_SIZE),
+            needs_browser: false,
+            rescue: Some(rescue),
+        };
+        let shaped = stored.shape(1);
+        self.put(original, stored, now);
+        shaped
+    }
+
     fn put(&mut self, url: &str, stored: Stored, now: u64) {
         self.entries.retain(|(key, _, _)| key != url);
         self.entries.push((url.to_owned(), now, stored));
@@ -927,14 +1012,14 @@ impl PageCache {
 }
 
 /// The host of a URL for the log, never the path or query.
-fn host_for_log(url: &str) -> String {
+pub(crate) fn host_for_log(url: &str) -> String {
     Url::parse(url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
         .unwrap_or_else(|| "unparsable url".to_owned())
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -1096,6 +1181,7 @@ pub async fn read_page<S: PageSource>(
         meta,
         pages,
         needs_browser,
+        rescue: None,
     };
     let shaped = stored.shape(page);
     cache.put(url, stored, now_ms);
@@ -1302,6 +1388,7 @@ mod read_tests {
             meta: PageMeta::default(),
             pages: vec![String::new()],
             needs_browser: false,
+            rescue: None,
         };
         for n in 0..30 {
             cache.put(&format!("https://example.com/{n}"), stored(), 0);

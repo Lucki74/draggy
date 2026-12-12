@@ -207,6 +207,15 @@ export function installFakeDraggyApi(): FakeApi {
       remove: async () => ({ success: true, deleted: 0 }),
       pickFolder: async () => ({ success: false, cancelled: true }),
     },
+    // No saved or resumable research; the live-run calls answer like any other stub, and the push channel unsubscribes.
+    research: new Proxy(
+      {
+        list: async () => ({ success: true, runs: [] }),
+        resumable: async () => ({ success: true, runs: [] }),
+        onRunUpdated: () => () => {},
+      } as Record<string, unknown>,
+      { get: (target, key) => (key in target ? target[key as string] : stub()) },
+    ),
     library: {
       stats: async () => ({ stats: null }),
       list: async () => ({ success: true, sources: [] }),

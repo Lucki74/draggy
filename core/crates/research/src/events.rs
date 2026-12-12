@@ -58,6 +58,10 @@ pub enum ResearchEvent {
         status: SourceStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snapshot_hash: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oa_provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rescued_url: Option<String>,
     },
     NoteAdded {
         note: ResearchNote,
@@ -236,6 +240,8 @@ pub fn apply_event(run: &mut ResearchRun, stored: &StoredEvent) -> Result<(), Re
             source_kind,
             status,
             snapshot_hash,
+            oa_provider,
+            rescued_url,
         } => {
             gathering(run)?;
             record_host(run, url);
@@ -251,6 +257,8 @@ pub fn apply_event(run: &mut ResearchRun, stored: &StoredEvent) -> Result<(), Re
                     status: Some(*status),
                     fetched_at: Some(stored.ts_ms),
                     snapshot_hash: snapshot_hash.clone(),
+                    oa_provider: oa_provider.clone(),
+                    rescued_url: rescued_url.clone(),
                 },
             );
         }

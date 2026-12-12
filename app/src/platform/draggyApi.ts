@@ -278,6 +278,30 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       save: (run) => ipc.invoke("research:save", run),
       remove: (id) => ipc.invoke("research:remove", id),
       search: (query, options) => ipc.invoke("research:search", query, options),
+      resumable: (workspaceId) => ipc.invoke("research:resumable", workspaceId),
+      onRunUpdated: (callback) => subscribe("research:run-updated", callback),
+      session: {
+        start: (options) => ipc.invoke("research:session:start", options),
+        approve: (runId, plan) => ipc.invoke("research:session:approve", runId, plan),
+        resume: (runId) => ipc.invoke("research:session:resume", runId),
+        spend: (runId) => ipc.invoke("research:session:spend", runId),
+        repeatSearch: (runId, query, kind) => ipc.invoke("research:session:repeat-search", runId, query, kind),
+        recordSearch: (runId, query, kind, urls) =>
+          ipc.invoke("research:session:record-search", runId, query, kind, urls),
+        recordReading: (runId, url) => ipc.invoke("research:session:record-reading", runId, url),
+        recordRead: (runId, page) => ipc.invoke("research:session:record-read", runId, page),
+        addNote: (runId, args) => ipc.invoke("research:session:add-note", runId, args),
+        recordContradiction: (runId, firstNote, secondNote, summary) =>
+          ipc.invoke("research:session:contradiction", runId, firstNote, secondNote, summary),
+        searchNotes: (runId, query) => ipc.invoke("research:session:search-notes", runId, query),
+        nudge: (runId) => ipc.invoke("research:session:nudge", runId),
+        finish: (runId) => ipc.invoke("research:session:finish", runId),
+        complete: (runId, report, reportRef) => ipc.invoke("research:session:complete", runId, report, reportRef),
+        stop: (runId) => ipc.invoke("research:session:stop", runId),
+        cancel: (runId) => ipc.invoke("research:session:cancel", runId),
+        detach: (runId) => ipc.invoke("research:session:detach", runId),
+        prepareWire: (runId, wire) => ipc.invoke("research:session:prepare-wire", runId, wire),
+      },
     },
 
     chats: {

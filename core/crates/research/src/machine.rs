@@ -91,6 +91,8 @@ pub struct SourceInput {
     pub status: Option<SourceStatus>,
     pub fetched_at: Option<i64>,
     pub snapshot_hash: Option<String>,
+    pub oa_provider: Option<String>,
+    pub rescued_url: Option<String>,
 }
 
 /// Only a page that was read gets a citable id, so a blocked or failed read leaves no gap in s1, s2, s3.
@@ -149,6 +151,10 @@ pub fn add_source(run: &mut ResearchRun, input: SourceInput) -> ResearchSource {
         if input.snapshot_hash.is_some() {
             existing.snapshot_hash = input.snapshot_hash;
         }
+        if input.oa_provider.is_some() {
+            existing.oa_provider = input.oa_provider;
+            existing.rescued_url = input.rescued_url;
+        }
         return existing.clone();
     }
     let status = input.status.unwrap_or(SourceStatus::Reading);
@@ -172,6 +178,8 @@ pub fn add_source(run: &mut ResearchRun, input: SourceInput) -> ResearchSource {
         status,
         fetched_at: input.fetched_at,
         snapshot_hash: input.snapshot_hash,
+        oa_provider: input.oa_provider,
+        rescued_url: input.rescued_url,
     };
     run.sources.push(source.clone());
     source
@@ -762,6 +770,8 @@ pub fn to_run_view(run: &ResearchRun, now: i64) -> ResearchRunView {
                 site: source.site.clone(),
                 published: source.published.clone(),
                 status: source.status,
+                oa_provider: source.oa_provider.clone(),
+                rescued_url: source.rescued_url.clone(),
             })
             .collect(),
         notes: run
@@ -776,6 +786,7 @@ pub fn to_run_view(run: &ResearchRun, now: i64) -> ResearchRunView {
             })
             .collect(),
         hosts: run.contacted_hosts.clone(),
+        contradictions: run.contradictions.clone(),
     }
 }
 
