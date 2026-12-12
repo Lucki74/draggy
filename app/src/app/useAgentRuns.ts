@@ -63,6 +63,7 @@ export interface AgentRuns {
   ) => void;
   rewindTo: TaskManager["rewindTo"];
   continueGeneration: (chatId: string) => void;
+  resumeResearch: TaskManager["resumeResearch"];
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   setChatContext: TaskManager["setChatContext"];
@@ -158,6 +159,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       switchVersion: manager.switchVersion,
       rewindTo: manager.rewindTo,
       continueGeneration: manager.continueGeneration,
+      resumeResearch: manager.resumeResearch,
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,

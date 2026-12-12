@@ -49,6 +49,8 @@ interface ChatScreenProps {
   onPatchSettings: (patch: Partial<AppSettings>) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
+  /** A line shown above the composer, such as an interrupted research run to resume. */
+  notice?: React.ReactNode;
   /** Where Code goes back to from Plan only once the model can use tools again. */
   planReturn?: PermissionMode;
   onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
@@ -103,6 +105,7 @@ export default function ChatScreen({
   seedDraft,
   onSeedUsed,
   workContext,
+  notice,
 }: ChatScreenProps) {
   const t = useCallback(
     (key: string) =>
@@ -342,6 +345,7 @@ export default function ChatScreen({
               copyToClipboard={copyToClipboard}
               t={t}
             />
+          {notice && <div className="px-4">{notice}</div>}
           {composer}
         </>
       )}

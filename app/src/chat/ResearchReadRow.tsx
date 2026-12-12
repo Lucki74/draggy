@@ -18,6 +18,10 @@ export function ResearchReadRow({ step, run, verbose, t }: { step: SearchStep; r
   const question = asked ? run.questions[asked - 1]?.text : undefined;
   const title = source && source.title !== source.url ? source.title : host || url;
   const open = clicked ?? verbose;
+  const meta = [
+    notes.length > 0 ? t(notes.length === 1 ? "researchRunNotesOne" : "researchRunNotes").replace("{n}", String(notes.length)) : "",
+    source?.oaProvider ? t("researchOaRescued").replace("{provider}", source.oaProvider) : "",
+  ].filter(Boolean);
   const quotes = notes.length > 0 ? (
     <div className="flex flex-col gap-1.5 ps-[22px]">
       {notes.map((note) => (
@@ -41,7 +45,7 @@ export function ResearchReadRow({ step, run, verbose, t }: { step: SearchStep; r
         </span>
       }
       target={title}
-      meta={live ? undefined : notes.length > 0 ? t(notes.length === 1 ? "researchRunNotesOne" : "researchRunNotes").replace("{n}", String(notes.length)) : undefined}
+      meta={live ? undefined : meta.length > 0 ? meta.join(" · ") : undefined}
       active={live}
       open={open && Boolean(quotes)}
       onToggle={quotes ? () => setClicked(!open) : undefined}

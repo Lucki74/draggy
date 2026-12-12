@@ -55,6 +55,8 @@ export interface MainColumnProps {
     onSelectFile: (path: string) => void;
     onSendMessage: (content: string, attachments?: Attachment[], typedText?: string) => void;
     agentErrors?: string[];
+    /** A line above the composer, such as an interrupted research run in this chat. */
+    chatNotice?: React.ReactNode;
     onRegenerateChat: (idx: number) => void;
     onSwitchVersionChat: (mIdx: number, vIdx: number) => void;
     onEditMessageChat: (mIdx: number, content: string) => void;
@@ -116,6 +118,7 @@ export function MainColumn({
     onSelectFile,
     onSendMessage,
     agentErrors,
+    chatNotice,
     onRegenerateChat,
     onSwitchVersionChat,
     onEditMessageChat,
@@ -204,6 +207,7 @@ export function MainColumn({
                             }
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
+                            notice={chatNotice}
                             onRegenerate={onRegenerateChat}
                             onSwitchVersion={onSwitchVersionChat}
                             onEditMessage={onEditMessageChat}

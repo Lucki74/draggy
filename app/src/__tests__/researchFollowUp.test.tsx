@@ -1,21 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
-import { applyReceipts, receiptFor } from "../research/receipts";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
-import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
-import { priorRun, settleRun } from "../research/session";
+import { cancelRun, completeRun, detachRun, liveRun, prepareWire, priorRun, resumeRunSession } from "../research/session";
 import { RESEARCH_TOOLS } from "../tools/research";
 import type { ToolContext } from "../tools/registry";
+import type { SearchStep } from "../types";
+import { gatheringRun, installResearch } from "./helpers/researchSession";
 
 const page = (id: string) => `TOOL RESULT (read_url):\nSource id: ${id}. Record what it says.\nTitle: T\nContent:\n${"word ".repeat(500)}`;
 
-function runWithNote(): ResearchRun {
-  const run = createRun("r1", readPlan({ question: "Q", subQuestions: "A\nB" })!, 0);
-  addSource(run, { url: "https://a.example/x", title: "Alpha", status: "read" });
-  addSource(run, { url: "https://b.example/y", title: "Beta", status: "read" });
-  addNote(run, { claim: "Alpha is fast", quote: "Alpha is fast today", source: "s1" });
-  return run;
+/** A turn's tool context holding run r1, with the steps it shows. */
+async function holding() {
+  const research = installResearch();
+  await gatheringRun(research, { question: "Q", subQuestions: ["A", "B"] }, "r1");
+  const steps = new Map<string, SearchStep>();
+  let next = 0;
+  const ctx = {
+    memo: new Map<string, unknown>(),
+    chatId: "c1",
+    newId: () => `id${(next += 1)}`,
+    t: (key: string) => key,
+    pushStep: (step: SearchStep) => steps.set(step.id, step),
+    patchStep: (id: string, patch: Partial<SearchStep>) => steps.set(id, { ...steps.get(id)!, ...patch }),
+    syncSteps: () => {},
+  } as unknown as ToolContext;
+  await resumeRunSession(ctx, "r1");
+  const block = () => [...steps.values()].find((step) => step.type === "research_run")!;
+  return { research, ctx, block };
 }
 
 afterEach(() => {
@@ -23,27 +35,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("receipts", () => {
-  it("replaces a page that has notes and keeps one that has none", () => {
-    const run = runWithNote();
+describe("prepareWire", () => {
+  it("sends only tool results to the session and takes its receipts in place", async () => {
+    const { research, ctx } = await holding();
+    const sent: { role: string; content: string }[][] = [];
+    research.session.prepareWire = vi.fn(async (_runId: string, wire: { role: string; content: string }[]) => {
+      sent.push(wire.map((entry) => ({ ...entry })));
+      return { success: true, wire: wire.map((entry, index) => (index === 0 ? { ...entry, content: "receipt" } : entry)) };
+    });
     const wire = [
-      { role: "tool", content: page("s1") },
-      { role: "tool", content: page("s2") },
+      { role: "system", content: "rules" },
+      { role: "tool", content: page("s1"), tool_call_id: "call1" },
       { role: "user", content: "hello" },
+      { role: "user", content: page("s2") },
     ];
-    expect(applyReceipts(wire, run)).toBe(1);
-    expect(wire[0].content).toContain("Title: Alpha");
-    expect(wire[0].content).toContain("URL: https://a.example/x");
-    expect(wire[0].content).toContain("n1");
-    expect(wire[0].content.length).toBeLessThan(600);
-    expect(wire[1].content).toBe(page("s2"));
-    expect(applyReceipts(wire, run)).toBe(0);
+    await prepareWire(ctx, wire);
+    expect(sent).toEqual([[{ role: "tool", content: page("s1") }, { role: "user", content: page("s2") }]]);
+    expect(wire[1]).toEqual({ role: "tool", content: "receipt", tool_call_id: "call1" });
+    expect(wire[3].content).toBe(page("s2"));
   });
 
-  it("gives no receipt before a note exists", () => {
-    const run = createRun("r", readPlan({ question: "Q" })!, 0);
-    addSource(run, { url: "https://a.example/x", status: "read" });
-    expect(receiptFor(run, page("s1"))).toBeNull();
+  it("leaves the wire alone outside a run", async () => {
+    const wire = [{ role: "tool", content: page("s1") }];
+    await prepareWire({ memo: new Map() } as unknown as ToolContext, wire);
+    expect(wire[0].content).toBe(page("s1"));
   });
 });
 
@@ -77,39 +92,37 @@ describe("follow-ups", () => {
   });
 });
 
-describe("settleRun", () => {
-  it("verifies notes and saves a run the model never finished", async () => {
-    const save = vi.fn(async () => ({ success: true }));
-    vi.stubGlobal("window", { draggy: { research: { save } } });
-    const run = runWithNote();
-    const ctx = { memo: new Map<string, unknown>([["research:run", run], ["research:pages", new Map([["s1", "Alpha is fast today."]])]]), chatId: "c1" } as unknown as ToolContext;
-    expect(await settleRun(ctx)).toEqual({ dropped: 0 });
-    expect(run.endedAt).toBeDefined();
-    expect(run.notes[0].verified).toBe(true);
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "r1", chatId: "c1" }));
+describe("the end of a turn", () => {
+  it("completes a run the model never finished with the reply as its report", async () => {
+    const { research, ctx, block } = await holding();
+    await completeRun(ctx, "The answer.");
+    expect(research.runs.get("r1")?.status).toBe("done");
+    expect(block().isComplete).toBe(true);
+    expect(block().researchRun?.endedAt).toBeDefined();
   });
 
-  it("marks a page still reading as skipped and a stop as cancelled", async () => {
-    vi.stubGlobal("window", { draggy: { research: { save: vi.fn(async () => ({ success: true })) } } });
-    const run = runWithNote();
-    addSource(run, { url: "https://c.example/z", status: "reading" });
-    const ctx = { memo: new Map<string, unknown>([["research:run", run]]) } as unknown as ToolContext;
-    await settleRun(ctx, "cancelled");
-    expect(run.status).toBe("cancelled");
-    expect(run.sources.map((source) => source.status)).toEqual(["read", "read", "skipped"]);
-    expect(run.notes).toHaveLength(1);
-    expect(await settleRun(ctx, "cancelled")).toBeNull();
+  it("cancels on a stop, once", async () => {
+    const { research, ctx } = await holding();
+    await cancelRun(ctx);
+    expect(research.runs.get("r1")?.status).toBe("cancelled");
+    const cancels = research.updates.filter((update) => update.status === "cancelled").length;
+    await cancelRun(ctx);
+    expect(research.updates.filter((update) => update.status === "cancelled")).toHaveLength(cancels);
   });
-});
 
-describe("finish_research", () => {
-  it("asks for the report in the reply", async () => {
-    vi.stubGlobal("window", { draggy: { research: { save: vi.fn(async () => ({ success: true })) } } });
-    const ctx = { memo: new Map([["research:run", runWithNote()]]) } as unknown as ToolContext;
-    const result = await RESEARCH_TOOLS.find((spec) => spec.name === "finish_research")!.run({}, ctx);
-    expect(result).toMatch(/^TOOL RESULT \(finish_research\): Write the report now, directly in your reply\. Answer the question first/);
-    expect(result).toMatch(/Write the report now/);
-    expect(result).not.toMatch(/create_file/);
-    expect(result).not.toMatch(/1,500 words/);
+  it("lets a failed turn's run go so it can be resumed", async () => {
+    const { research, ctx, block } = await holding();
+    await detachRun(ctx);
+    expect(research.runs.get("r1")?.status).toBe("gathering");
+    expect(liveRun(ctx)).toBeNull();
+    expect(block().isComplete).toBe(true);
+    expect((await research.resumable()).runs.map((run) => run.id)).toEqual(["r1"]);
+  });
+
+  it("stops following the run's pushes once it ends", async () => {
+    const { research, ctx, block } = await holding();
+    await detachRun(ctx);
+    await research.session.stop("r1");
+    expect(block().researchRun?.gathering).toBe(true);
   });
 });

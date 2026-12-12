@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { charsPerToken, fitWire, keepToolResults, readOverflow, shrinkText } from "../agent/contextFit";
 import { messageChars } from "../agent/compaction";
 import { toWireMessage } from "../agent/agentLoop";
-import { dropStaleFooters } from "../research/receipts";
 import { contextSizeFor, forgetContextSize, growContext, limitContextSize } from "../llama";
 import type { Message } from "../types";
 
@@ -92,20 +91,6 @@ describe("tool results carried between turns", () => {
     const reply: Message = { id: "a1", role: "assistant", content: "The page says 42.", toolResults: ["TOOL RESULT (read_url): the answer is 42"] };
     expect(toWireMessage(reply, false).content).toContain("TOOL RESULT (read_url): the answer is 42");
     expect(messageChars(reply)).toBeGreaterThan(reply.content.length + 30);
-  });
-});
-
-describe("dropStaleFooters", () => {
-  it("keeps the run state only on the newest research result", () => {
-    const wire = [
-      { role: "tool", content: "TOOL RESULT (add_note): Saved as n1.\n\nRESEARCH: old state" },
-      { role: "user", content: "a note of my own\n\nRESEARCH: mine" },
-      { role: "tool", content: "TOOL RESULT (add_note): Saved as n2.\n\nRESEARCH: new state" },
-    ];
-    expect(dropStaleFooters(wire)).toBe(1);
-    expect(wire[0].content).toBe("TOOL RESULT (add_note): Saved as n1.");
-    expect(wire[1].content).toContain("RESEARCH: mine");
-    expect(wire[2].content).toContain("RESEARCH: new state");
   });
 });
 

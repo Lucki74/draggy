@@ -6,6 +6,7 @@ import { Icon } from "../ui/icons/Icon";
 import { swallowed } from "../logger";
 import { hostnameOf } from "../utils";
 import { followUpTarget, reportOf, runsMatching, type FollowUp } from "../research/libraryView";
+import { useResumableResearch } from "../research/useResumable";
 import type { RunHit, RunSummary, SavedRun } from "../research/library";
 import type { ChatSession } from "../types";
 
@@ -17,18 +18,24 @@ const swallowedCall = swallowed("research", "the main process already logged thi
 interface Props {
   sessions: ChatSession[];
   onFollowUp: (target: FollowUp) => void;
+  /** Carries on an interrupted run, in its own chat or a new one. */
+  onResume: (run: RunSummary) => void;
   t: Translate;
 }
 
 /** Finished research runs: a searchable list, and one run opened to its report, sources and notes. */
-export function ResearchPage({ sessions, onFollowUp, t }: Props) {
+export function ResearchPage({ sessions, onFollowUp, onResume, t }: Props) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<RunHit[] | null>(null);
   const [open, setOpen] = useState<SavedRun | null>(null);
 
+  const interrupted = useResumableResearch();
+
   useEffect(() => {
-    window.draggy?.research?.list().then((result) => setRuns(result?.runs ?? [])).catch(swallowedCall);
+    const load = () => window.draggy?.research?.list().then((result) => setRuns(result?.runs ?? [])).catch(swallowedCall);
+    load();
+    return window.draggy?.research?.onRunUpdated(load);
   }, []);
 
   useEffect(() => {
@@ -57,6 +64,30 @@ export function ResearchPage({ sessions, onFollowUp, t }: Props) {
 
   return (
     <Page title={t("researchPage")}>
+      {interrupted.runs.length > 0 && (
+        <section aria-label={t("researchInterruptedTitle")} className="flex flex-col gap-1">
+          <h3 className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("researchInterruptedTitle")}</h3>
+          <ul className="flex flex-col divide-y divide-rule">
+            {interrupted.runs.map((run) => (
+              <li key={run.id} className="flex items-center gap-3 px-2 py-2">
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-[0.875rem] text-text-primary">{run.question}</span>
+                  <span className="text-[0.75rem] text-text-tertiary">
+                    {t("researchInterruptedSummary")
+                      .replace("{depth}", t(DEPTH_LABEL[run.depth]))
+                      .replace("{sources}", String(run.sourceCount))
+                      .replace("{notes}", String(run.noteCount))}
+                  </span>
+                </span>
+                <Button tone="primary" onClick={() => onResume(run)}>
+                  {t("researchResume")}
+                </Button>
+                <Button onClick={() => interrupted.discard(run.id)}>{t("researchDiscard")}</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <input
         type="search"
         value={query}
