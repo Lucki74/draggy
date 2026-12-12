@@ -1,6 +1,7 @@
-//! Runners for the pure decision modules: budget, hooks, skill drafts and version history. Each takes a
+//! Runners for the pure decision modules: auto memory, budget, hooks, skill drafts and version history. Each takes a
 //! case's input and returns the value the TypeScript driver in `src/__tests__/fixtures/machineDrivers.ts` returns.
 
+mod auto_memory;
 mod budget;
 mod hooks;
 mod skill_draft;
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 pub fn drive(area: &str, input: &Value) -> Value {
     match area {
+        "autoMemory" => auto_memory::drive(input),
         "budgetGuard" => budget::drive(input),
         "hooks" => hooks::drive(input),
         "skillDraft" => skill_draft::drive(input),

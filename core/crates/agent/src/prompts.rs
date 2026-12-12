@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use crate::effort::Effort;
 use crate::js::{CaseFold, Flags, JsRegex, cached};
+pub use crate::project_memory::{ProjectMemory, render_memory};
 use crate::skills::MAX_LISTED_SKILLS;
 
 const PROMPT_HEAD: &str = r##"The assistant is Draggy, a desktop AI assistant. It runs open-weight models on the user's computer, and it also reaches models at cloud providers the user connects.
@@ -281,13 +282,6 @@ impl PromptEnvironment {
     }
 }
 
-/// The project's own instructions file, rendered into the prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectMemory {
-    pub path: String,
-    pub text: String,
-}
-
 /// A skill as the prompt lists it. `model_invocable` of `None` means offered, as in the TypeScript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSkill {
@@ -308,6 +302,8 @@ pub struct SystemPromptInput<'a> {
     /// The date as the machine's locale writes it, already formatted.
     pub date: &'a str,
     pub memory: Option<&'a ProjectMemory>,
+    /// The saved memories, already rendered with their guide, placed right after the project's instructions.
+    pub auto_memory: Option<&'a str>,
     pub skills: &'a [PromptSkill],
     /// The id of the model answering, as the user's own files and servers name it.
     pub model: Option<&'a str>,
@@ -455,6 +451,9 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     // After the folder it belongs to, and before anything Draggy says about how to work: the project's own rules win.
     if let Some(memory) = input.memory {
         parts.push(render_memory(memory));
+    }
+    if let Some(auto_memory) = input.auto_memory.filter(|text| !text.is_empty()) {
+        parts.push(auto_memory.to_string());
     }
 
     if tools.iter().any(|tool| tool.group == "plan") {
@@ -618,19 +617,6 @@ File-tool paths are relative to it ("src/App.tsx" is this project's). Nothing ou
 Read a file before changing it, and pass edit_file the exact lines you read, not what you remember. edit_file changes part of a file; write_file replaces all of it, for new files and deliberate rewrites. The app asks the user to approve a move or a delete, so when they have asked for one, call the tool without asking again or saying you will not delete unless they say so; the timeline can undo every change.
 
 When done, name the files you changed instead of repeating their contents."##
-    )
-}
-
-/// `renderMemory`: the project's instructions file, which outranks Draggy's own habits.
-pub fn render_memory(memory: &ProjectMemory) -> String {
-    let path = &memory.path;
-    let text = &memory.text;
-    format!(
-        r##"PROJECT INSTRUCTIONS ({path})
-
-The user keeps this file in the project for whoever works in it, and it outranks your own habits. Follow it. If it is wrong or out of date, say so rather than quietly doing something else.
-
-{text}"##
     )
 }
 

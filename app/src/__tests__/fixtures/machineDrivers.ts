@@ -1,13 +1,15 @@
-// Drivers for the pure decision modules: budget, hooks, skill drafts and version history.
+// Drivers for the pure decision modules: auto memory, budget, hooks, skill drafts and version history.
 // agentstate.test.ts sends each area here; core/crates/agent/tests/machines/ runs the same JSON through the Rust port.
 import { budgetCase } from "./budgetDriver";
 import { historyCase } from "./historyDriver";
-import { hooksCase, skillDraftCase } from "./agentRuleDrivers";
+import { autoMemoryCase, hooksCase, skillDraftCase } from "./agentRuleDrivers";
 
 type Json = Record<string, unknown>;
 
 export async function driveMachine(area: string, input: Json): Promise<unknown> {
   switch (area) {
+    case "autoMemory":
+      return autoMemoryCase(input);
     case "budgetGuard":
       return budgetCase(input);
     case "hooks":

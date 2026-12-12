@@ -175,7 +175,8 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         &self.store
     }
 
-    fn now(&self) -> i64 {
+    /// The run's clock, in milliseconds.
+    pub fn now(&self) -> i64 {
         self.clock.now_ms()
     }
 

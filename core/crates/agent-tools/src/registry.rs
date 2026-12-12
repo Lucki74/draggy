@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, WireMessage};
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::resume::SearchStep;
+use draggy_agent::task_inbox::english_ended;
 use draggy_agent::tool_channel::ToolDefinition;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::spec::ToolSpec;
 
@@ -44,7 +45,9 @@ impl TextLookup for EnglishText {
             "waitingForTask" => "Waiting for task",
             "stoppedTask" => "Stopped task",
             "sentToTask" => "Sent input to task",
-            other => other,
+            "researchRunTitle" => "Research",
+            "savingMemory" => "Saving memory",
+            other => english_ended(other).unwrap_or(other),
         }
         .to_owned()
     }
@@ -147,8 +150,13 @@ pub trait ToolGroup {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
-    /// The turn is over, with its reply and whether it was stopped.
-    fn finish_turn(&mut self, _report: &str, _aborted: bool) {}
+    /// The turn ended with a reply, or was stopped. A group may update the steps it pushed.
+    fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
+    /// The turn failed or ran out of passes or budget; work it leaves open is let go as it stands.
+    fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
+    /// Called after every call, whichever group ran it, and after `finish_turn` and `detach_turn`: a group mirrors
+    /// state that changed, its own or another group's calls', onto the steps it shows.
+    fn sync_steps(&mut self, _steps: &mut Vec<SearchStep>, _text: &dyn TextLookup) {}
 }
 
 /// Every group a turn may use, with the filters the turn was given.
@@ -319,6 +327,12 @@ impl ToolRegistry {
         }
     }
 
+    fn sync_steps(&mut self, steps: &mut Vec<SearchStep>) {
+        for group in &mut self.groups {
+            group.sync_steps(steps, self.text.as_ref());
+        }
+    }
+
     /// Notes how a call ended and hands back its text.
     fn settle(&mut self, name: &str, outcome: ToolOutcome) -> String {
         self.last_failed = outcome.failed;
@@ -427,6 +441,14 @@ impl IdSource for LocalIds {
     }
 }
 
+/// Names the tool behind the steps a call pushed, so `skill_draft::tool_sequence` can list the turn's work. A step
+/// that already names one, such as a search, keeps it.
+fn stamp(steps: &mut [SearchStep], name: &str) {
+    for step in steps {
+        step.extra.entry("tool").or_insert_with(|| json!(name));
+    }
+}
+
 /// `startsWith("TOOL ERROR")` or `^TOOL RESULT \([^)]+\): (Exit code -?[1-9]|Could not run|Failed)`.
 fn reads_as_failure(result: &str) -> bool {
     if result.starts_with("TOOL ERROR") {
@@ -463,7 +485,12 @@ impl ToolRuntime for ToolRegistry {
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
+        let before = ctx.steps.len();
         let outcome = self.dispatch(name, args, ctx);
+        if let Some(pushed) = ctx.steps.get_mut(before..) {
+            stamp(pushed, name);
+        }
+        self.sync_steps(ctx.steps);
         self.settle(name, outcome)
     }
 
@@ -499,7 +526,8 @@ impl ToolRuntime for ToolRegistry {
             let done = self.run_together(&calls[start..end], &jobs, limit, ctx.cancel);
             drop(jobs);
             for ((name, _), slot) in calls[start..end].iter().zip(done) {
-                results.push(slot.map(|done| {
+                results.push(slot.map(|mut done| {
+                    stamp(&mut done.steps, name);
                     for mut step in done.steps {
                         if step.id.is_some() {
                             step.id = Some(ctx.new_id());
@@ -512,6 +540,7 @@ impl ToolRuntime for ToolRegistry {
                     self.settle(name, done.outcome)
                 }));
             }
+            self.sync_steps(ctx.steps);
             start = end;
         }
         results
@@ -545,42 +574,146 @@ impl ToolRuntime for ToolRegistry {
             .find_map(|(group, _)| group.gather_nudge())
     }
 
-    fn finish_turn(&mut self, report: &str, aborted: bool) {
+    fn finish_turn(&mut self, report: &str, aborted: bool, steps: &mut Vec<SearchStep>) {
         for group in &mut self.groups {
-            group.finish_turn(report, aborted);
+            group.finish_turn(report, aborted, steps);
         }
+        self.sync_steps(steps);
+    }
+
+    fn detach_turn(&mut self, steps: &mut Vec<SearchStep>) {
+        for group in &mut self.groups {
+            group.detach_turn(steps);
+        }
+        self.sync_steps(steps);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use draggy_agent::skill_draft::tool_sequence;
     use draggy_agent::task_manager::CancelSignal;
     use draggy_agent::tool_channel::FunctionDefinition;
-    use serde_json::json;
 
     use super::*;
+
+    fn spec(name: &str, read_only: bool) -> ToolSpec {
+        ToolSpec {
+            definition: ToolDefinition {
+                kind: "function".to_string(),
+                function: FunctionDefinition {
+                    name: name.to_string(),
+                    description: String::new(),
+                    parameters: json!({"type": "object", "properties": {}, "required": []}),
+                },
+            },
+            annotations: ToolAnnotations {
+                read_only,
+                ..ToolAnnotations::default()
+            },
+        }
+    }
 
     /// One tool that reads and one that writes; running either says which ran.
     struct Pair(Vec<ToolSpec>);
 
     impl Pair {
         fn new() -> Self {
-            let spec = |name: &str, read_only: bool| ToolSpec {
-                definition: ToolDefinition {
-                    kind: "function".to_string(),
-                    function: FunctionDefinition {
-                        name: name.to_string(),
-                        description: String::new(),
-                        parameters: json!({"type": "object", "properties": {}, "required": []}),
-                    },
-                },
-                annotations: ToolAnnotations {
-                    read_only,
-                    ..ToolAnnotations::default()
-                },
-            };
             Self(vec![spec("read_it", true), spec("write_it", false)])
         }
+    }
+
+    /// Each call shows one step, as a file tool does; `search_it` names its tool itself, as `search_web` does.
+    struct Shows(Vec<ToolSpec>);
+
+    fn shown(name: &str, ctx: &mut ToolContext<'_>) -> String {
+        let mut step = SearchStep {
+            id: Some(ctx.new_id()),
+            kind: "reading".to_string(),
+            content: Some(format!("Did {name}")),
+            ..SearchStep::default()
+        };
+        if name == "search_it" {
+            step.extra.insert("tool".into(), json!("search_web"));
+        }
+        ctx.steps.push(step);
+        format!("ran {name}")
+    }
+
+    impl ToolGroup for Shows {
+        fn group(&self) -> &'static str {
+            "files"
+        }
+
+        fn specs(&self) -> &[ToolSpec] {
+            &self.0
+        }
+
+        fn run(
+            &mut self,
+            name: &str,
+            _: &Value,
+            ctx: &mut ToolContext<'_>,
+            _: &dyn TextLookup,
+        ) -> String {
+            shown(name, ctx)
+        }
+
+        fn concurrent(&self) -> Option<&dyn ConcurrentGroup> {
+            Some(self)
+        }
+    }
+
+    impl ConcurrentGroup for Shows {
+        fn is_concurrent(&self, _: &str) -> bool {
+            true
+        }
+
+        fn run_concurrent(
+            &self,
+            name: &str,
+            _: &Value,
+            ctx: &mut ToolContext<'_>,
+            _: &dyn TextLookup,
+        ) -> ToolOutcome {
+            ToolOutcome::ok(shown(name, ctx))
+        }
+    }
+
+    #[test]
+    fn steps_a_call_pushes_name_its_tool_for_the_skill_draft() {
+        let mut registry = ToolRegistry::new()
+            .with_group(Shows(vec![spec("read_it", true), spec("search_it", true)]));
+        let mut steps = vec![SearchStep {
+            kind: "text".to_string(),
+            content: Some("Looking.".to_string()),
+            ..SearchStep::default()
+        }];
+        let mut ids = LocalIds(0);
+        let cancel = CancelSignal::new();
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        let args = json!({});
+        registry.run("read_it", &args, &mut ctx);
+        registry.run_parallel(&[("search_it", &args), ("read_it", &args)], 2, &mut ctx);
+        assert_eq!(
+            tool_sequence(Some(&steps)),
+            [
+                "read_it: Did read_it",
+                "search_web: Did search_it",
+                "read_it: Did read_it"
+            ]
+        );
+        assert_eq!(
+            steps[0].extra.get("tool"),
+            None,
+            "an earlier step is not the call's"
+        );
     }
 
     impl ToolGroup for Pair {

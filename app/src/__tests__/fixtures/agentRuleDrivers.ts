@@ -1,4 +1,4 @@
-// Drivers for the hook and skill-draft rules in src/agent. core/crates/agent/tests/machines/ runs the same
+// Drivers for the hook, skill-draft and auto memory rules. core/crates/agent/tests/machines/ runs the same
 // cases through the Rust port. A result that is undefined is returned as null, since JSON has no undefined.
 import {
   BLOCKING_EXIT_CODE,
@@ -34,6 +34,27 @@ import {
   totalToolCalls,
 } from "../../agent/skillDraft";
 import type { OfferInput } from "../../agent/skillDraft";
+import {
+  GROUP_BUDGET_CHARS,
+  MAX_BODY_CHARS,
+  MAX_MEMORIES_PER_SCOPE,
+  MAX_PROMPT_CHARS,
+  MAX_TITLE_CHARS,
+  MAX_TOPIC_CHARS,
+  MAX_TOPICS,
+  REFUSALS,
+  USER_MEMORY_DB_KEY,
+  applyChange,
+  cleanMemory,
+  cleanTopic,
+  fromLegacyNotes,
+  groupByTopic,
+  nextId,
+  projectMemoryDbKey,
+  renderAutoMemory,
+  renderMemoryList,
+} from "../../project/autoMemory";
+import type { AutoMemoryOptions, Memory, MemoryChange, MemoryScope } from "../../project/autoMemory";
 import type { Message, SearchStep, SkillDraftSource } from "../../types";
 
 type Json = Record<string, unknown>;
@@ -117,5 +138,58 @@ export function skillDraftCase(input: Json): unknown {
       return parseSkillDraft(input.raw as string);
     default:
       throw new Error(`no skill draft case for ${JSON.stringify(input)}`);
+  }
+}
+
+/** A memory list, or `{ "count": n }` for pages m1..mn updated at 1..n, so a full scope stays short. */
+function memoryList(value: unknown): Memory[] {
+  const count = (value as { count?: number } | undefined)?.count;
+  if (count === undefined) return (value ?? []) as Memory[];
+  return Array.from({ length: count }, (_, index) => ({
+    id: `m${index + 1}`,
+    title: `Note ${index + 1}`,
+    body: `Body ${index + 1}`,
+    updated: index + 1,
+  }));
+}
+
+export function autoMemoryCase(raw: Json): unknown {
+  const input = expandText(raw) as Json;
+  switch (input.op) {
+    case "constants":
+      return {
+        USER_MEMORY_DB_KEY,
+        projectKey: projectMemoryDbKey(input.workspaceId as string),
+        MAX_TITLE_CHARS,
+        MAX_BODY_CHARS,
+        MAX_TOPIC_CHARS,
+        MAX_TOPICS,
+        MAX_MEMORIES_PER_SCOPE,
+        GROUP_BUDGET_CHARS,
+        MAX_PROMPT_CHARS,
+        REFUSALS,
+      };
+    case "nextId":
+      return nextId(memoryList(input.memories));
+    case "cleanTopic":
+      return cleanTopic((input.topic ?? undefined) as string | undefined);
+    case "cleanMemory":
+      return cleanMemory(input.title as string, input.body as string);
+    case "applyChange": {
+      const before = memoryList(input.memories);
+      const result = applyChange(before, input.change as MemoryChange, input.scope as MemoryScope, input.now as number);
+      // A refusal hands back the list it was given; saying so keeps a full scope out of the expected value.
+      return result.refusal ? { refusal: result.refusal, unchanged: result.memories === before } : result;
+    }
+    case "groupByTopic":
+      return groupByTopic(memoryList(input.memories));
+    case "renderAutoMemory":
+      return renderAutoMemory(memoryList(input.user), memoryList(input.project), input.options as AutoMemoryOptions);
+    case "renderMemoryList":
+      return renderMemoryList(memoryList(input.memories));
+    case "fromLegacyNotes":
+      return fromLegacyNotes(input.text as string);
+    default:
+      throw new Error(`no auto memory case for ${JSON.stringify(input)}`);
   }
 }
