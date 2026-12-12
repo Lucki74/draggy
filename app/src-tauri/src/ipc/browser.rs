@@ -198,8 +198,12 @@ async fn pane_bounds(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 
 async fn pane_visible(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let panes = app.state::<Panes>();
-    panes.lock().set_visible(args.first().is_some_and(truthy));
+    let visible = args.first().is_some_and(truthy);
+    panes.lock().set_visible(visible);
     apply_layout(&panes);
+    if visible {
+        update_session(&app, AgentSession::reopen);
+    }
     // A pane that mounts again starts with an empty bar and strip, so it hears where the page is either way.
     broadcast_bar_state(&app).await;
     emit_user_tabs(&app).await;
@@ -514,6 +518,9 @@ async fn show(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
     if ready {
         return Ok(());
     }
+    if owner == TabOwner::Agent && app.state::<Panes>().agent.borrow().is_closed() {
+        return Err(closed_failure());
+    }
     emit(app, "browser-pane-open", Value::Null);
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
@@ -543,10 +550,20 @@ fn add_tab(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
     }
     let webview = create_tab(app, &panes, owner)
         .map_err(|error| pages::failure("pane_unavailable", Some(&error)))?;
-    let opened = panes.lock().of_mut(owner).open(webview);
-    if let Err(extra) = opened {
+    // Checked under the tab lock, so a popup racing the pane's close cannot add a tab after the close cleared them.
+    let opened = {
+        let mut tabs = panes.lock();
+        if owner == TabOwner::Agent && panes.agent.borrow().is_closed() {
+            Err((webview, closed_failure()))
+        } else {
+            tabs.of_mut(owner)
+                .open(webview)
+                .map_err(|extra| (extra, pages::failure("tab_limit", None)))
+        }
+    };
+    if let Err((extra, failed)) = opened {
         let _ = extra.close();
-        return Err(pages::failure("tab_limit", None));
+        return Err(failed);
     }
     apply_layout(&panes);
     Ok(())
@@ -1179,8 +1196,14 @@ where
     if let Err(stopped) = await_control(app, since).await {
         return stopped;
     }
-    let starting = !app.state::<Panes>().agent.borrow().snapshot().active;
-    update_session(app, |session| session.begin_step(step, target_ref));
+    let mut began = None;
+    update_session(app, |session| {
+        began = session.begin_step(step, target_ref);
+        began.is_some()
+    });
+    let Some(starting) = began else {
+        return closed_failure();
+    };
     // The pane opens as the agent starts browsing, so the user can watch and step in.
     if starting {
         emit(app, "browser-pane-open", Value::Null);
@@ -1359,6 +1382,10 @@ async fn interrupted(app: &AppHandle, since: u64) -> ControlSignal {
         matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped(_))
     })
     .await
+}
+
+fn closed_failure() -> Value {
+    pages::failure(StopCause::PaneClosed.failure_code(), None)
 }
 
 /// The failure a step gives once its session stopped: the user stopped it, or closed the pane.
@@ -3047,6 +3074,9 @@ mod tests {
         let closed = running.await.unwrap().unwrap_err();
         assert_eq!(closed["error"]["code"], "browser_closed");
 
+        tx.send_modify(|session| {
+            session.release();
+        });
         let after = tx.borrow().stops();
         let next = unless_closed(tx.subscribe(), after, async { json!({ "ok": true }) }).await;
         assert_eq!(

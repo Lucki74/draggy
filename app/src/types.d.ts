@@ -381,7 +381,7 @@ export interface BrowserTabItem {
 
 export type BrowserTabAction = "list" | "new" | "select" | "close" | "select-agent";
 
-export type BrowserAgentMode = "idle" | "active" | "paused" | "takeover" | "needs_user";
+export type BrowserAgentMode = "idle" | "active" | "paused" | "takeover" | "needs_user" | "closed";
 
 export type BrowserHandoffKind = "captcha" | "login" | "sensitive_field";
 
