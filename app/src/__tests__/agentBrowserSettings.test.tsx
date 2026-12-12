@@ -95,7 +95,7 @@ describe("the agent browser row in Settings", () => {
   it("where Chrome's sandbox cannot start, says why in the row and the Agent setup tab and offers no download", async () => {
     status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: false };
     await renderRow(true);
-    expect(screen.getByText(english("agentBrowserNoSandboxTitle"))).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandbox"))).toBeTruthy();
     expect(screen.queryByText(english("agentBrowserNoSandboxAppArmor"))).toBeNull();
     expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
     expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
@@ -117,7 +117,7 @@ describe("the agent browser row in Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: english("remove") }));
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: english("remove") })));
     expect(driver.remove).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(english("agentBrowserNoSandboxTitle"))).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandbox"))).toBeTruthy();
     expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
     expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
   });

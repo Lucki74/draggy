@@ -88,7 +88,7 @@ export function AgentBrowserRow({ t }: { t: Translate }) {
     description = failure ? t(BROWSER_DRIVER_FAILURE_KEYS[failure]) : t("agentBrowserMissing").replace("{size}", browserDriverMegabytes(status.bytes));
     action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
   } else if (status.reason === "sandbox") {
-    description = t("agentBrowserNoSandboxTitle");
+    description = t("agentBrowserNoSandbox");
     if (status.installed) action = <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>;
   } else {
     description = t("agentBrowserUnavailable");

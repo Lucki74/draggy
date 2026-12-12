@@ -1,8 +1,5 @@
-//! Whether the agent's Chrome can start its sandbox here. Draggy never runs Chrome without one, so where it cannot
-//! start, the download is not offered and the model gets no browser tools. Only Linux can block it.
-//!
-//! While Chrome is not installed, a short-lived child of Draggy makes the user namespace Chrome's sandbox makes. Once it
-//! is installed nothing is started to check it: only the agent's own launch can find the sandbox blocked.
+//! Whether the agent's Chrome can start its sandbox here, which only Linux can block. Draggy never runs Chrome without
+//! one, so a short-lived child makes the namespaces Chrome's sandbox makes, and Chrome itself is never started to check.
 
 use std::io;
 use std::path::Path;
@@ -53,9 +50,19 @@ impl Settings {
     }
 }
 
-/// The probe's answer: the namespace could be made, or the error that stopped it.
+/// The probe's answer: the namespaces could be made, or the error that stopped it.
 pub fn probe_verdict(probe: &io::Result<()>, settings: Settings) -> Option<Blocked> {
-    probe.is_err().then(|| settings.cause())
+    let error = probe.as_ref().err()?;
+    // Only a refused namespace is down to the settings. A slow or failed fork says nothing about them.
+    let refused = matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::StorageFull | io::ErrorKind::InvalidInput
+    );
+    Some(if refused {
+        settings.cause()
+    } else {
+        Blocked::Other
+    })
 }
 
 /// Chrome's words when neither its namespace sandbox nor its setuid one can start.
@@ -158,6 +165,20 @@ mod tests {
             probe_verdict(&refused, Settings::default()),
             Some(Blocked::Other)
         );
+    }
+
+    #[test]
+    fn a_probe_that_timed_out_or_could_not_fork_is_not_blamed_on_the_settings() {
+        for kind in [
+            io::ErrorKind::TimedOut,
+            io::ErrorKind::OutOfMemory,
+            io::ErrorKind::WouldBlock,
+        ] {
+            assert_eq!(
+                probe_verdict(&Err(kind.into()), UBUNTU),
+                Some(Blocked::Other)
+            );
+        }
     }
 
     #[test]
