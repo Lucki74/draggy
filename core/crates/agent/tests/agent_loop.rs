@@ -202,6 +202,10 @@ struct FakeTools {
     annotations: BTreeMap<String, ToolAnnotations>,
     bodies: BTreeMap<String, ToolBody>,
     calls: Vec<(String, Value)>,
+    /// What `gather_nudge` hands out, one per answer without a tool call.
+    nudges: VecDeque<String>,
+    /// Each `finish_turn` call: the reply and whether the turn was stopped.
+    finished: Vec<(String, bool)>,
 }
 
 impl FakeTools {
@@ -232,6 +236,14 @@ impl ToolRuntime for FakeTools {
                 "TOOL ERROR: There is no tool called \"{name}\". Available tools: search_web."
             ),
         }
+    }
+
+    fn gather_nudge(&mut self) -> Option<String> {
+        self.nudges.pop_front()
+    }
+
+    fn finish_turn(&mut self, report: &str, aborted: bool) {
+        self.finished.push((report.to_string(), aborted));
     }
 }
 
@@ -611,6 +623,43 @@ fn metrics_events(observer: &Recorder) -> Vec<draggy_agent::agent_loop::Generati
 }
 
 // -- a plain answer with no tools --------------------------------------------------------------------------------
+
+#[test]
+fn a_gathering_research_run_sends_an_early_answer_back_and_settles_once_the_turn_ends() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        reply(&["Too early."]),
+        reply(&["The report."]),
+    ]));
+    harness
+        .tools
+        .nudges
+        .push_back("Keep gathering.".to_string());
+    let result = run_ok(&mut harness, &request(vec![user("research this")]));
+
+    assert_eq!(result.text_content, "The report.");
+    assert_eq!(harness.model.requests.len(), 2);
+    let second = &harness.model.requests[1];
+    assert_eq!(last_message(second).role, "user");
+    assert_eq!(last_message(second).content, "Keep gathering.");
+    let earlier = &second.messages[second.messages.len() - 2];
+    assert_eq!(
+        (earlier.role.as_str(), earlier.content.as_str()),
+        ("assistant", "Too early.")
+    );
+    assert_eq!(
+        harness.tools.finished,
+        vec![("The report.".to_string(), false)]
+    );
+}
+
+#[test]
+fn a_stopped_turn_tells_the_tools_it_was_aborted() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![reply(&["Partial"])]));
+    harness.cancel.abort();
+    let _ = harness.run(&request(vec![user("research this")]));
+    assert_eq!(harness.tools.finished.len(), 1);
+    assert!(harness.tools.finished[0].1);
+}
 
 #[test]
 fn a_plain_answer_streams_the_reply_through_to_the_host() {

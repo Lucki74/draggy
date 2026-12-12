@@ -239,6 +239,11 @@ pub struct ResearchSource {
     pub fetched_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_hash: Option<String>,
+    /// The open-access service whose copy was read in place of `url`, when the page was rescued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oa_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rescued_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +357,11 @@ pub struct RunViewSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<String>,
     pub status: SourceStatus,
+    /// The open-access service whose copy was read in place of `url`, when the page was rescued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oa_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rescued_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +402,8 @@ pub struct ResearchRunView {
     pub sources: Vec<RunViewSource>,
     pub notes: Vec<RunViewNote>,
     pub hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contradictions: Vec<Contradiction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

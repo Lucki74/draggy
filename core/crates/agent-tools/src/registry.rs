@@ -143,6 +143,12 @@ pub trait ToolGroup {
     fn loop_limit(&self, base: usize) -> usize {
         base
     }
+    /// What to tell a model that answered without a tool call, when this group wants it to keep working.
+    fn gather_nudge(&mut self) -> Option<String> {
+        None
+    }
+    /// The turn is over, with its reply and whether it was stopped.
+    fn finish_turn(&mut self, _report: &str, _aborted: bool) {}
 }
 
 /// Every group a turn may use, with the filters the turn was given.
@@ -510,6 +516,25 @@ impl ToolRuntime for ToolRegistry {
             .map(|group| group.loop_limit(base))
             .max()
             .unwrap_or(base)
+    }
+
+    fn gather_nudge(&mut self) -> Option<String> {
+        let allowed: Vec<bool> = self
+            .groups
+            .iter()
+            .map(|group| self.group_allowed(group.group()))
+            .collect();
+        self.groups
+            .iter_mut()
+            .zip(allowed)
+            .filter(|(_, allowed)| *allowed)
+            .find_map(|(group, _)| group.gather_nudge())
+    }
+
+    fn finish_turn(&mut self, report: &str, aborted: bool) {
+        for group in &mut self.groups {
+            group.finish_turn(report, aborted);
+        }
     }
 }
 

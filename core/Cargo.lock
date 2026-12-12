@@ -614,6 +614,7 @@ dependencies = [
  "draggy-documents",
  "draggy-mcp",
  "draggy-media",
+ "draggy-research",
  "draggy-storage",
  "draggy-tools",
  "draggy-web",

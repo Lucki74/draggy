@@ -478,3 +478,55 @@ fn drive_run_reaches_a_passing_report_offline() {
     let replayed = ResearchSession::resume(&store, ManualClock::new(T0), "run-6").expect("replay");
     assert_eq!(replayed.run(), session.run());
 }
+
+#[test]
+fn a_rescued_source_and_a_contradiction_survive_a_resume_into_the_view() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let clock = ManualClock::new(T0);
+    let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+    let mut session = ResearchSession::start(
+        SqliteResearchStore::new(storage.clone()),
+        clock.clone(),
+        "run-oa",
+        plan(),
+        None,
+        None,
+    )
+    .expect("start");
+    session.approve_plan(None).expect("approve");
+    let rescued = PageRead {
+        oa_provider: Some("arxiv".into()),
+        rescued_url: Some("https://arxiv.org/html/2401.01234".into()),
+        ..page(CHANGELOG)
+    };
+    let source = session.record_read(rescued).expect("read").expect("source");
+    assert_eq!(source.oa_provider.as_deref(), Some("arxiv"));
+    let text = common::corpus()[CHANGELOG].body.clone();
+    let quotes: Vec<&str> = text
+        .split(". ")
+        .filter(|line| line.split_whitespace().count() > 4)
+        .take(2)
+        .collect();
+    for quote in &quotes {
+        let input = note("1", quote, &source.id);
+        session.add_note(&input).expect("note").expect("kept");
+    }
+    session
+        .record_contradiction("n1", "n2", "They disagree")
+        .expect("record")
+        .expect("valid");
+    drop(session);
+
+    let resumed = ResearchSession::resume(SqliteResearchStore::new(storage), clock, "run-oa")
+        .expect("resume");
+    let view = resumed.run_view();
+    assert_eq!(view.sources[0].oa_provider.as_deref(), Some("arxiv"));
+    assert_eq!(
+        view.sources[0].rescued_url.as_deref(),
+        Some("https://arxiv.org/html/2401.01234")
+    );
+    assert_eq!(view.contradictions.len(), 1);
+    let wire = serde_json::to_value(&view).expect("view json");
+    assert_eq!(wire["sources"][0]["oaProvider"], "arxiv");
+    assert_eq!(wire["contradictions"][0]["noteIds"], json!(["n1", "n2"]));
+}

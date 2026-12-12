@@ -13,7 +13,10 @@ use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::{SearchResult as StepResult, SearchStep};
 use draggy_agent::task_manager::CancelSignal;
 use draggy_documents::office_pdf::read_pdf;
+use draggy_research::session::PageRead as RunPageRead;
+use draggy_research::types::SourceKind;
 use draggy_web::http::HttpClient;
+use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{BlockKind, PageCache, PageRead, PageSource, ReadOutcome, read_page};
 use draggy_web::search::{Clock, Search, SearchConfig, Status, domain_of};
 use draggy_web::sources::{SourceKeys, SourceResult, search_source};
@@ -21,6 +24,7 @@ use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
+use crate::research::ResearchWebHook;
 use crate::spec::{ToolSpec, parse_specs};
 use crate::{js, patch_step};
 
@@ -120,6 +124,25 @@ pub struct WebGroup<S> {
     asked: Mutex<HashMap<String, String>>,
     /// Empty or failed searches since the last one that found something.
     failures: AtomicUsize,
+    /// The OpenAlex key the paper rescue sends when the user set one.
+    keys: SourceKeys,
+    /// The research run searches and reads feed, when the turn has one.
+    research: Option<Arc<dyn ResearchWebHook>>,
+}
+
+/// What a search or read says once the run has stopped gathering.
+fn run_spent(tool: &str, hook: &dyn ResearchWebHook) -> String {
+    format!(
+        "TOOL RESULT ({tool}): Gathering has ended for the reason below. Stop gathering, call finish_research and write the report from your notes.{}",
+        hook.run_footer()
+    )
+}
+
+fn run_kind(kind: &str) -> SourceKind {
+    SourceKind::ALL
+        .into_iter()
+        .find(|known| known.as_str() == kind)
+        .unwrap_or_default()
 }
 
 /// The group's specs: `search_web` only when there is a backend to run it.
@@ -142,7 +165,28 @@ impl<S: PageSource> WebGroup<S> {
             search: None,
             asked: Mutex::new(HashMap::new()),
             failures: AtomicUsize::new(0),
+            keys: SourceKeys::default(),
+            research: None,
         }
+    }
+
+    /// The OpenAlex key `read_url` passes to the paper rescue. Nothing else of `keys` is read here.
+    pub fn with_keys(mut self, keys: SourceKeys) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// Feeds searches and reads to a research run, as `ResearchGroup::web_hook` hands out.
+    pub fn with_research(mut self, hook: Arc<dyn ResearchWebHook>) -> Self {
+        self.research = Some(hook);
+        self
+    }
+
+    fn footer(&self) -> String {
+        self.research
+            .as_ref()
+            .map(|hook| hook.run_footer())
+            .unwrap_or_default()
     }
 
     /// Reads through `cache`, which the host keeps across turns.
@@ -186,6 +230,22 @@ impl<S: PageSource> WebGroup<S> {
                 "TOOL RESULT (search_web): You already searched for \"{query}\" in this turn. Here is what it returned, unchanged:\n{repeat}\n\nDo not search for this again. Use what you have, or read one of the URLs."
             );
         }
+        if let Some(hook) = &self.research {
+            if let Some(urls) = hook.repeated_search(&query, run_kind(kind)) {
+                let found = if urls.is_empty() {
+                    "(nothing)".to_owned()
+                } else {
+                    urls.join("\n")
+                };
+                return format!(
+                    "TOOL RESULT (search_web): This research already ran a search like \"{query}\". It found:\n{found}\n\nSearch for a different sub-question, or read one of these.{}",
+                    hook.run_footer()
+                );
+            }
+            if hook.spend_call() {
+                return run_spent("search_web", hook.as_ref());
+            }
+        }
         // Read fresh after the search too: searches run side by side, and a count taken before would let each one
         // overwrite the others.
         if self.failures.load(Ordering::SeqCst) >= SEARCH_FAILURE_BUDGET {
@@ -216,6 +276,11 @@ impl<S: PageSource> WebGroup<S> {
         };
 
         if found.results.is_empty() {
+            if let Some(hook) = &self.research
+                && !matches!(found.status, Status::Blocked | Status::Unavailable)
+            {
+                hook.record_search(&query, run_kind(kind), Vec::new());
+            }
             let failures = self.failures.fetch_add(1, Ordering::SeqCst);
             patch_step(ctx.steps, &step_id, |step| {
                 step.is_complete = Some(true);
@@ -285,14 +350,26 @@ impl<S: PageSource> WebGroup<S> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, summary.clone());
+        if let Some(hook) = &self.research {
+            let urls = found.results.iter().map(|row| row.url.clone()).collect();
+            hook.record_search(&query, run_kind(kind), urls);
+        }
+        let footer = self.footer();
+        let next = if footer.is_empty() {
+            "Read the most relevant URL(s) with read_url when you need the full text. If you already have enough to answer, stop calling tools and reply.".to_owned()
+        } else {
+            format!(
+                "Read the most relevant URL(s) with read_url, then call add_note for each useful page.{footer}"
+            )
+        };
         format!(
-            "TOOL RESULT (search_web, via {}):\n{summary}\n\nRead the most relevant URL(s) with read_url when you need the full text. If you already have enough to answer, stop calling tools and reply.",
+            "TOOL RESULT (search_web, via {}):\n{summary}\n\n{next}",
             found.provider.as_deref().unwrap_or("unknown")
         )
     }
 
     /// A page from the cache, else a fetch made without holding the cache, so reads that run at once never wait on
-    /// each other.
+    /// each other. Only a fresh read looks for an open-access copy of a paywalled paper; a rescue is cached.
     fn fetch(&self, url: &str, wanted: u64, cancel: &CancelSignal) -> Option<ReadOutcome> {
         let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
         let now = now_ms();
@@ -303,7 +380,15 @@ impl<S: PageSource> WebGroup<S> {
         }
         drop(cache);
         let mut fresh = PageCache::new();
-        let read = read_page(&mut fresh, &self.source, url, Some(wanted), now, &pdf);
+        let read = read_page_with_rescue(
+            &mut fresh,
+            &self.source,
+            &self.keys,
+            url,
+            Some(wanted),
+            now,
+            &pdf,
+        );
         let outcome = block_on_until(&self.runtime, read, cancel)?;
         self.cache
             .lock()
@@ -315,6 +400,12 @@ impl<S: PageSource> WebGroup<S> {
     fn read(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
         let url = js::string(args.get("url"));
         let wanted = parse_page_arg(args.get("page"));
+        let hook = self.research.as_deref();
+        if let Some(hook) = hook
+            && hook.spend_call()
+        {
+            return run_spent("read_url", hook);
+        }
         let step_id = ctx.new_id();
         let mut step = SearchStep {
             id: Some(step_id.clone()),
@@ -326,6 +417,9 @@ impl<S: PageSource> WebGroup<S> {
         step.extra.insert("url".to_owned(), json!(url));
         step.extra.insert("retryUrl".to_owned(), json!(url));
         ctx.steps.push(step);
+        if let Some(hook) = hook {
+            hook.record_reading(&url);
+        }
 
         let failed = |step: &mut SearchStep| {
             step.is_complete = Some(true);
@@ -335,6 +429,12 @@ impl<S: PageSource> WebGroup<S> {
             patch_step(ctx.steps, &step_id, failed);
             return "Tool execution cancelled.".to_owned();
         };
+        if let (Some(hook), ReadOutcome::Blocked(_)) = (hook, &outcome) {
+            hook.record_read(RunPageRead {
+                url: url.clone(),
+                ..RunPageRead::default()
+            });
+        }
         match outcome {
             ReadOutcome::Blocked(blocked) if blocked.kind == BlockKind::HumanVerification => {
                 patch_step(ctx.steps, &step_id, failed);
@@ -365,7 +465,38 @@ impl<S: PageSource> WebGroup<S> {
                     step.is_complete = Some(true);
                     step.content = Some(format!("{} **{url}**", text.text("readSite")));
                 });
-                format!("TOOL RESULT (read_url):\n{}", format_page_read(&url, &page))
+                let Some(hook) = hook else {
+                    return format!("TOOL RESULT (read_url):\n{}", format_page_read(&url, &page));
+                };
+                if let Some(rescue) = &page.rescue {
+                    hook.record_contact(&rescue.rescued_url);
+                }
+                let source_id = hook.record_read(RunPageRead {
+                    url: url.clone(),
+                    title: Some(page.title.clone()),
+                    text: Some(page.text.clone()),
+                    site: page.meta.site.clone(),
+                    published: page.meta.published.clone(),
+                    author: page.meta.author.clone(),
+                    kind: SourceKind::Web,
+                    ok: true,
+                    oa_provider: page
+                        .rescue
+                        .as_ref()
+                        .map(|rescue| rescue.provider.to_owned()),
+                    rescued_url: page
+                        .rescue
+                        .as_ref()
+                        .map(|rescue| rescue.rescued_url.clone()),
+                });
+                let cite = source_id.map_or_else(String::new, |id| {
+                    format!("Source id: {id}. Next, call add_note for each fact on this page that answers a sub-question, with this id and the exact sentence.\n")
+                });
+                format!(
+                    "TOOL RESULT (read_url):\n{cite}{}{}",
+                    format_page_read(&url, &page),
+                    hook.run_footer()
+                )
             }
         }
     }
@@ -468,7 +599,12 @@ pub fn format_page_read(url: &str, page: &PageRead) -> String {
             Some(format!("{label}: {value}"))
         })
         .collect();
-    if !page.canonical_url.is_empty() && page.canonical_url != url {
+    if let Some(rescue) = &page.rescue {
+        facts.push(format!(
+            "Open-Access Rescue: {} ({})",
+            rescue.provider, rescue.rescued_url
+        ));
+    } else if !page.canonical_url.is_empty() && page.canonical_url != url {
         facts.push(format!("Canonical: {}", page.canonical_url));
     }
     if !page.page_note.is_empty() {
