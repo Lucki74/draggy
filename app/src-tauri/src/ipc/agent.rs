@@ -18,6 +18,7 @@ use draggy_agent::prompts::{
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, Surface};
+use draggy_agent::subagent::{SubagentConfig, SubagentSettings, TierModels};
 use draggy_agent::task_manager::{Message, Seed};
 use draggy_research::types::{Depth, ResearchPlan};
 use serde::Deserialize;
@@ -38,6 +39,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:abort" => abort);
     register!(registry, "agent:approve" => approve);
     register!(registry, "agent:answer" => answer);
+    register!(registry, "agent:subagent-stop" => subagent_stop);
+    register!(registry, "agent:subagent-message" => subagent_message);
 }
 
 /// A turn as the window starts it: the chat, the model as the renderer probed it, and what the turn starts from.
@@ -71,6 +74,9 @@ struct RunTurnPayload {
     strings: HashMap<String, String>,
     date: String,
     now: String,
+    /// The probe of each subagent tier model other than `model`, by name.
+    #[serde(default)]
+    subagent_profiles: HashMap<String, ProfilePayload>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +121,13 @@ struct SettingsPayload {
     #[serde(default)]
     custom_instructions: Vec<String>,
     browser_actions: Option<bool>,
+    /// Off stops the model from starting child runs. Unset means on.
+    subagents: Option<bool>,
+    subagent_concurrency: Option<usize>,
+    subagent_turn_limit: Option<usize>,
+    subagent_model_weak: Option<String>,
+    subagent_model_medium: Option<String>,
+    subagent_model_strong: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -142,6 +155,8 @@ struct EnvironmentPayload {
     image_ready: bool,
     research_model_start: Option<bool>,
     research_max_depth: Option<String>,
+    /// The only tool groups the turn may use, as the local API limits a turn.
+    allowed_groups: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -241,14 +256,11 @@ impl RunTurnPayload {
         }
         let effort = Effort::from_name(&self.settings.effort)
             .ok_or_else(|| format!("Unknown effort {:?}.", self.settings.effort))?;
-        let fixed_context = match &self.profile.fixed_context {
-            None | Some(Value::Null) => None,
-            Some(Value::String(word)) if word == "max" => Some(FixedContext::Max),
-            Some(size) => Some(FixedContext::Tokens(
-                size.as_i64()
-                    .ok_or_else(|| format!("Unknown fixed context {size}."))?,
-            )),
-        };
+        let tier_profiles = self
+            .subagent_profiles
+            .iter()
+            .map(|(model, profile)| Ok((model.clone(), profile.read(model)?)))
+            .collect::<Result<HashMap<_, _>, String>>()?;
         let environment = &self.environment;
         let project_root = environment
             .project_root
@@ -287,29 +299,29 @@ impl RunTurnPayload {
             images: media::chat_images(&self.messages),
             videos: media::chat_videos(&self.messages),
             unattended: self.unattended,
+            subagents_enabled: self.settings.subagents != Some(false)
+                && !environment.read_only_tools,
+            allowed_groups: environment.allowed_groups.clone(),
+        };
+        let subagent = SubagentConfig {
+            depth: 0,
+            read_only_tools: environment.read_only_tools,
+            allowed_groups: environment.allowed_groups.clone(),
+            // The registry that lists the turn's tools fills these in.
+            open_groups: Vec::new(),
+            settings: SubagentSettings {
+                enabled: self.settings.subagents != Some(false),
+                concurrency: self.settings.subagent_concurrency.unwrap_or(2),
+                turn_limit: self.settings.subagent_turn_limit,
+                tier_models: TierModels {
+                    weak: self.settings.subagent_model_weak.clone(),
+                    medium: self.settings.subagent_model_medium.clone(),
+                    strong: self.settings.subagent_model_strong.clone(),
+                },
+            },
         };
         let request = TurnRequest {
-            profile: ModelProfile {
-                model: self.model,
-                tool_access: match access {
-                    Access::Native => ToolAccess::Native,
-                    Access::Text => ToolAccess::Text,
-                    Access::Unavailable => ToolAccess::Unavailable,
-                },
-                probed: self.profile.probed,
-                has_thinking: self.profile.has_thinking,
-                thinking_allowed: self.profile.thinking_allowed,
-                native_vision: self.profile.native_vision,
-                prompt_profile: match self.profile.prompt_profile {
-                    Profile::Compact => PromptProfile::Compact,
-                    Profile::Full => PromptProfile::Full,
-                },
-                loop_limit: self.profile.loop_limit,
-                max_context: self.profile.max_context,
-                fixed_context,
-                constrained_tool_calls: self.profile.constrained_tool_calls,
-                colibri: self.profile.colibri,
-            },
+            profile: self.profile.read(&self.model)?,
             workspace_id: self.workspace_id,
             settings: PromptSettings {
                 effort,
@@ -365,7 +377,7 @@ impl RunTurnPayload {
                 tokens: base.tokens,
                 chars: base.chars,
             }),
-            subagent: draggy_agent::subagent::SubagentConfig::default(),
+            subagent,
         };
         if let Some(correlation_id) = &self.correlation_id {
             tracing::info!(target: "agent", chat_id = %self.chat_id, %correlation_id, "turn requested");
@@ -379,7 +391,43 @@ impl RunTurnPayload {
                 text: AppText(Arc::new(self.strings)),
                 sampling: Map::new(),
                 plan: self.plan,
+                tier_profiles,
             },
+        })
+    }
+}
+
+impl ProfilePayload {
+    /// `model` as the window probed it.
+    fn read(&self, model: &str) -> Result<ModelProfile, String> {
+        let fixed_context = match &self.fixed_context {
+            None | Some(Value::Null) => None,
+            Some(Value::String(word)) if word == "max" => Some(FixedContext::Max),
+            Some(size) => Some(FixedContext::Tokens(
+                size.as_i64()
+                    .ok_or_else(|| format!("Unknown fixed context {size}."))?,
+            )),
+        };
+        Ok(ModelProfile {
+            model: model.to_owned(),
+            tool_access: match self.tool_access {
+                Access::Native => ToolAccess::Native,
+                Access::Text => ToolAccess::Text,
+                Access::Unavailable => ToolAccess::Unavailable,
+            },
+            probed: self.probed,
+            has_thinking: self.has_thinking,
+            thinking_allowed: self.thinking_allowed,
+            native_vision: self.native_vision,
+            prompt_profile: match self.prompt_profile {
+                Profile::Compact => PromptProfile::Compact,
+                Profile::Full => PromptProfile::Full,
+            },
+            loop_limit: self.loop_limit,
+            max_context: self.max_context,
+            fixed_context,
+            constrained_tool_calls: self.constrained_tool_calls,
+            colibri: self.colibri,
         })
     }
 }
@@ -471,13 +519,14 @@ async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         options,
     } = turn;
     let started = tauri::async_runtime::spawn_blocking(move || {
-        let (definitions, listed) = tools::offered(
+        let (definitions, listed, groups) = tools::offered(
             &app,
             &options.tools,
             options.text.clone(),
             &run_id,
             &chat_id,
         );
+        request.subagent.open_groups = groups;
         match request.profile.tool_access {
             ToolAccess::Native => request.tools = definitions,
             ToolAccess::Text => request.prompt_tools = listed,
@@ -563,6 +612,39 @@ async fn approve(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Err(error) => return Ok(refused(error)),
     };
     Ok(json!({ "success": true, "resolved": resolved }))
+}
+
+/// Names a subagent by the id of the step that shows it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentStopPayload {
+    step_id: String,
+}
+
+async fn subagent_stop(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let stopped = match payload::<SubagentStopPayload>(args) {
+        Ok(stop) => app.state::<AppState>().agent.stop_subagent(&stop.step_id),
+        Err(error) => return Ok(refused(error)),
+    };
+    Ok(json!({ "success": true, "stopped": stopped }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentMessagePayload {
+    step_id: String,
+    text: String,
+}
+
+async fn subagent_message(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let queued = match payload::<SubagentMessagePayload>(args) {
+        Ok(message) => app
+            .state::<AppState>()
+            .agent
+            .message_subagent(&message.step_id, &message.text),
+        Err(error) => return Ok(refused(error)),
+    };
+    Ok(json!({ "success": true, "queued": queued }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -738,6 +820,76 @@ mod tests {
         value.as_object_mut().expect("object").remove("profile");
         assert!(read_turn(value).is_err());
         assert!(read_turn(Value::Null).is_err());
+    }
+
+    #[test]
+    fn subagent_settings_reach_the_turn_and_its_tools() {
+        let defaults = read_turn(turn_json()).expect("turn");
+        let config = &defaults.request.subagent;
+        assert_eq!(config.depth, 0);
+        assert!(config.settings.enabled);
+        assert_eq!(config.settings.concurrency, 2);
+        assert_eq!(config.settings.turn_limit, None);
+        assert_eq!(config.allowed_groups, None);
+        assert!(defaults.options.tools.subagents_enabled);
+        assert!(defaults.options.tier_profiles.is_empty());
+
+        let mut value = turn_json();
+        value["settings"]["subagents"] = json!(true);
+        value["settings"]["subagentConcurrency"] = json!(3);
+        value["settings"]["subagentTurnLimit"] = json!(6);
+        value["settings"]["subagentModelStrong"] = json!("@p/big");
+        value["environment"]["allowedGroups"] = json!(["files", "agent"]);
+        let mut strong = value["profile"].clone();
+        strong["loopLimit"] = json!(12);
+        strong["fixedContext"] = Value::Null;
+        value["subagentProfiles"] = json!({ "@p/big": strong });
+        let turn = read_turn(value).expect("turn");
+        let config = &turn.request.subagent;
+        assert_eq!(config.settings.concurrency, 3);
+        assert_eq!(config.settings.turn_limit, Some(6));
+        assert_eq!(
+            config.settings.tier_models.strong.as_deref(),
+            Some("@p/big")
+        );
+        assert_eq!(
+            config.allowed_groups.as_deref(),
+            Some(["files".to_owned(), "agent".to_owned()].as_slice())
+        );
+        assert_eq!(turn.options.tools.allowed_groups, config.allowed_groups);
+        let profile = &turn.options.tier_profiles["@p/big"];
+        assert_eq!(profile.model, "@p/big");
+        assert_eq!(profile.loop_limit, Some(12));
+        assert_eq!(profile.fixed_context, None);
+
+        let mut off = turn_json();
+        off["settings"]["subagents"] = json!(false);
+        let off = read_turn(off).expect("turn");
+        assert!(!off.request.subagent.settings.enabled);
+        assert!(!off.options.tools.subagents_enabled);
+        // A turn held to read-only tools cannot start a child, so the tool is not offered.
+        let mut held = turn_json();
+        held["environment"]["readOnlyTools"] = json!(true);
+        let held = read_turn(held).expect("turn");
+        assert!(held.request.subagent.read_only_tools);
+        assert!(!held.options.tools.subagents_enabled);
+        let mut broken = turn_json();
+        broken["subagentProfiles"] = json!({ "@p/big": {"toolAccess": "psychic"} });
+        assert!(read_turn(broken).is_err());
+    }
+
+    #[test]
+    fn a_subagent_stop_and_message_name_their_step() {
+        let stop: SubagentStopPayload = payload(vec![json!({"stepId": "run-1-3"})]).expect("stop");
+        assert_eq!(stop.step_id, "run-1-3");
+        let message: SubagentMessagePayload =
+            payload(vec![json!({"stepId": "run-1-3", "text": "Also the host."})]).expect("message");
+        assert_eq!(
+            (message.step_id.as_str(), message.text.as_str()),
+            ("run-1-3", "Also the host.")
+        );
+        assert!(payload::<SubagentStopPayload>(vec![json!({})]).is_err());
+        assert!(payload::<SubagentMessagePayload>(vec![json!({"stepId": "s"})]).is_err());
     }
 
     #[test]
