@@ -7,6 +7,8 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
+import { stepView } from "../chat/stepView";
+import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
 
 const ALL_ON: ToolEnvironment = {
@@ -62,6 +64,33 @@ describe("browser tool failures", () => {
 
     expect(result).toContain("No element has that index.");
     expect(result).toContain("Call browser_get_elements again.");
+  });
+
+  it("shows the user why each browser step failed and counts none of them as a file read", async () => {
+    const fail = vi.fn().mockResolvedValue(failure);
+    stubBrowser({ browserNavigate: fail, browserGetText: fail, browserGetElements: fail, browserSnapshot: fail, browserScreenshot: fail, browserClick: fail, browserType: fail });
+    const { context, steps } = harness();
+    const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
+    const calls = [
+      ["browser_navigate", { url: "https://example.org" }],
+      ["browser_get_text", {}],
+      ["browser_get_elements", {}],
+      ["browser_snapshot", {}],
+      ["browser_screenshot", {}],
+      ["browser_click", { index: 3 }],
+      ["browser_type", { index: 1, text: "x" }],
+    ] as const;
+    for (const [tool, args] of calls) await runTool(tool, args, vision, ALL_ON);
+
+    expect(steps.map((step) => stepView(step)?.result)).toEqual(calls.map(() => "No element has that index."));
+    expect(summarizeWork(steps, "en", (key) => key)).toEqual({ text: "workFailed_other", failed: calls.length });
+  });
+
+  it("counts a screenshot of a page as reading that site, not a file", async () => {
+    stubBrowser({ browserScreenshot: vi.fn().mockResolvedValue({ ok: true, data: "x", width: 1, height: 1, url: "https://example.org/" }) });
+    const { context, steps } = harness();
+    await runTool("browser_screenshot", {}, { ...context, vision: true, attachImage: () => true } as ToolContext, ALL_ON);
+    expect(summarizeWork(steps, "en", (key) => key).text).toBe("workReadSite");
   });
 
   it("tells the model the user closed the browser, in the words main sends", async () => {

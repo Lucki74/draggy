@@ -41,7 +41,8 @@ export function StepLine({ verb, target, mono, meta, failed, active, open, onTog
               {target}
             </span>
           )}
-          {meta && !active && <span className={`flex-none text-[0.75rem] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
+          {/* A failure's reason is a sentence, so it wraps rather than squeezing out the verb. */}
+          {meta && !active && <span className={`text-[0.75rem] ${failed ? "min-w-0 text-danger" : "flex-none text-text-tertiary"}`}>{meta}</span>}
           {onToggle && (
             // One line tall and centred in it, so the caret sits on the text whether the row is open or wrapped.
             <span className="step-caret box-content flex h-[1lh] flex-none items-center text-text-tertiary">

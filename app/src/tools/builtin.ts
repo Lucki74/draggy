@@ -13,6 +13,13 @@ const browserFailure = (result: BrowserResult<object> | undefined) =>
     ? `${result.error.message} ${result.error.hint ?? ""}`.trim()
     : "No answer from the browser.";
 
+/** A failed browser step, with the reason the user sees under it. */
+const failedStep = (result: { ok: boolean; error?: { message?: string } } | undefined) => ({
+  isComplete: true,
+  type: "error" as const,
+  reason: result?.ok === false ? result.error?.message : undefined,
+});
+
 const webEnabled = (environment: { webMode: string }) => environment.webMode !== "off";
 /** The browser tools also need a pane driver, which only Windows has for now. Unset means available. */
 const browserEnabled = (environment: { webMode: string; browserAvailable?: boolean }) =>
@@ -350,7 +357,7 @@ const browserNavigate: ToolSpec = {
     const result = await api()?.browserNavigate(url);
 
     if (!result?.ok) {
-      ctx.patchStep(stepId, { isComplete: true, type: "error" });
+      ctx.patchStep(stepId, failedStep(result));
       ctx.syncSteps();
       return `TOOL RESULT (browser_navigate): Failed - ${browserFailure(result)}`;
     }
@@ -398,10 +405,10 @@ const browserGetElements: ToolSpec = {
     });
 
     const result = await api()?.browserGetElements();
-    ctx.patchStep(stepId, {
-      isComplete: true,
-      content: ctx.t("foundElements").replace("{count}", `**${(result?.ok && result.elements.length) || 0}**`),
-    });
+    ctx.patchStep(
+      stepId,
+      result?.ok ? { isComplete: true, content: ctx.t("foundElements").replace("{count}", `**${result.elements.length}**`) } : failedStep(result),
+    );
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_get_elements): Failed: ${browserFailure(result)}`;
@@ -455,10 +462,10 @@ const browserSnapshot: ToolSpec = {
     const scope = typeof args.scope === "string" && args.scope ? args.scope : undefined;
     const maxItems = Number.isFinite(Number(args.maxItems)) && Number(args.maxItems) > 0 ? Number(args.maxItems) : undefined;
     const result = await api()?.browserSnapshot({ scope, maxItems });
-    ctx.patchStep(stepId, {
-      isComplete: true,
-      content: ctx.t("foundElements").replace("{count}", `**${(result?.ok && result.total - result.omitted) || 0}**`),
-    });
+    ctx.patchStep(
+      stepId,
+      result?.ok ? { isComplete: true, content: ctx.t("foundElements").replace("{count}", `**${result.total - result.omitted}**`) } : failedStep(result),
+    );
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_snapshot): Failed: ${browserFailure(result)}`;
@@ -502,7 +509,7 @@ const browserScreenshot: ToolSpec = {
       ref: typeof args.ref === "string" ? args.ref : undefined,
       marks: args.marks === true,
     });
-    ctx.patchStep(stepId, { isComplete: true, content: ctx.t("readPage") });
+    ctx.patchStep(stepId, result?.ok ? { isComplete: true, content: ctx.t("readPage"), url: result.url } : failedStep(result));
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_screenshot): Failed: ${browserFailure(result)}`;
@@ -557,7 +564,7 @@ async function browserAction<T extends { ok: boolean }>(
     stepId,
     result?.ok
       ? { isComplete: true, content: done }
-      : { isComplete: true, type: "error", content: `${ctx.t("browserActionFailed")} (${done})` },
+      : { ...failedStep(result), content: `${ctx.t("browserActionFailed")} (${done})` },
   );
   ctx.syncSteps();
   return result;
@@ -626,7 +633,7 @@ const browserClick: ToolSpec = {
       stepId,
       result?.ok
         ? { isComplete: true, content: ctx.t("bsClicked") }
-        : { isComplete: true, type: "error", content: `${ctx.t("browserActionFailed")} (${ctx.t("bsClicked")})` },
+        : { ...failedStep(result), content: `${ctx.t("browserActionFailed")} (${ctx.t("bsClicked")})` },
     );
     ctx.syncSteps();
 
@@ -679,7 +686,7 @@ const browserType: ToolSpec = {
       stepId,
       result?.ok
         ? { isComplete: true, content: ctx.t("bsTyped") }
-        : { isComplete: true, type: "error", content: `${ctx.t("browserActionFailed")} (${ctx.t("bsTyped")})` },
+        : { ...failedStep(result), content: `${ctx.t("browserActionFailed")} (${ctx.t("bsTyped")})` },
     );
     ctx.syncSteps();
 
@@ -1081,11 +1088,7 @@ const browserGetText: ToolSpec = {
     const ref = typeof args.ref === "string" && args.ref ? args.ref : undefined;
     const selector = typeof args.selector === "string" && args.selector ? args.selector : undefined;
     const result = await api()?.browserGetText(ref || selector ? { ref, selector } : undefined);
-    ctx.patchStep(stepId, {
-      isComplete: true,
-      content: result?.ok ? `${ctx.t("readSite")} **${result.url}**` : ctx.t("readPage"),
-      ...(result?.ok ? { url: result.url } : {}),
-    });
+    ctx.patchStep(stepId, result?.ok ? { isComplete: true, content: `${ctx.t("readSite")} **${result.url}**`, url: result.url } : failedStep(result));
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_get_text): Failed: ${browserFailure(result)}`;
