@@ -1073,10 +1073,10 @@ mod tests {
     }
 
     /// A probe that answers `blocked` after yielding once, so other reads can arrive while it runs, and counts its runs.
-    fn counted(
-        runs: &AtomicUsize,
+    fn counted<'a>(
+        runs: &'a AtomicUsize,
         blocked: Option<Blocked>,
-    ) -> impl FnOnce() -> Pin<Box<dyn Future<Output = Option<Blocked>> + Send + '_>> {
+    ) -> impl FnOnce() -> Pin<Box<dyn Future<Output = Option<Blocked>> + Send + 'a>> + 'a {
         move || {
             Box::pin(async move {
                 runs.fetch_add(1, Ordering::SeqCst);
