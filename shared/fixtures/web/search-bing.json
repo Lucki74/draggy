@@ -1,0 +1,56 @@
+{
+  "area": "web",
+  "description": "Bing result page, read from li.b_algo rows and normalised. Expected is the results, or the error the port reports. Covers the /ck/a redirect, whose u parameter holds a1 and the destination in URL-safe base64.",
+  "cases": [
+    {
+      "name": "answers from b_algo rows and skips answers and ads",
+      "input": {
+        "provider": "bing",
+        "query": "rust book",
+        "body": "<!DOCTYPE html><html><body><ol id=\"b_results\"><li class=\"b_ans\"><h2>Answer card</h2></li><li class=\"b_algo\"><div class=\"b_tpcn\"><a href=\"https://doc.rust-lang.org/\"><div>Rust</div></a></div><h2><a href=\"https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1aHR0cHM6Ly9kb2MucnVzdC1sYW5nLm9yZy9ib29rLw&amp;ntb=1\">The Rust Programming <strong>Book</strong></a></h2><div class=\"b_caption\"><p class=\"b_lineclamp2\">An introductory book about Rust.</p></div></li><li class=\"b_ad\"><h2><a href=\"https://ads.example/\">Ad</a></h2></li><li class=\"b_algo\"><h2><a href=\"https://example.org/rust\">Example Rust</a></h2><p class=\"b_lineclamp3\">Plain snippet.</p></li><li class=\"b_algo\"><h2><a>No href</a></h2></li></ol></body></html>"
+      },
+      "expected": {
+        "results": [
+          {
+            "title": "The Rust Programming Book",
+            "url": "https://doc.rust-lang.org/book/",
+            "snippet": "An introductory book about Rust."
+          },
+          {
+            "title": "Example Rust",
+            "url": "https://example.org/rust",
+            "snippet": "Plain snippet."
+          }
+        ]
+      }
+    },
+    {
+      "name": "a ck/a link whose u is not base64 stays as it is",
+      "input": {
+        "provider": "bing",
+        "query": "x",
+        "body": "<html><body><ol id=\"b_results\"><li class=\"b_algo\"><h2><a href=\"https://www.bing.com/ck/a?u=zz%25%25\">Odd</a></h2></li></ol></body></html>"
+      },
+      "expected": {
+        "results": [
+          {
+            "title": "Odd",
+            "url": "https://www.bing.com/ck/a?u=zz%25%25",
+            "snippet": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty page gives no results",
+      "input": {
+        "provider": "bing",
+        "query": "x",
+        "body": "<html><body></body></html>"
+      },
+      "expected": {
+        "results": []
+      }
+    }
+  ]
+}

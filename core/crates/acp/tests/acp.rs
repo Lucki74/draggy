@@ -2360,6 +2360,7 @@ fn every_tool_draggy_acp_offers_reaches_the_model_and_chat_search_never_does() {
         "create_file",
         "git_status",
         "git_diff",
+        "search_web",
         "read_url",
         "update_plan",
     ] {

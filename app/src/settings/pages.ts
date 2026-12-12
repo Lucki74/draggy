@@ -47,7 +47,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise", keywords: ["checkUpdatesButton", "updateVersions", "updateChannel"] },
       { id: "models", label: "models", icon: "cpu", keywords: ["installed", "downloadModel", "embeddingModel", "contextGroup", "fixedContextSize", "library"] },
       { id: "providers", label: "providers", icon: "cloud", keywords: ["onThisComputer", "apiKeysGroup", "accountsGroup"] },
-      { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "searxngUrl", "braveApiKey", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
+      { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "provider_bing", "provider_mojeek", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
       { id: "usage", label: "statistics", icon: "chart-bar" },
       { id: "memory", label: "memoryPage", icon: "brain", keywords: ["memoryEnabled", "memoryProactive", "memoryAboutYou"] },
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
@@ -96,9 +96,12 @@ export const effortOptions = (
   levels: readonly (keyof typeof EFFORT_LABELS)[] = ["off", "low", "medium", "high", "max"],
 ) => levels.map((id) => ({ id, label: t(EFFORT_LABELS[id]) }));
 
-/** The web search providers, for the Web search page and the setup's Preferences step alike. */
+/** The web search engines a user can choose, "auto" first. Every one is keyless. */
+export const SEARCH_PROVIDER_IDS = ["auto", "bing", "brave-html", "duckduckgo", "ecosia", "mojeek", "yahoo", "startpage"] as const;
+
+/** The web search engines, for the Web search page and the setup's Preferences step alike. */
 export const searchProviderOptions = (t: Translate) =>
-  (["auto", "brave-html", "duckduckgo", "ecosia", "yahoo", "startpage", "brave", "searxng"] as const).map((id) => ({
+  SEARCH_PROVIDER_IDS.map((id) => ({
     id,
     label: t(`provider_${id.replace(/-/g, "_")}`),
   }));

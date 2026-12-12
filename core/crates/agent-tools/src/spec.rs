@@ -81,10 +81,13 @@ mod tests {
     #[test]
     fn reads_names_required_args_and_flags() {
         let specs = parse_specs(include_str!("../../../../shared/tools/web.json"));
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].name(), "read_url");
-        assert_eq!(specs[0].required_args(), ["url"]);
-        assert!(specs[0].annotations.read_only && specs[0].annotations.open_world);
-        assert!(!specs[0].annotations.executes);
+        let names: Vec<&str> = specs.iter().map(ToolSpec::name).collect();
+        assert_eq!(names, ["search_web", "read_url"]);
+        assert_eq!(specs[0].required_args(), ["query"]);
+        assert_eq!(specs[1].required_args(), ["url"]);
+        for spec in &specs {
+            assert!(spec.annotations.read_only && spec.annotations.open_world);
+            assert!(!spec.annotations.executes);
+        }
     }
 }

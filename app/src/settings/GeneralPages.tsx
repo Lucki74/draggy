@@ -209,6 +209,11 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
   return (
     <Page title={t("webSearchPage")}>
       <Group>
+        {settings.searxngRemoved && (
+          <Row label={t("searxngRemoved")}>
+            <Button onClick={() => onUpdate({ searxngRemoved: false })}>{t("dismiss")}</Button>
+          </Row>
+        )}
         <Row label={t("searchProvider")}>
           <Select
             label={t("searchProvider")}
@@ -217,25 +222,6 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
             onChange={(searchProvider) => onUpdate({ searchProvider: searchProvider as SearchProvider })}
           />
         </Row>
-
-        {(provider === "auto" || provider === "searxng") && (
-          <Row label={t("searxngUrl")}>
-            <input
-              type="text"
-              value={settings.searxngUrl}
-              onChange={(event) => onUpdate({ searxngUrl: event.target.value })}
-              placeholder="http://localhost:8080"
-              aria-label={t("searxngUrl")}
-              className={FIELD}
-              spellCheck={false}
-            />
-          </Row>
-        )}
-
-        {(provider === "auto" || provider === "brave") && (
-          <BraveKeyRow t={t} />
-
-        )}
         <ServiceKeyRow id="openalex" label={t("openAlexKey")} t={t} />
         <ServiceKeyRow id="github" label={t("githubToken")} t={t} />
       </Group>
@@ -360,46 +346,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
   );
 }
 
-type BraveKeyStatus = Awaited<ReturnType<NonNullable<Window["draggy"]>["braveKeyStatus"]>>;
-
-/** Write-only, like a provider's key: what is typed goes to the keystore, and only its last four come back. */
-function BraveKeyRow({ t }: { t: Translate }) {
-  const [status, setStatus] = useState<BraveKeyStatus | null>(null);
-  const [draft, setDraft] = useState("");
-
-  useEffect(() => {
-    window.draggy?.braveKeyStatus?.().then(setStatus).catch(swallowed("settings", "the main process already logged this call"));
-  }, []);
-
-  const save = async (value: string) => {
-    const api = window.draggy;
-    if (!api?.setBraveKey) return;
-    await api.setBraveKey(value).catch(swallowed("settings", "the main process already logged this call"));
-    setDraft("");
-    setStatus(await api.braveKeyStatus().catch(swallowed("settings", "the main process already logged this call", null)));
-  };
-
-  return (
-    <Row label={t("braveApiKey")} description={status && !status.keystore ? t("braveKeyThisRun") : undefined}>
-      <div className="flex w-full items-center gap-2 sm:w-auto">
-        <input
-          type="password"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => draft.trim() && void save(draft)}
-          onKeyDown={(event) => event.key === "Enter" && draft.trim() && void save(draft)}
-          placeholder={status?.hasKey ? `•••• ${status.keyHint}` : "BSA..."}
-          aria-label={t("braveApiKey")}
-          className={FIELD}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        {status?.hasKey && <Button onClick={() => void save("")}>{t("remove")}</Button>}
-      </div>
-    </Row>
-  );
-}
-/** Write-only like the Brave key, but nothing of the key comes back, only whether one is set. */
+/** Write-only, like a provider's key: nothing of the key comes back, only whether one is set. */
 export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; label: string; t: Translate }) {
   const [status, setStatus] = useState<{ hasKey: boolean; keystore: boolean } | null>(null);
   const [draft, setDraft] = useState("");
@@ -417,7 +364,7 @@ export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; lab
   };
 
   return (
-    <Row label={label} description={status && !status.keystore ? t("braveKeyThisRun") : undefined}>
+    <Row label={label} description={status && !status.keystore ? t("searchKeyThisRun") : undefined}>
       <div className="flex w-full items-center gap-2 sm:w-auto">
         <input
           type="password"

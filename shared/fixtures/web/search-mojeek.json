@@ -1,0 +1,39 @@
+{
+  "area": "web",
+  "description": "Mojeek result page, read from ul.results-standard rows and normalised. Expected is the results, or the error the port reports.",
+  "cases": [
+    {
+      "name": "answers from results-standard rows",
+      "input": {
+        "provider": "mojeek",
+        "query": "rust",
+        "body": "<!DOCTYPE html><html><body><ul class=\"results-standard\"><li class=\"r1\"><a class=\"ob\" href=\"https://www.rust-lang.org/\"><p class=\"i\">www.rust-lang.org</p></a><h2><a class=\"title\" href=\"https://www.rust-lang.org/\">Rust Programming <b>Language</b></a></h2><p class=\"s\">A language empowering everyone.</p></li><li class=\"r2\"><h2><a class=\"title\" href=\"/relative\">Relative</a></h2><p class=\"s\">Resolved against the page.</p></li><li class=\"r3\"><h2><a class=\"title\" href=\"ftp://files.example/\">FTP</a></h2></li></ul><ul class=\"results-standard related\"></ul></body></html>"
+      },
+      "expected": {
+        "results": [
+          {
+            "title": "Rust Programming Language",
+            "url": "https://www.rust-lang.org/",
+            "snippet": "A language empowering everyone."
+          },
+          {
+            "title": "Relative",
+            "url": "https://www.mojeek.com/relative",
+            "snippet": "Resolved against the page."
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty page gives no results",
+      "input": {
+        "provider": "mojeek",
+        "query": "x",
+        "body": "<html><body></body></html>"
+      },
+      "expected": {
+        "results": []
+      }
+    }
+  ]
+}

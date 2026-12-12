@@ -98,7 +98,6 @@ const SETTINGS = {
   interfaceSounds: false,
   voiceRate: 1,
   searchProvider: "auto",
-  searxngUrl: "",
   codeModel: "",
   planModel: "",
   constrainedToolCalls: true,

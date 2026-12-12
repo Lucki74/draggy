@@ -1415,11 +1415,11 @@ export type SearchProvider =
   | "auto"
   | "duckduckgo"
   | "startpage"
-  | "searxng"
-  | "brave"
   | "brave-html"
   | "ecosia"
-  | "yahoo";
+  | "yahoo"
+  | "bing"
+  | "mojeek";
 
 /** How the first-run setup ended. "adopted" is an existing install that never saw it. */
 export type OnboardingPath = "local" | "provider" | "both" | "skipped";
@@ -1717,7 +1717,8 @@ export interface AppSettings {
   /** Short chimes when Talk is ready or ends and when the microphone is muted. */
   interfaceSounds: boolean;
   searchProvider: SearchProvider;
-  searxngUrl: string;
+  /** Set once when an upgrade removed a saved SearXNG address; the web search page says so until dismissed. */
+  searxngRemoved?: boolean;
   /** Whether the model may call start_research itself. Off means it may not. */
   researchModelStart: boolean;
   /** The deepest research the model may plan. */
@@ -1856,14 +1857,9 @@ declare global {
         tried: string[];
         status: "ok" | "empty" | "unavailable";
       }>;
-      setSearchConfig: (config: {
-        searchProvider: string;
-        searxngUrl: string;
-      }) => Promise<{ success: boolean }>;
-      /** Write-only; an empty key removes it. `kept` is false when no keystore holds it past this run. */
-      setBraveKey: (key: string) => Promise<{ success: boolean; kept: boolean }>;
-      braveKeyStatus: () => Promise<{ hasKey: boolean; keyHint: string; keystore: boolean }>;
-      /** Write-only keys for OpenAlex and GitHub; the status never carries any part of the key. */
+      setSearchConfig: (config: { searchProvider: string }) => Promise<{ success: boolean }>;
+      /** Write-only keys for OpenAlex and GitHub; an empty key removes one, `kept` is false when no keystore holds
+       * it past this run, and the status never carries any part of the key. */
       setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean }>;
       serviceKeyStatus: (id: "openalex" | "github") => Promise<{ hasKey: boolean; keystore: boolean }>;
       readUrl: (url: string, page?: number) => Promise<{

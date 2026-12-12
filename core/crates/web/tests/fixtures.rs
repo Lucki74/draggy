@@ -15,10 +15,10 @@ use draggy_web::policy::{
     Refusals, UrlPolicy, is_private_hostname, permission_granted, refusal_for,
 };
 use draggy_web::search::{
-    CACHE_LIMIT, CACHE_TTL_MS, COOLDOWNS_MS, Clock, DESKTOP_USER_AGENT, Outcome, PROVIDER_GAP_MS,
-    Provider, ProviderError, RESULT_LIMIT, Search, SearchConfig, SearchResult, build_chain,
-    build_request, canonical_url, domain_of, failure_log_text, normalise_results, parse_response,
-    unwrap_redirect,
+    CACHE_LIMIT, CACHE_TTL_MS, COOLDOWNS_MS, Clock, DESKTOP_USER_AGENT, FAN_OUT, Outcome,
+    PACING_JITTER_MS, PROVIDER_GAP_MS, Provider, ProviderError, RESULT_LIMIT, RRF_K, Search,
+    SearchConfig, SearchResult, build_chain, build_request, canonical_url, domain_of,
+    failure_log_text, normalise_results, parse_response, unwrap_redirect,
 };
 use draggy_web::sources;
 use serde_json::{Map, Value, json};
@@ -28,15 +28,6 @@ use tracing::{Event, Metadata, Subscriber};
 
 /// The virtual clock's start, as the TypeScript runner's.
 const START_MS: u64 = 1_000_000;
-
-/// The settings the TypeScript runner uses for body and query cases.
-fn fixture_config() -> SearchConfig {
-    SearchConfig {
-        search_provider: "auto".to_owned(),
-        searxng_url: "http://searx.test:8080".to_owned(),
-        brave_api_key: "BSA-test-key".to_owned(),
-    }
-}
 
 /// One test per fixture file, so a failure names its file. Each new file must be listed here, or the guard below fails.
 macro_rules! fixture_tests {
@@ -60,19 +51,19 @@ fixture_tests! {
     page_extract => "page-extract.json",
     permissions => "permissions.json",
     policy_counts => "policy-counts.json",
-    search_brave => "search-brave.json",
+    search_bing => "search-bing.json",
     search_blocked => "search-blocked.json",
     search_brave_html => "search-brave-html.json",
     search_chain => "search-chain.json",
     search_duckduckgo => "search-duckduckgo.json",
     search_duckduckgo_lite => "search-duckduckgo-lite.json",
     search_log => "search-log.json",
+    search_mojeek => "search-mojeek.json",
     search_normalise => "search-normalise.json",
     search_query => "search-query.json",
     search_redact => "search-redact.json",
     search_redirect => "search-redirect.json",
     search_run => "search-run.json",
-    search_searxng => "search-searxng.json",
     search_startpage => "search-startpage.json",
     url_canonical => "url-canonical.json",
     urls => "urls.json",
@@ -162,11 +153,11 @@ fn run(file: &str, input: &Value) -> Value {
         "page-extract.json" => run_page_extract(input),
         "permissions.json" => run_permission(input),
         "policy-counts.json" => run_policy_ops(input),
-        "search-brave.json"
+        "search-bing.json"
         | "search-brave-html.json"
         | "search-duckduckgo.json"
         | "search-duckduckgo-lite.json"
-        | "search-searxng.json"
+        | "search-mojeek.json"
         | "search-startpage.json" => run_body(input),
         "sources-arxiv.json"
         | "sources-crates.json"
@@ -196,17 +187,12 @@ fn str_field(input: &Value, key: &str) -> String {
 }
 
 fn provider_named(id: &str) -> Provider {
-    Provider::ALL
-        .into_iter()
-        .find(|provider| provider.id() == id)
-        .unwrap_or_else(|| panic!("no provider {id}"))
+    Provider::from_id(id).unwrap_or_else(|| panic!("no provider {id}"))
 }
 
 fn config_of(config: &Value) -> SearchConfig {
     SearchConfig {
         search_provider: str_field(config, "searchProvider"),
-        searxng_url: str_field(config, "searxngUrl"),
-        brave_api_key: str_field(config, "braveApiKey"),
     }
 }
 
@@ -260,34 +246,21 @@ fn run_policy_ops(input: &Value) -> Value {
 
 fn run_query(input: &Value) -> Value {
     let provider = provider_named(input["provider"].as_str().unwrap_or_default());
-    let config = SearchConfig {
-        search_provider: "auto".to_owned(),
-        searxng_url: str_field(input, "searxngUrl"),
-        brave_api_key: str_field(input, "braveApiKey"),
-    };
-    let request = build_request(
-        provider,
-        input["query"].as_str().unwrap_or_default(),
-        &config,
-    );
-    let headers: Map<String, Value> = request
+    let request = build_request(provider, input["query"].as_str().unwrap_or_default());
+    // Headers are a list, since a browser sends them in a fixed order.
+    let headers: Vec<Value> = request
         .headers
         .iter()
-        .map(|(name, value)| (name.clone(), json!(value)))
+        .map(|(name, value)| json!([name, value]))
         .collect();
-    let mut out = json!({ "url": request.url, "headers": headers });
-    // search.cjs sets a timeout only on the API calls. A page's timeout is the shell's loadURL, so it is not compared here.
-    if matches!(provider, Provider::Searxng | Provider::Brave) {
-        out["timeoutMs"] = json!(millis(request.timeout));
-    }
-    out
+    json!({ "url": request.url, "headers": headers })
 }
 
+/// The text a failed provider logs, for an error message and a query. The reference logs it from the scraper or fetch.
 fn millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The text a failed provider logs, for an error message and a query. The reference logs it from the scraper or fetch.
 fn run_redact(input: &Value) -> Value {
     json!(failure_log_text(
         &js_text(&input["message"]),
@@ -327,11 +300,11 @@ fn run_body(input: &Value) -> Value {
         .as_u64()
         .and_then(|status| u16::try_from(status).ok())
         .unwrap_or(200);
-    let request = build_request(provider, query, &fixture_config());
+    let request = build_request(provider, query);
     let body = input["body"].as_str().unwrap_or_default();
     match parse_response(provider, &request.url, status, body) {
         Ok(results) => json!({ "results": results.iter().map(result_json).collect::<Vec<_>>() }),
-        Err(error) => json!({ "error": failure_text(&error) }),
+        Err(error) => json!({ "error": error.to_string() }),
     }
 }
 
@@ -342,7 +315,7 @@ fn run_blocked(input: &Value) -> Value {
         .as_u64()
         .and_then(|status| u16::try_from(status).ok())
         .unwrap_or(200);
-    let request = build_request(provider, "query", &fixture_config());
+    let request = build_request(provider, "query");
     let body = input["body"].as_str().unwrap_or_default();
     match parse_response(provider, &request.url, status, body) {
         Ok(results) => json!({ "count": results.len() }),
@@ -351,24 +324,19 @@ fn run_blocked(input: &Value) -> Value {
     }
 }
 
-/// The numbers the Rust side keeps as constants must be the ones the Windows app reads from the shared JSON.
+/// The numbers the Rust side keeps as constants must be the ones the shared JSON records.
 #[test]
 fn constants_match_the_shared_config() {
     let config = load("web", "config.json");
     assert_eq!(config["providerGapMs"], json!(PROVIDER_GAP_MS));
+    assert_eq!(config["pacingJitterMs"], json!(PACING_JITTER_MS));
+    assert_eq!(config["fanOut"], json!(FAN_OUT));
+    assert_eq!(config["rrfK"], json!(RRF_K));
     assert_eq!(config["cacheTtlMs"], json!(CACHE_TTL_MS));
     assert_eq!(config["cacheLimit"], json!(CACHE_LIMIT));
     assert_eq!(config["resultLimit"], json!(RESULT_LIMIT));
     assert_eq!(config["cooldownsMs"], json!(COOLDOWNS_MS));
     assert_eq!(config["desktopUserAgent"], json!(DESKTOP_USER_AGENT));
-}
-
-/// Status errors keep their message. Anything else is reported as an invalid body, as the TypeScript runner does.
-fn failure_text(error: &ProviderError) -> String {
-    match error {
-        ProviderError::Status { .. } => error.to_string(),
-        _ => "invalid body".to_owned(),
-    }
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -377,11 +345,12 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("a tokio runtime for the fixtures")
 }
 
-/// An ordered op list through one `Search`: one cache, one pacing history and one virtual clock per case.
+/// An ordered op list through one `Search`: one cache, one health table, one pacing history and one virtual clock per
+/// case. Every op runs alone, so requests of a wave are recorded in wave order.
 fn run_ops(input: &Value) -> Value {
     let web = Web::default();
     let clock = Script::new(START_MS);
-    let mut search = Search::new(web.clone(), clock.clone());
+    let search = Search::new(web.clone(), clock.clone());
     let runtime = runtime();
     let mut steps = Vec::new();
     for op in input["ops"].as_array().into_iter().flatten() {
@@ -395,7 +364,7 @@ fn run_ops(input: &Value) -> Value {
             runtime.block_on(search.run(op["query"].as_str().unwrap_or_default(), &config));
         steps.push(json!({
             "results": outcome.results.iter().map(result_json).collect::<Vec<_>>(),
-            "provider": outcome.provider.map_or(Value::Null, |provider| json!(provider.id())),
+            "provider": outcome.provider_label(),
             "tried": outcome.tried.iter().map(|provider| provider.id()).collect::<Vec<_>>(),
             "status": outcome.status.as_str(),
             "cached": outcome.cached,
@@ -446,7 +415,7 @@ fn run_connectivity_log(input: &Value) -> Value {
 fn run_search_log(input: &Value) -> Value {
     let web = Web::default();
     let clock = Script::new(START_MS);
-    let mut search = Search::new(web.clone(), clock.clone());
+    let search = Search::new(web.clone(), clock.clone());
     let runtime = runtime();
     let mut steps = Vec::new();
     for op in input["ops"].as_array().into_iter().flatten() {
@@ -460,7 +429,7 @@ fn run_search_log(input: &Value) -> Value {
         });
         steps.push(json!({
             "status": outcome.status.as_str(),
-            "provider": outcome.provider.map_or(Value::Null, |provider| json!(provider.id())),
+            "provider": outcome.provider_label(),
             "cached": outcome.cached,
             "called": web.take_calls(),
             "logs": logs,
@@ -580,17 +549,15 @@ fn camel_case(name: &str) -> String {
 
 /// The provider that issued a request, found from its URL, as the TypeScript runner routes its canned replies.
 fn provider_of(url: &str) -> &'static str {
-    if url.contains("&format=json") {
-        return "searxng";
-    }
-    const PREFIXES: [(&str, &str); 7] = [
+    const PREFIXES: [(&str, &str); 8] = [
         ("https://html.duckduckgo.com/", "duckduckgo"),
         ("https://lite.duckduckgo.com/", "duckduckgo-lite"),
         ("https://www.startpage.com/", "startpage"),
-        ("https://api.search.brave.com/", "brave"),
         ("https://search.brave.com/", "brave-html"),
         ("https://www.ecosia.org/", "ecosia"),
         ("https://search.yahoo.com/", "yahoo"),
+        ("https://www.bing.com/", "bing"),
+        ("https://www.mojeek.com/", "mojeek"),
     ];
     PREFIXES
         .iter()

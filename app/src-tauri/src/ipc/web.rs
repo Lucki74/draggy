@@ -4,7 +4,7 @@
 pub(crate) mod keys;
 mod sources;
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use draggy_documents::office_pdf::read_pdf;
 use draggy_web::http::ReqwestClient;
@@ -14,6 +14,7 @@ use draggy_web::page::{
 use draggy_web::search::{
     Clock, Outcome, Provider, Search, SearchConfig, SearchResult, Status, SystemClock,
 };
+use draggy_web::sources::SourceKeys;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -26,35 +27,39 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "search-source" => search_source);
     register!(registry, "get-page-content" => get_page_content);
     register!(registry, "set-search-config" => set_search_config);
-    register!(registry, "search:brave-key-status" => brave_key_status);
-    register!(registry, "search:set-brave-key" => set_brave_key);
     register!(registry, "search:service-key-status" => service_key_status);
     register!(registry, "search:set-service-key" => set_service_key);
 }
 
-/// The provider and SearXNG settings. The Brave key is read from the keystore for each search.
+/// The engine the user chose, or "auto".
 static CONFIG: Mutex<SearchConfig> = Mutex::new(SearchConfig {
     search_provider: String::new(),
-    searxng_url: String::new(),
-    brave_api_key: String::new(),
 });
 
-type Engine = tokio::sync::Mutex<Search<ReqwestClient, SystemClock>>;
+type Engine = Search<ReqwestClient, SystemClock>;
 
-/// One search history for the app, as the CJS module keeps one. `None` when the TLS backend cannot start.
-static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+/// One search engine for the app, shared by every search without a lock: engine health, pacing and the cache live
+/// inside it. Health is kept in the data folder between runs. `None` when the TLS backend cannot start.
+static ENGINE: OnceLock<Option<Arc<Engine>>> = OnceLock::new();
 static HTTP: OnceLock<Option<ReqwestClient>> = OnceLock::new();
 static PAGE_SOURCE: OnceLock<Option<ReqwestPageSource>> = OnceLock::new();
 static PAGE_CACHE: OnceLock<tokio::sync::Mutex<PageCache>> = OnceLock::new();
 
-fn engine() -> Option<&'static Engine> {
+fn engine(app: &AppHandle) -> Option<Arc<Engine>> {
     ENGINE
         .get_or_init(|| {
-            ReqwestClient::new()
-                .ok()
-                .map(|http| tokio::sync::Mutex::new(Search::new(http, SystemClock)))
+            let http = ReqwestClient::new().ok()?;
+            let file = app
+                .state::<AppState>()
+                .storage
+                .data_dir()
+                .join("search-health.json");
+            let version = app.package_info().version.to_string();
+            Some(Arc::new(
+                Search::new(http, SystemClock).with_health_file(file, &version),
+            ))
         })
-        .as_ref()
+        .clone()
 }
 
 fn http() -> Option<&'static ReqwestClient> {
@@ -77,7 +82,7 @@ fn result_json(row: &SearchResult) -> Value {
 fn search_outcome_json(outcome: &Outcome) -> Value {
     let mut out = json!({
         "results": outcome.results.iter().map(result_json).collect::<Vec<_>>(),
-        "provider": outcome.provider.map(Provider::id),
+        "provider": outcome.provider_label(),
         "tried": outcome.tried.iter().map(|provider| provider.id()).collect::<Vec<_>>(),
         "status": outcome.status.as_str(),
     });
@@ -87,30 +92,29 @@ fn search_outcome_json(outcome: &Outcome) -> Value {
     out
 }
 
-/// One search with the saved settings and the Brave key. The engine is shared, so searches queue behind each other.
+/// One search with the saved settings. Searches run side by side; identical ones in flight share one set of requests.
 async fn run_search(app: &AppHandle, query: &str) -> Outcome {
-    let mut config = CONFIG
+    let config = CONFIG
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    config.brave_api_key = keys::BRAVE.key(app);
-    let Some(engine) = engine() else {
+    let Some(engine) = engine(app) else {
         return Outcome {
             results: Vec::new(),
-            provider: None,
+            answered: Vec::new(),
             tried: Vec::new(),
             status: Status::Unavailable,
             cached: false,
         };
     };
-    let outcome = engine.lock().await.run(query, &config).await;
+    let outcome = engine.run(query, &config).await;
     // Core tracing is not routed to the app logs, so the outcome is logged here.
     app.state::<AppState>().diag.info(
         "net.search",
         "search finished",
         Some(json!({
             "status": outcome.status.as_str(),
-            "provider": outcome.provider.map(Provider::id),
+            "provider": outcome.provider_label(),
             "tried": outcome.tried.iter().map(|provider| provider.id()).collect::<Vec<_>>(),
             "results": outcome.results.len(),
             "cached": outcome.cached,
@@ -155,42 +159,39 @@ async fn search_source(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
             json!({ "results": [], "provider": null, "tried": [], "status": "unavailable" }),
         );
     };
-    let keys = sources::Keys {
+    let keys = SourceKeys {
         openalex: keys::OPENALEX.key(&app),
         github: keys::GITHUB.key(&app),
     };
     let version = app.package_info().version.to_string();
-    let diag = std::sync::Arc::clone(&app.state::<AppState>().diag);
-    let deps = sources::Deps {
-        http,
-        diag: &diag,
-        version: &version,
-        keys: &keys,
-    };
-    let outcome = sources::search(&deps, &query, &source).await;
+    let outcome = draggy_web::sources::search_source(http, &source, &query, &version, &keys).await;
+    // Core tracing is not routed to the app logs, so the outcome is logged here.
+    app.state::<AppState>().diag.info(
+        "net.sources",
+        "source search finished",
+        Some(json!({
+            "source": source,
+            "status": outcome.status.as_str(),
+            "tried": outcome.tried,
+            "results": outcome.results.len(),
+        })),
+    );
     Ok(sources::outcome_json(&outcome))
 }
 
 async fn set_search_config(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let config = args.first().unwrap_or(&Value::Null);
+    // A retired choice ("brave", "searxng") or an unknown one runs the automatic waves.
     let provider = config
         .get("searchProvider")
         .and_then(Value::as_str)
-        .filter(|id| Provider::ALL.iter().any(|known| known.id() == *id))
-        .unwrap_or("auto");
-    let searxng = text(config.get("searxngUrl"));
-    let mut current = CONFIG.lock().unwrap_or_else(PoisonError::into_inner);
-    current.search_provider = provider.to_owned();
-    current.searxng_url = searxng.trim().to_owned();
+        .and_then(Provider::from_id)
+        .map_or("auto", Provider::id);
+    CONFIG
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .search_provider = provider.to_owned();
     Ok(json!({ "success": true }))
-}
-
-async fn brave_key_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(keys::BRAVE.status(&app, true))
-}
-
-async fn set_brave_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(keys::BRAVE.set(&app, &text(args.first())))
 }
 
 /// Only OpenAlex and GitHub have a service key. The status never carries any part of the key.
@@ -204,7 +205,7 @@ fn service_slot(id: Option<&Value>) -> Option<&'static keys::Slot> {
 
 async fn service_key_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(match service_slot(args.first()) {
-        Some(slot) => slot.status(&app, false),
+        Some(slot) => slot.status(&app),
         None => json!({ "hasKey": false, "keystore": false }),
     })
 }
@@ -308,14 +309,14 @@ mod tests {
     fn search_outcome_leaves_cached_out_unless_true() {
         let mut outcome = Outcome {
             results: Vec::new(),
-            provider: Some(Provider::Brave),
-            tried: vec![Provider::Brave],
+            answered: vec![Provider::Bing, Provider::Mojeek],
+            tried: vec![Provider::Bing, Provider::Mojeek],
             status: Status::Ok,
             cached: false,
         };
         let value = search_outcome_json(&outcome);
         assert!(value.get("cached").is_none());
-        assert_eq!(value["provider"], "brave");
+        assert_eq!(value["provider"], "bing, mojeek");
         outcome.cached = true;
         assert_eq!(search_outcome_json(&outcome)["cached"], true);
     }

@@ -11,7 +11,7 @@ Draggy no tiene cuenta y no envía telemetría. Las solicitudes que hace, como l
 | Qué | Dónde |
 | --- | --- |
 | Descargas de modelos | Hugging Face (huggingface.co). Los motores vienen de GitHub |
-| Búsquedas web | El proveedor que elijas. En automático se prueban varios, uno tras otro. |
+| Búsquedas web | El proveedor que elijas. En automático se consultan varios a la vez. |
 | Páginas leídas o abiertas | Ese sitio |
 | Iconos de resultados | El sitio de cada resultado, no un servicio de favicons |
 | Imágenes en las respuestas | El sitio de la imagen, después de que hagas clic. Las imágenes de upload.wikimedia.org, commons.wikimedia.org, images.pexels.com, cdn.pixabay.com y live.staticflickr.com se cargan enseguida, sin cabecera Referer |

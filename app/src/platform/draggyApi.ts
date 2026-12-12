@@ -109,9 +109,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     searchWebDetailed: (query) => ipc.invoke("search-web-detailed", query),
     searchSource: (query, source) => ipc.invoke("search-source", query, source),
     setSearchConfig: (config) => ipc.invoke("set-search-config", config),
-    // Write-only, like a provider's key: the status says whether one is set and its last four.
-    setBraveKey: (key) => ipc.invoke("search:set-brave-key", key),
-    braveKeyStatus: () => ipc.invoke("search:brave-key-status"),
     setServiceKey: (id, key) => ipc.invoke("search:set-service-key", id, key),
     serviceKeyStatus: (id) => ipc.invoke("search:service-key-status", id),
     readUrl: (url, page) => ipc.invoke("get-page-content", url, page),

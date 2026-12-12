@@ -1,19 +1,113 @@
-//! `read_url` from `app/src/tools/builtin.ts`, over `draggy_web::page::read_page`. Every address passes the URL policy
-//! there, redirects included. `search_web` is not here: a later change replaces web search.
+//! `search_web` and `read_url` from `app/src/tools/builtin.ts`. Web search runs through `draggy_web::search::Search`, the
+//! paper, wiki and code sources through `draggy_web::sources::search_source`, and pages through
+//! `draggy_web::page::read_page`. Every page address passes the URL policy there, redirects included.
 
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::ToolContext;
-use draggy_agent::resume::SearchStep;
+use draggy_agent::resume::{SearchResult as StepResult, SearchStep};
+use draggy_agent::task_manager::CancelSignal;
 use draggy_documents::office_pdf::read_pdf;
+use draggy_web::http::HttpClient;
 use draggy_web::page::{BlockKind, PageCache, PageRead, PageSource, ReadOutcome, read_page};
-use serde_json::{Value, json};
+use draggy_web::search::{Clock, Search, SearchConfig, Status, domain_of};
+use draggy_web::sources::{SourceKeys, SourceResult, search_source};
+use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::{js, patch_step};
+
+/// How many empty or failed searches switch searching off for the turn. A model that gets one empty answer rewords the
+/// same question indefinitely.
+pub const SEARCH_FAILURE_BUDGET: usize = 3;
+
+/// Where `search_web` can look. Anything else reads as `web`.
+const SOURCE_KINDS: [&str; 4] = ["web", "papers", "wiki", "code"];
+
+/// How often an in-flight search or page read checks whether the turn was stopped.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// What one search found, whichever source answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub results: Vec<SourceResult>,
+    /// The engines or source that answered, as the model is told ("bing, mojeek" or "papers").
+    pub provider: Option<String>,
+    pub tried: Vec<String>,
+    pub status: Status,
+}
+
+/// Runs the searches `search_web` asks for. `source` is one of `web`, `papers`, `wiki` or `code`.
+pub trait SearchBackend: Send + Sync {
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        source: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Found> + Send + 'a>>;
+}
+
+/// The keyless backend: web search through one shared `Search`, the other sources through their public APIs.
+pub struct KeylessSearch<H, C> {
+    web: Arc<Search<H, C>>,
+    http: H,
+    version: String,
+    keys: SourceKeys,
+}
+
+impl<H, C> KeylessSearch<H, C> {
+    /// `http` sends the source API requests; `version` names the app in their User-Agent.
+    pub fn new(web: Arc<Search<H, C>>, http: H, version: impl Into<String>) -> Self {
+        Self {
+            web,
+            http,
+            version: version.into(),
+            keys: SourceKeys::default(),
+        }
+    }
+}
+
+impl<H: HttpClient, C: Clock> SearchBackend for KeylessSearch<H, C> {
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        source: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Found> + Send + 'a>> {
+        Box::pin(async move {
+            if source == "web" {
+                let outcome = self.web.run(query, &SearchConfig::default()).await;
+                return Found {
+                    provider: outcome.provider_label(),
+                    results: outcome
+                        .results
+                        .into_iter()
+                        .map(|row| SourceResult {
+                            title: row.title,
+                            url: row.url,
+                            snippet: row.snippet,
+                            ..SourceResult::default()
+                        })
+                        .collect(),
+                    tried: outcome.tried.iter().map(|id| id.id().to_owned()).collect(),
+                    status: outcome.status,
+                };
+            }
+            let outcome = search_source(&self.http, source, query, &self.version, &self.keys).await;
+            Found {
+                results: outcome.results,
+                provider: outcome.provider.map(str::to_owned),
+                tried: outcome.tried.iter().map(|id| (*id).to_owned()).collect(),
+                status: outcome.status,
+            }
+        })
+    }
+}
 
 pub struct WebGroup<S> {
     specs: Vec<ToolSpec>,
@@ -21,16 +115,33 @@ pub struct WebGroup<S> {
     /// Pages read so far, shared by calls that run at once and, when a host passes one in, by later turns.
     cache: Arc<Mutex<PageCache>>,
     runtime: Handle,
+    search: Option<Arc<dyn SearchBackend>>,
+    /// What each search of this turn returned, by its normalised query, so a repeat is answered unchanged.
+    asked: Mutex<HashMap<String, String>>,
+    /// Empty or failed searches since the last one that found something.
+    failures: AtomicUsize,
+}
+
+/// The group's specs: `search_web` only when there is a backend to run it.
+fn web_specs(with_search: bool) -> Vec<ToolSpec> {
+    parse_specs(include_str!("../../../../shared/tools/web.json"))
+        .into_iter()
+        .filter(|spec| with_search || spec.name() != "search_web")
+        .collect()
 }
 
 impl<S: PageSource> WebGroup<S> {
-    /// `runtime` drives the fetches; a call may come from inside one of its tasks.
+    /// `runtime` drives the fetches; a call may come from inside one of its tasks. Offers `read_url` only, until
+    /// `with_search` adds `search_web`.
     pub fn new(source: S, runtime: Handle) -> Self {
         Self {
-            specs: parse_specs(include_str!("../../../../shared/tools/web.json")),
+            specs: web_specs(false),
             source,
             cache: Arc::new(Mutex::new(PageCache::new())),
             runtime,
+            search: None,
+            asked: Mutex::new(HashMap::new()),
+            failures: AtomicUsize::new(0),
         }
     }
 
@@ -40,25 +151,165 @@ impl<S: PageSource> WebGroup<S> {
         self
     }
 
+    /// Offers `search_web`, run by `backend`. The host keeps one backend across turns, so engine health and the
+    /// cache outlive a turn; the dedupe memo and the failure budget belong to this group, which lives for one turn.
+    pub fn with_search(mut self, backend: Arc<dyn SearchBackend>) -> Self {
+        self.search = Some(backend);
+        self.specs = web_specs(true);
+        self
+    }
+
+    fn search(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
+        let query = js::string(args.get("query"));
+        let wanted = match args.get("source") {
+            None | Some(Value::Null) => "web".to_owned(),
+            source => js::string(source).trim().to_lowercase(),
+        };
+        let kind = SOURCE_KINDS
+            .into_iter()
+            .find(|kind| *kind == wanted)
+            .unwrap_or("web");
+        let key = if kind == "web" {
+            normalise_query(&query)
+        } else {
+            format!("{kind}:{}", normalise_query(&query))
+        };
+
+        let repeat = self
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(repeat) = repeat {
+            return format!(
+                "TOOL RESULT (search_web): You already searched for \"{query}\" in this turn. Here is what it returned, unchanged:\n{repeat}\n\nDo not search for this again. Use what you have, or read one of the URLs."
+            );
+        }
+        // Read fresh after the search too: searches run side by side, and a count taken before would let each one
+        // overwrite the others.
+        if self.failures.load(Ordering::SeqCst) >= SEARCH_FAILURE_BUDGET {
+            return "TOOL RESULT (search_web): The last few searches came back empty or failed, so searching has been switched off for this reply. Do not call search_web again. Answer from your notes and your own knowledge and say plainly which parts you could not check.".to_owned();
+        }
+        let Some(backend) = &self.search else {
+            return "TOOL RESULT (search_web): Web search is unavailable in this build. Answer from your own knowledge.".to_owned();
+        };
+
+        let step_id = ctx.new_id();
+        let mut step = SearchStep {
+            id: Some(step_id.clone()),
+            kind: "searching".to_owned(),
+            content: Some(format!("{} **{query}**", text.text("searchingFor"))),
+            is_complete: Some(false),
+            ..SearchStep::default()
+        };
+        step.extra.insert("tool".to_owned(), json!("search_web"));
+        ctx.steps.push(step);
+
+        let Some(found) = block_on_until(&self.runtime, backend.search(&query, kind), ctx.cancel)
+        else {
+            patch_step(ctx.steps, &step_id, |step| {
+                step.is_complete = Some(true);
+                step.kind = "error".to_owned();
+            });
+            return "Tool execution cancelled.".to_owned();
+        };
+
+        if found.results.is_empty() {
+            let failures = self.failures.fetch_add(1, Ordering::SeqCst);
+            patch_step(ctx.steps, &step_id, |step| {
+                step.is_complete = Some(true);
+                step.kind = "error".to_owned();
+            });
+            let more = SEARCH_FAILURE_BUDGET.saturating_sub(failures + 1) > 0;
+            let tried = if found.tried.is_empty() {
+                "none".to_owned()
+            } else {
+                found.tried.join(", ")
+            };
+            // An engine that will not answer is an outage, not evidence that nothing exists. Saying so stops the model
+            // inventing more queries.
+            return match found.status {
+                Status::Blocked => format!(
+                    "TOOL RESULT (search_web): The search was blocked: the engines asked for a CAPTCHA or refused automated requests (tried {tried}). This is temporary and says nothing about whether the subject exists.{}",
+                    if more {
+                        " Retry later or rephrase the question once; do not conclude that nothing exists."
+                    } else {
+                        " Answer from your own knowledge and say which parts you could not check."
+                    }
+                ),
+                Status::Unavailable => format!(
+                    "TOOL RESULT (search_web): No search engine would answer just now (tried {tried}). This is a temporary outage, not a sign that nothing exists on the subject.{}",
+                    if more {
+                        " Do not reword the question; if you retry at all, wait for a different question."
+                    } else {
+                        " Answer from your own knowledge and say which parts you could not check."
+                    }
+                ),
+                Status::Ok | Status::Empty => format!(
+                    "TOOL RESULT (search_web): No results for \"{query}\".{}",
+                    if more {
+                        " Try one clearly different query, using fewer and more common words."
+                    } else {
+                        " Stop searching and answer from your own knowledge."
+                    }
+                ),
+            };
+        }
+
+        // A hit clears the run of failures: the engines are evidently working.
+        self.failures.store(0, Ordering::SeqCst);
+        patch_step(ctx.steps, &step_id, |step| {
+            step.is_complete = Some(true);
+            step.content = Some(format!("{} **{query}**", text.text("searchedFor")));
+        });
+        let via = found
+            .provider
+            .as_deref()
+            .map_or_else(String::new, |provider| format!(" · {provider}"));
+        let results_id = ctx.new_id();
+        ctx.steps.push(SearchStep {
+            id: Some(results_id),
+            kind: "results".to_owned(),
+            content: Some(format!(
+                "{} **{query}**{via}",
+                text.text("searchResultsFor")
+            )),
+            is_complete: Some(true),
+            results: Some(found.results.iter().map(step_result).collect()),
+            ..SearchStep::default()
+        });
+
+        let summary = format_results(&found.results);
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, summary.clone());
+        format!(
+            "TOOL RESULT (search_web, via {}):\n{summary}\n\nRead the most relevant URL(s) with read_url when you need the full text. If you already have enough to answer, stop calling tools and reply.",
+            found.provider.as_deref().unwrap_or("unknown")
+        )
+    }
+
     /// A page from the cache, else a fetch made without holding the cache, so reads that run at once never wait on
     /// each other.
-    fn fetch(&self, url: &str, wanted: u64) -> ReadOutcome {
+    fn fetch(&self, url: &str, wanted: u64, cancel: &CancelSignal) -> Option<ReadOutcome> {
         let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
         let now = now_ms();
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.holds(url, now) {
             let read = read_page(&mut cache, &self.source, url, Some(wanted), now, &pdf);
-            return block_on(&self.runtime, read);
+            return block_on_until(&self.runtime, read, cancel);
         }
         drop(cache);
         let mut fresh = PageCache::new();
         let read = read_page(&mut fresh, &self.source, url, Some(wanted), now, &pdf);
-        let outcome = block_on(&self.runtime, read);
+        let outcome = block_on_until(&self.runtime, read, cancel)?;
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .absorb(fresh);
-        outcome
+        Some(outcome)
     }
 
     fn read(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
@@ -76,11 +327,13 @@ impl<S: PageSource> WebGroup<S> {
         step.extra.insert("retryUrl".to_owned(), json!(url));
         ctx.steps.push(step);
 
-        let outcome = self.fetch(&url, wanted);
-
         let failed = |step: &mut SearchStep| {
             step.is_complete = Some(true);
             step.kind = "error".to_owned();
+        };
+        let Some(outcome) = self.fetch(&url, wanted, ctx.cancel) else {
+            patch_step(ctx.steps, &step_id, failed);
+            return "Tool execution cancelled.".to_owned();
         };
         match outcome {
             ReadOutcome::Blocked(blocked) if blocked.kind == BlockKind::HumanVerification => {
@@ -119,6 +372,84 @@ impl<S: PageSource> WebGroup<S> {
 }
 
 pub use draggy_web::page::parse_page_arg;
+
+/// Lowercase letters, digits and single spaces, so "Rust's borrow-checker?" and "rust s borrow checker" are one query.
+fn normalise_query(query: &str) -> String {
+    query
+        .to_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first eight results as the model reads them, with the source, year, authors and DOI a paper, wiki or code
+/// result carries.
+pub fn format_results(results: &[SourceResult]) -> String {
+    results
+        .iter()
+        .take(8)
+        .enumerate()
+        .map(|(at, result)| {
+            let extras: Vec<String> = [
+                (
+                    "Source",
+                    (!result.source.is_empty()).then(|| result.source.to_owned()),
+                ),
+                ("Year", result.year.map(|year| year.to_string())),
+                ("Authors", result.authors.clone()),
+                ("DOI", result.doi.clone()),
+            ]
+            .into_iter()
+            .filter_map(|(label, value)| Some(format!("\n{label}: {}", value?)))
+            .collect();
+            format!(
+                "[Result #{}] {}\nDomain: {}\nURL: {}{}\nSnippet: {}",
+                at + 1,
+                result.title,
+                domain_of(&result.url),
+                result.url,
+                extras.concat(),
+                result.snippet
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// A result as the step's card shows it: the fields the result has, and nothing for the ones it lacks.
+fn step_result(result: &SourceResult) -> StepResult {
+    let mut extra = Map::new();
+    extra.insert("snippet".to_owned(), json!(result.snippet));
+    if !result.source.is_empty() {
+        extra.insert("source".to_owned(), json!(result.source));
+    }
+    if let Some(year) = result.year {
+        extra.insert("year".to_owned(), json!(year));
+    }
+    for (key, value) in [
+        ("authors", &result.authors),
+        ("doi", &result.doi),
+        ("pdf", &result.pdf),
+    ] {
+        if let Some(value) = value {
+            extra.insert(key.to_owned(), json!(value));
+        }
+    }
+    StepResult {
+        title: result.title.clone(),
+        url: result.url.clone(),
+        extra,
+    }
+}
 
 /// The title, the facts the page states about itself, and its text, as the model reads a page.
 pub fn format_page_read(url: &str, page: &PageRead) -> String {
@@ -168,6 +499,44 @@ pub(crate) fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
     }
 }
 
+/// Waits for `future` until it finishes or `cancel` fires, returning `None` if cancelled.
+fn block_on_until<F: Future>(
+    runtime: &Handle,
+    future: F,
+    cancel: &CancelSignal,
+) -> Option<F::Output> {
+    if cancel.is_aborted() {
+        return None;
+    }
+    let stop = cancel.clone();
+    block_on(runtime, async move {
+        tokio::select! {
+            output = future => Some(output),
+            () = async {
+                while !stop.is_aborted() {
+                    tokio::time::sleep(CANCEL_POLL).await;
+                }
+            } => None,
+        }
+    })
+}
+
+impl<S: PageSource> WebGroup<S> {
+    fn run_named(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> String {
+        if name == "search_web" {
+            self.search(args, ctx, text)
+        } else {
+            self.read(args, ctx, text)
+        }
+    }
+}
+
 impl<S: PageSource> ToolGroup for WebGroup<S> {
     fn group(&self) -> &'static str {
         "web"
@@ -179,12 +548,12 @@ impl<S: PageSource> ToolGroup for WebGroup<S> {
 
     fn run(
         &mut self,
-        _name: &str,
+        name: &str,
         args: &Value,
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> String {
-        self.read(args, ctx, text)
+        self.run_named(name, args, ctx, text)
     }
 
     fn concurrent(&self) -> Option<&dyn ConcurrentGroup> {
@@ -199,11 +568,11 @@ impl<S: PageSource> ConcurrentGroup for WebGroup<S> {
 
     fn run_concurrent(
         &self,
-        _name: &str,
+        name: &str,
         args: &Value,
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> ToolOutcome {
-        ToolOutcome::read(self.read(args, ctx, text))
+        ToolOutcome::read(self.run_named(name, args, ctx, text))
     }
 }

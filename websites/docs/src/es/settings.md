@@ -13,7 +13,7 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 | General | Tema, tamaño del texto, idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la [herramienta de línea de comandos](doc:cli) `draggy` |
 | Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo (local o en la nube) y el tamaño de las imágenes |
 | Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
-| Búsqueda web | Automática, DuckDuckGo, Startpage, Brave Search, API de Brave Search o SearXNG |
+| Búsqueda web | Automática, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo o Startpage |
 | Estadísticas | Coste, tokens y respuestas a lo largo del tiempo, cuánto has usado de los límites de cada plan, velocidad por modelo, presupuestos y precios editables. Las respuestas locales se valoran a la tarifa de OpenRouter del modelo en el que se basan |
 | Datos | Lo que se almacena, y borrar el historial |
 | Diagnóstico | La carpeta de registros, y Exportar diagnóstico para informes de errores. La exportación reemplaza tu carpeta personal y tu nombre de usuario |

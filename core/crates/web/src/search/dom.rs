@@ -1,5 +1,5 @@
-//! Reads scraped pages with the extract scripts' selectors. The CJS ran them in a hidden window, so these rules
-//! approximate innerText and href only as far as the fixtures pin them.
+//! Reads scraped result pages with each engine's selectors. These rules approximate innerText and href only as far as
+//! the fixtures pin them.
 
 use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::{Value, json};
@@ -188,6 +188,51 @@ pub fn yahoo_rows(document: &Html, base: &Url) -> Vec<Value> {
             continue;
         }
         let snippet = select_first(item, ".compText")
+            .map(trimmed_text)
+            .unwrap_or_default();
+        rows.push(row(&title, &url, &snippet));
+    }
+    rows.truncate(RESULT_LIMIT);
+    rows
+}
+
+/// Bing marks organic results `li.b_algo`; answers, ads and news carousels use other classes.
+pub fn bing_rows(document: &Html, base: &Url) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for item in select_all(document, "#b_results > li.b_algo, li.b_algo") {
+        let Some(link) = select_first(item, "h2 a[href]") else {
+            continue;
+        };
+        let url = href_of(link, base);
+        let title = trimmed_text(link);
+        if !url.starts_with("http") || title.is_empty() {
+            continue;
+        }
+        let snippet = select_first(
+            item,
+            ".b_caption p, p.b_lineclamp2, p.b_lineclamp3, p.b_lineclamp4, .b_snippet",
+        )
+        .map(trimmed_text)
+        .unwrap_or_default();
+        rows.push(row(&title, &url, &snippet));
+    }
+    rows.truncate(RESULT_LIMIT);
+    rows
+}
+
+/// Mojeek lists organic results in `ul.results-standard`, each with an `a.title` and a `p.s` snippet.
+pub fn mojeek_rows(document: &Html, base: &Url) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for item in select_all(document, "ul.results-standard > li") {
+        let Some(link) = select_first(item, "a.title[href], h2 a[href]") else {
+            continue;
+        };
+        let url = href_of(link, base);
+        let title = trimmed_text(link);
+        if !url.starts_with("http") || title.is_empty() {
+            continue;
+        }
+        let snippet = select_first(item, "p.s")
             .map(trimmed_text)
             .unwrap_or_default();
         rows.push(row(&title, &url, &snippet));

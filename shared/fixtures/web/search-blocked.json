@@ -73,38 +73,6 @@
       }
     },
     {
-      "name": "SearXNG answering 202 with nothing is blocked",
-      "input": {
-        "provider": "searxng",
-        "body": "",
-        "status": 202
-      },
-      "expected": {
-        "blocked": "rate-limited"
-      }
-    },
-    {
-      "name": "Brave API answering 202 with nothing is blocked",
-      "input": {
-        "provider": "brave",
-        "body": "  ",
-        "status": 202
-      },
-      "expected": {
-        "blocked": "rate-limited"
-      }
-    },
-    {
-      "name": "Brave API answering 200 with an empty list is not blocked",
-      "input": {
-        "provider": "brave",
-        "body": "{\"web\":{\"results\":[]}}"
-      },
-      "expected": {
-        "count": 0
-      }
-    },
-    {
       "name": "an ordinary DuckDuckGo no results page is not blocked",
       "input": {
         "provider": "duckduckgo",
@@ -152,6 +120,57 @@
       },
       "expected": {
         "count": 1
+      }
+    },
+    {
+      "name": "Mojeek refusing automated queries with 403 is rate limited",
+      "input": {
+        "provider": "mojeek",
+        "status": 403,
+        "body": "<html><head><title>403 - Forbidden</title></head><body><p>Sorry your network appears to be sending automated queries</p></body></html>"
+      },
+      "expected": {
+        "blocked": "rate-limited"
+      }
+    },
+    {
+      "name": "Mojeek automated queries wording on a 200 page is unusual traffic",
+      "input": {
+        "provider": "mojeek",
+        "body": "<html><body><p>Sorry your network appears to be sending automated queries</p></body></html>"
+      },
+      "expected": {
+        "blocked": "unusual-traffic"
+      }
+    },
+    {
+      "name": "Bing challenge page with a captcha frame is a captcha",
+      "input": {
+        "provider": "bing",
+        "body": "<html><head><title>Bing</title></head><body><div id=\"b_captcha\"><iframe src=\"https://www.bing.com/turing/captcha\"></iframe></div></body></html>"
+      },
+      "expected": {
+        "blocked": "captcha"
+      }
+    },
+    {
+      "name": "an ordinary Bing no results page is not blocked",
+      "input": {
+        "provider": "bing",
+        "body": "<html><body><ol id=\"b_results\"><li class=\"b_no\"><h1>There are no results for <strong>zq9417</strong></h1></li></ol></body></html>"
+      },
+      "expected": {
+        "count": 0
+      }
+    },
+    {
+      "name": "an ordinary Mojeek no results page is not blocked",
+      "input": {
+        "provider": "mojeek",
+        "body": "<html><body><div class=\"serp-none\"><p>No pages found matching: zq9417</p></div></body></html>"
+      },
+      "expected": {
+        "count": 0
       }
     }
   ]
