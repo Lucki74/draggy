@@ -1590,7 +1590,7 @@ async fn driver_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
     Ok(json!(panes.installer.status(&panes.data_dir)))
 }
 
-/// Downloads, checks and unpacks the pinned Chrome for Testing, after the user agreed in Settings.
+/// Downloads, checks and unpacks the pinned Chrome for Testing, once the user agreed to it.
 async fn driver_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let (installer, data_dir) = {
         let panes = app.state::<Panes>();
