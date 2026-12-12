@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
@@ -8,6 +8,12 @@ import { translations } from "../translations";
 import { putOff } from "../updates/offer";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
+import { runAgentTurn } from "../agent/agentLoop";
+
+vi.mock("../agent/agentLoop", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/agentLoop")>();
+  return { ...actual, runAgentTurn: vi.fn(actual.runAgentTurn) };
+});
 
 /** The shell around every screen: the settings overlay that has to stay mounted and opaque. */
 
@@ -337,5 +343,67 @@ describe("an engine install a local model's start began", () => {
     await screen.findByRole("radio", { name: "Chat" });
     await act(async () => api.ggufProgress.emit({ label: "model.gguf", phase: "downloading", percent: 40 }));
     expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+  });
+});
+
+describe("a user who finished onboarding without Chrome for Testing", () => {
+  let api: FakeApi;
+  let install: ReturnType<typeof vi.fn>;
+  const MISSING = {
+    state: "missing",
+    version: "159.0.8154.59",
+    bytes: 208_943_154,
+    diskBytes: 432_614_026,
+    platform: "linux64",
+    sha256: "90a5",
+    folder: "/data/browser/chrome-for-testing",
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+    install = vi.fn(async () => ({ success: true }));
+    const driver = (window as unknown as { draggy: { browserDriver: Record<string, unknown> } }).draggy.browserDriver;
+    Object.assign(driver, { status: async () => MISSING, install });
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  const browserBody = () => document.querySelector("[data-browser-body]");
+
+  it("gets no popup, and finds Agent setup in the Browser pane once they open it", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(browserBody()).toBeNull();
+    expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
+
+    // The chat hydrates after the first paint, so the request repeats until there is a dock to open the pane in.
+    for (let tries = 0; tries < 50 && !browserBody(); tries++) {
+      await act(async () => {
+        api.browserPaneOpen.emit();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("tells the agent the browser is not set up", async () => {
+    const turn = vi.mocked(runAgentTurn);
+    turn.mockImplementationOnce(() => new Promise(() => {}));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Book me a table" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(turn).toHaveBeenCalled());
+    expect(turn.mock.calls[0][0].environment.browserNotSetUp).toBe(true);
   });
 });

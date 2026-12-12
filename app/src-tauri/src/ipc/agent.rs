@@ -247,7 +247,7 @@ struct Turn {
 
 impl RunTurnPayload {
     /// The turn, without its tools: the registry that lists them needs the app.
-    fn into_turn(self) -> Result<Turn, String> {
+    fn into_turn(self, browser_awaits_setup: bool) -> Result<Turn, String> {
         if self.chat_id.trim().is_empty() {
             return Err("A turn needs a chat.".to_owned());
         }
@@ -344,6 +344,7 @@ impl RunTurnPayload {
                 command_sandbox: sandbox.map(command_sandbox),
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
+                browser_not_set_up: web && browser_awaits_setup,
             },
             tools: Vec::new(),
             prompt_tools: Vec::new(),
@@ -510,7 +511,8 @@ fn refused(error: String) -> Value {
 }
 
 async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let turn = match payload::<RunTurnPayload>(args).and_then(RunTurnPayload::into_turn) {
+    let awaits_setup = crate::ipc::browser::driver_awaits_setup(&app);
+    let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(awaits_setup)) {
         Ok(turn) => turn,
         Err(error) => return Ok(refused(error)),
     };
@@ -710,7 +712,30 @@ mod tests {
     }
 
     fn read_turn(value: Value) -> Result<Turn, String> {
-        payload::<RunTurnPayload>(vec![value]).and_then(RunTurnPayload::into_turn)
+        payload::<RunTurnPayload>(vec![value]).and_then(|turn| turn.into_turn(false))
+    }
+
+    #[test]
+    fn a_turn_with_the_web_hears_that_the_browser_awaits_setup() {
+        let awaiting = |value: Value| {
+            payload::<RunTurnPayload>(vec![value])
+                .and_then(|turn| turn.into_turn(true))
+                .expect("turn")
+                .request
+                .environment
+                .browser_not_set_up
+        };
+        assert!(awaiting(turn_json()));
+        let mut value = turn_json();
+        value["settings"]["webMode"] = json!("off");
+        assert!(!awaiting(value));
+        assert!(
+            !read_turn(turn_json())
+                .expect("turn")
+                .request
+                .environment
+                .browser_not_set_up
+        );
     }
 
     #[test]

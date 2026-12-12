@@ -12,12 +12,30 @@ interface BrowserTabStripProps {
   onClose: (index: number) => void;
   onNew: () => void;
   onSelectAgent: () => void;
+  /** Offer the Chrome for Testing setup as a tab of its own, on macOS and Linux before the agent can browse. */
+  showSetup?: boolean;
+  viewingSetup?: boolean;
+  installingSetup?: boolean;
+  onSelectSetup?: () => void;
 }
 
 const TAB = "group flex h-6 max-w-44 min-w-0 flex-shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-pill px-2 text-[0.75rem] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus";
 
 /** The user's own tabs, then the agent's while it browses. The agent's pages never mix into the user's. */
-export default function BrowserTabStrip({ t, tabs, agent, viewingAgent, onSelect, onClose, onNew, onSelectAgent }: BrowserTabStripProps) {
+export default function BrowserTabStrip({
+  t,
+  tabs,
+  agent,
+  viewingAgent,
+  onSelect,
+  onClose,
+  onNew,
+  onSelectAgent,
+  showSetup = false,
+  viewingSetup = false,
+  installingSetup = false,
+  onSelectSetup = () => {},
+}: BrowserTabStripProps) {
   const needsYou = agent.mode === "needs_user";
   const agentName = t("browserAgentTab").replace("{title}", agent.title || hostOf(agent.url) || t("browserAgentWorking"));
   const choose = (event: React.KeyboardEvent, run: () => void) => {
@@ -31,7 +49,7 @@ export default function BrowserTabStrip({ t, tabs, agent, viewingAgent, onSelect
     <div className="flex h-8 w-full flex-shrink-0 items-center gap-1 border-b border-rule bg-surface-base px-1.5">
       <div role="tablist" aria-label={t("browserTabs")} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {tabs.map((tab) => {
-          const selected = !viewingAgent && tab.active;
+          const selected = !viewingAgent && !viewingSetup && tab.active;
           const name = tab.title || hostOf(tab.url) || t("browserNewTab");
           return (
             <div
@@ -67,6 +85,26 @@ export default function BrowserTabStrip({ t, tabs, agent, viewingAgent, onSelect
             </div>
           );
         })}
+        {showSetup && !agent.active && (
+          <div
+            role="tab"
+            aria-selected={viewingSetup}
+            tabIndex={viewingSetup ? 0 : -1}
+            onClick={onSelectSetup}
+            onKeyDown={(event) => choose(event, onSelectSetup)}
+            data-agent-setup-tab
+            className={`${TAB} border border-dashed border-accent/55 text-accent-ink ${
+              viewingSetup ? "bg-surface-canvas" : "hover:bg-surface-raised"
+            }`}
+          >
+            <Icon
+              name={installingSetup ? "circle-notch" : "download-simple"}
+              size={11}
+              className={`flex-shrink-0 ${installingSetup ? "animate-spin" : ""}`}
+            />
+            <span className="truncate">{t("browserSetupTab")}</span>
+          </div>
+        )}
         {agent.active && (
           <div
             role="tab"

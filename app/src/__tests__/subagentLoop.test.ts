@@ -8,6 +8,7 @@ import type { ToolEnvironment } from "../tools/registry";
 import { registerTools, resetRegistry } from "../tools/registry";
 import type { AgentHost } from "../agent/agentLoop";
 import type { AppSettings, Message, SearchStep } from "../types";
+import { BROWSER_NOT_SET_UP_PROMPT } from "../prompts";
 
 /** A parent turn that calls run_subagent, a child turn that answers, then the parent's final answer. */
 const MODEL = "subagent-test-model";
@@ -164,6 +165,14 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     expect(childText).not.toContain("Where is the config?");
     // And it cannot start another child.
     expect(childRequest.tools?.map((tool) => tool.function.name) ?? []).not.toContain("run_subagent");
+  });
+
+  it("tells only the parent where the browser can be set up, since a child never gets browser tools", async () => {
+    const requests = scriptModel([SUBAGENT_CALL, { content: "Found it." }, { content: "Done." }]);
+    await runTurn(SETTINGS, { ...ENVIRONMENT, webMode: "on", browserNotSetUp: true });
+    const systemOf = (index: number) => requests[index].messages.find((message) => message.role === "system")?.content ?? "";
+    expect(systemOf(0)).toContain(BROWSER_NOT_SET_UP_PROMPT);
+    expect(systemOf(1)).not.toContain(BROWSER_NOT_SET_UP_PROMPT);
   });
 
   it("keeps the child's own steps nested under its step", async () => {
