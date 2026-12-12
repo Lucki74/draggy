@@ -88,6 +88,24 @@ describe("the browser driver store", () => {
     expect(api.status).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a status main announces while a read is in flight over that read's older reply", async () => {
+    status = READY;
+    const { store, hook } = await mount();
+    let answer: (status: BrowserDriverStatus) => void = () => {};
+    api.status.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    let reading: Promise<void> = Promise.resolve();
+    act(() => {
+      reading = store.refreshBrowserDriver();
+    });
+    const blocked: BrowserDriverStatus = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true };
+    act(() => sendStatus?.(blocked));
+    await act(async () => {
+      answer(READY);
+      await reading;
+    });
+    expect(hook.result.current.status).toEqual(blocked);
+  });
+
   it("shows the status the main process reports", async () => {
     const { store, hook } = await mount();
     expect(hook.result.current.status).toEqual(MISSING);

@@ -150,7 +150,6 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-get-elements" => get_elements);
     register!(registry, "browser-get-text" => get_text);
     register!(registry, "browser-screenshot" => screenshot);
-    register!(registry, "browser-available" => browser_available);
     register!(registry, "browser-click" => click);
     register!(registry, "browser-type" => type_text);
     register!(registry, "browser-press-key" => press_key);
@@ -1190,6 +1189,10 @@ where
 {
     #[cfg(not(windows))]
     if let Some(reply) = missing_driver(&app.state::<Panes>()) {
+        // A renderer that read a stale Ready still offers the tools, so it hears the status again.
+        if let Some(status) = step_blocked(&app.state::<Panes>(), &reply) {
+            emit(app, "browser-driver:status", json!(status));
+        }
         return reply;
     }
     let since = app.state::<Panes>().agent.borrow().stops();
@@ -1218,8 +1221,7 @@ where
     if let Some(code @ ("driver_not_installed" | "sandbox_blocked")) =
         reply.pointer("/error/code").and_then(Value::as_str)
     {
-        if code == "sandbox_blocked" {
-            let status = sandbox_failed(&app.state::<Panes>());
+        if let Some(status) = step_blocked(&app.state::<Panes>(), &reply) {
             emit(app, "browser-driver:status", json!(status));
         }
         if starting {
@@ -1251,12 +1253,14 @@ async fn unless_closed(
     }
 }
 
-/// The agent's Chrome quit because its sandbox could not start: the browser is off for the rest of the run, and every
-/// reader of the status must hear it.
+/// The status every view must hear when a step found Chrome's sandbox blocked, by its own launch or an earlier one.
+/// The browser stays off until a probe passes.
 #[cfg(not(windows))]
-fn sandbox_failed(panes: &Panes) -> DriverStatus {
-    panes.installer.sandbox_failed_at_launch();
-    panes.installer.status(&panes.data_dir)
+fn step_blocked(panes: &Panes, reply: &Value) -> Option<DriverStatus> {
+    (reply.pointer("/error/code")? == "sandbox_blocked").then(|| {
+        panes.installer.sandbox_failed_at_launch();
+        panes.installer.status(&panes.data_dir)
+    })
 }
 
 /// A step's reply when the agent's Chrome is not set up or cannot start here. It ends the step before the session
@@ -1674,13 +1678,7 @@ pub(crate) fn driver_parts(app: &AppHandle) -> (Arc<ChromeInstaller>, PathBuf) {
     (panes.installer.clone(), panes.data_dir.clone())
 }
 
-/// The agent browser's status, probing the sandbox again while Chrome is not installed.
-pub(crate) async fn checked_driver_status(app: &AppHandle) -> DriverStatus {
-    let (installer, data_dir) = driver_parts(app);
-    installer.checked_status(&data_dir).await
-}
-
-/// Whether the browser tools are offered, read after `checked_driver_status` in the same turn.
+/// Whether the browser tools are offered, read after the turn's checked status.
 pub(crate) fn driver_available(app: &AppHandle) -> bool {
     let panes = app.state::<Panes>();
     matches!(
@@ -1689,16 +1687,9 @@ pub(crate) fn driver_available(app: &AppHandle) -> bool {
     )
 }
 
-async fn browser_available(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let available = matches!(
-        checked_driver_status(&app).await,
-        DriverStatus::Ready { .. }
-    );
-    Ok(json!({ "available": available }))
-}
-
 async fn driver_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!(checked_driver_status(&app).await))
+    let (installer, data_dir) = driver_parts(&app);
+    Ok(json!(installer.checked_status(&data_dir).await))
 }
 
 /// Downloads, checks and unpacks the pinned Chrome for Testing, once the user agreed to it.
@@ -3050,11 +3041,18 @@ mod tests {
         let panes = Panes::new(dir.path());
         assert_eq!(missing_driver(&panes), None);
 
-        let status = json!(sandbox_failed(&panes));
+        assert_eq!(step_blocked(&panes, &json!({ "success": true })), None);
+        let launch = pages::failure("sandbox_blocked", None);
+        let status = json!(step_blocked(&panes, &launch));
         assert_eq!(status["state"], "unavailable");
         assert_eq!(status["reason"], "sandbox");
         assert_eq!(status["installed"], true);
         let reply = missing_driver(&panes).expect("the browser is off for the run");
+        // Later steps end before Chrome starts, and still announce the status to a renderer that missed it.
+        assert_eq!(
+            step_blocked(&panes, &reply),
+            Some(panes.installer.status(&panes.data_dir))
+        );
         // The shared fixture shows this reply's sentence under the failed step in both runtimes.
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../shared/fixtures/tools/browser-steps.json"

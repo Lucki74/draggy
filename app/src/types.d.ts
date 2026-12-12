@@ -1671,9 +1671,8 @@ export interface ExchangeRates {
 /** The sets of tools a sandbox image comes with: Minimal is the developer basics, Standard and Full add more. */
 export type SandboxTierId = "minimal" | "standard" | "full";
 
-/** What the agent's browser tools drive. Windows uses WebView2; macOS and Linux use a pinned Chrome for Testing the
- * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac, or a Linux
- * system where Chrome's sandbox cannot start, which Draggy never runs Chrome without. */
+/** What the agent's browser tools drive: WebView2 on Windows, a downloaded Chrome for Testing on macOS and Linux.
+ * `unavailable` is a machine with no published build, or a Linux system where Chrome's sandbox cannot start. */
 export type BrowserDriverStatus =
   | { state: "ready"; engine: "webview2" | "chrome-for-testing"; version: string | null }
   | ({ state: "missing" } & BrowserDriverSetup)
@@ -2020,7 +2019,6 @@ declare global {
       browserScreenshot: (options?: { mode?: "viewport" | "full" | "element"; ref?: string; marks?: boolean }) => Promise<
         BrowserResult<{ data: string; width: number; height: number; scale?: number; cssWidth?: number; cssHeight?: number; url: string }>
       >;
-      browserAvailable?: () => Promise<{ available: boolean }>;
       browserType: (
         target: number | string,
         text: string,

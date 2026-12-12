@@ -86,6 +86,7 @@ export function browserAbsence(status: BrowserDriverState["status"]): ToolEnviro
 }
 
 let heard: DriverApi | null = null;
+let announced = 0;
 
 export async function refreshBrowserDriver(): Promise<void> {
   const api = window.draggy?.browserDriver;
@@ -93,11 +94,16 @@ export async function refreshBrowserDriver(): Promise<void> {
   if (heard !== api) {
     heard = api;
     // A launch that finds no sandbox turns the browser off, and the tools, the pane and Settings must all hear it.
-    api.onStatus((status) => publish({ status }));
+    api.onStatus((status) => {
+      announced += 1;
+      publish({ status });
+    });
   }
   try {
+    const before = announced;
     const status = await api.status();
-    publish({ status });
+    // An announcement that landed while this read was in flight is newer than its reply.
+    if (announced === before) publish({ status });
     if (status.state === "installing") void follow(api, () => installEnds(api));
   } catch (error) {
     logRendererError("browser-driver", "status failed", error);
