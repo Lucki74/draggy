@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { BUILTIN_TOOLS } from "../../tools/builtin";
+import { IMAGE_TOOLS } from "../../tools/image";
 import { MEMORY_TOOLS } from "../../tools/memory";
 import { registerCommandTools } from "../../tools/commands";
 import { registerFileTools } from "../../tools/files";
@@ -34,6 +35,10 @@ const GROUPS = [
   "git",
   "tasks",
   "research",
+  "ask",
+  "browser",
+  "library",
+  "image",
 ];
 
 const read = (name: string) =>
@@ -44,7 +49,7 @@ const read = (name: string) =>
 const specs = GROUPS.flatMap((group) => read(group).map((entry) => [group, entry] as const));
 
 beforeAll(() => {
-  for (const tools of [PLAN_TOOLS, SKILL_TOOLS, BUILTIN_TOOLS, VIDEO_TOOLS, MEMORY_TOOLS]) registerTools(tools);
+  for (const tools of [PLAN_TOOLS, SKILL_TOOLS, BUILTIN_TOOLS, VIDEO_TOOLS, MEMORY_TOOLS, IMAGE_TOOLS]) registerTools(tools);
   registerFileTools();
   registerGitTools();
   registerCommandTools();

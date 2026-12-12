@@ -313,7 +313,7 @@ pub(crate) async fn check_engine(app: &AppHandle, force: bool, auto: bool) -> Op
     }
 }
 
-async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let engines = Arc::clone(&state.engines);
     // The renderer sends one options object { modelPath, contextSize, ... }; the older positional form is kept.

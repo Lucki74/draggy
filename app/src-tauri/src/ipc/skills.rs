@@ -56,6 +56,18 @@ fn roots(app: &AppHandle, project: Option<PathBuf>) -> Roots {
     }
 }
 
+/// The skill folders and the user's switches, for the agent's skill tools.
+pub(crate) fn agent_roots(
+    app: &AppHandle,
+    project: Option<PathBuf>,
+) -> (Roots, BTreeMap<String, bool>) {
+    let storage = app.state::<AppState>().storage.handle();
+    (
+        roots(app, project),
+        bool_overrides(&stored_overrides(storage.as_deref())),
+    )
+}
+
 /// The switches the user has flipped, by skill id. Anything missing or unreadable keeps its default.
 fn overrides_from(raw: Option<&str>) -> Map<String, Value> {
     match raw.map(serde_json::from_str::<Value>) {

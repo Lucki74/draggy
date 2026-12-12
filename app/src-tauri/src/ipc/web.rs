@@ -46,7 +46,7 @@ static HTTP: OnceLock<Option<ReqwestClient>> = OnceLock::new();
 static PAGE_SOURCE: OnceLock<Option<ReqwestPageSource>> = OnceLock::new();
 static PAGE_CACHE: OnceLock<tokio::sync::Mutex<PageCache>> = OnceLock::new();
 
-fn engine(app: &AppHandle) -> Option<Arc<Engine>> {
+pub(crate) fn engine(app: &AppHandle) -> Option<Arc<Engine>> {
     ENGINE
         .get_or_init(|| {
             let http = ReqwestClient::new().ok()?;
@@ -63,8 +63,13 @@ fn engine(app: &AppHandle) -> Option<Arc<Engine>> {
         .clone()
 }
 
-fn http() -> Option<&'static ReqwestClient> {
+pub(crate) fn http() -> Option<&'static ReqwestClient> {
     HTTP.get_or_init(|| ReqwestClient::new().ok()).as_ref()
+}
+
+/// The page fetcher the window's reads use. A clone shares its connections and cookies.
+pub(crate) fn page_source() -> Option<ReqwestPageSource> {
+    PAGE_SOURCE.get_or_init(ReqwestPageSource::new).clone()
 }
 
 /// `String(value ?? "")`: a string as it is, nothing for a missing or null value, the JSON text otherwise.

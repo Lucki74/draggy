@@ -1,0 +1,412 @@
+//! The tools a turn in the app may call: the shared groups of `draggy-agent-tools`, over the app's own services where
+//! the window uses them too, and the groups only the app has, which reach the user or the app's panes.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::resume::{SearchStep, StepQuestion};
+use draggy_agent_tools::files::FilesGroup;
+use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::memory::{MemoryGroup, StorageChatSearch};
+use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::research::ResearchGroup;
+use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
+use draggy_agent_tools::web::{KeylessSearch, WebGroup};
+use draggy_agent_tools::{
+    EditorFiles, TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
+};
+use draggy_research::ports::SystemClock;
+use draggy_research::store::SqliteResearchStore;
+use draggy_research::types::ResearchPlan;
+use draggy_web::page::PageCache;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+
+use super::RunContext;
+use super::events::EventBody;
+use super::host::AppText;
+use super::prompts::{QuestionItem, UserQuestion, UserReply};
+use crate::AppState;
+
+/// What decides a turn's tools and where they work.
+#[derive(Debug, Clone, Default)]
+pub struct ToolSetup {
+    pub workspace_id: String,
+    /// The project folder of a Code chat; without one there are no file, command or git tools.
+    pub project_root: Option<PathBuf>,
+    /// Web access is on.
+    pub web: bool,
+    /// Nobody is there to answer questions.
+    pub unattended: bool,
+}
+
+/// Pages read by the app's turns, kept across them.
+fn page_cache() -> Arc<Mutex<PageCache>> {
+    static CACHE: OnceLock<Arc<Mutex<PageCache>>> = OnceLock::new();
+    Arc::clone(CACHE.get_or_init(|| Arc::new(Mutex::new(PageCache::new()))))
+}
+
+/// The registry of one turn in the app.
+pub fn app_registry(
+    app: &AppHandle,
+    setup: &ToolSetup,
+    run: &RunContext,
+    text: AppText,
+) -> ToolRegistry {
+    let state = app.state::<AppState>();
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let mut registry = ToolRegistry::new()
+        .with_group(PlanGroup::new())
+        .with_group(AskUserGroup::new(run.clone(), setup.unattended))
+        .with_group(SkillsGroup::new(
+            Box::new(skill_source(app, setup.project_root.clone())),
+            setup.workspace_id.clone(),
+        ));
+    if let Some(storage) = state.storage.handle() {
+        registry = registry.with_group(MemoryGroup::new(
+            Box::new(StorageChatSearch(Arc::clone(&storage))),
+            Some(run.chat_id.clone()),
+        ));
+        if setup.web {
+            let research =
+                ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), SystemClock)
+                    .with_workspace(setup.workspace_id.clone())
+                    .with_chat(run.chat_id.clone())
+                    .with_approver(Arc::new(AppResearchApprover(run.clone())))
+                    .with_prior_search(storage);
+            if let Some(source) = crate::ipc::web::page_source() {
+                let mut web = WebGroup::new(source, runtime.clone())
+                    .with_shared_cache(page_cache())
+                    .with_research(research.web_hook());
+                if let (Some(engine), Some(http)) =
+                    (crate::ipc::web::engine(app), crate::ipc::web::http())
+                {
+                    let version = app.package_info().version.to_string();
+                    web = web.with_search(Arc::new(KeylessSearch::new(
+                        engine,
+                        http.clone(),
+                        version,
+                    )));
+                }
+                registry = registry.with_group(web);
+            }
+            registry = registry.with_group(research);
+        }
+    }
+    if let Some(root) = &setup.project_root {
+        let workspace = WorkspaceContext::new(root.clone(), runtime);
+        let files = AppFiles {
+            app: app.clone(),
+            workspace_id: setup.workspace_id.clone(),
+            chat_id: run.chat_id.clone(),
+        };
+        registry = registry
+            .with_group(FilesGroup::new(workspace.clone()).with_editor(Some(Box::new(files))))
+            .with_group(GitGroup::new(workspace));
+    }
+    registry.with_text(text)
+}
+
+/// The app's skill library, the user's skills and the project's `.draggy/skills`, with the user's switches.
+pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource {
+    let (roots, switches) = crate::ipc::skills::agent_roots(app, project);
+    FsSkillSource::new(roots, switches)
+}
+
+/// Writes through `fs:write`, so an agent's edit gets the undo checkpoint and the change notice a window edit gets.
+struct AppFiles {
+    app: AppHandle,
+    workspace_id: String,
+    chat_id: String,
+}
+
+impl EditorFiles for AppFiles {
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    fn read(&self, path: &Path) -> Result<String, String> {
+        std::fs::read_to_string(path).map_err(|error| error.to_string())
+    }
+
+    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
+        let args = vec![
+            json!(self.workspace_id),
+            json!(path.to_string_lossy()),
+            json!(text),
+            json!(self.chat_id),
+        ];
+        let written =
+            tauri::async_runtime::block_on(crate::ipc::files::fs_write(self.app.clone(), args))
+                .map_err(|error| error.to_string())?;
+        if written["success"] == json!(true) {
+            return Ok(());
+        }
+        Err(written["error"]
+            .as_str()
+            .unwrap_or("The file could not be written.")
+            .to_owned())
+    }
+}
+
+/// Puts a drafted research plan to the user, who may edit it or cancel the run.
+pub struct AppResearchApprover(pub RunContext);
+
+impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
+    fn approve(&self, plan: &ResearchPlan) -> Option<ResearchPlan> {
+        let run = &self.0;
+        let id = format!("{}-plan-{}", run.run_id, plan_number());
+        run.prompts
+            .research_plan(&run.run_id, &id, &run.cancel, || {
+                run.events.emit(EventBody::ResearchPlan {
+                    id: id.clone(),
+                    plan: plan.clone(),
+                });
+            })
+    }
+}
+
+/// A count that keeps plan question ids apart within a run.
+fn plan_number() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+}
+
+const MAX_OPTIONS: usize = 8;
+const MAX_FOLLOW_UPS: usize = 4;
+
+/// `ask_user` of `app/src/tools/plan.ts`: a question card in the timeline, answered in the window.
+pub struct AskUserGroup {
+    specs: Vec<ToolSpec>,
+    run: RunContext,
+    unattended: bool,
+}
+
+impl AskUserGroup {
+    pub fn new(run: RunContext, unattended: bool) -> Self {
+        Self {
+            specs: parse_specs(include_str!("../../../../shared/tools/ask.json")),
+            run,
+            unattended,
+        }
+    }
+}
+
+/// The options of a question: a list, or lines with any bullet or number taken off.
+fn read_options(raw: Option<&Value>) -> Vec<String> {
+    let lines: Vec<String> = match raw {
+        Some(Value::Array(items)) => items.iter().map(js_string).collect(),
+        Some(Value::String(text)) => text.split('\n').map(str::to_owned).collect(),
+        Some(Value::Null) | None => Vec::new(),
+        Some(other) => vec![js_string(other)],
+    };
+    lines
+        .iter()
+        .map(|line| strip_bullet(line).trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .take(MAX_OPTIONS)
+        .collect()
+}
+
+/// `String(value)` for the values a model sends.
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => "null".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// `/^\s*(?:[-*]|\d+[.)])\s*/`
+fn strip_bullet(line: &str) -> &str {
+    let rest = line.trim_start();
+    let after = if let Some(rest) = rest.strip_prefix(['-', '*']) {
+        rest
+    } else {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        match rest[digits..].strip_prefix(['.', ')']) {
+            Some(rest) if digits > 0 => rest,
+            _ => return line,
+        }
+    };
+    after.trim_start()
+}
+
+fn read_item(text: String, options: Option<&Value>, multiple: bool) -> QuestionItem {
+    let options = read_options(options);
+    QuestionItem {
+        multiple: options.len() > 1 && multiple,
+        text,
+        options,
+    }
+}
+
+/// Follow-up questions, sent as a JSON list of `{ question, options, multiple }`.
+fn read_more(raw: Option<&Value>) -> Vec<QuestionItem> {
+    let Some(text) = raw
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+    else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter(|item| item.is_object())
+        .filter_map(|item| {
+            let said = item.get("question").or_else(|| item.get("text"));
+            let text = said.map(js_string).unwrap_or_default().trim().to_owned();
+            (!text.is_empty())
+                .then(|| read_item(text, item.get("options"), item["multiple"] == json!(true)))
+        })
+        .take(MAX_FOLLOW_UPS)
+        .collect()
+}
+
+/// The answer in words: the picks, then anything typed.
+fn said(reply: Option<&UserReply>) -> String {
+    let Some(reply) = reply else {
+        return String::new();
+    };
+    reply
+        .choices
+        .iter()
+        .map(String::as_str)
+        .chain([reply.text.trim()])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+impl ToolGroup for AskUserGroup {
+    fn group(&self) -> &'static str {
+        "ask"
+    }
+
+    fn specs(&self) -> &[ToolSpec] {
+        &self.specs
+    }
+
+    fn run(
+        &mut self,
+        _name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> String {
+        let asked = args.get("question").map(js_string).unwrap_or_default();
+        let asked = asked.trim();
+        if asked.is_empty() || args.get("question").is_some_and(Value::is_null) {
+            return "TOOL RESULT (ask_user): There was no question. Send the question text."
+                .to_owned();
+        }
+        if self.unattended {
+            return "TOOL RESULT (ask_user): No one is there to answer. Choose yourself and say what you assumed."
+                .to_owned();
+        }
+        let question = UserQuestion {
+            id: ctx.new_id(),
+            item: read_item(
+                asked.to_owned(),
+                args.get("options"),
+                args["multiple"] == json!(true),
+            ),
+            more: read_more(args.get("more")),
+        };
+        ctx.steps.push(SearchStep {
+            id: Some(question.id.clone()),
+            kind: "question".to_owned(),
+            content: Some(text.text("questionAsked")),
+            is_complete: Some(false),
+            question: serde_json::to_value(&question)
+                .ok()
+                .and_then(|value| serde_json::from_value::<StepQuestion>(value).ok()),
+            ..SearchStep::default()
+        });
+        let run = &self.run;
+        let reply = run
+            .prompts
+            .question(&run.run_id, &question.id, ctx.cancel, || {
+                run.events.emit(EventBody::Question {
+                    id: question.id.clone(),
+                    question: question.clone(),
+                });
+            });
+        if let Some(step) = ctx
+            .steps
+            .iter_mut()
+            .find(|step| step.id.as_deref() == Some(question.id.as_str()))
+        {
+            step.reply = Some(
+                reply
+                    .as_ref()
+                    .map_or_else(|| json!("cancelled"), |reply| json!(reply)),
+            );
+            step.is_complete = Some(true);
+        }
+        let Some(reply) = reply else {
+            return "TOOL RESULT (ask_user): The user dismissed the question. Carry on with your best judgment, or say what you still need.".to_owned();
+        };
+        if question.more.is_empty() {
+            return format!(
+                "TOOL RESULT (ask_user): The user answered: {}",
+                said(Some(&reply))
+            );
+        }
+        let replies: Vec<Option<&UserReply>> = std::iter::once(Some(&reply))
+            .chain(reply.more.iter().map(Some))
+            .collect();
+        let lines: Vec<String> = std::iter::once(&question.item)
+            .chain(&question.more)
+            .enumerate()
+            .map(|(index, item)| {
+                let answer = said(replies.get(index).copied().flatten());
+                let answer = if answer.is_empty() {
+                    "(no answer)".to_owned()
+                } else {
+                    answer
+                };
+                format!("{}. {} → {answer}", index + 1, item.text)
+            })
+            .collect();
+        format!(
+            "TOOL RESULT (ask_user): The user answered:\n{}",
+            lines.join("\n")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_lose_their_bullets_and_stop_at_eight() {
+        let raw = json!("- Red\n2) Green\n* Blue\n\n10. Ten\nPlain");
+        assert_eq!(
+            read_options(Some(&raw)),
+            ["Red", "Green", "Blue", "Ten", "Plain"]
+        );
+        let many = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        assert_eq!(read_options(Some(&many)).len(), 8);
+        let more = json!(
+            r#"[{"question": "Size?", "options": ["S", "M"], "multiple": true}, {"text": " "}, 3]"#
+        );
+        assert_eq!(
+            read_more(Some(&more)),
+            [QuestionItem {
+                text: "Size?".to_owned(),
+                options: vec!["S".to_owned(), "M".to_owned()],
+                multiple: true
+            }]
+        );
+        assert!(read_more(Some(&json!("not json"))).is_empty());
+    }
+}

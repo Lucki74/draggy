@@ -1120,6 +1120,14 @@ async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     Ok(json!({ "success": true }))
 }
 
+/// Stops what the browser is doing for an agent turn, as the window's stop button does.
+pub(crate) fn abort_agent_action(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = agent_stop(app, Vec::new()).await;
+    });
+}
+
 /// The run that drove the pane is over, so the agent's frame comes off.
 async fn agent_release(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     hide_overlay(&app).await;

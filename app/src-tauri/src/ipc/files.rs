@@ -648,7 +648,7 @@ fn reveal_now(
     Ok(json!({ "success": true }))
 }
 
-async fn fs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn fs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = arg_text(args.first());
     let target = arg_text(args.get(1));
     let contents = arg_text(args.get(2));
