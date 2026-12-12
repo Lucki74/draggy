@@ -1925,13 +1925,26 @@ fn the_answer_is_shown_in_the_timeline_either_way() {
 
     let approvals = approval_steps(&result);
     assert_eq!(approvals.len(), 1);
-    assert_eq!(approvals[0].extra.get("answer"), Some(&json!("no")));
+    assert_eq!(approvals[0].answer.as_deref(), Some("no"));
     assert_eq!(
-        approvals[0]
-            .extra
-            .get("approval")
-            .and_then(|a| a.get("tool")),
-        Some(&json!("search_web"))
+        approvals[0].approval.as_ref().map(|a| a.tool.as_str()),
+        Some("search_web")
+    );
+}
+
+#[test]
+fn a_refused_call_from_this_turn_is_recapped_when_the_reply_resumes() {
+    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+    harness.host.answers.push_back(Some(ApprovalAnswer::No));
+    let result = run_ok(
+        &mut harness,
+        &guarded_request(PermissionMode::Ask, Vec::new()),
+    );
+
+    let resume = draggy_agent::resume::build_resume_message(&result.steps).unwrap_or_default();
+    assert!(
+        resume.contains("Approval to use search_web was not given"),
+        "{resume}"
     );
 }
 
@@ -2005,8 +2018,8 @@ fn plan_mode_refuses_in_plan_mode_without_asking_anyone() {
     assert_eq!(
         approval_steps(&result)
             .first()
-            .and_then(|s| s.extra.get("answer")),
-        Some(&json!("no"))
+            .and_then(|step| step.answer.as_deref()),
+        Some("no")
     );
     assert!(
         last_tool_text(&h.model.requests[1])
@@ -3089,7 +3102,7 @@ fn with_create_file(h: &mut Harness) {
                 open.is_complete = Some(true);
                 open.filename = Some(filename.clone());
                 open.filepath = Some(format!("C:/out/{filename}"));
-                open.extra.insert("fileContent".to_string(), json!(content));
+                open.file_content = Some(content);
             }
             "File created.".to_string()
         }),
@@ -3141,9 +3154,8 @@ fn a_file_being_written_emits_an_in_progress_step_and_finalises_it_on_completion
         Some("report.docx".to_string())
     );
     assert_eq!(
-        open.as_ref()
-            .and_then(|s| s.extra.get("fileContent").cloned()),
-        Some(json!("# Part 1"))
+        open.as_ref().and_then(|step| step.file_content.clone()),
+        Some("# Part 1".to_string())
     );
 
     let files: Vec<&SearchStep> = result
@@ -3155,8 +3167,8 @@ fn a_file_being_written_emits_an_in_progress_step_and_finalises_it_on_completion
     assert_eq!(files[0].is_complete, Some(true));
     assert_eq!(files[0].filepath.as_deref(), Some("C:/out/report.docx"));
     assert_eq!(
-        files[0].extra.get("fileContent"),
-        Some(&json!("# Part 1\n\nBody content"))
+        files[0].file_content.as_deref(),
+        Some("# Part 1\n\nBody content")
     );
 }
 
