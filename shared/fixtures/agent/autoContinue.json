@@ -1,0 +1,91 @@
+{
+  "area": "agent",
+  "description": "Whether a reply the window cut off continues in a bigger window (auto_continue.rs).",
+  "cases": [
+    {
+      "name": "no cut reply does not continue",
+      "input": {
+        "next": 16384
+      },
+      "expected": null
+    },
+    {
+      "name": "a reply that cannot grow stays cut",
+      "input": {
+        "cut": {
+          "loaded": 8192,
+          "modelMax": 8192,
+          "used": 8100,
+          "canGrow": false
+        },
+        "next": 16384
+      },
+      "expected": null
+    },
+    {
+      "name": "no bigger window stays cut",
+      "input": {
+        "cut": {
+          "loaded": 8192,
+          "modelMax": null,
+          "used": 8100,
+          "canGrow": true
+        },
+        "next": null
+      },
+      "expected": null
+    },
+    {
+      "name": "a window no bigger than the loaded one stays cut",
+      "input": {
+        "cut": {
+          "loaded": 8192,
+          "modelMax": 32768,
+          "used": 8100,
+          "canGrow": true
+        },
+        "next": 8192
+      },
+      "expected": null
+    },
+    {
+      "name": "a smaller window stays cut",
+      "input": {
+        "cut": {
+          "loaded": 16384,
+          "modelMax": 32768,
+          "used": 8100,
+          "canGrow": true
+        },
+        "next": 8192
+      },
+      "expected": null
+    },
+    {
+      "name": "a bigger window continues there",
+      "input": {
+        "cut": {
+          "loaded": 8192,
+          "modelMax": 32768,
+          "used": 8100,
+          "canGrow": true
+        },
+        "next": 16384
+      },
+      "expected": 16384
+    },
+    {
+      "name": "an unknown model maximum still continues",
+      "input": {
+        "cut": {
+          "loaded": 4096,
+          "modelMax": null,
+          "used": 4000,
+          "canGrow": true
+        },
+        "next": 8192
+      },
+      "expected": 8192
+    }
+  ]
+}

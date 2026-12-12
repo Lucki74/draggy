@@ -2,7 +2,7 @@
 //! Implements ACP protocol version 1, as `schema/v1` of github.com/agentclientprotocol/agent-client-protocol defines it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path};
@@ -599,10 +599,11 @@ fn send_notices(peer: &Peer, slot: &Slot) -> io::Result<()> {
     Ok(())
 }
 
-/// The tool call in flight, shared by the updates and the permission requests of one turn.
+/// The tool calls in flight, shared by the updates and the permission requests of one turn.
+/// Parallel read-only calls emit every `tool_call` before their results, so ids queue FIFO.
 #[derive(Default)]
 struct Current {
-    id: RefCell<String>,
+    ids: RefCell<VecDeque<String>>,
     denied: Cell<bool>,
 }
 
@@ -627,7 +628,7 @@ impl Updates {
             "call_{}",
             self.slot.calls.fetch_add(1, Ordering::Relaxed) + 1
         );
-        self.current.id.replace(id.clone());
+        self.current.ids.borrow_mut().push_back(id.clone());
         self.current.denied.set(false);
         let kind = match self.tool(name).map(|tool| tool.annotations) {
             Some(flags) if flags.executes => "execute",
@@ -679,12 +680,12 @@ impl Report for Updates {
             }
             Event::PermissionRequest { .. } => json!({
                 "sessionUpdate": "tool_call_update",
-                "toolCallId": *self.current.id.borrow(),
+                "toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default(),
                 "status": "in_progress",
             }),
             Event::ToolResult { output, failed } => json!({
                 "sessionUpdate": "tool_call_update",
-                "toolCallId": *self.current.id.borrow(),
+                "toolCallId": self.current.ids.borrow_mut().pop_front().unwrap_or_default(),
                 "status": if *failed || self.current.denied.get() { "failed" } else { "completed" },
                 "content": [{"type": "content", "content": {"type": "text", "text": output}}],
             }),
@@ -729,7 +730,7 @@ impl Asker for Permissions {
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
         let params = json!({
             "sessionId": self.editor.session,
-            "toolCall": {"toolCallId": *self.current.id.borrow()},
+            "toolCall": {"toolCallId": self.current.ids.borrow().back().cloned().unwrap_or_default()},
             "options": options,
         });
         let answer =

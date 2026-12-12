@@ -1,0 +1,254 @@
+{
+  "area": "agent",
+  "description": "Sorting a turn's failure and which kinds get a quiet retry (retry.rs). The TypeScript reference is classifyTurnError and isTransient in turnHistory.ts.",
+  "cases": [
+    {
+      "name": "a budget stop",
+      "input": {
+        "op": "classify",
+        "text": "Budget reached: this month's spending limit is used up"
+      },
+      "expected": "budget"
+    },
+    {
+      "name": "out of memory",
+      "input": {
+        "op": "classify",
+        "text": "CUDA error: out of memory"
+      },
+      "expected": "memory"
+    },
+    {
+      "name": "failed to allocate",
+      "input": {
+        "op": "classify",
+        "text": "ggml: failed to allocate buffer"
+      },
+      "expected": "memory"
+    },
+    {
+      "name": "a Vulkan device allocation",
+      "input": {
+        "op": "classify",
+        "text": "vk::OutOfDeviceMemory"
+      },
+      "expected": "memory"
+    },
+    {
+      "name": "the context article slug",
+      "input": {
+        "op": "classify",
+        "text": "see /help/context-too-long"
+      },
+      "expected": "context"
+    },
+    {
+      "name": "a context length message",
+      "input": {
+        "op": "classify",
+        "text": "This model's maximum context length is 8192 tokens"
+      },
+      "expected": "context"
+    },
+    {
+      "name": "too many tokens",
+      "input": {
+        "op": "classify",
+        "text": "Too Many Tokens in the prompt"
+      },
+      "expected": "context"
+    },
+    {
+      "name": "a 429",
+      "input": {
+        "op": "classify",
+        "text": "HTTP 429 from provider"
+      },
+      "expected": "rate-limit"
+    },
+    {
+      "name": "429 inside a number is not a rate limit",
+      "input": {
+        "op": "classify",
+        "text": "request id 14290 failed"
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "rate limit with a space",
+      "input": {
+        "op": "classify",
+        "text": "Rate limit exceeded"
+      },
+      "expected": "rate-limit"
+    },
+    {
+      "name": "ratelimit joined",
+      "input": {
+        "op": "classify",
+        "text": "RATELIMIT"
+      },
+      "expected": "rate-limit"
+    },
+    {
+      "name": "overloaded",
+      "input": {
+        "op": "classify",
+        "text": "Anthropic is overloaded"
+      },
+      "expected": "rate-limit"
+    },
+    {
+      "name": "a 529",
+      "input": {
+        "op": "classify",
+        "text": "status 529"
+      },
+      "expected": "rate-limit"
+    },
+    {
+      "name": "a reset connection",
+      "input": {
+        "op": "classify",
+        "text": "read ECONNRESET"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "fetch failed",
+      "input": {
+        "op": "classify",
+        "text": "TypeError: fetch failed"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "a 503",
+      "input": {
+        "op": "classify",
+        "text": "upstream returned 503 Service Unavailable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "503 inside a word is not network",
+      "input": {
+        "op": "classify",
+        "text": "error x5034"
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "an unreachable provider",
+      "input": {
+        "op": "classify",
+        "text": "provider-unreachable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "the engine crashed",
+      "input": {
+        "op": "classify",
+        "text": "The engine crashed while loading"
+      },
+      "expected": "engine"
+    },
+    {
+      "name": "the server is not running",
+      "input": {
+        "op": "classify",
+        "text": "llama-server is not running"
+      },
+      "expected": "engine"
+    },
+    {
+      "name": "an unknown failure",
+      "input": {
+        "op": "classify",
+        "text": "Something odd happened"
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "a budget word later is not a budget stop",
+      "input": {
+        "op": "classify",
+        "text": "error: Budget reached"
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "memory wins over context",
+      "input": {
+        "op": "classify",
+        "text": "out of memory while growing the context window"
+      },
+      "expected": "memory"
+    },
+    {
+      "name": "network wins over engine",
+      "input": {
+        "op": "classify",
+        "text": "network unreachable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "budget is not retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "budget"
+      },
+      "expected": false
+    },
+    {
+      "name": "memory is not retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "memory"
+      },
+      "expected": false
+    },
+    {
+      "name": "context is not retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "context"
+      },
+      "expected": false
+    },
+    {
+      "name": "rate-limit is retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "rate-limit"
+      },
+      "expected": true
+    },
+    {
+      "name": "network is retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "network"
+      },
+      "expected": true
+    },
+    {
+      "name": "engine is retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "engine"
+      },
+      "expected": true
+    },
+    {
+      "name": "unknown is not retried quietly",
+      "input": {
+        "op": "isTransient",
+        "kind": "unknown"
+      },
+      "expected": false
+    }
+  ]
+}

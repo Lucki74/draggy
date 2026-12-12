@@ -39,6 +39,22 @@ interface FixturePass {
   counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
   error?: string;
   abortAfterChunks?: number;
+  /** The engine refuses a request with a grammar; the pass is served to the retry without one. */
+  refuseGrammar?: boolean;
+  /** The engine refuses the request as too long with this body, and the pass is used up. */
+  overflow?: string;
+}
+
+/** The built-in engine's window as a case sets it up. */
+interface FixtureEngine {
+  /** The window the engine runs at before the turn. */
+  loaded?: number;
+  /** A start above this many tokens runs out of memory. */
+  memoryLimit?: number;
+  /** An engine left running keeps this window, whatever a start asks for. */
+  serves?: number;
+  /** The engine's tokenizer counts this many characters a token; without it the tokenizer is not there. */
+  charsPerToken?: number;
 }
 
 /** The server-sent events of one pass, one adapted chunk each, so a chunk count means the same on both sides. */
@@ -107,7 +123,7 @@ function wireMessage(message: Json): Json {
 }
 
 /** What a request carried, past the system prompt that `prompts.json` already pins. */
-function requestShape(body: Json): Json {
+function requestShape(body: Json, windowDetails: boolean): Json {
   const messages = body.messages as Json[];
   const tools = body.tools as { function: { name: string } }[] | undefined;
   return {
@@ -115,6 +131,7 @@ function requestShape(body: Json): Json {
     tools: tools ? tools.map((tool) => tool.function.name) : null,
     think: (body.think as boolean | undefined) ?? null,
     messages: messages.filter((message) => message.role !== "system").map(wireMessage),
+    ...(windowDetails ? { numCtx: (body.options as Json).num_ctx, grammar: typeof body.grammar === "string" } : {}),
   };
 }
 
@@ -154,7 +171,11 @@ export async function driveTurn(input: Json): Promise<Json> {
   const slow = Boolean(profile.slow);
   const model = (input.model as string | undefined) ?? (slow ? "@c1/slow-model" : "test-model");
   const maxContext = (profile.maxContext as number | undefined) ?? 32768;
-  const fixedContext = (profile.fixedContext as number | undefined) ?? 4096;
+  // A null fixed window leaves it on automatic.
+  const fixedContext = "fixedContext" in profile ? (profile.fixedContext as number | null) : 4096;
+  const engine = (input.engine ?? {}) as FixtureEngine;
+  let loaded = engine.loaded ?? fixedContext ?? 4096;
+  const windowDetails = Boolean(input.windowDetails);
   const capabilities = capabilitiesOf(profile);
   const passes = (input.passes ?? []) as FixturePass[];
   const repairs = [...((input.repairs ?? []) as string[])];
@@ -167,6 +188,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const approvals: Json[] = [];
   const grants: Json[] = [];
   const requests: Json[] = [];
+  let outOfContextInfo: unknown = null;
 
   vi.spyOn(Date.prototype, "toLocaleDateString").mockReturnValue(String(input.date));
   vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(String(input.now));
@@ -178,9 +200,14 @@ export async function driveTurn(input: Json): Promise<Json> {
   vi.stubGlobal("window", {
     draggy: {
       gguf: {
-        status: async () => ({ running: true, model, contextSize: fixedContext }),
+        status: async () => ({ running: true, model, contextSize: loaded }),
         listModels: async () => (capabilities === null ? [] : [{ filename: model, contextLength: maxContext, capabilities }]),
-        start: async () => ({ success: true }),
+        start: async ({ contextSize }: { contextSize: number }) => {
+          if (contextSize === loaded) return { success: true, alreadyRunning: true, contextSize };
+          if (engine.memoryLimit !== undefined && contextSize > engine.memoryLimit) return { success: false, error: "out of memory" };
+          loaded = engine.serves ?? contextSize;
+          return { success: true, contextSize: loaded };
+        },
       },
       ...(instanceId
         ? {
@@ -196,8 +223,12 @@ export async function driveTurn(input: Json): Promise<Json> {
 
   let passIndex = 0;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    // The engine's tokenizer is not there, so both loops size the wire by the same fallback ratio.
-    if (url === "draggy-ai://tokenize") return new Response("", { status: 404 });
+    // Without a tokenizer both loops size the wire by the same fallback ratio.
+    if (url === "draggy-ai://tokenize") {
+      if (engine.charsPerToken === undefined) return new Response("", { status: 404 });
+      const { content } = JSON.parse(String(init?.body)) as { content: string };
+      return new Response(JSON.stringify({ tokens: new Array(Math.ceil(content.length / engine.charsPerToken)).fill(0) }), { status: 200 });
+    }
     if (url !== "draggy-ai://chat") throw new Error(`unexpected fetch to ${url}`);
     const body = JSON.parse(String(init?.body)) as Json;
     if (body.response_format) {
@@ -205,9 +236,12 @@ export async function driveTurn(input: Json): Promise<Json> {
       if (reply === undefined) throw new Error("the fixture has no repair reply left");
       return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { status: 200 });
     }
-    requests.push(requestShape(body));
-    const pass = passes[passIndex++];
-    if (!pass) throw new Error(`the fixture has no pass ${passIndex}`);
+    requests.push(requestShape(body, windowDetails));
+    const pass = passes[passIndex];
+    if (!pass) throw new Error(`the fixture has no pass ${passIndex + 1}`);
+    if (pass.refuseGrammar && typeof body.grammar === "string") return new Response("failed to parse grammar", { status: 400 });
+    passIndex += 1;
+    if (pass.overflow !== undefined) return new Response(pass.overflow, { status: 400 });
     return new Response(passBody(pass, () => controller.abort()), { status: 200 });
   });
 
@@ -243,8 +277,9 @@ export async function driveTurn(input: Json): Promise<Json> {
       if (JSON.stringify(last) !== JSON.stringify(shape)) events.push(shape);
     },
     onSteps: () => {},
-    onOutOfContext: (outOfContext) => {
+    onOutOfContext: (outOfContext, info) => {
       events.push({ type: "outOfContext", value: outOfContext });
+      outOfContextInfo = info ?? null;
     },
     onMetrics: (metrics) => {
       events.push({ type: "metrics", promptTokens: metrics?.promptTokens ?? null, responseTokens: metrics?.responseTokens ?? null });
@@ -274,7 +309,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     modelName: model,
     ...settingsInput,
     fixedContextSize: fixedContext,
-    constrainedToolCalls: false,
+    constrainedToolCalls: settingsInput.constrainedToolCalls === true,
     memoryEnabled: false,
   };
   const environment = { webMode: "on", codeExecution: false, libraryReady: false, hasSkills: false, ...((input.environment ?? {}) as Json) };
@@ -309,6 +344,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         toolRuns,
         approvals,
         grants,
+        ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
       }),
       events,
     };

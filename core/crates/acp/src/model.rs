@@ -514,6 +514,7 @@ mod tests {
             tools: Some(Vec::new()),
             think: None,
             thinking_level: None,
+            grammar: None,
         };
         let sampling = Sampling {
             max_tokens: Some(64),

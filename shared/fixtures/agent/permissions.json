@@ -1618,6 +1618,810 @@
         "decision": "deny",
         "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
       }
+    },
+    {
+      "name": "a server's read-only claim does not skip the question in ask mode",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "mcp_search",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
+    },
+    {
+      "name": "a server's read-only claim is asked about in plan mode",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "mcp_search",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The server says this tool only reads, so the user confirms it first."
+      }
+    },
+    {
+      "name": "a server tool that writes is refused in plan mode",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "mcp_write",
+        "annotations": {
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+      }
+    },
+    {
+      "name": "a server's read-only claim runs in auto mode",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "mcp_search",
+        "annotations": {
+          "readOnly": true,
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This workspace runs tools without asking."
+      }
+    },
+    {
+      "name": "a host fallback command asks despite an earlier always",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test",
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ],
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "a host fallback still lets a read-only tool run",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "a.txt",
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This tool only reads."
+      }
+    },
+    {
+      "name": "an allow rule for a tool skips the question",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "write_file",
+        "target": "a.txt",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "tool",
+            "value": "write_file"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The user allows this in the Permissions settings."
+      }
+    },
+    {
+      "name": "an allow rule for a folder covers a write inside it",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "write_file",
+        "target": "/home/me/project/src/a.ts",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "path",
+            "value": "/home/me/project/**"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The user allows this in the Permissions settings."
+      }
+    },
+    {
+      "name": "an allow rule for a folder does not cover a command",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "touch /home/me/project/a",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "path",
+            "value": "/home/me/project"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "an allow rule for a site covers its subdomains",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "fetch_url",
+        "annotations": {
+          "openWorld": true
+        },
+        "target": "https://docs.example.com/page",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "site",
+            "value": "example.com"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The user allows this in the Permissions settings."
+      }
+    },
+    {
+      "name": "an allow rule for a command covers that command with more words",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test --watch",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The user has already allowed this command."
+      }
+    },
+    {
+      "name": "an allow rule for a command does not cover a command chained after it",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "npm test && npm publish",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "a never allow rule wins over an allow rule",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "write_file",
+        "target": "a.txt",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "tool",
+            "value": "write_file"
+          },
+          {
+            "id": "r2",
+            "effect": "deny",
+            "kind": "tool",
+            "value": "write_file"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "an allow rule does not lift plan mode",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "write_file",
+        "target": "a.txt",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "tool",
+            "value": "write_file"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+      }
+    },
+    {
+      "name": "an empty allow rule allows nothing",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "write_file",
+        "target": "a.txt",
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "allow",
+            "kind": "tool",
+            "value": "  "
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
+    },
+    {
+      "name": "a command that only reads runs inside the sandbox without asking",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "ls -la"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This command only reads, inside the sandbox."
+      }
+    },
+    {
+      "name": "a command that only reads still asks outside the sandbox",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "outsideSandbox": true
+        },
+        "target": "ls -la"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "a command that reads a credential file asks",
+      "input": {
+        "op": "decide",
+        "mode": "acceptEdits",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "cat .env"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "reads only: ls -la",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "ls -la"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: cat README.md",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat README.md"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: cat .env",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat .env"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat .env.local",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat .env.local"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat src/*.ts",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat src/*.ts"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: head -n 5 a.txt | wc -l",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "head -n 5 a.txt | wc -l"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git status",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git status"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git log --oneline",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git log --oneline"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git commit -m x",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git commit -m x"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git branch",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git branch"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git branch -a",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git branch -a"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git branch new-feature",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git branch new-feature"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git remote -v",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git remote -v"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git remote add origin https://example.com/r.git",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git remote add origin https://example.com/r.git"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git remote show origin",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git remote show origin"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: git diff --output=patch.txt",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git diff --output=patch.txt"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git diff --ext-diff",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git diff --ext-diff"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git -C sub status",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git -C sub status"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: git",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "git"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: grep -rn foo .",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep -rn foo ."
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: grep -n foo a.txt",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep -n foo a.txt"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: grep -iR foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep -iR foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: grep --directories=recurse foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep --directories=recurse foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: rg foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "rg foo"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: rg --hidden foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "rg --hidden foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: rg -uu foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "rg -uu foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: rg --no-ignore-vcs foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "rg --no-ignore-vcs foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: find . -name x",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "find . -name x"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: find . -delete",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "find . -delete"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: find . -EXEC rm {} +",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "find . -EXEC rm {} +"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: sort -o out.txt in.txt",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "sort -o out.txt in.txt"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: sort --output=x in.txt",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "sort --output=x in.txt"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: sort -no out in",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "sort -no out in"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: sort -n file",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "sort -n file"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: npm test",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "npm test"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: ls && rm -rf build",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "ls && rm -rf build"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat ~/.ssh/config",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat ~/.ssh/config"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat 'id_ed25519.pub'",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat 'id_ed25519.pub'"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: ls \"server.PEM\"",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "ls \"server.PEM\""
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: tail --file=.npmrc",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "tail --file=.npmrc"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cd src",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cd src"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: echo hi > out.txt",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "echo hi > out.txt"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: wc -l $(rm x)",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "wc -l $(rm x)"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: an empty line",
+      "input": {
+        "op": "commandReadOnly",
+        "command": ""
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: findstr /S foo *.txt in cmd",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "findstr /S foo *.txt",
+        "shell": "cmd"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: type secrets\\.aws\\config in cmd",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "type secrets\\.aws\\config",
+        "shell": "cmd"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: dir in cmd",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "dir",
+        "shell": "cmd"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: Get-Content .env in powershell",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "Get-Content .env",
+        "shell": "powershell"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: Get-ChildItem -Recurse in powershell",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "Get-ChildItem -Recurse",
+        "shell": "powershell"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: grep -Rr foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep -Rr foo"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: grep -RR foo",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep -RR foo"
+      },
+      "expected": true
+    },
+    {
+      "name": "reads only: ls ~/.Docker",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "ls ~/.Docker"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat credentials",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat credentials"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: cat my.keystore",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat my.keystore"
+      },
+      "expected": false
+    },
+    {
+      "name": "reads only: no command",
+      "input": {
+        "op": "commandReadOnly",
+        "command": null
+      },
+      "expected": false
     }
   ]
 }

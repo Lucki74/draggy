@@ -1,8 +1,8 @@
 //! One session of `draggy acp`: the provider, the tools and the folder, and each prompt's turn, its stop signals and
 //! how it ended.
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -289,7 +289,7 @@ impl Session {
             .filter(|tool| tool.annotations.executes)
             .map(|tool| tool.name().to_owned())
             .collect();
-        let failed = Rc::new(Cell::new(false));
+        let failed = Rc::new(RefCell::new(VecDeque::new()));
         let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
         let place = if self.vm.is_some() {
             "in the sandbox VM, which sees only the project folder"
@@ -427,6 +427,8 @@ fn turn_request(
             loop_limit: options.max_turns,
             max_context: None,
             fixed_context: None,
+            constrained_tool_calls: true,
+            colibri: false,
         },
         workspace_id: "cli".to_owned(),
         settings: PromptSettings {

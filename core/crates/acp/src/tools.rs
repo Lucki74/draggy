@@ -1,10 +1,12 @@
 //! The tools a headless run offers: the file tools, `run_command` and read-only git, over `draggy-tools`.
 //! Names, descriptions and schemas come from `shared/tools/cli.json`, which a vitest test holds to the app's.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
@@ -96,7 +98,7 @@ pub fn catalog() -> Vec<Tool> {
                     open_world: flags.open_world,
                     sandboxed: flags.sandboxed,
                     executes: flags.executes,
-                    outside_sandbox: false,
+                    ..ToolAnnotations::default()
                 },
                 definition: spec.definition,
                 run: *run,
@@ -137,10 +139,11 @@ pub fn choose(list: &str) -> Result<Vec<String>, String> {
 }
 
 /// The folders a workspace id may reach: always the one project folder.
-type Roots = Box<dyn Fn(&str) -> Vec<PathBuf>>;
+type Roots = Box<dyn Fn(&str) -> Vec<PathBuf> + Send + Sync>;
 
-/// Text files as an editor holds them, unsaved changes included. Paths are absolute and already checked.
-pub trait EditorFiles {
+/// Text files as an editor holds them, unsaved changes included. Paths are absolute and already checked. Shared by
+/// read-only calls that run at once.
+pub trait EditorFiles: Send + Sync {
     fn can_read(&self) -> bool;
     fn can_write(&self) -> bool;
     fn read(&self, path: &Path) -> Result<String, String>;
@@ -219,16 +222,40 @@ impl Workspace {
 pub struct CliTools {
     offered: Vec<Tool>,
     workspace: Workspace,
-    /// Whether the last call failed, read with its result.
-    failed: Rc<Cell<bool>>,
+    /// Whether each call failed, in the order the calls ran; each result takes the oldest.
+    failed: Rc<RefCell<VecDeque<bool>>>,
 }
 
 impl CliTools {
-    pub fn new(offered: Vec<Tool>, workspace: Workspace, failed: Rc<Cell<bool>>) -> Self {
+    pub fn new(
+        offered: Vec<Tool>,
+        workspace: Workspace,
+        failed: Rc<RefCell<VecDeque<bool>>>,
+    ) -> Self {
         Self {
             offered,
             workspace,
             failed,
+        }
+    }
+}
+
+/// Runs one offered tool. A name that is not offered fails with the list of names that are.
+fn call(
+    offered: &[Tool],
+    workspace: &Workspace,
+    name: &str,
+    args: &Value,
+    cancel: &CancelSignal,
+) -> Result<String, String> {
+    match offered.iter().find(|tool| tool.name() == name) {
+        Some(tool) => (tool.run)(workspace, args, cancel),
+        None => {
+            let names: Vec<&str> = offered.iter().map(Tool::name).collect();
+            Err(format!(
+                "TOOL ERROR: There is no tool called \"{name}\". Available tools: {}.",
+                names.join(", ")
+            ))
         }
     }
 }
@@ -244,18 +271,57 @@ impl ToolRuntime for CliTools {
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
-        let result = match self.offered.iter().find(|tool| tool.name() == name) {
-            Some(tool) => (tool.run)(&self.workspace, args, ctx.cancel),
-            None => {
-                let names: Vec<&str> = self.offered.iter().map(Tool::name).collect();
-                Err(format!(
-                    "TOOL ERROR: There is no tool called \"{name}\". Available tools: {}.",
-                    names.join(", ")
-                ))
-            }
-        };
-        self.failed.set(result.is_err());
+        let result = call(&self.offered, &self.workspace, name, args, ctx.cancel);
+        self.failed.borrow_mut().push_back(result.is_err());
         result.unwrap_or_else(|failure| failure)
+    }
+
+    /// Threads take the next call in order until none is left or the turn is stopped, so the calls that started are
+    /// always the first ones.
+    fn run_parallel(
+        &mut self,
+        calls: &[(&str, &Value)],
+        limit: usize,
+        ctx: &mut ToolContext<'_>,
+    ) -> Vec<Option<String>> {
+        let (offered, workspace, cancel) = (&self.offered, &self.workspace, ctx.cancel);
+        let next = AtomicUsize::new(0);
+        let mut slots: Vec<Option<Result<String, String>>> = vec![None; calls.len()];
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..limit.max(1).min(calls.len()))
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        while !cancel.is_aborted() {
+                            let index = next.fetch_add(1, Ordering::SeqCst);
+                            let Some((name, args)) = calls.get(index) else {
+                                break;
+                            };
+                            done.push((index, call(offered, workspace, name, args, cancel)));
+                        }
+                        done
+                    })
+                })
+                .collect();
+            for worker in workers {
+                let done = worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                for (index, result) in done {
+                    slots[index] = Some(result);
+                }
+            }
+        });
+        let mut failed = self.failed.borrow_mut();
+        slots
+            .into_iter()
+            .map(|slot| {
+                slot.map(|result| {
+                    failed.push_back(result.is_err());
+                    result.unwrap_or_else(|failure| failure)
+                })
+            })
+            .collect()
     }
 }
 
@@ -676,6 +742,74 @@ mod tests {
         assert!(!find("edit_file").annotations.read_only);
         assert!(find("run_command").annotations.executes);
         assert!(find("git_diff").annotations.read_only);
+    }
+
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST_AT_ONCE: AtomicUsize = AtomicUsize::new(0);
+
+    /// Waits long enough for its neighbours to start, and fails when asked to.
+    fn slow(_: &Workspace, args: &Value, _: &CancelSignal) -> Result<String, String> {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST_AT_ONCE.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(30));
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        let number = args["n"].as_u64().unwrap_or_default();
+        if args["fail"] == true {
+            Err(format!("failed {number}"))
+        } else {
+            Ok(format!("read {number}"))
+        }
+    }
+
+    struct Ids(u32);
+
+    impl draggy_agent::agent_loop::IdSource for Ids {
+        fn next_id(&mut self) -> String {
+            self.0 += 1;
+            self.0.to_string()
+        }
+    }
+
+    #[test]
+    fn parallel_calls_come_back_in_order_with_their_own_failures() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let workspace = Workspace::new(std::env::temp_dir(), Vec::new(), runtime.handle().clone());
+        let mut definition = catalog().remove(0).definition;
+        definition.function.name = "slow".to_owned();
+        let tool = Tool {
+            definition,
+            annotations: ToolAnnotations::default(),
+            run: slow,
+        };
+        let failed = Rc::new(RefCell::new(VecDeque::new()));
+        let mut tools = CliTools::new(vec![tool], workspace, Rc::clone(&failed));
+        let args: Vec<Value> = (0..6)
+            .map(|number| serde_json::json!({"n": number, "fail": number % 3 == 1}))
+            .collect();
+        let calls: Vec<(&str, &Value)> = args.iter().map(|args| ("slow", args)).collect();
+        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+
+        let results = tools.run_parallel(&calls, 2, &mut ctx);
+
+        assert_eq!(
+            results,
+            [
+                "read 0", "failed 1", "read 2", "read 3", "failed 4", "read 5"
+            ]
+            .map(|text| Some(text.to_owned()))
+        );
+        assert_eq!(MOST_AT_ONCE.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            failed.borrow().iter().copied().collect::<Vec<_>>(),
+            [false, true, false, false, true, false]
+        );
     }
 
     #[test]
