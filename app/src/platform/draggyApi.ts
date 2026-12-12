@@ -314,6 +314,14 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     chats: {
       folder: (chatId, open) => ipc.invoke("chats:folder", chatId, open === true),
+      patchMeta: (chatId, patch) => ipc.invoke("chats:patch-meta", chatId, patch),
+      create: (chat) => ipc.invoke("chats:create", chat),
+      fork: (request) => ipc.invoke("chats:fork", request),
+      appendMessage: (request) => ipc.invoke("chats:append-message", request),
+      dismissNotice: (chatId, messageId) => ipc.invoke("chats:dismiss-notice", chatId, messageId),
+      loadQueues: () => ipc.invoke("chats:queues-load"),
+      importQueues: (queues) => ipc.invoke("chats:queues-import", queues),
+      onState: (callback) => subscribe("chats:state", callback),
     },
     hooks: {
       run: (workspaceId, runId, command, options) =>

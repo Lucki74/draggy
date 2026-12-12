@@ -1,6 +1,6 @@
 {
   "area": "storage",
-  "description": "Chat state the user sets (pin, model choice, summary, transcript view) through the renderer's save payload, the storage crate and a restart, the import of build 18's localStorage chats, and databases shared with build 18 and older main. `session` and `localStorage` are what the vitest runner turns into the payloads in the ops.",
+  "description": "Chat state the user sets (pin, model choice, summary, transcript view) through the renderer's save payload, the storage crate and a restart, the import of build 18's localStorage chats, databases shared with build 18 and older main, field-level meta patches and queued messages. `session` and `localStorage` are what the vitest runner turns into the payloads in the ops.",
   "cases": [
     {
       "name": "a chat keeps its pin, model choice, summary and view through a save and a restart",
@@ -539,6 +539,381 @@
             "messages": []
           }
         ]
+      ]
+    },
+    {
+      "name": "a meta patch writes only the fields it names and keeps the transcript, summary and time through a restart",
+      "input": {
+        "ops": [
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "meta",
+                "title": "Draft",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "isOutOfContext": false,
+                "compaction": {
+                  "throughIndex": 1,
+                  "summary": "Earlier talk about the trip.",
+                  "updatedAt": 1700000000500
+                },
+                "messages": [
+                  {
+                    "id": "m1",
+                    "role": "user",
+                    "content": "Plan the trip"
+                  },
+                  {
+                    "id": "m2",
+                    "role": "assistant",
+                    "content": "Here is a plan."
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "patchChatMeta",
+            "args": [
+              "meta",
+              {
+                "title": "Trip plan",
+                "pinned": true,
+                "view": "verbose",
+                "generation": {
+                  "model": "qwen3-8b-q4_k_m",
+                  "effort": "high"
+                },
+                "plan": [
+                  {
+                    "id": "p1",
+                    "text": "Book the trains",
+                    "status": "doing"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadChats"
+          },
+          {
+            "call": "patchChatMeta",
+            "args": [
+              "meta",
+              {
+                "view": null,
+                "plan": null
+              }
+            ]
+          },
+          {
+            "call": "patchChatMeta",
+            "args": [
+              "missing",
+              {
+                "title": "Nowhere"
+              }
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadChats"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "updated": true
+        },
+        null,
+        [
+          {
+            "id": "meta",
+            "title": "Trip plan",
+            "updatedAt": 1700000001000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Book the trains",
+                "status": "doing"
+              }
+            ],
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": {
+              "throughIndex": 1,
+              "summary": "Earlier talk about the trip.",
+              "updatedAt": 1700000000500
+            },
+            "pinned": true,
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "view": "verbose",
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Plan the trip"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Here is a plan."
+              }
+            ]
+          }
+        ],
+        {
+          "success": true,
+          "updated": true
+        },
+        {
+          "success": true,
+          "updated": false
+        },
+        null,
+        [
+          {
+            "id": "meta",
+            "title": "Trip plan",
+            "updatedAt": 1700000001000,
+            "workspaceId": "default",
+            "plan": null,
+            "isOutOfContext": false,
+            "isGenerating": false,
+            "compaction": {
+              "throughIndex": 1,
+              "summary": "Earlier talk about the trip.",
+              "updatedAt": 1700000000500
+            },
+            "pinned": true,
+            "generation": {
+              "model": "qwen3-8b-q4_k_m",
+              "effort": "high"
+            },
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Plan the trip"
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "Here is a plan."
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "name": "queued messages survive a restart, an import skips chats that are gone or already queued, and a deleted chat takes its queue even when its id comes back",
+      "input": {
+        "ops": [
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "q1",
+                "title": "One",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "messages": []
+              }
+            ]
+          },
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "q2",
+                "title": "Two",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "messages": []
+              }
+            ]
+          },
+          {
+            "call": "loadQueues"
+          },
+          {
+            "call": "saveQueue",
+            "args": [
+              "q1",
+              [
+                {
+                  "id": "a",
+                  "content": "first",
+                  "typedText": "/fix first"
+                },
+                {
+                  "id": "b",
+                  "content": "second",
+                  "agent": {
+                    "mode": "code"
+                  }
+                }
+              ]
+            ]
+          },
+          {
+            "call": "importQueues",
+            "args": [
+              {
+                "q1": [
+                  {
+                    "id": "c",
+                    "content": "stale"
+                  }
+                ],
+                "q2": [
+                  {
+                    "id": "d",
+                    "content": "from the window"
+                  }
+                ],
+                "gone": [
+                  {
+                    "id": "e",
+                    "content": "orphan"
+                  }
+                ],
+                "q3": []
+              }
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadQueues"
+          },
+          {
+            "call": "deleteChat",
+            "args": [
+              "q2"
+            ]
+          },
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "q2",
+                "title": "Two again",
+                "updatedAt": 1700000002000,
+                "workspaceId": "default",
+                "messages": []
+              }
+            ]
+          },
+          {
+            "call": "loadQueues"
+          },
+          {
+            "call": "saveQueue",
+            "args": [
+              "q1",
+              []
+            ]
+          },
+          {
+            "call": "loadQueues"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "queues": {}
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "imported": 1
+        },
+        null,
+        {
+          "success": true,
+          "queues": {
+            "q1": [
+              {
+                "id": "a",
+                "content": "first",
+                "typedText": "/fix first"
+              },
+              {
+                "id": "b",
+                "content": "second",
+                "agent": {
+                  "mode": "code"
+                }
+              }
+            ],
+            "q2": [
+              {
+                "id": "d",
+                "content": "from the window"
+              }
+            ]
+          }
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "queues": {
+            "q1": [
+              {
+                "id": "a",
+                "content": "first",
+                "typedText": "/fix first"
+              },
+              {
+                "id": "b",
+                "content": "second",
+                "agent": {
+                  "mode": "code"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "queues": {}
+        }
       ]
     }
   ]

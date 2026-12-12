@@ -5,7 +5,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_storage::onboarding::{self, PlanInput, Reading, Readings, Record};
-use draggy_storage::{Chat, CheckpointInput, MetricInput, Storage, StorageError, Workspace};
+use draggy_storage::{
+    Chat, ChatMetaPatch, CheckpointInput, MetricInput, Storage, StorageError, StoredQueueItem,
+    Workspace,
+};
 use draggy_testkit::{cases, files, fixtures_root};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -436,6 +439,24 @@ fn storage_call(storage: &Storage, call: &str, args: &[Value]) -> Result<Value, 
             storage.save_chat(&chat).map(|()| json!({"success": true}))
         }
         "loadChats" => storage.load_chats().map(to_value),
+        "patchChatMeta" => {
+            let patch: ChatMetaPatch = arg(args, 1)?;
+            storage
+                .patch_chat_meta(&string_arg(args, 0), &patch)
+                .map(|updated| json!({"success": true, "updated": updated}))
+        }
+        "saveQueue" => {
+            let items: Vec<StoredQueueItem> = arg(args, 1)?;
+            storage
+                .save_queue(&string_arg(args, 0), &items)
+                .map(|()| json!({"success": true}))
+        }
+        "importQueues" => storage
+            .import_queues(&arg(args, 0)?)
+            .map(|imported| json!({"success": true, "imported": imported})),
+        "loadQueues" => storage
+            .load_queues()
+            .map(|queues| json!({"success": true, "queues": queues})),
         "loadChatSummaries" => storage.load_chat_summaries().map(to_value),
         "deleteChat" => storage
             .delete_chat(&string_arg(args, 0))
