@@ -400,6 +400,9 @@ describe("the Agent setup tab", () => {
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(calls.at(-1)).toBe(true);
     expect(driver.install).not.toHaveBeenCalled();
+    // Page titles are capped in width; the setup tab's fixed label is not, so French fits.
+    expect(screen.getByRole("tab", { name: /SQLite/ }).className).toContain("max-w-44");
+    expect(setupTab()?.className).not.toContain("max-w-");
   });
 
   it("hides the native page behind the card, and brings it back on the user's tab", async () => {
