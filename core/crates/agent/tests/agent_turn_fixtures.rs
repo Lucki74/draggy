@@ -465,6 +465,7 @@ fn annotations_of(value: &Value) -> ToolAnnotations {
         open_world: flag(value, "openWorld"),
         sandboxed: flag(value, "sandboxed"),
         executes: flag(value, "executes"),
+        outside_sandbox: flag(value, "outsideSandbox"),
     }
 }
 
@@ -483,6 +484,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
     let mode = match value["mode"].as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
     };
