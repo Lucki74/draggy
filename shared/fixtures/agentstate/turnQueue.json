@@ -1,0 +1,3553 @@
+{
+  "area": "turnQueue",
+  "cases": [
+    {
+      "name": "a message queued with nothing running is sent at once",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "hello"
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "hello"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a blank message with no files is not queued",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "   "
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": ""
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "files alone are queued",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": " ",
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "type": "text/plain",
+                "content": "abc"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": " ",
+              "attachments": [
+                {
+                  "name": "notes.txt",
+                  "type": "text/plain",
+                  "content": "abc"
+                }
+              ]
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "messages queue behind the running turn in order",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "third"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "second"
+            },
+            {
+              "content": "third"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "the first queued message runs when the turn finishes",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "third"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "second"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the whole queue drains turn by turn",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "third",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "second",
+              "",
+              "third"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a failed turn leaves its queue waiting",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "message": "boom"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "second"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": true,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a turn that ended in an abort error still sends the next",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "abort": true
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "second"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "stopping keeps the queue and sends nothing",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "stop",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "second"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "forgetting a chat drops its queue",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "forget",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a queued message can be reworded",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "editQueued",
+            "chatId": "a",
+            "at": 0,
+            "content": "second, reworded"
+          },
+          {
+            "op": "editQueued",
+            "chatId": "a",
+            "at": 4,
+            "content": "nobody"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "second, reworded"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a queued message can be removed",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "removeQueued",
+            "chatId": "a",
+            "at": 0
+          },
+          {
+            "op": "removeQueued",
+            "chatId": "a",
+            "at": 3
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "third"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "queued messages move up and down within the queue",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "b"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "c"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "d"
+          },
+          {
+            "op": "moveQueued",
+            "chatId": "a",
+            "at": 2,
+            "offset": -2
+          },
+          {
+            "op": "moveQueued",
+            "chatId": "a",
+            "at": 0,
+            "offset": 1
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "b"
+            },
+            {
+              "content": "d"
+            },
+            {
+              "content": "c"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a move past either end changes nothing",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "b"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "c"
+          },
+          {
+            "op": "moveQueued",
+            "chatId": "a",
+            "at": 0,
+            "offset": -1
+          },
+          {
+            "op": "moveQueued",
+            "chatId": "a",
+            "at": 1,
+            "offset": 1
+          },
+          {
+            "op": "moveQueued",
+            "chatId": "a",
+            "at": 5,
+            "offset": -1
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "b"
+            },
+            {
+              "content": "c"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "sending a queued message now stops the turn and sends it",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "ask",
+            "chatId": "a",
+            "approvalId": "ap1"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "sendQueuedNow",
+            "chatId": "a",
+            "at": 1
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "abort": true
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "second"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "third",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {
+          "ap1": "no"
+        },
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "third"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "sending a message that is no longer queued does nothing",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "sendQueuedNow",
+            "chatId": "a",
+            "at": 0
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "send now replaces the running turn",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "sendNow",
+            "chatId": "a",
+            "content": "instead"
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "abort": true
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "instead",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "instead"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "send now with nothing running just sends",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "sendNow",
+            "chatId": "a",
+            "content": "hello",
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "type": "text/plain",
+                "content": "abc"
+              }
+            ]
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "hello"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a note for the running turn waits for the loop to read it",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "also check the tests"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "and the docs"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {
+          "a": [
+            "also check the tests",
+            "and the docs"
+          ]
+        },
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "the loop takes the notes once",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "also check the tests"
+          },
+          {
+            "op": "takeSteering",
+            "chatId": "a"
+          },
+          {
+            "op": "takeSteering",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [
+          {
+            "chatId": "a",
+            "notes": [
+              "also check the tests"
+            ]
+          },
+          {
+            "chatId": "a",
+            "notes": []
+          }
+        ],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a blank note is dropped",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "  "
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a note with nothing running is queued, which sends it",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "hello"
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "hello"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a note can be taken back",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "one"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "two"
+          },
+          {
+            "op": "unsteer",
+            "chatId": "a",
+            "index": 0
+          },
+          {
+            "op": "unsteer",
+            "chatId": "a",
+            "index": 5
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {
+          "a": [
+            "two"
+          ]
+        },
+        "steered": [],
+        "returned": [
+          true,
+          false
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "notes the turn never read go to the front of the queue",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "queued"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "late note"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "queued"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "late note",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "",
+              "late note"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "stopping drops the notes",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "note"
+          },
+          {
+            "op": "stop",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a replaced turn reads no notes and still takes them",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "again"
+          },
+          {
+            "op": "steer",
+            "chatId": "a",
+            "content": "note"
+          },
+          {
+            "op": "takeSteering",
+            "chatId": "a",
+            "oldest": true
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [
+          {
+            "chatId": "a",
+            "notes": []
+          }
+        ],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "again",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "each chat keeps its own queue",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "send",
+            "chatId": "b",
+            "content": "other"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "a2"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "b",
+            "content": "b2"
+          },
+          {
+            "op": "finish",
+            "chatId": "b",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "seen",
+            "chatId": "b"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "a2"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "other",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "b2",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a",
+          "b"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "b",
+            "contents": [
+              "other",
+              "",
+              "b2"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rewinding to a question blanks its reply and keeps the old one as a version",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 2
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          true
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "one",
+                "failed": false,
+                "textContent": "one",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 1,
+                "versions": [
+                  {
+                    "content": "two",
+                    "steps": [],
+                    "providerState": null
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "rewinding to an earlier question folds the rest behind the reply",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          true
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 1,
+                "versions": [
+                  {
+                    "content": "one",
+                    "steps": [],
+                    "providerState": null
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "rewinding to a reply is refused",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 1
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          false
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "one",
+                "failed": false,
+                "textContent": "one",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "two",
+                "failed": false,
+                "textContent": "two",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "rewinding while a turn runs is refused",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          false
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "one",
+                "failed": false,
+                "textContent": "one",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "two",
+                "failed": false,
+                "textContent": "two",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "third",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "rewinding drops notes the cut reaches",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false,
+            "compaction": {
+              "throughIndex": 2,
+              "summary": "notes",
+              "updatedAt": 1
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          true
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 1,
+                "versions": [
+                  {
+                    "content": "one",
+                    "steps": [],
+                    "providerState": null
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "editing while a turn runs is refused",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "editMessage",
+            "chatId": "a",
+            "index": 0,
+            "content": "changed"
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "one",
+                "failed": false,
+                "textContent": "one",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "two",
+                "failed": false,
+                "textContent": "two",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "third",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "editing keeps what followed behind the old wording",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "editMessage",
+            "chatId": "a",
+            "index": 0,
+            "content": "first, changed"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "new one",
+              "steps": []
+            }
+          },
+          {
+            "op": "switchVersion",
+            "chatId": "a",
+            "index": 0,
+            "version": 0
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first, changed",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 0,
+                "versions": [
+                  {
+                    "content": "first",
+                    "steps": null,
+                    "providerState": null
+                  }
+                ]
+              },
+              {
+                "role": "assistant",
+                "content": "one",
+                "failed": false,
+                "textContent": "one",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "two",
+                "failed": false,
+                "textContent": "two",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "switching an earlier message during a turn is refused",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "more"
+          },
+          {
+            "op": "switchVersion",
+            "chatId": "a",
+            "index": 1,
+            "version": 0
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          true
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 1,
+                "versions": [
+                  {
+                    "content": "one",
+                    "steps": [],
+                    "providerState": null
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "content": "more",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "switching back and forth restores each branch",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          },
+          {
+            "op": "switchVersion",
+            "chatId": "a",
+            "index": 1,
+            "version": 0
+          },
+          {
+            "op": "switchVersion",
+            "chatId": "a",
+            "index": 1,
+            "version": 1
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "first"
+              },
+              {
+                "id": "a1",
+                "role": "assistant",
+                "content": "one",
+                "textContent": "one",
+                "steps": []
+              },
+              {
+                "id": "u2",
+                "role": "user",
+                "content": "second"
+              },
+              {
+                "id": "a2",
+                "role": "assistant",
+                "content": "two",
+                "textContent": "two",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          true
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": 1,
+                "versions": [
+                  {
+                    "content": "one",
+                    "steps": [],
+                    "providerState": null
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    }
+  ]
+}

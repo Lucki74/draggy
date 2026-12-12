@@ -1,0 +1,1751 @@
+{
+  "area": "budgetGuard",
+  "cases": [
+    {
+      "name": "the warning share and the error prefix",
+      "input": {
+        "op": "constants"
+      },
+      "expected": {
+        "BUDGET_WARN_RATIO": 0.8,
+        "BUDGET_ERROR_PREFIX": "Budget reached"
+      }
+    },
+    {
+      "name": "the daily period starts at local midnight at offset 0",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": 0
+      },
+      "expected": 1775001600000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset 0",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": 0
+      },
+      "expected": 1775001600000
+    },
+    {
+      "name": "the daily period starts at local midnight at offset -300",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": -300
+      },
+      "expected": 1774933200000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset -300",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": -300
+      },
+      "expected": 1772341200000
+    },
+    {
+      "name": "the daily period starts at local midnight at offset 540",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": 540
+      },
+      "expected": 1774969200000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset 540",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": 540
+      },
+      "expected": 1774969200000
+    },
+    {
+      "name": "only billed rows with a number cost since the start count, stopped turns included",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543599000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 100
+          },
+          {
+            "recordedAt": 1773543598000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 200
+          },
+          {
+            "recordedAt": 1773543597000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "account",
+            "costMicros": 400
+          },
+          {
+            "recordedAt": 1773543596000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "local",
+            "costMicros": 800
+          },
+          {
+            "recordedAt": 1773543595000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": null
+          },
+          {
+            "recordedAt": 1773543594000,
+            "kind": "billed",
+            "model": "@openai/m"
+          },
+          {
+            "recordedAt": 1773284400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600
+          },
+          {
+            "recordedAt": 1773543593000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 3200,
+            "aborted": true
+          }
+        ],
+        "since": 1773457200000
+      },
+      "expected": 3500
+    },
+    {
+      "name": "one provider's spend leaves the others out",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543599000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 100
+          },
+          {
+            "recordedAt": 1773543598000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 200
+          },
+          {
+            "recordedAt": 1773543597000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "account",
+            "costMicros": 400
+          },
+          {
+            "recordedAt": 1773543596000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "local",
+            "costMicros": 800
+          },
+          {
+            "recordedAt": 1773543595000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": null
+          },
+          {
+            "recordedAt": 1773543594000,
+            "kind": "billed",
+            "model": "@openai/m"
+          },
+          {
+            "recordedAt": 1773284400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600
+          },
+          {
+            "recordedAt": 1773543593000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 3200,
+            "aborted": true
+          }
+        ],
+        "since": 1773457200000,
+        "providerId": "openai"
+      },
+      "expected": 3300
+    },
+    {
+      "name": "a row on the start counts",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 5
+          }
+        ],
+        "since": 1773543600000
+      },
+      "expected": 5
+    },
+    {
+      "name": "no budgets is clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "switched off budgets are clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": false,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "enabled with no limits is clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "zero and negative limits are no limits",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 0,
+            "monthlyMicros": -5
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "below the warning share is ok and still names the limit",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 7990000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 7990000,
+        "limitMicros": 10000000,
+        "ratio": 0.799
+      }
+    },
+    {
+      "name": "the warning share warns",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 8000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "warn",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 8000000,
+        "limitMicros": 10000000,
+        "ratio": 0.8
+      }
+    },
+    {
+      "name": "the whole limit blocks",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "a spent month blocks while the day has room",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773111600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 90000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 91000000,
+        "limitMicros": 50000000,
+        "ratio": 1.82
+      }
+    },
+    {
+      "name": "a provider cap about to run out outranks a global one with room",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 1000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "warn",
+        "scope": "provider",
+        "period": "daily",
+        "spentMicros": 9000000,
+        "limitMicros": 10000000,
+        "ratio": 0.9
+      }
+    },
+    {
+      "name": "another provider's cap does not apply",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 9000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "anthropic": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 9000000,
+        "limitMicros": 100000000,
+        "ratio": 0.09
+      }
+    },
+    {
+      "name": "the global cap counts every provider",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 4000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "an empty provider id has no cap of its own",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@/m",
+            "providerId": "",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 100000000,
+        "ratio": 0.1
+      }
+    },
+    {
+      "name": "a priced stopped turn counts toward the cap",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000,
+            "aborted": true
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "an equal share keeps the first limit found",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 5000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 5000000,
+        "limitMicros": 10000000,
+        "ratio": 0.5
+      }
+    },
+    {
+      "name": "an earlier UTC day is still today five hours behind UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773482400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "the same row is yesterday in UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773482400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 0,
+        "limitMicros": 10000000,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "the month has not turned yet five hours behind UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1775008800000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 50000000,
+        "limitMicros": 50000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "the month has turned in UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1775008800000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 0,
+        "limitMicros": 50000000,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "a global stop names no provider",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "global",
+          "period": "daily",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": "OpenAI"
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros daily limit spent."
+    },
+    {
+      "name": "a provider stop names its provider",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": "OpenAI"
+      },
+      "expected": "Budget reached for OpenAI: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "a provider stop without a label names none",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        }
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "a provider stop with an empty label names none",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": ""
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "switched off budgets never stop",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": false,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "the built in engine is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "qwen3:8b",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "an account login is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@claude/opus",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a local provider is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@lan/llama",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "an unknown provider is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@gone/model",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a billed provider under its limits goes ahead",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9990000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a billed provider over the global limit stops with dollars",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 12340000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $12.34 of $10.00 daily limit spent."
+    },
+    {
+      "name": "the turn's unsaved passes tip the cap",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 1000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a subagent on another provider counts toward the global cap",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@anthropic/sonnet",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a subagent on another provider leaves this provider's cap alone",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@anthropic/sonnet",
+            "costMicros": 5000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "parent and subagent passes on one provider both count",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@openai/gpt-mini",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "free, unpriced and local running passes count nothing",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 0
+          },
+          {
+            "model": "@openai/gpt",
+            "costMicros": -5
+          },
+          {
+            "model": "qwen3:8b",
+            "costMicros": 5000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a priced stopped turn stops the next send",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000,
+            "aborted": true
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a provider cap names its provider and writes thousands",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt-4o/2024",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 1500000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773370800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600250000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,600.25 of $1,500.00 monthly limit spent."
+    },
+    {
+      "name": "the month five hours behind UTC still holds the end of March",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1775008800000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": "Budget reached: $50.00 of $50.00 monthly limit spent."
+    },
+    {
+      "name": "a model with no slash names its provider by the whole rest",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    }
+  ]
+}
