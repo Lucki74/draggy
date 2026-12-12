@@ -582,6 +582,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
     type AddEntry = Box<dyn FnOnce(&mut ZipWriter<Cursor<Vec<u8>>>)>;
 
     fn hex(bytes: &[u8]) -> String {
