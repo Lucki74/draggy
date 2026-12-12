@@ -371,6 +371,47 @@ export interface BrowserBarState {
   adblock: boolean;
 }
 
+/** One of the user's own pane tabs. The agent's tabs are never listed. */
+export interface BrowserTabItem {
+  index: number;
+  title: string;
+  url: string;
+  active: boolean;
+}
+
+export type BrowserTabAction = "list" | "new" | "select" | "close" | "select-agent";
+
+export type BrowserAgentMode = "idle" | "active" | "paused" | "takeover" | "needs_user";
+
+export type BrowserHandoffKind = "captcha" | "login" | "sensitive_field";
+
+/** What the agent is doing in the browser. Fields past `step` are optional so older senders still fit. */
+export interface BrowserAgentState {
+  active: boolean;
+  step: string | null;
+  mode?: BrowserAgentMode;
+  targetRef?: string | null;
+  /** The element's name, at most 48 characters; never text the agent typed. */
+  targetLabel?: string | null;
+  stepCount?: number;
+  url?: string;
+  title?: string;
+  /** Only the host of the page that needs the user. */
+  handoff?: { kind: BrowserHandoffKind; host: string } | null;
+  isolated?: boolean;
+  visionCaptioner?: boolean;
+  /** A JPEG of the agent's page on macOS and Linux, where its Chrome has no window. */
+  previewDataUrl?: string | null;
+}
+
+/** The user's input on the agent's page while they are in control. Points are fractions of the picture. */
+export type BrowserAgentInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; dx: number; dy: number }
+  | { kind: "history"; action: "back" | "forward" | "reload" };
+
 export interface AppInfo {
   version: string;
   node: string;
@@ -2556,12 +2597,18 @@ declare global {
         setBounds: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
         setVisible: (visible: boolean) => Promise<{ success: boolean }>;
         onOpen: (callback: () => void) => Unsubscribe;
+        tabs: (action: BrowserTabAction, options?: { index?: number }) => Promise<{ success: boolean; tabs?: BrowserTabItem[] }>;
+        onTabs: (callback: (tabs: BrowserTabItem[]) => void) => Unsubscribe;
       };
 
       browserAgent: {
         stop: () => Promise<{ success: boolean }>;
         release: () => Promise<{ success: boolean }>;
-        onState: (callback: (state: { active: boolean; step: string | null }) => void) => Unsubscribe;
+        pause: () => Promise<{ success: boolean }>;
+        resume: () => Promise<{ success: boolean }>;
+        takeOver: () => Promise<{ success: boolean }>;
+        sendInput: (input: BrowserAgentInput) => Promise<{ success: boolean }>;
+        onState: (callback: (state: BrowserAgentState) => void) => Unsubscribe;
         onConsent: (callback: (ask: BrowserConsentAsk | null) => void) => Unsubscribe;
         answerConsent: (id: string, choice: "session" | "once" | "always" | "deny") => Promise<{ success: boolean }>;
         trustedSites: () => Promise<string[]>;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import BrowserPane from "../browser/BrowserPane";
 import { registerOverlay } from "../ui/overlays";
 import { translations } from "../translations";
@@ -10,7 +10,29 @@ import { translations } from "../translations";
 const t = (key: string) => translations.en[key] || key;
 
 let pushState: (state: Record<string, unknown>) => void = () => {};
+let pushAgent: (state: Record<string, unknown>) => void = () => {};
+let pushTabs: (tabs: Record<string, unknown>[]) => void = () => {};
 let calls: unknown[] = [];
+let tabCalls: unknown[][] = [];
+const sendInput = vi.fn(async () => ({ success: true }));
+const stop = vi.fn(async () => ({ success: true }));
+
+const AGENT = {
+  active: true,
+  step: "reading",
+  mode: "active",
+  stepCount: 1,
+  url: "https://github.com/Lucki74/draggy/issues",
+  title: "Issues",
+  isolated: true,
+  visionCaptioner: false,
+  previewDataUrl: "data:image/jpeg;base64,AAAA",
+};
+
+const USER_TABS = [
+  { index: 0, title: "SQLite", url: "https://en.wikipedia.org/wiki/SQLite", active: true },
+  { index: 1, title: "", url: "https://v2.tauri.app/", active: false },
+];
 
 const PAGE = {
   url: "https://example.com/",
@@ -23,6 +45,9 @@ const PAGE = {
 
 beforeEach(() => {
   calls = [];
+  tabCalls = [];
+  sendInput.mockClear();
+  stop.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -55,6 +80,25 @@ beforeEach(() => {
         return { success: true };
       },
       onOpen: () => () => {},
+      tabs: async (...args: unknown[]) => {
+        tabCalls.push(args);
+        return { success: true, tabs: USER_TABS };
+      },
+      onTabs: (callback: typeof pushTabs) => {
+        pushTabs = callback;
+        return () => {};
+      },
+    },
+    browserAgent: {
+      stop,
+      pause: vi.fn(async () => ({ success: true })),
+      resume: vi.fn(async () => ({ success: true })),
+      takeOver: vi.fn(async () => ({ success: true })),
+      sendInput,
+      onState: (callback: typeof pushAgent) => {
+        pushAgent = callback;
+        return () => {};
+      },
     },
   };
 });
@@ -122,5 +166,103 @@ describe("BrowserPane", () => {
     });
     expect(calls.length).toBe(before);
     act(() => close());
+  });
+
+  it("lists the user's tabs and switches between them through main", async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: /v2\.tauri\.app/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /v2\.tauri\.app/ }));
+    expect(tabCalls).toContainEqual(["select", { index: 1 }]);
+    fireEvent.click(screen.getByRole("button", { name: `${t("browserCloseTab")} SQLite` }));
+    expect(tabCalls).toContainEqual(["close", { index: 0 }]);
+    fireEvent.click(screen.getByRole("button", { name: t("browserNewTab") }));
+    expect(tabCalls).toContainEqual(["new"]);
+  });
+
+  it("hides the close button on the last tab", async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    act(() => pushTabs([USER_TABS[0]]));
+    expect(screen.queryByRole("button", { name: new RegExp(t("browserCloseTab")) })).toBeNull();
+  });
+
+  it("brings the agent's tab forward as it starts, drawing its picture instead of the native page", async () => {
+    render(<BrowserPane t={t} />);
+    act(() => pushState(PAGE));
+    expect(calls.at(-1)).toBe(true);
+    await act(async () => pushAgent(AGENT));
+    const agentTab = screen.getByRole("tab", { name: /Agent · Issues/ });
+    expect(agentTab.getAttribute("aria-selected")).toBe("true");
+    expect(calls.at(-1)).toBe(false);
+    expect(screen.getByRole("img", { name: t("browserAgentViewport") }).querySelector("img")?.getAttribute("src")).toBe(AGENT.previewDataUrl);
+    expect(screen.getByRole("status").textContent).toContain(t("browserAgentReading"));
+    expect(screen.getByText(t("browserVisionOff"))).toBeTruthy();
+    expect(tabCalls.some(([action]) => action === "select-agent")).toBe(false);
+  });
+
+  it("lets the user go back to their own tab while the agent works, and returns when it stops", async () => {
+    render(<BrowserPane t={t} />);
+    act(() => pushState(PAGE));
+    await act(async () => pushAgent(AGENT));
+    fireEvent.click(screen.getByRole("tab", { name: /SQLite/ }));
+    expect(calls.at(-1)).toBe(true);
+    expect(screen.queryByRole("img", { name: t("browserAgentViewport") })).toBeNull();
+    act(() => pushAgent({ ...AGENT, stepCount: 2 }));
+    expect(calls.at(-1)).toBe(true);
+    act(() => pushAgent({ ...AGENT, mode: "needs_user", handoff: { kind: "captcha", host: "github.com" } }));
+    expect(screen.getByText(t("browserNeedsYou"))).toBeTruthy();
+    act(() => pushAgent({ active: false, step: null, mode: "idle" }));
+    expect(screen.queryByRole("tab", { name: /Agent ·/ })).toBeNull();
+    expect(calls.at(-1)).toBe(true);
+  });
+
+  it("relays the user's clicks and keys to the agent's page only once they take over", async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => pushAgent(AGENT));
+    const viewport = screen.getByRole("img", { name: t("browserAgentViewport") });
+    const picture = viewport.querySelector("img") as HTMLImageElement;
+    fireEvent.click(picture, { clientX: 1000, clientY: 380 });
+    expect(sendInput).not.toHaveBeenCalled();
+
+    act(() => pushAgent({ ...AGENT, mode: "takeover" }));
+    const interactive = screen.getByRole("application", { name: t("browserAgentViewport") });
+    fireEvent.click(picture, { clientX: 1000, clientY: 380 });
+    fireEvent.keyDown(interactive, { key: "a" });
+    fireEvent.keyDown(interactive, { key: "Enter" });
+    fireEvent.keyDown(interactive, { key: "Tab" });
+    await act(async () => {});
+    expect(sendInput.mock.calls).toEqual([
+      [{ kind: "click", x: 0.5, y: 0.5 }],
+      [{ kind: "type", text: "a" }],
+      [{ kind: "key", key: "Enter" }],
+    ]);
+  });
+
+  it("stops the agent on Esc from its page without reaching the dock", async () => {
+    const dock = vi.fn();
+    window.addEventListener("keydown", dock);
+    render(<BrowserPane t={t} />);
+    await act(async () => pushAgent(AGENT));
+    fireEvent.keyDown(screen.getByRole("img", { name: t("browserAgentViewport") }), { key: "Escape" });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(dock).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", dock);
+  });
+
+  it("on Windows switches the native view to the agent's own tab and keeps it shown", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    act(() => pushState(PAGE));
+    await act(async () => pushAgent(AGENT));
+    expect(tabCalls).toContainEqual(["select-agent"]);
+    expect(calls.at(-1)).toBe(true);
+    expect(screen.queryByRole("img", { name: t("browserAgentViewport") })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: /SQLite/ })));
+    expect(tabCalls.at(-1)).toEqual(["select", { index: 0 }]);
+    await act(async () => pushAgent({ ...AGENT, stepCount: 2 }));
+    expect(tabCalls.at(-1)).toEqual(["select-agent"]);
   });
 });

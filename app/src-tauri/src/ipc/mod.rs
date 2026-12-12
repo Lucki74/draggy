@@ -327,6 +327,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_main_window_may_pause_take_over_or_drive_the_agents_page() {
+        for channel in [
+            "browser-agent:pause",
+            "browser-agent:resume",
+            "browser-agent:take-over",
+            "browser-agent:input",
+            "browser-pane:tab",
+        ] {
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for other in [
+                "settings",
+                "splash",
+                "browser-pane-3",
+                "browser-popout-bar-1",
+                "",
+            ] {
+                assert!(refusal(other, channel).is_some(), "{other} {channel}");
+            }
+        }
+    }
+
+    #[test]
     fn chat_and_browser_channels_are_main_window_only() {
         for channel in [
             "chats:patch-meta",
