@@ -174,12 +174,13 @@ impl Editor {
     }
 
     fn init(&mut self, fs: bool) -> Value {
+        self.init_with(json!({"fs": {"readTextFile": fs, "writeTextFile": fs}, "terminal": false}))
+    }
+
+    fn init_with(&mut self, capabilities: Value) -> Value {
         self.call(
             "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {"fs": {"readTextFile": fs, "writeTextFile": fs}, "terminal": false},
-            }),
+            json!({"protocolVersion": 1, "clientCapabilities": capabilities}),
         )
     }
 
@@ -1143,9 +1144,239 @@ fn without_a_provider_or_the_app_the_session_says_what_to_do() {
         message.contains("The Draggy app is not running"),
         "{answer}"
     );
+    assert_eq!(answer["error"]["code"], AUTH_REQUIRED, "{answer}");
     assert_eq!(editor.finish(), Some(0));
     assert!(!data.path().join("Draggy").join("draggy.db").exists());
     assert!(!data.path().join("Draggy").join("secrets.bin").exists());
+}
+
+const AUTH_REQUIRED: i64 = -32000;
+const INVALID_PARAMS: i64 = -32602;
+
+/// The environment of a session that reads its provider from the data folder under `appdata`.
+fn from_data(appdata: &str) -> Vec<(&str, &str)> {
+    NO_CHOICE
+        .iter()
+        .copied()
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
+        .collect()
+}
+
+struct SetupRun {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// The editor's configured `draggy acp` command, which it also runs the auth method from.
+const CONFIGURED: [&str; 3] = ["acp", "--tools", "read_file"];
+
+/// The auth method's command as an ACP client runs it: the configured command with the method's `args` appended.
+fn setup_command(editor: &mut Editor) -> Vec<String> {
+    let init = editor.init_with(json!({"auth": {"terminal": true}}));
+    let args = init["result"]["authMethods"][0]["args"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no terminal auth method: {init}"))
+        .iter()
+        .map(|arg| arg.as_str().expect("text arg").to_owned());
+    CONFIGURED
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .chain(args)
+        .collect()
+}
+
+/// `draggy acp --setup` with its answers piped in, as a script runs it.
+fn setup(appdata: &str, answers: &str) -> SetupRun {
+    setup_with(&["acp".to_owned(), "--setup".to_owned()], appdata, answers)
+}
+
+fn setup_with(args: &[String], appdata: &str, answers: &str) -> SetupRun {
+    let env = from_data(appdata)
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()));
+    let mut child = spawn_task_blocking(
+        Path::new(env!("CARGO_BIN_EXE_draggy")),
+        args,
+        Path::new("."),
+        std::env::vars_os().chain(env),
+    )
+    .expect("start draggy acp --setup");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(answers.as_bytes()).expect("answers");
+    drop(stdin);
+    let output = child.wait_with_output().expect("setup ran");
+    SetupRun {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn authenticate(editor: &mut Editor) -> Value {
+    editor.call("authenticate", json!({"methodId": "draggy-setup"}))
+}
+
+/// An editor that can run terminal auth is offered `--setup`, one that cannot is offered nothing, and `authenticate`
+/// says whether setup worked.
+#[test]
+fn initialize_offers_terminal_setup_and_authenticate_checks_it() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let appdata = data.path().to_str().expect("utf-8");
+    for capabilities in [json!({}), json!({"auth": {"terminal": false}})] {
+        let mut plain = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+        let init = plain.init_with(capabilities.clone());
+        assert_eq!(init["result"]["authMethods"], json!([]), "{capabilities}");
+        assert_eq!(plain.finish(), Some(0));
+    }
+    let mut editor = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+    let init = editor.init_with(json!({"auth": {"terminal": true}}));
+    assert_eq!(
+        init["result"]["authMethods"],
+        json!([{
+            "id": "draggy-setup",
+            "name": "Configure Draggy",
+            "description": "Choose the Draggy app's local models or a provider and save its API key.",
+            "type": "terminal",
+            "args": ["--setup"],
+        }])
+    );
+    for params in [
+        json!({}),
+        json!({"methodId": 7}),
+        json!({"methodId": "oauth"}),
+    ] {
+        let answer = editor.call("authenticate", params.clone());
+        assert_eq!(
+            answer["error"]["code"], INVALID_PARAMS,
+            "{params}: {answer}"
+        );
+    }
+    let answer = authenticate(&mut editor);
+    assert_eq!(answer["error"]["code"], AUTH_REQUIRED, "{answer}");
+    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("The Draggy app is not running"),
+        "{answer}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut wrong = Editor::bare(
+        dir.path(),
+        &["-p", "nope", "-m", "m", "--tools", "read_file"],
+        &from_data(appdata),
+    );
+    wrong.init(false);
+    let answer = authenticate(&mut wrong);
+    assert_eq!(answer["error"]["code"], INVALID_PARAMS, "{answer}");
+    assert_eq!(wrong.finish(), Some(0));
+    for untouched in ["draggy.db", "secrets.bin", "acp.json"] {
+        assert!(
+            !data.path().join("Draggy").join(untouched).exists(),
+            "{untouched}"
+        );
+    }
+}
+
+/// A key typed into `--setup` is saved beside the keys already there, and the next session sends it.
+#[test]
+fn setup_saves_a_key_the_next_session_sends_and_keeps_the_others() {
+    let provider = MockProvider::start(vec![Reply::text("Set up.")]);
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    if !save_key(&folder, "provider:anthropic", "sk-ant-kept") {
+        return;
+    }
+    let appdata = data.path().to_str().expect("utf-8");
+    let answers = format!("2\ncustom\n{}\nsk-setup-key\nmock-model\n", provider.url());
+    let dir = project();
+    let mut offered = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+    let command = setup_command(&mut offered);
+    assert_eq!(offered.finish(), Some(0));
+    let ran = setup_with(&command, appdata, &answers);
+    assert_eq!(
+        ran.code,
+        Some(0),
+        "{command:?}: {}{}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert!(!ran.stdout.contains("sk-setup-key"), "{}", ran.stdout);
+    assert!(!ran.stderr.contains("sk-setup-key"), "{}", ran.stderr);
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("acp.json")).expect("acp.json"))
+            .expect("json");
+    assert_eq!(
+        config,
+        json!({"provider": "custom", "model": "mock-model", "baseUrl": provider.url()})
+    );
+    let keys = draggy_storage::secrets::open_saved_keys(&folder).expect("saved keys");
+    assert_eq!(
+        keys.field("provider:anthropic", "apiKey").as_deref(),
+        Some("sk-ant-kept")
+    );
+    assert_eq!(
+        keys.field("provider:custom", "apiKey").as_deref(),
+        Some("sk-setup-key")
+    );
+    let raw = std::fs::read(folder.join("secrets.bin")).expect("secrets.bin");
+    assert!(!String::from_utf8_lossy(&raw).contains("sk-setup-key"));
+
+    let mut editor = Editor::bare(dir.path(), &CONFIGURED[1..], &from_data(appdata));
+    editor.init(false);
+    assert_eq!(authenticate(&mut editor)["result"], json!({}));
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Hi");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let head = provider.heads()[0].to_lowercase();
+    assert!(
+        head.contains("authorization: bearer sk-setup-key"),
+        "{head}"
+    );
+    assert_eq!(provider.requests()[0]["model"], "mock-model");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Choosing the app in `--setup` writes acp.json only, and says where to turn the app's API on.
+#[test]
+fn setup_can_choose_the_app_and_saves_no_key() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    let appdata = data.path().to_str().expect("utf-8");
+    let ran = setup(appdata, "1\nqwen\n");
+    assert_eq!(ran.code, Some(0), "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("Settings > API"), "{}", ran.stdout);
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("acp.json")).expect("acp.json"))
+            .expect("json");
+    assert_eq!(config, json!({"provider": "app", "model": "qwen"}));
+    for untouched in ["secrets.bin", "secrets.key", "Local State", "draggy.db"] {
+        assert!(!folder.join(untouched).exists(), "{untouched}");
+    }
+
+    let dir = project();
+    let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &from_data(appdata));
+    editor.init(false);
+    let answer = authenticate(&mut editor);
+    assert_eq!(answer["error"]["code"], AUTH_REQUIRED, "{answer}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Setup stopped before its last answer leaves the data folder as it was.
+#[test]
+fn setup_stopped_early_fails_and_writes_nothing() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let ran = setup(appdata, "2\nopenai\n");
+    assert_eq!(ran.code, Some(1), "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stderr.contains("Setup stopped"), "{}", ran.stderr);
+    assert!(!data.path().join("Draggy").exists());
 }
 
 /// The editor sees every mode, starts in `--mode`, and a switch holds from the next prompt: turbo writes without a

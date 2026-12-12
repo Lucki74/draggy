@@ -18,14 +18,12 @@ use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
 use draggy_agent::task_manager::{CancelSignal, Message};
-use draggy_providers::catalog::Catalog;
 use draggy_providers::types::FinishReason;
-use draggy_storage::secrets::{ReadOnlyError, open_saved_keys};
 use draggy_tools::vm::git_guard::{GitGuard, Notice};
 
 use tokio::runtime::Handle;
 
-use crate::connect::{self, Connected, Sources};
+use crate::connect::{self, ConnectError, Connected};
 use crate::host::{Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
 use crate::model::{self, HttpModel, Sampling};
 use crate::stream::{Outcome, Sink, Summary, printable};
@@ -66,10 +64,21 @@ impl Halt {
     }
 }
 
-/// Why a session could not be set up: a mistake in what was asked, or a failure to start.
+/// Why a session could not be set up: no model until `draggy acp --setup` runs, a mistake in what was asked, or a
+/// failure to start.
 pub enum Refused {
+    AuthRequired(String),
     Usage(String),
     Failed(String),
+}
+
+impl From<ConnectError> for Refused {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::AuthRequired(message) => Self::AuthRequired(message),
+            ConnectError::Usage(message) => Self::Usage(message),
+        }
+    }
 }
 
 /// What every prompt of a session shares: the provider, the model, the tools and the folder they work in.
@@ -171,24 +180,7 @@ impl Session {
     /// Resolves the provider, the folder and the tools. Only the running app's local API is asked anything before
     /// the first prompt: which models it has.
     pub fn open(options: &Options, cwd: &Path, runtime: Handle) -> Result<Self, Refused> {
-        let env = |name: &str| std::env::var(name).ok();
-        let data = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")).ok();
-        let keys = || {
-            data.as_deref()
-                .map_or(Err(ReadOnlyError::Missing(PathBuf::new())), open_saved_keys)
-        };
-        let connected = connect::connect(
-            options,
-            &Catalog::bundled(),
-            &Sources {
-                env: &env,
-                data: data.as_deref(),
-                keys: &keys,
-                alive: &draggy_tools::spawn::pid_alive,
-                models: &connect::list_models,
-            },
-        )
-        .map_err(Refused::Usage)?;
+        let connected = connect::connect_default(options)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
         let no_proxy = model::is_loopback(&connected.target.connection.base_url);
         let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)

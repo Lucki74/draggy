@@ -11,6 +11,7 @@ mod model;
 )]
 mod sandbox;
 mod session;
+mod setup;
 mod stream;
 mod tools;
 
@@ -23,6 +24,7 @@ use draggy_tools::app_data;
 use draggy_tools::vm::git_guard::{GitGuard, STATE_FILE};
 
 const USAGE: &str = "Usage: draggy acp [options]
+       draggy acp --setup
 
 Speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an editor such as Zed can run the agent. The
 editor sends the prompts and the project folder, and answers the permission questions.
@@ -39,6 +41,7 @@ Options:
       --max-tokens <n>   Limit each answer's length
       --temperature <x>  Sampling temperature, 0 to 2
       --timeout <secs>   Stop each prompt after this long (default: 600)
+      --setup            Choose the Draggy app or a provider, save its API key, and exit
   -h, --help             Show this help
   -V, --version          Show the version
 
@@ -49,8 +52,8 @@ before changes outside the project folder, and runs commands in the VM without a
 commands go to the VM. Without the VM every command asks first, in every mode but plan. The editor can switch modes.
 
 Without --provider, draggy acp uses the local API of the running Draggy app (Settings > API), or the provider and
-model in acp.json in the app's data folder. With one, the key comes from DRAGGY_API_KEY, <PROVIDER>_API_KEY such as
-OPENAI_API_KEY, or the keys saved in the app.";
+model in acp.json in the app's data folder, which draggy acp --setup writes. With one, the key comes from
+DRAGGY_API_KEY, <PROVIDER>_API_KEY such as OPENAI_API_KEY, or the keys saved in the app or by --setup.";
 
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
 const USAGE_EXIT: u8 = 2;
@@ -59,6 +62,7 @@ const USAGE_EXIT: u8 = 2;
 enum Command {
     Help,
     Version,
+    Setup,
     Acp(Box<Options>),
 }
 
@@ -206,6 +210,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut mode = PermissionMode::Ask;
     let mut network = false;
     let mut max_turns = None;
+    let mut setup = false;
 
     let mut index = 1;
     while index < args.len() {
@@ -220,6 +225,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
             "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
             "--network" => network = true,
+            "--setup" => setup = true,
             "--max-turns" => {
                 max_turns = Some(positive(
                     arg,
@@ -260,6 +266,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
         }
         index += 1;
+    }
+
+    // An editor runs the auth method by appending `--setup` to the command it already has, session options included.
+    if setup {
+        return Ok(Command::Setup);
     }
 
     let tools = match tools {
@@ -321,6 +332,7 @@ fn main() -> ExitCode {
             println!("draggy {}", version());
             ExitCode::SUCCESS
         }
+        Ok(Command::Setup) => setup::run(),
         Ok(Command::Acp(options)) => {
             if let Err(message) = load_git_state() {
                 eprintln!("draggy: {message}");
@@ -486,6 +498,36 @@ mod tests {
         for gone in ["draggy run", "draggy sandbox", "--output", "Exit codes"] {
             assert!(!help.contains(gone), "{gone} in {help}");
         }
+    }
+
+    #[test]
+    fn setup_follows_the_session_options_and_help_still_wins() {
+        for with_options in [
+            &["acp", "--setup"][..],
+            &["acp", "--tools", "read_file", "--setup"],
+            &[
+                "acp", "-p", "openai", "-m", "x", "--mode", "turbo", "--setup",
+            ],
+            &["acp", "--setup", "--network"],
+        ] {
+            assert_eq!(parse(with_options), Ok(Command::Setup), "{with_options:?}");
+        }
+        assert_eq!(parse(&["acp", "--setup", "--help"]), Ok(Command::Help));
+        assert_eq!(
+            parse(&["acp", "--version", "--setup"]),
+            Ok(Command::Version)
+        );
+        for wrong in [
+            &["acp", "--bogus", "--setup"][..],
+            &["acp", "--tools", "nope", "--setup"],
+            &["acp", "acp", "--setup"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
+        assert!(parse(&["setup"]).is_err());
+        let help = usage();
+        assert!(help.contains("draggy acp --setup"), "{help}");
+        assert!(!help.contains(['\u{2013}', '\u{2014}']), "{help}");
     }
 
     #[test]
