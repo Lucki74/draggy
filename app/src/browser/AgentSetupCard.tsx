@@ -20,13 +20,21 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
     .replace("{version}", setup.version)
     .replace("{size}", browserDriverMegabytes(setup.bytes))
     .replace("{disk}", browserDriverMegabytes(setup.diskBytes));
-  const facts: { icon: IconName; tone: string; title: string; detail: string }[] = [
+  // Only the folder path breaks anywhere; a long path has no spaces to wrap at.
+  const [beforeFolder, afterFolder] = t("browserSetupFactStoredDetail").split("{folder}");
+  const facts: { icon: IconName; tone: string; title: string; detail: React.ReactNode }[] = [
     { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: verified },
     {
       icon: "hard-drive",
       tone: "text-text-secondary",
       title: t("browserSetupFactStoredTitle"),
-      detail: t("browserSetupFactStoredDetail").replace("{folder}", setup.folder),
+      detail: (
+        <>
+          {beforeFolder}
+          <span className="break-all">{setup.folder}</span>
+          {afterFolder}
+        </>
+      ),
     },
     { icon: "power", tone: "text-text-secondary", title: t("browserSetupFactOnDemandTitle"), detail: t("browserSetupFactOnDemandDetail") },
     { icon: "lock-simple", tone: "text-text-secondary", title: t("browserIsolatedProfile"), detail: t("browserSetupFactIsolatedDetail") },
@@ -39,7 +47,7 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
           <Icon name={fact.icon} size={14} className={`mt-px flex-shrink-0 ${fact.tone}`} />
           <span>
             <strong className="font-semibold text-text-primary">{fact.title}</strong> ·{" "}
-            <span className="break-all">{fact.detail}</span>
+            {fact.detail}
           </span>
         </li>
       ))}
