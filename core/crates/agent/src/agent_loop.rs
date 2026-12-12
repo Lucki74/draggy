@@ -2719,7 +2719,7 @@ impl<'a> Turn<'a> {
             for index in indexes {
                 let call = &calls[index];
                 if self.ports.cancel.is_aborted() {
-                    break;
+                    return;
                 }
                 let checked = self.check_permission(&call.name, &call.arguments);
                 if checked.verdict.decision == Decision::Allow {
@@ -2802,15 +2802,17 @@ impl<'a> Turn<'a> {
                 self.count_call(&call.name);
             }
         }
+        let mut stopped = false;
         for ((call, _), result) in batch.iter().zip(results) {
             let Some(result) = result else {
-                return false;
+                stopped = true;
+                continue;
             };
             if !self.take_native_result(call, result) {
-                return false;
+                stopped = true;
             }
         }
-        true
+        !stopped
     }
 
     /// Every tool call goes through here. A forbidden call returns an ordinary result, because a refused model carries

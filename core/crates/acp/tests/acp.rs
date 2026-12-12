@@ -956,3 +956,53 @@ fn git_notices_reach_the_editor_as_agent_text() {
     assert!(text.contains("planted"), "{text}");
     assert_eq!(editor.finish(), Some(0));
 }
+
+#[test]
+fn parallel_read_only_calls_report_each_result_under_its_own_call_id() {
+    let dir = project();
+    std::fs::write(dir.path().join("alpha.txt"), "alpha-body\n").expect("write alpha");
+    std::fs::write(dir.path().join("beta.txt"), "beta-body\n").expect("write beta");
+    let provider = MockProvider::start(vec![
+        Reply::Stream {
+            reasoning: Vec::new(),
+            text: Vec::new(),
+            calls: vec![
+                ("read_file".to_owned(), json!({"path": "alpha.txt"})),
+                ("read_file".to_owned(), json!({"path": "beta.txt"})),
+            ],
+            finish: "tool_calls".to_owned(),
+        },
+        Reply::text("Read both."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Read both files");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+
+    let calls = editor.updates("tool_call");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let first_id = calls[0]["toolCallId"].as_str().expect("first id");
+    let second_id = calls[1]["toolCallId"].as_str().expect("second id");
+    assert_ne!(first_id, second_id);
+
+    let results = editor.updates("tool_call_update");
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[0]["toolCallId"], first_id, "{results:?}");
+    assert_eq!(results[1]["toolCallId"], second_id, "{results:?}");
+    assert!(
+        results[0]["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("alpha-body"),
+        "{results:?}"
+    );
+    assert!(
+        results[1]["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("beta-body"),
+        "{results:?}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
