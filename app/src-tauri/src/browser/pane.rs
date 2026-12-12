@@ -6,7 +6,8 @@ use serde_json::Value;
 /// The most tabs the pane keeps open.
 pub const MAX_TABS: usize = 8;
 
-/// A rectangle in the window's physical pixels, as the pane measures it.
+/// The pane's CSS rectangle times `devicePixelRatio`, meant as the window's physical pixels. Older WebKit leaves
+/// page zoom out of that ratio, so there the rectangle is off at zooms other than 100%.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
     pub x: f64,
