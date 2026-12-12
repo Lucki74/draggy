@@ -1326,6 +1326,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-research"
+version = "0.1.0"
+dependencies = [
+ "draggy-storage",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
 name = "draggy-storage"
 version = "0.1.0"
 dependencies = [
@@ -1404,6 +1417,7 @@ dependencies = [
  "draggy-media",
  "draggy-models",
  "draggy-providers",
+ "draggy-research",
  "draggy-storage",
  "draggy-tools",
  "draggy-web",

@@ -117,15 +117,6 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    /// The shared connection, for the research tables that live beside the index.
-    pub(crate) fn conn(&self) -> &Connection {
-        &self.conn
-    }
-
-    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
-        &mut self.conn
-    }
-
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
         // Vectors from two embedding models cannot be compared, so each file records the model that made its vectors.
@@ -140,16 +131,6 @@ impl Store {
                 params![DEFAULT_EMBED_MODEL],
             )?;
         }
-        let started = std::time::Instant::now();
-        if let Err(error) = super::research::init(&conn) {
-            tracing::error!(target: super::research::SCOPE, error = %error, "schema setup failed");
-            return Err(error);
-        }
-        tracing::debug!(
-            target: super::research::SCOPE,
-            dur_ms = started.elapsed().as_millis() as u64,
-            "schema ready"
-        );
         let store = Self { conn, matrix: None };
         store.conn.execute(
             "UPDATE library_sources SET workspace_id = ?1 WHERE workspace_id IS NULL",
