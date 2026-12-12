@@ -36,7 +36,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
   const showAgent = paneView === "agent" && agent.active;
   const setup = browserDriverSetup(driver.status);
   const installing = driver.installing || driver.status.state === "installing";
-  const showSetupTab = !native && !agent.active && setup !== null;
+  const showSetupTab = !agent.active && setup !== null;
   const showSetup = paneView === "setup" && showSetupTab;
   // On Windows the agent's tab is a native view too; elsewhere its picture is drawn here instead.
   const nativeShows = showSetup ? false : showAgent ? native : showPage;
