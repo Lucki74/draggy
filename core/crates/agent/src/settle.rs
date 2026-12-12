@@ -1,5 +1,4 @@
-//! A conversation as it should look when the app opens again: port of `settleSession` (`app/src/storage.ts`). Nothing
-//! can be running yet, so a turn, prompt, picture or child run cut short by quitting would otherwise spin forever.
+//! A conversation as it should look when the app opens again: port of `settleSession` (`app/src/storage.ts`).
 //! The reference spreads object keys, so each step works on the JSON form to keep every other field.
 
 use serde_json::{Map, Value};

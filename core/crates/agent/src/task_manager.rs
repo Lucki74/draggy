@@ -1,9 +1,8 @@
 //! The bookkeeping behind running turns: which conversations are generating, what each turn sends, how a finished
 //! turn is written back, and which approvals are waiting. Port of `src/agent/taskManager.ts`.
 //!
-//! The agent loop and the fold itself run behind the caller. This module holds the state they act on: a command
-//! leaves the turns to run in [`TaskManager::take_effects`], and the caller reports each back with
-//! [`TaskManager::finish_turn`]. Time and ids come in as parameters, so the state is deterministic under test.
+//! The loop and the fold run behind the caller: a command leaves turns to run in [`TaskManager::take_effects`], and
+//! each is reported back with [`TaskManager::finish_turn`]. Time and ids are parameters, so tests are deterministic.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -562,9 +561,8 @@ impl TaskManager {
         }
     }
 
-    /// Starts a turn over `context`, which ends with the user's message, or with the reply a retry or continuation
-    /// writes. Nothing starts without a model. A turn already running on the chat is stopped, and so is a fold the
-    /// turn does not wait for.
+    /// Starts a turn over `context`, which ends with the user's message or the reply it carries on. Without a model
+    /// nothing starts. The chat's running turn stops, and so does a fold the turn does not wait for.
     fn start_turn(
         &mut self,
         chat_id: &str,
