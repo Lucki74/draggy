@@ -1,0 +1,2748 @@
+{
+  "area": "research",
+  "description": "Research runs built from operations: the run state prompt, stop reason, budget, coverage, run view, citation chips and wire receipts.",
+  "cases": [
+    {
+      "name": "fresh quick run",
+      "plan": {
+        "question": "Why is the sky blue?",
+        "subQuestions": "Physics | What scatters blue light?\nColour | Why not violet?",
+        "depth": "quick",
+        "sources": "wiki"
+      },
+      "startedAt": 1700000000000,
+      "ops": [],
+      "now": 1700000000000,
+      "refs": [],
+      "loopBase": 30,
+      "expected": {
+        "results": [],
+        "state": "RESEARCH: Why is the sky blue?\nDepth quick.\nBudget: 0 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [ ] What scatters blue light? (0 notes)\n2. [ ] Why not violet? (0 notes)\nNext: find support for sub-question 1. Keep gathering until every sub-question has notes; time remains.",
+        "stopReason": null,
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 0,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "What scatters blue light?",
+            "topic": "Physics",
+            "notes": 0,
+            "enough": false
+          },
+          {
+            "subQuestion": 2,
+            "text": "Why not violet?",
+            "topic": "Colour",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          1,
+          2
+        ],
+        "unnoted": [],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "What scatters blue light?",
+              "topic": "Physics",
+              "notes": 0
+            },
+            {
+              "text": "Why not violet?",
+              "topic": "Colour",
+              "notes": 0
+            }
+          ],
+          "sources": [],
+          "notes": [],
+          "hosts": []
+        },
+        "citations": {},
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "standard run with sources notes and rejections",
+      "plan": {
+        "question": "Under which license is Quillmark released, and who asked for it?",
+        "subQuestions": "Version | What is the current stable release?\nLicense | Which license applies?\nSponsor | Who requested the license?",
+        "depth": "standard",
+        "sources": "web"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "search",
+          "query": "Quillmark license",
+          "kind": "web",
+          "urls": [
+            "https://quillmark.example/",
+            "https://docs.quillmark.example/changelog"
+          ]
+        },
+        {
+          "op": "host",
+          "url": "https://search.example/q?x=1"
+        },
+        {
+          "op": "source",
+          "url": "https://quillmark.example/",
+          "status": "reading"
+        },
+        {
+          "op": "source",
+          "url": "https://www.quillmark.example/?utm_source=feed",
+          "title": "  Quillmark  ",
+          "site": "quillmark.example",
+          "published": "2026-10-01T09:00:00Z",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "The current stable Quillmark is 3.4.",
+          "quote": "The latest stable release is 3.4",
+          "source": "s1",
+          "confidence": "confirmed",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": "2",
+          "claim": "",
+          "quote": "x",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "c",
+          "quote": "",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "c",
+          "quote": "q",
+          "source": "s9",
+          "page": "page1"
+        },
+        {
+          "op": "source",
+          "url": "https://docs.quillmark.example/v2/install",
+          "status": "failed"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "c",
+          "quote": "q",
+          "source": "p2",
+          "page": "page1"
+        },
+        {
+          "op": "search",
+          "query": "quillmark  LICENSE",
+          "kind": "web",
+          "urls": [
+            "https://docs.quillmark.example/changelog"
+          ]
+        },
+        {
+          "op": "search",
+          "query": "quillmark license",
+          "kind": "papers",
+          "urls": []
+        },
+        {
+          "op": "source",
+          "url": "https://docs.quillmark.example/changelog",
+          "title": "Changelog",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": "9",
+          "claim": "Releases from 3.0.0 are MPL-2.0.",
+          "quote": "All releases from 3.0.0 onward are MPL-2.0",
+          "source": "https://docs.quillmark.example/changelog#top",
+          "confidence": "weird",
+          "page": "page2"
+        },
+        {
+          "op": "source",
+          "url": "https://blog.quillmark.example/3-0-release",
+          "title": "3.0 release",
+          "status": "read"
+        },
+        {
+          "op": "tick",
+          "now": 1700000180000
+        },
+        {
+          "op": "tick",
+          "now": 1700000180000
+        }
+      ],
+      "now": 1700000180000,
+      "refs": [
+        "n1",
+        "n2",
+        "1",
+        "2",
+        "0",
+        "x",
+        "n9"
+      ],
+      "loopBase": 30,
+      "repeat": [
+        {
+          "query": "LICENSE quillmark?",
+          "kind": "web"
+        },
+        {
+          "query": "quillmark license",
+          "kind": "wiki"
+        },
+        {
+          "query": "the of",
+          "kind": "web"
+        }
+      ],
+      "wire": [
+        {
+          "role": "system",
+          "content": "sys"
+        },
+        {
+          "role": "tool",
+          "content": "TOOL RESULT (read_url):\nSource id: s1. Title: Quillmark\n\nQuillmark home. The latest stable release is 3.4 and it ships monthly. Licensing is covered in the changelog.\n\nRESEARCH: old state"
+        },
+        {
+          "role": "user",
+          "content": "TOOL RESULT (read_url):\nSource id: s3. Title: Blog\n\nBlog. The license change was requested by our sponsor, Lumen & Oar Ltd, in 2023."
+        },
+        {
+          "role": "assistant",
+          "content": "thinking\n\nRESEARCH: not a result"
+        },
+        {
+          "role": "user",
+          "content": "TOOL RESULT (add_note): Saved as n1.\n\nRESEARCH: older"
+        },
+        {
+          "role": "tool",
+          "content": "TOOL RESULT (add_note): Saved as n2.\n\nRESEARCH: newest"
+        }
+      ],
+      "pages": {
+        "page1": "Quillmark home. The latest stable release is 3.4 and it ships monthly. Licensing is covered in the changelog.",
+        "page2": "Changelog. All releases from 3.0.0 onward are MPL-2.0. Earlier releases used the MIT license."
+      },
+      "expected": {
+        "results": [
+          "license quillmark",
+          null,
+          "p1",
+          "s1",
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "claim": "The current stable Quillmark is 3.4.",
+            "quote": "The latest stable release is 3.4",
+            "sourceId": "s1",
+            "confidence": "confirmed"
+          },
+          {
+            "rejected": "The note had no claim. Write what you learned in one sentence."
+          },
+          {
+            "rejected": "The note had no quote. Copy the exact sentence from the page that supports it."
+          },
+          {
+            "rejected": "That source is not one you have read. Use the source id read_url gave, such as s1."
+          },
+          "p2",
+          {
+            "rejected": "Source p2 was not read successfully, so it cannot support a note."
+          },
+          "license quillmark",
+          "license quillmark",
+          "s2",
+          {
+            "id": "n2",
+            "subQuestion": 1,
+            "claim": "Releases from 3.0.0 are MPL-2.0.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "sourceId": "s2",
+            "confidence": "single_source"
+          },
+          "s3",
+          null,
+          null
+        ],
+        "state": "RESEARCH: Under which license is Quillmark released, and who asked for it?\nDepth standard.\nBudget: 3 min of 10 min, 2 of 80 tool calls.\nSub-questions:\n1. [x] What is the current stable release? (2 notes)\n2. [ ] Which license applies? (0 notes)\n3. [ ] Who requested the license? (0 notes)\nNotes:\nn1 q1 s1 confirmed: The current stable Quillmark is 3.4.\nn2 q1 s2 single_source: Releases from 3.0.0 are MPL-2.0.\nSearched: \"Quillmark license\", \"quillmark  LICENSE\", \"quillmark license\"\nRead but not noted: s3. For each that answers a sub-question, call add_note now with the exact sentence; a fact without a note cannot be cited.\nNext: find support for sub-question 2. Keep gathering until every sub-question has notes; time remains.",
+        "stopReason": null,
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 180000,
+          "wallMs": 600000,
+          "callsUsed": 2,
+          "callLimit": 80,
+          "used": 0.3,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "What is the current stable release?",
+            "topic": "Version",
+            "notes": 2,
+            "enough": true
+          },
+          {
+            "subQuestion": 2,
+            "text": "Which license applies?",
+            "topic": "License",
+            "notes": 0,
+            "enough": false
+          },
+          {
+            "subQuestion": 3,
+            "text": "Who requested the license?",
+            "topic": "Sponsor",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          2,
+          3
+        ],
+        "unnoted": [
+          "s3"
+        ],
+        "hosts": [
+          "search.example"
+        ],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "standard",
+          "startedAt": 1700000000000,
+          "wallMs": 600000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "What is the current stable release?",
+              "topic": "Version",
+              "notes": 2
+            },
+            {
+              "text": "Which license applies?",
+              "topic": "License",
+              "notes": 0
+            },
+            {
+              "text": "Who requested the license?",
+              "topic": "Sponsor",
+              "notes": 0
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://quillmark.example/",
+              "title": "Quillmark",
+              "status": "read",
+              "site": "quillmark.example",
+              "published": "2026-10-01T09:00:00Z"
+            },
+            {
+              "id": "p2",
+              "url": "https://docs.quillmark.example/v2/install",
+              "title": "https://docs.quillmark.example/v2/install",
+              "status": "failed"
+            },
+            {
+              "id": "s2",
+              "url": "https://docs.quillmark.example/changelog",
+              "title": "Changelog",
+              "status": "read"
+            },
+            {
+              "id": "s3",
+              "url": "https://blog.quillmark.example/3-0-release",
+              "title": "3.0 release",
+              "status": "read"
+            }
+          ],
+          "notes": [
+            {
+              "id": "n1",
+              "sourceId": "s1",
+              "quote": "The latest stable release is 3.4",
+              "subQuestion": 1
+            },
+            {
+              "id": "n2",
+              "sourceId": "s2",
+              "quote": "All releases from 3.0.0 onward are MPL-2.0",
+              "subQuestion": 1
+            }
+          ],
+          "hosts": [
+            "search.example"
+          ]
+        },
+        "citations": {
+          "0": null,
+          "1": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://quillmark.example/",
+              "title": "Quillmark",
+              "status": "read",
+              "site": "quillmark.example",
+              "published": "2026-10-01T09:00:00Z"
+            },
+            "quote": "The latest stable release is 3.4",
+            "verified": false
+          },
+          "2": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://docs.quillmark.example/changelog",
+              "title": "Changelog",
+              "status": "read"
+            },
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "verified": false
+          },
+          "n1": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://quillmark.example/",
+              "title": "Quillmark",
+              "status": "read",
+              "site": "quillmark.example",
+              "published": "2026-10-01T09:00:00Z"
+            },
+            "quote": "The latest stable release is 3.4",
+            "verified": false
+          },
+          "n2": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://docs.quillmark.example/changelog",
+              "title": "Changelog",
+              "status": "read"
+            },
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "verified": false
+          },
+          "x": null,
+          "n9": null
+        },
+        "loopLimit": 100,
+        "repeat": [
+          [
+            "https://quillmark.example/",
+            "https://docs.quillmark.example/changelog"
+          ],
+          null,
+          null
+        ],
+        "wire": {
+          "swapped": 1,
+          "cut": 1,
+          "messages": [
+            {
+              "role": "system",
+              "content": "sys"
+            },
+            {
+              "role": "tool",
+              "content": "TOOL RESULT (read_url): Receipt. The page text was dropped to save space; search_notes has the quotes.\nTitle: Quillmark\nURL: https://quillmark.example/\nSource id: s1\nNotes taken: n1 The current stable Quillmark is 3.4."
+            },
+            {
+              "role": "user",
+              "content": "TOOL RESULT (read_url):\nSource id: s3. Title: Blog\n\nBlog. The license change was requested by our sponsor, Lumen & Oar Ltd, in 2023."
+            },
+            {
+              "role": "assistant",
+              "content": "thinking\n\nRESEARCH: not a result"
+            },
+            {
+              "role": "user",
+              "content": "TOOL RESULT (add_note): Saved as n1."
+            },
+            {
+              "role": "tool",
+              "content": "TOOL RESULT (add_note): Saved as n2.\n\nRESEARCH: newest"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "dry streak stops after half the budget",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": [
+          "First thing to learn",
+          "Second thing to learn"
+        ],
+        "depth": "quick",
+        "sources": [
+          "web"
+        ]
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "search",
+          "query": "query number 0",
+          "kind": "web",
+          "urls": [
+            "https://x.example/0"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/0",
+          "title": "Page 0",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 1",
+          "kind": "web",
+          "urls": [
+            "https://x.example/1"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/1",
+          "title": "Page 1",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 2",
+          "kind": "web",
+          "urls": [
+            "https://x.example/2"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/2",
+          "title": "Page 2",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 3",
+          "kind": "web",
+          "urls": [
+            "https://x.example/3"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/3",
+          "title": "Page 3",
+          "status": "read"
+        }
+      ],
+      "now": 1700000072000,
+      "refs": [
+        "1"
+      ],
+      "loopBase": 30,
+      "expected": {
+        "results": [
+          "0 number query",
+          "s1",
+          "1 number query",
+          "s2",
+          "2 number query",
+          "s3",
+          "3 number query",
+          "s4"
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 1.2 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [ ] First thing to learn (0 notes)\n2. [ ] Second thing to learn (0 notes)\nSearched: \"query number 0\", \"query number 1\", \"query number 2\", \"query number 3\"\nThe last searches found nothing new. Stop searching and write the report now from your notes, citing note ids like [n1].",
+        "stopReason": "dry",
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 72000,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0.6,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "First thing to learn",
+            "topic": "First thing",
+            "notes": 0,
+            "enough": false
+          },
+          {
+            "subQuestion": 2,
+            "text": "Second thing to learn",
+            "topic": "Second thing",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          1,
+          2
+        ],
+        "unnoted": [
+          "s1",
+          "s2",
+          "s3",
+          "s4"
+        ],
+        "hosts": [],
+        "dryStreak": 3,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "First thing to learn",
+              "topic": "First thing",
+              "notes": 0
+            },
+            {
+              "text": "Second thing to learn",
+              "topic": "Second thing",
+              "notes": 0
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://x.example/0",
+              "title": "Page 0",
+              "status": "read"
+            },
+            {
+              "id": "s2",
+              "url": "https://x.example/1",
+              "title": "Page 1",
+              "status": "read"
+            },
+            {
+              "id": "s3",
+              "url": "https://x.example/2",
+              "title": "Page 2",
+              "status": "read"
+            },
+            {
+              "id": "s4",
+              "url": "https://x.example/3",
+              "title": "Page 3",
+              "status": "read"
+            }
+          ],
+          "notes": [],
+          "hosts": []
+        },
+        "citations": {
+          "1": null
+        },
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "dry streak only nudges early",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": [
+          "First thing to learn",
+          "Second thing to learn"
+        ],
+        "depth": "quick",
+        "sources": [
+          "web"
+        ]
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "search",
+          "query": "query number 0",
+          "kind": "web",
+          "urls": [
+            "https://x.example/0"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/0",
+          "title": "Page 0",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 1",
+          "kind": "web",
+          "urls": [
+            "https://x.example/1"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/1",
+          "title": "Page 1",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 2",
+          "kind": "web",
+          "urls": [
+            "https://x.example/2"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/2",
+          "title": "Page 2",
+          "status": "read"
+        },
+        {
+          "op": "search",
+          "query": "query number 3",
+          "kind": "web",
+          "urls": [
+            "https://x.example/3"
+          ]
+        },
+        {
+          "op": "source",
+          "url": "https://x.example/3",
+          "title": "Page 3",
+          "status": "read"
+        }
+      ],
+      "now": 1700000012000,
+      "refs": [],
+      "loopBase": 10,
+      "expected": {
+        "results": [
+          "0 number query",
+          "s1",
+          "1 number query",
+          "s2",
+          "2 number query",
+          "s3",
+          "3 number query",
+          "s4"
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 0.2 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [ ] First thing to learn (0 notes)\n2. [ ] Second thing to learn (0 notes)\nSearched: \"query number 0\", \"query number 1\", \"query number 2\", \"query number 3\"\nRead but not noted: s1, s2, s3, s4. For each that answers a sub-question, call add_note now with the exact sentence; a fact without a note cannot be cited.\nThe last searches added no notes. Try other words or another source kind, and note what you read.\nNext: find support for sub-question 1. Keep gathering until every sub-question has notes; time remains.",
+        "stopReason": null,
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 12000,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0.1,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "First thing to learn",
+            "topic": "First thing",
+            "notes": 0,
+            "enough": false
+          },
+          {
+            "subQuestion": 2,
+            "text": "Second thing to learn",
+            "topic": "Second thing",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          1,
+          2
+        ],
+        "unnoted": [
+          "s1",
+          "s2",
+          "s3",
+          "s4"
+        ],
+        "hosts": [],
+        "dryStreak": 3,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "First thing to learn",
+              "topic": "First thing",
+              "notes": 0
+            },
+            {
+              "text": "Second thing to learn",
+              "topic": "Second thing",
+              "notes": 0
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://x.example/0",
+              "title": "Page 0",
+              "status": "read"
+            },
+            {
+              "id": "s2",
+              "url": "https://x.example/1",
+              "title": "Page 1",
+              "status": "read"
+            },
+            {
+              "id": "s3",
+              "url": "https://x.example/2",
+              "title": "Page 2",
+              "status": "read"
+            },
+            {
+              "id": "s4",
+              "url": "https://x.example/3",
+              "title": "Page 3",
+              "status": "read"
+            }
+          ],
+          "notes": [],
+          "hosts": []
+        },
+        "citations": {},
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "disputed note does not cover",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": "One | first?\nTwo | second?",
+        "depth": "quick"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "source",
+          "url": "https://a.example/",
+          "title": "A",
+          "status": "read"
+        },
+        {
+          "op": "source",
+          "url": "https://b.example/",
+          "title": "B",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Fact one about the topic.",
+          "quote": "The latest stable release is 3.4",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Fact two disputed.",
+          "quote": "All releases from 3.0.0 onward are MPL-2.0",
+          "source": "s2",
+          "confidence": "disputed",
+          "page": "page2"
+        }
+      ],
+      "now": 1700000030000,
+      "refs": [
+        "2",
+        "n2"
+      ],
+      "loopBase": 5,
+      "pages": {
+        "page1": "Quillmark home. The latest stable release is 3.4 and it ships monthly. Licensing is covered in the changelog.",
+        "page2": "Changelog. All releases from 3.0.0 onward are MPL-2.0. Earlier releases used the MIT license."
+      },
+      "expected": {
+        "results": [
+          "s1",
+          "s2",
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "claim": "Fact one about the topic.",
+            "quote": "The latest stable release is 3.4",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "claim": "Fact two disputed.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "sourceId": "s2",
+            "confidence": "disputed"
+          }
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 0.5 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [x] first? (1 notes)\n2. [ ] second? (0 notes)\nNotes:\nn1 q1 s1 single_source: Fact one about the topic.\nn2 q2 s2 disputed: Fact two disputed.\nNext: find support for sub-question 2. Keep gathering until every sub-question has notes; time remains.",
+        "stopReason": null,
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 30000,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0.25,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "first?",
+            "topic": "One",
+            "notes": 1,
+            "enough": true
+          },
+          {
+            "subQuestion": 2,
+            "text": "second?",
+            "topic": "Two",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          2
+        ],
+        "unnoted": [],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "first?",
+              "topic": "One",
+              "notes": 1
+            },
+            {
+              "text": "second?",
+              "topic": "Two",
+              "notes": 0
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://a.example/",
+              "title": "A",
+              "status": "read"
+            },
+            {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            }
+          ],
+          "notes": [
+            {
+              "id": "n1",
+              "sourceId": "s1",
+              "quote": "The latest stable release is 3.4",
+              "subQuestion": 1
+            },
+            {
+              "id": "n2",
+              "sourceId": "s2",
+              "quote": "All releases from 3.0.0 onward are MPL-2.0",
+              "subQuestion": 2
+            }
+          ],
+          "hosts": []
+        },
+        "citations": {
+          "2": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            },
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "verified": false
+          },
+          "n2": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            },
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "verified": false
+          }
+        },
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "covered once every sub-question has a note",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": "One | first?\nTwo | second?",
+        "depth": "quick"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "source",
+          "url": "https://a.example/",
+          "title": "A",
+          "status": "read"
+        },
+        {
+          "op": "source",
+          "url": "https://b.example/",
+          "title": "B",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Fact one about the topic.",
+          "quote": "The latest stable release is 3.4",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Fact two disputed.",
+          "quote": "All releases from 3.0.0 onward are MPL-2.0",
+          "source": "s2",
+          "confidence": "disputed",
+          "page": "page2"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Another fact two, confirmed.",
+          "quote": "Earlier releases used the MIT license",
+          "source": "s2",
+          "confidence": "confirmed",
+          "page": "page2"
+        }
+      ],
+      "now": 1700000030000,
+      "refs": [
+        "1",
+        "2",
+        "n3"
+      ],
+      "loopBase": 5,
+      "pages": {
+        "page1": "Quillmark home. The latest stable release is 3.4 and it ships monthly. Licensing is covered in the changelog.",
+        "page2": "Changelog. All releases from 3.0.0 onward are MPL-2.0. Earlier releases used the MIT license."
+      },
+      "expected": {
+        "results": [
+          "s1",
+          "s2",
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "claim": "Fact one about the topic.",
+            "quote": "The latest stable release is 3.4",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "claim": "Fact two disputed.",
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "sourceId": "s2",
+            "confidence": "disputed"
+          },
+          {
+            "id": "n3",
+            "subQuestion": 2,
+            "claim": "Another fact two, confirmed.",
+            "quote": "Earlier releases used the MIT license",
+            "sourceId": "s2",
+            "confidence": "confirmed"
+          }
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 0.5 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [x] first? (1 notes)\n2. [x] second? (1 notes)\nNotes:\nn1 q1 s1 single_source: Fact one about the topic.\nn2 q2 s2 disputed: Fact two disputed.\nn3 q2 s2 confirmed: Another fact two, confirmed.\nEvery sub-question has enough supported notes. Stop searching and write the report now from your notes, citing note ids like [n1].",
+        "stopReason": "covered",
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 30000,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0.25,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "first?",
+            "topic": "One",
+            "notes": 1,
+            "enough": true
+          },
+          {
+            "subQuestion": 2,
+            "text": "second?",
+            "topic": "Two",
+            "notes": 1,
+            "enough": true
+          }
+        ],
+        "empty": [],
+        "unnoted": [],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "first?",
+              "topic": "One",
+              "notes": 1
+            },
+            {
+              "text": "second?",
+              "topic": "Two",
+              "notes": 1
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://a.example/",
+              "title": "A",
+              "status": "read"
+            },
+            {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            }
+          ],
+          "notes": [
+            {
+              "id": "n1",
+              "sourceId": "s1",
+              "quote": "The latest stable release is 3.4",
+              "subQuestion": 1
+            },
+            {
+              "id": "n2",
+              "sourceId": "s2",
+              "quote": "All releases from 3.0.0 onward are MPL-2.0",
+              "subQuestion": 2
+            },
+            {
+              "id": "n3",
+              "sourceId": "s2",
+              "quote": "Earlier releases used the MIT license",
+              "subQuestion": 2
+            }
+          ],
+          "hosts": []
+        },
+        "citations": {
+          "1": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://a.example/",
+              "title": "A",
+              "status": "read"
+            },
+            "quote": "The latest stable release is 3.4",
+            "verified": false
+          },
+          "2": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            },
+            "quote": "All releases from 3.0.0 onward are MPL-2.0",
+            "verified": false
+          },
+          "n3": {
+            "n": 2,
+            "source": {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            },
+            "quote": "Earlier releases used the MIT license",
+            "verified": false
+          }
+        },
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "wrap near the end of the budget",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": "One | first?\nTwo | second?",
+        "depth": "quick"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "source",
+          "url": "https://a.example/",
+          "title": "A",
+          "status": "read"
+        },
+        {
+          "op": "source",
+          "url": "https://b.example/",
+          "title": "B",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Fact one about the topic.",
+          "quote": "The latest stable release is 3.4",
+          "source": "s1",
+          "page": "page1"
+        }
+      ],
+      "now": 1700000102000,
+      "refs": [],
+      "loopBase": 5,
+      "pages": {
+        "page1": "Quillmark home. The latest stable release is 3.4 and it ships monthly. Licensing is covered in the changelog."
+      },
+      "expected": {
+        "results": [
+          "s1",
+          "s2",
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "claim": "Fact one about the topic.",
+            "quote": "The latest stable release is 3.4",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          }
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 1.7 min of 2 min, 0 of 20 tool calls.\nSub-questions:\n1. [x] first? (1 notes)\n2. [ ] second? (0 notes)\nNotes:\nn1 q1 s1 single_source: Fact one about the topic.\nMost of the budget is used. Fill only the sub-questions without notes, then write the report.",
+        "stopReason": null,
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 102000,
+          "wallMs": 120000,
+          "callsUsed": 0,
+          "callLimit": 20,
+          "used": 0.85,
+          "wrap": true,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "first?",
+            "topic": "One",
+            "notes": 1,
+            "enough": true
+          },
+          {
+            "subQuestion": 2,
+            "text": "second?",
+            "topic": "Two",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          2
+        ],
+        "unnoted": [
+          "s2"
+        ],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "first?",
+              "topic": "One",
+              "notes": 1
+            },
+            {
+              "text": "second?",
+              "topic": "Two",
+              "notes": 0
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://a.example/",
+              "title": "A",
+              "status": "read"
+            },
+            {
+              "id": "s2",
+              "url": "https://b.example/",
+              "title": "B",
+              "status": "read"
+            }
+          ],
+          "notes": [
+            {
+              "id": "n1",
+              "sourceId": "s1",
+              "quote": "The latest stable release is 3.4",
+              "subQuestion": 1
+            }
+          ],
+          "hosts": []
+        },
+        "citations": {},
+        "loopLimit": 40
+      }
+    },
+    {
+      "name": "call budget runs out",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": "One | first?",
+        "depth": "quick"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        },
+        {
+          "op": "tick",
+          "now": 1700000001000
+        }
+      ],
+      "now": 1700000001000,
+      "refs": [],
+      "loopBase": 100,
+      "expected": {
+        "results": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "budget",
+          "budget"
+        ],
+        "state": "RESEARCH: Q?\nDepth quick.\nBudget: 0 min of 2 min, 21 of 20 tool calls.\nSub-questions:\n1. [ ] first? (0 notes)\nThe research budget is spent. Stop searching and write the report now from your notes, citing note ids like [n1].",
+        "stopReason": "budget",
+        "status": "writing",
+        "budget": {
+          "elapsedMs": 1000,
+          "wallMs": 120000,
+          "callsUsed": 21,
+          "callLimit": 20,
+          "used": 1.05,
+          "wrap": true,
+          "over": true
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "first?",
+            "topic": "One",
+            "notes": 0,
+            "enough": false
+          }
+        ],
+        "empty": [
+          1
+        ],
+        "unnoted": [],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "quick",
+          "startedAt": 1700000000000,
+          "wallMs": 120000,
+          "gathering": false,
+          "questions": [
+            {
+              "text": "first?",
+              "topic": "One",
+              "notes": 0
+            }
+          ],
+          "sources": [],
+          "notes": [],
+          "hosts": []
+        },
+        "citations": {},
+        "loopLimit": 100
+      }
+    },
+    {
+      "name": "long notes and queries are clipped",
+      "plan": {
+        "question": "Q?",
+        "subQuestions": "A | one?\nB | two?\nC | three?",
+        "depth": "deep"
+      },
+      "startedAt": 1700000000000,
+      "ops": [
+        {
+          "op": "source",
+          "url": "https://long.example/page",
+          "title": "Long",
+          "status": "read"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 0 xxxxxxxxxx été",
+          "quote": "Sentence number 0 says something specific about item 0",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 1 says something specific about item 1",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 2 xxxxxxxxxx été",
+          "quote": "Sentence number 2 says something specific about item 2",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 3 says something specific about item 3",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 4 xxxxxxxxxx été",
+          "quote": "Sentence number 4 says something specific about item 4",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 5 says something specific about item 5",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 6 xxxxxxxxxx été",
+          "quote": "Sentence number 6 says something specific about item 6",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 7 says something specific about item 7",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 8 xxxxxxxxxx été",
+          "quote": "Sentence number 8 says something specific about item 8",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 9 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 9 says something specific about item 9",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 10 xxxxxxxxxx été",
+          "quote": "Sentence number 10 says something specific about item 10",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 11 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 11 says something specific about item 11",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 12 xxxxxxxxxx été",
+          "quote": "Sentence number 12 says something specific about item 12",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 13 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 13 says something specific about item 13",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 14 xxxxxxxxxx été",
+          "quote": "Sentence number 14 says something specific about item 14",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 15 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 15 says something specific about item 15",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 16 xxxxxxxxxx été",
+          "quote": "Sentence number 16 says something specific about item 16",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 17 says something specific about item 17",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 18 xxxxxxxxxx été",
+          "quote": "Sentence number 18 says something specific about item 18",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 19 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 19 says something specific about item 19",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 20 xxxxxxxxxx été",
+          "quote": "Sentence number 20 says something specific about item 20",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 21 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 21 says something specific about item 21",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 22 xxxxxxxxxx été",
+          "quote": "Sentence number 22 says something specific about item 22",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 23 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 23 says something specific about item 23",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 24 xxxxxxxxxx été",
+          "quote": "Sentence number 24 says something specific about item 24",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 25 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 25 says something specific about item 25",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 26 xxxxxxxxxx été",
+          "quote": "Sentence number 26 says something specific about item 26",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 27 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 27 says something specific about item 27",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 28 xxxxxxxxxx été",
+          "quote": "Sentence number 28 says something specific about item 28",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 29 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 29 says something specific about item 29",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 30 xxxxxxxxxx été",
+          "quote": "Sentence number 30 says something specific about item 30",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 31 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 31 says something specific about item 31",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 32 xxxxxxxxxx été",
+          "quote": "Sentence number 32 says something specific about item 32",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 33 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 33 says something specific about item 33",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 34 xxxxxxxxxx été",
+          "quote": "Sentence number 34 says something specific about item 34",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 35 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 35 says something specific about item 35",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 36 xxxxxxxxxx été",
+          "quote": "Sentence number 36 says something specific about item 36",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 37 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 37 says something specific about item 37",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 38 xxxxxxxxxx été",
+          "quote": "Sentence number 38 says something specific about item 38",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 1,
+          "claim": "Claim 39 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 39 says something specific about item 39",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 2,
+          "claim": "Claim 40 xxxxxxxxxx été",
+          "quote": "Sentence number 40 says something specific about item 40",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "note",
+          "subQuestion": 3,
+          "claim": "Claim 41 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+          "quote": "Sentence number 41 says something specific about item 41",
+          "source": "s1",
+          "page": "page1"
+        },
+        {
+          "op": "search",
+          "query": "search 0 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 1 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 2 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 3 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 4 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 5 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 6 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 7 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 8 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 9 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 10 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 11 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 12 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 13 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 14 word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 15 word word word word word word word word word word word word word word word ",
+          "kind": "web",
+          "urls": []
+        },
+        {
+          "op": "search",
+          "query": "search 16 word ",
+          "kind": "web",
+          "urls": []
+        }
+      ],
+      "now": 1700000600000,
+      "refs": [
+        "n42",
+        "n41",
+        "1"
+      ],
+      "loopBase": 5,
+      "pages": {
+        "page1": "Sentence number 0 says something specific about item 0. Sentence number 1 says something specific about item 1. Sentence number 2 says something specific about item 2. Sentence number 3 says something specific about item 3. Sentence number 4 says something specific about item 4. Sentence number 5 says something specific about item 5. Sentence number 6 says something specific about item 6. Sentence number 7 says something specific about item 7. Sentence number 8 says something specific about item 8. Sentence number 9 says something specific about item 9. Sentence number 10 says something specific about item 10. Sentence number 11 says something specific about item 11. Sentence number 12 says something specific about item 12. Sentence number 13 says something specific about item 13. Sentence number 14 says something specific about item 14. Sentence number 15 says something specific about item 15. Sentence number 16 says something specific about item 16. Sentence number 17 says something specific about item 17. Sentence number 18 says something specific about item 18. Sentence number 19 says something specific about item 19. Sentence number 20 says something specific about item 20. Sentence number 21 says something specific about item 21. Sentence number 22 says something specific about item 22. Sentence number 23 says something specific about item 23. Sentence number 24 says something specific about item 24. Sentence number 25 says something specific about item 25. Sentence number 26 says something specific about item 26. Sentence number 27 says something specific about item 27. Sentence number 28 says something specific about item 28. Sentence number 29 says something specific about item 29. Sentence number 30 says something specific about item 30. Sentence number 31 says something specific about item 31. Sentence number 32 says something specific about item 32. Sentence number 33 says something specific about item 33. Sentence number 34 says something specific about item 34. Sentence number 35 says something specific about item 35. Sentence number 36 says something specific about item 36. Sentence number 37 says something specific about item 37. Sentence number 38 says something specific about item 38. Sentence number 39 says something specific about item 39. Sentence number 40 says something specific about item 40. Sentence number 41 says something specific about item 41. Sentence number 42 says something specific about item 42. Sentence number 43 says something specific about item 43. Sentence number 44 says something specific about item 44."
+      },
+      "expected": {
+        "results": [
+          "s1",
+          {
+            "id": "n1",
+            "subQuestion": 1,
+            "claim": "Claim 0 xxxxxxxxxx été",
+            "quote": "Sentence number 0 says something specific about item 0",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n2",
+            "subQuestion": 2,
+            "claim": "Claim 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 1 says something specific about item 1",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n3",
+            "subQuestion": 3,
+            "claim": "Claim 2 xxxxxxxxxx été",
+            "quote": "Sentence number 2 says something specific about item 2",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n4",
+            "subQuestion": 1,
+            "claim": "Claim 3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 3 says something specific about item 3",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n5",
+            "subQuestion": 2,
+            "claim": "Claim 4 xxxxxxxxxx été",
+            "quote": "Sentence number 4 says something specific about item 4",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n6",
+            "subQuestion": 3,
+            "claim": "Claim 5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 5 says something specific about item 5",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n7",
+            "subQuestion": 1,
+            "claim": "Claim 6 xxxxxxxxxx été",
+            "quote": "Sentence number 6 says something specific about item 6",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n8",
+            "subQuestion": 2,
+            "claim": "Claim 7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 7 says something specific about item 7",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n9",
+            "subQuestion": 3,
+            "claim": "Claim 8 xxxxxxxxxx été",
+            "quote": "Sentence number 8 says something specific about item 8",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n10",
+            "subQuestion": 1,
+            "claim": "Claim 9 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 9 says something specific about item 9",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n11",
+            "subQuestion": 2,
+            "claim": "Claim 10 xxxxxxxxxx été",
+            "quote": "Sentence number 10 says something specific about item 10",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n12",
+            "subQuestion": 3,
+            "claim": "Claim 11 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 11 says something specific about item 11",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n13",
+            "subQuestion": 1,
+            "claim": "Claim 12 xxxxxxxxxx été",
+            "quote": "Sentence number 12 says something specific about item 12",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n14",
+            "subQuestion": 2,
+            "claim": "Claim 13 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 13 says something specific about item 13",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n15",
+            "subQuestion": 3,
+            "claim": "Claim 14 xxxxxxxxxx été",
+            "quote": "Sentence number 14 says something specific about item 14",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n16",
+            "subQuestion": 1,
+            "claim": "Claim 15 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 15 says something specific about item 15",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n17",
+            "subQuestion": 2,
+            "claim": "Claim 16 xxxxxxxxxx été",
+            "quote": "Sentence number 16 says something specific about item 16",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n18",
+            "subQuestion": 3,
+            "claim": "Claim 17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 17 says something specific about item 17",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n19",
+            "subQuestion": 1,
+            "claim": "Claim 18 xxxxxxxxxx été",
+            "quote": "Sentence number 18 says something specific about item 18",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n20",
+            "subQuestion": 2,
+            "claim": "Claim 19 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 19 says something specific about item 19",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n21",
+            "subQuestion": 3,
+            "claim": "Claim 20 xxxxxxxxxx été",
+            "quote": "Sentence number 20 says something specific about item 20",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n22",
+            "subQuestion": 1,
+            "claim": "Claim 21 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 21 says something specific about item 21",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n23",
+            "subQuestion": 2,
+            "claim": "Claim 22 xxxxxxxxxx été",
+            "quote": "Sentence number 22 says something specific about item 22",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n24",
+            "subQuestion": 3,
+            "claim": "Claim 23 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 23 says something specific about item 23",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n25",
+            "subQuestion": 1,
+            "claim": "Claim 24 xxxxxxxxxx été",
+            "quote": "Sentence number 24 says something specific about item 24",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n26",
+            "subQuestion": 2,
+            "claim": "Claim 25 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 25 says something specific about item 25",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n27",
+            "subQuestion": 3,
+            "claim": "Claim 26 xxxxxxxxxx été",
+            "quote": "Sentence number 26 says something specific about item 26",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n28",
+            "subQuestion": 1,
+            "claim": "Claim 27 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 27 says something specific about item 27",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n29",
+            "subQuestion": 2,
+            "claim": "Claim 28 xxxxxxxxxx été",
+            "quote": "Sentence number 28 says something specific about item 28",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n30",
+            "subQuestion": 3,
+            "claim": "Claim 29 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 29 says something specific about item 29",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n31",
+            "subQuestion": 1,
+            "claim": "Claim 30 xxxxxxxxxx été",
+            "quote": "Sentence number 30 says something specific about item 30",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n32",
+            "subQuestion": 2,
+            "claim": "Claim 31 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 31 says something specific about item 31",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n33",
+            "subQuestion": 3,
+            "claim": "Claim 32 xxxxxxxxxx été",
+            "quote": "Sentence number 32 says something specific about item 32",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n34",
+            "subQuestion": 1,
+            "claim": "Claim 33 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 33 says something specific about item 33",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n35",
+            "subQuestion": 2,
+            "claim": "Claim 34 xxxxxxxxxx été",
+            "quote": "Sentence number 34 says something specific about item 34",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n36",
+            "subQuestion": 3,
+            "claim": "Claim 35 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 35 says something specific about item 35",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n37",
+            "subQuestion": 1,
+            "claim": "Claim 36 xxxxxxxxxx été",
+            "quote": "Sentence number 36 says something specific about item 36",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n38",
+            "subQuestion": 2,
+            "claim": "Claim 37 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 37 says something specific about item 37",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n39",
+            "subQuestion": 3,
+            "claim": "Claim 38 xxxxxxxxxx été",
+            "quote": "Sentence number 38 says something specific about item 38",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n40",
+            "subQuestion": 1,
+            "claim": "Claim 39 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 39 says something specific about item 39",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n41",
+            "subQuestion": 2,
+            "claim": "Claim 40 xxxxxxxxxx été",
+            "quote": "Sentence number 40 says something specific about item 40",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          {
+            "id": "n42",
+            "subQuestion": 3,
+            "claim": "Claim 41 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx été",
+            "quote": "Sentence number 41 says something specific about item 41",
+            "sourceId": "s1",
+            "confidence": "single_source"
+          },
+          "0 search word",
+          "1 search word",
+          "2 search word",
+          "3 search word",
+          "4 search word",
+          "5 search word",
+          "6 search word",
+          "7 search word",
+          "8 search word",
+          "9 search word",
+          "10 search word",
+          "11 search word",
+          "12 search word",
+          "13 search word",
+          "14 search word",
+          "15 search word",
+          "16 search word"
+        ],
+        "state": "RESEARCH: Q?\nDepth deep.\nBudget: 10 min of 30 min, 0 of 200 tool calls.\nSub-questions:\n1. [x] one? (14 notes)\n2. [x] two? (14 notes)\n3. [x] three? (14 notes)\nNotes:\nn3 q3 s1 single_source: Claim 2 xxxxxxxxxx été\nn4 q1 s1 single_source: Claim 3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …\nn5 q2 s1 single_source: Claim 4 xxxxxxxxxx été\nn6 q3 s1 single_source: Claim 5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …\nn7 q1 s1 single_source: Claim 6 xxxxxxxxxx été\nn8 q2 s1 single_source: Claim 7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …\nn9 q3 s1 single_source: Claim 8 xxxxxxxxxx été\nn10 q1 s1 single_source: Claim 9 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …\nn11 q2 s1 single_source: Claim 10 xxxxxxxxxx été\nn12 q3 s1 single_source: Claim 11 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn13 q1 s1 single_source: Claim 12 xxxxxxxxxx été\nn14 q2 s1 single_source: Claim 13 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn15 q3 s1 single_source: Claim 14 xxxxxxxxxx été\nn16 q1 s1 single_source: Claim 15 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn17 q2 s1 single_source: Claim 16 xxxxxxxxxx été\nn18 q3 s1 single_source: Claim 17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn19 q1 s1 single_source: Claim 18 xxxxxxxxxx été\nn20 q2 s1 single_source: Claim 19 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn21 q3 s1 single_source: Claim 20 xxxxxxxxxx été\nn22 q1 s1 single_source: Claim 21 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn23 q2 s1 single_source: Claim 22 xxxxxxxxxx été\nn24 q3 s1 single_source: Claim 23 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn25 q1 s1 single_source: Claim 24 xxxxxxxxxx été\nn26 q2 s1 single_source: Claim 25 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn27 q3 s1 single_source: Claim 26 xxxxxxxxxx été\nn28 q1 s1 single_source: Claim 27 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn29 q2 s1 single_source: Claim 28 xxxxxxxxxx été\nn30 q3 s1 single_source: Claim 29 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn31 q1 s1 single_source: Claim 30 xxxxxxxxxx été\nn32 q2 s1 single_source: Claim 31 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn33 q3 s1 single_source: Claim 32 xxxxxxxxxx été\nn34 q1 s1 single_source: Claim 33 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn35 q2 s1 single_source: Claim 34 xxxxxxxxxx été\nn36 q3 s1 single_source: Claim 35 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn37 q1 s1 single_source: Claim 36 xxxxxxxxxx été\nn38 q2 s1 single_source: Claim 37 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn39 q3 s1 single_source: Claim 38 xxxxxxxxxx été\nn40 q1 s1 single_source: Claim 39 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nn41 q2 s1 single_source: Claim 40 xxxxxxxxxx été\nn42 q3 s1 single_source: Claim 41 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nSearched: \"search 2 word\", \"search 3 word word word word word word word word word word …\", \"search 4 word\", \"search 5 word word word word word word word word word word …\", \"search 6 word\", \"search 7 word word word word word word word word word word …\", \"search 8 word\", \"search 9 word word word word word word word word word word …\", \"search 10 word\", \"search 11 word word word word word word word word word word…\", \"search 12 word\", \"search 13 word word word word word word word word word word…\", \"search 14 word\", \"search 15 word word word word word word word word word word…\", \"search 16 word\"\nEvery sub-question has enough supported notes. Stop searching and write the report now from your notes, citing note ids like [n1].",
+        "stopReason": "covered",
+        "status": "gathering",
+        "budget": {
+          "elapsedMs": 600000,
+          "wallMs": 1800000,
+          "callsUsed": 0,
+          "callLimit": 200,
+          "used": 0.3333333333333333,
+          "wrap": false,
+          "over": false
+        },
+        "coverage": [
+          {
+            "subQuestion": 1,
+            "text": "one?",
+            "topic": "A",
+            "notes": 14,
+            "enough": true
+          },
+          {
+            "subQuestion": 2,
+            "text": "two?",
+            "topic": "B",
+            "notes": 14,
+            "enough": true
+          },
+          {
+            "subQuestion": 3,
+            "text": "three?",
+            "topic": "C",
+            "notes": 14,
+            "enough": true
+          }
+        ],
+        "empty": [],
+        "unnoted": [],
+        "hosts": [],
+        "dryStreak": 0,
+        "view": {
+          "id": "run-1",
+          "depth": "deep",
+          "startedAt": 1700000000000,
+          "wallMs": 1800000,
+          "gathering": true,
+          "questions": [
+            {
+              "text": "one?",
+              "topic": "A",
+              "notes": 14
+            },
+            {
+              "text": "two?",
+              "topic": "B",
+              "notes": 14
+            },
+            {
+              "text": "three?",
+              "topic": "C",
+              "notes": 14
+            }
+          ],
+          "sources": [
+            {
+              "id": "s1",
+              "url": "https://long.example/page",
+              "title": "Long",
+              "status": "read"
+            }
+          ],
+          "notes": [
+            {
+              "id": "n1",
+              "sourceId": "s1",
+              "quote": "Sentence number 0 says something specific about item 0",
+              "subQuestion": 1
+            },
+            {
+              "id": "n2",
+              "sourceId": "s1",
+              "quote": "Sentence number 1 says something specific about item 1",
+              "subQuestion": 2
+            },
+            {
+              "id": "n3",
+              "sourceId": "s1",
+              "quote": "Sentence number 2 says something specific about item 2",
+              "subQuestion": 3
+            },
+            {
+              "id": "n4",
+              "sourceId": "s1",
+              "quote": "Sentence number 3 says something specific about item 3",
+              "subQuestion": 1
+            },
+            {
+              "id": "n5",
+              "sourceId": "s1",
+              "quote": "Sentence number 4 says something specific about item 4",
+              "subQuestion": 2
+            },
+            {
+              "id": "n6",
+              "sourceId": "s1",
+              "quote": "Sentence number 5 says something specific about item 5",
+              "subQuestion": 3
+            },
+            {
+              "id": "n7",
+              "sourceId": "s1",
+              "quote": "Sentence number 6 says something specific about item 6",
+              "subQuestion": 1
+            },
+            {
+              "id": "n8",
+              "sourceId": "s1",
+              "quote": "Sentence number 7 says something specific about item 7",
+              "subQuestion": 2
+            },
+            {
+              "id": "n9",
+              "sourceId": "s1",
+              "quote": "Sentence number 8 says something specific about item 8",
+              "subQuestion": 3
+            },
+            {
+              "id": "n10",
+              "sourceId": "s1",
+              "quote": "Sentence number 9 says something specific about item 9",
+              "subQuestion": 1
+            },
+            {
+              "id": "n11",
+              "sourceId": "s1",
+              "quote": "Sentence number 10 says something specific about item 10",
+              "subQuestion": 2
+            },
+            {
+              "id": "n12",
+              "sourceId": "s1",
+              "quote": "Sentence number 11 says something specific about item 11",
+              "subQuestion": 3
+            },
+            {
+              "id": "n13",
+              "sourceId": "s1",
+              "quote": "Sentence number 12 says something specific about item 12",
+              "subQuestion": 1
+            },
+            {
+              "id": "n14",
+              "sourceId": "s1",
+              "quote": "Sentence number 13 says something specific about item 13",
+              "subQuestion": 2
+            },
+            {
+              "id": "n15",
+              "sourceId": "s1",
+              "quote": "Sentence number 14 says something specific about item 14",
+              "subQuestion": 3
+            },
+            {
+              "id": "n16",
+              "sourceId": "s1",
+              "quote": "Sentence number 15 says something specific about item 15",
+              "subQuestion": 1
+            },
+            {
+              "id": "n17",
+              "sourceId": "s1",
+              "quote": "Sentence number 16 says something specific about item 16",
+              "subQuestion": 2
+            },
+            {
+              "id": "n18",
+              "sourceId": "s1",
+              "quote": "Sentence number 17 says something specific about item 17",
+              "subQuestion": 3
+            },
+            {
+              "id": "n19",
+              "sourceId": "s1",
+              "quote": "Sentence number 18 says something specific about item 18",
+              "subQuestion": 1
+            },
+            {
+              "id": "n20",
+              "sourceId": "s1",
+              "quote": "Sentence number 19 says something specific about item 19",
+              "subQuestion": 2
+            },
+            {
+              "id": "n21",
+              "sourceId": "s1",
+              "quote": "Sentence number 20 says something specific about item 20",
+              "subQuestion": 3
+            },
+            {
+              "id": "n22",
+              "sourceId": "s1",
+              "quote": "Sentence number 21 says something specific about item 21",
+              "subQuestion": 1
+            },
+            {
+              "id": "n23",
+              "sourceId": "s1",
+              "quote": "Sentence number 22 says something specific about item 22",
+              "subQuestion": 2
+            },
+            {
+              "id": "n24",
+              "sourceId": "s1",
+              "quote": "Sentence number 23 says something specific about item 23",
+              "subQuestion": 3
+            },
+            {
+              "id": "n25",
+              "sourceId": "s1",
+              "quote": "Sentence number 24 says something specific about item 24",
+              "subQuestion": 1
+            },
+            {
+              "id": "n26",
+              "sourceId": "s1",
+              "quote": "Sentence number 25 says something specific about item 25",
+              "subQuestion": 2
+            },
+            {
+              "id": "n27",
+              "sourceId": "s1",
+              "quote": "Sentence number 26 says something specific about item 26",
+              "subQuestion": 3
+            },
+            {
+              "id": "n28",
+              "sourceId": "s1",
+              "quote": "Sentence number 27 says something specific about item 27",
+              "subQuestion": 1
+            },
+            {
+              "id": "n29",
+              "sourceId": "s1",
+              "quote": "Sentence number 28 says something specific about item 28",
+              "subQuestion": 2
+            },
+            {
+              "id": "n30",
+              "sourceId": "s1",
+              "quote": "Sentence number 29 says something specific about item 29",
+              "subQuestion": 3
+            },
+            {
+              "id": "n31",
+              "sourceId": "s1",
+              "quote": "Sentence number 30 says something specific about item 30",
+              "subQuestion": 1
+            },
+            {
+              "id": "n32",
+              "sourceId": "s1",
+              "quote": "Sentence number 31 says something specific about item 31",
+              "subQuestion": 2
+            },
+            {
+              "id": "n33",
+              "sourceId": "s1",
+              "quote": "Sentence number 32 says something specific about item 32",
+              "subQuestion": 3
+            },
+            {
+              "id": "n34",
+              "sourceId": "s1",
+              "quote": "Sentence number 33 says something specific about item 33",
+              "subQuestion": 1
+            },
+            {
+              "id": "n35",
+              "sourceId": "s1",
+              "quote": "Sentence number 34 says something specific about item 34",
+              "subQuestion": 2
+            },
+            {
+              "id": "n36",
+              "sourceId": "s1",
+              "quote": "Sentence number 35 says something specific about item 35",
+              "subQuestion": 3
+            },
+            {
+              "id": "n37",
+              "sourceId": "s1",
+              "quote": "Sentence number 36 says something specific about item 36",
+              "subQuestion": 1
+            },
+            {
+              "id": "n38",
+              "sourceId": "s1",
+              "quote": "Sentence number 37 says something specific about item 37",
+              "subQuestion": 2
+            },
+            {
+              "id": "n39",
+              "sourceId": "s1",
+              "quote": "Sentence number 38 says something specific about item 38",
+              "subQuestion": 3
+            },
+            {
+              "id": "n40",
+              "sourceId": "s1",
+              "quote": "Sentence number 39 says something specific about item 39",
+              "subQuestion": 1
+            },
+            {
+              "id": "n41",
+              "sourceId": "s1",
+              "quote": "Sentence number 40 says something specific about item 40",
+              "subQuestion": 2
+            },
+            {
+              "id": "n42",
+              "sourceId": "s1",
+              "quote": "Sentence number 41 says something specific about item 41",
+              "subQuestion": 3
+            }
+          ],
+          "hosts": []
+        },
+        "citations": {
+          "1": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://long.example/page",
+              "title": "Long",
+              "status": "read"
+            },
+            "quote": "Sentence number 0 says something specific about item 0",
+            "verified": false
+          },
+          "n42": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://long.example/page",
+              "title": "Long",
+              "status": "read"
+            },
+            "quote": "Sentence number 41 says something specific about item 41",
+            "verified": false
+          },
+          "n41": {
+            "n": 1,
+            "source": {
+              "id": "s1",
+              "url": "https://long.example/page",
+              "title": "Long",
+              "status": "read"
+            },
+            "quote": "Sentence number 40 says something specific about item 40",
+            "verified": false
+          }
+        },
+        "loopLimit": 220
+      }
+    }
+  ]
+}

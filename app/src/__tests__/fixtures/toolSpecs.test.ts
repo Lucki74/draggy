@@ -8,6 +8,7 @@ import { registerFileTools } from "../../tools/files";
 import { registerGitTools } from "../../tools/git";
 import { PLAN_TOOLS } from "../../tools/plan";
 import { allTools, annotationsFor, registerTools } from "../../tools/registry";
+import { registerResearchTools } from "../../tools/research";
 import { registerTaskTools } from "../../tools/tasks";
 import { SKILL_TOOLS } from "../../tools/skills";
 import { VIDEO_TOOLS } from "../../tools/video";
@@ -21,7 +22,19 @@ interface SharedSpec {
   annotations: Record<string, boolean>;
 }
 
-const GROUPS = ["plan", "skills", "web", "documents", "video", "memory", "files", "commands", "git", "tasks"];
+const GROUPS = [
+  "plan",
+  "skills",
+  "web",
+  "documents",
+  "video",
+  "memory",
+  "files",
+  "commands",
+  "git",
+  "tasks",
+  "research",
+];
 
 const read = (name: string) =>
   JSON.parse(
@@ -36,6 +49,7 @@ beforeAll(() => {
   registerGitTools();
   registerCommandTools();
   registerTaskTools();
+  registerResearchTools();
 });
 
 describe("shared/tools group specs", () => {
