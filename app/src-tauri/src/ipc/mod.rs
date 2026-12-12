@@ -363,6 +363,7 @@ mod tests {
             "chats:queues-import",
             "chats:folder",
             "browser-navigate",
+            "browser-pane:closed",
         ] {
             assert_eq!(refusal("main", channel), None, "{channel}");
             for label in [
