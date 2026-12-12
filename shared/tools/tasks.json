@@ -1,0 +1,166 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "task_output",
+      "description": "Read the output of a background task. By default it returns what the task printed since you last read it. Use tail for the last lines, grep for the lines that match a pattern, or since with the next value from an earlier read.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task id from run_command or task_list, like \"t1\"."
+          },
+          "tail": {
+            "type": "integer",
+            "description": "Optional. Return only the last this many lines of the whole output."
+          },
+          "grep": {
+            "type": "string",
+            "description": "Optional. Return only the lines of the whole output that match this regular expression, with their line numbers."
+          },
+          "since": {
+            "type": "integer",
+            "description": "Optional. Return the output after this character offset, the next value an earlier read gave."
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "Optional. Return at most this many characters, the latest ones."
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "task_list",
+      "description": "List the background tasks of this chat, running or ended, with their state.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "task_stop",
+      "description": "End a background task and everything it started. Use it for a server or watcher you no longer need.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task id from run_command or task_list, like \"t1\"."
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": true,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "task_wait",
+      "description": "Wait for a background task to end, or for a pattern to show up in its new output, for up to 120 seconds. Use it when nothing else is left to do until the task is ready, such as a server that has to start.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task id from run_command or task_list, like \"t1\"."
+          },
+          "seconds": {
+            "type": "integer",
+            "description": "Optional. How long to wait, up to 120. Defaults to 30."
+          },
+          "until": {
+            "type": "string",
+            "description": "Optional. A regular expression; the wait ends when new output matches it."
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "task_input",
+      "description": "Type into a background task that runs on a terminal, to answer a prompt it is waiting on. Give text (sent with Enter unless enter is false) or a key such as enter, up, down, tab, esc or ctrl+c. Answering y or n is done at once; anything else asks the user first.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task id from run_command or task_list, like \"t1\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional. What to type."
+          },
+          "key": {
+            "type": "string",
+            "description": "Optional. A key to press: enter, tab, esc, up, down, left, right, space, backspace, ctrl+c, ctrl+d or ctrl+z."
+          },
+          "enter": {
+            "type": "boolean",
+            "description": "Optional. Press Enter after the text. Defaults to true."
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": true
+    }
+  }
+]

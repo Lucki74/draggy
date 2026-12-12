@@ -21,6 +21,12 @@ impl Vm {
     }
 }
 
+impl draggy_agent_tools::CommandRunner for Vm {
+    fn run(&self, _: &Path, _: CommandRequest) -> draggy_agent_tools::commands::RunFuture<'_> {
+        match *self {}
+    }
+}
+
 /// No VM, and no notice: an empty reason, unless the network was asked for.
 pub fn open(_: &Handle, _: &Path, network: bool, _: Notices) -> Result<Vm, String> {
     Err(if network {

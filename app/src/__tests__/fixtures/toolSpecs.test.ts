@@ -3,8 +3,12 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { BUILTIN_TOOLS } from "../../tools/builtin";
 import { MEMORY_TOOLS } from "../../tools/memory";
+import { registerCommandTools } from "../../tools/commands";
+import { registerFileTools } from "../../tools/files";
+import { registerGitTools } from "../../tools/git";
 import { PLAN_TOOLS } from "../../tools/plan";
 import { allTools, annotationsFor, registerTools } from "../../tools/registry";
+import { registerTaskTools } from "../../tools/tasks";
 import { SKILL_TOOLS } from "../../tools/skills";
 import { VIDEO_TOOLS } from "../../tools/video";
 
@@ -17,7 +21,7 @@ interface SharedSpec {
   annotations: Record<string, boolean>;
 }
 
-const GROUPS = ["plan", "skills", "web", "documents", "video", "memory"];
+const GROUPS = ["plan", "skills", "web", "documents", "video", "memory", "files", "commands", "git", "tasks"];
 
 const read = (name: string) =>
   JSON.parse(
@@ -28,11 +32,15 @@ const specs = GROUPS.flatMap((group) => read(group).map((entry) => [group, entry
 
 beforeAll(() => {
   for (const tools of [PLAN_TOOLS, SKILL_TOOLS, BUILTIN_TOOLS, VIDEO_TOOLS, MEMORY_TOOLS]) registerTools(tools);
+  registerFileTools();
+  registerGitTools();
+  registerCommandTools();
+  registerTaskTools();
 });
 
 describe("shared/tools group specs", () => {
   it("lists each tool once across every shared spec", () => {
-    const names = [...specs.map(([, entry]) => entry), ...read("cli")].map((entry) => entry.function.name);
+    const names = specs.map(([, entry]) => entry.function.name);
     expect(new Set(names).size).toBe(names.length);
     for (const group of GROUPS) expect(read(group).length, group).toBeGreaterThan(0);
   });

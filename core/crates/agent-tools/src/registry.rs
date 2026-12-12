@@ -1,15 +1,21 @@
 //! The registry the agent loop runs tools through, a port of `runTool` in `app/src/tools/registry.ts`.
 //! Each group owns its specs and handlers; the registry checks names, filters and required arguments first.
 
-use draggy_agent::agent_loop::{ToolContext, ToolRuntime, WireMessage};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, WireMessage};
 use draggy_agent::permissions::ToolAnnotations;
+use draggy_agent::resume::SearchStep;
 use draggy_agent::tool_channel::ToolDefinition;
 use serde_json::Value;
 
 use crate::spec::ToolSpec;
 
-/// The text for a translation key, in the user's language.
-pub trait TextLookup {
+/// The text for a translation key, in the user's language. Shared by calls that run at once.
+pub trait TextLookup: Send + Sync {
     fn text(&self, key: &str) -> String;
 }
 
@@ -32,10 +38,75 @@ impl TextLookup for EnglishText {
             "videoStepInfo" => "Reading the timeline of {name}",
             "videoStepView" => "Watching {name}, {range}",
             "videoStepFrame" => "Looking at {name} at {time}",
+            "waitingForTask" => "Waiting for task",
+            "stoppedTask" => "Stopped task",
+            "sentToTask" => "Sent input to task",
             other => other,
         }
         .to_owned()
     }
+}
+
+/// What a call returns: the text the model reads, and whether the call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutcome {
+    pub text: String,
+    pub failed: bool,
+}
+
+impl ToolOutcome {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            failed: false,
+        }
+    }
+
+    pub fn failed(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            failed: true,
+        }
+    }
+
+    /// A result whose words say whether it failed, as the app reads a plain tool result.
+    pub fn read(text: String) -> Self {
+        Self {
+            failed: reads_as_failure(&text),
+            text,
+        }
+    }
+}
+
+impl From<Result<String, String>> for ToolOutcome {
+    fn from(result: Result<String, String>) -> Self {
+        match result {
+            Ok(text) => Self::ok(text),
+            Err(text) => Self::failed(text),
+        }
+    }
+}
+
+/// A call that ran beside others, with the steps and pictures it made, which the turn takes in call order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConcurrentOutcome {
+    pub outcome: ToolOutcome,
+    pub steps: Vec<SearchStep>,
+    pub images: Vec<String>,
+}
+
+/// The tools of a group that may run on another thread beside other calls of the same reply.
+pub trait ConcurrentGroup: Send + Sync {
+    /// Whether `name` may run beside other calls.
+    fn is_concurrent(&self, name: &str) -> bool;
+    /// Runs `name`. Required arguments are already checked; `ctx` is the call's own, with no step of the turn in it.
+    fn run_concurrent(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> ToolOutcome;
 }
 
 /// A set of tools that share state and a TypeScript `ToolGroup` name, such as `web` or `files`.
@@ -51,6 +122,20 @@ pub trait ToolGroup {
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> String;
+    /// Runs one of this group's tools and says whether it failed. By default the result's words say so.
+    fn run_outcome(
+        &mut self,
+        name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> ToolOutcome {
+        ToolOutcome::read(self.run(name, args, ctx, text))
+    }
+    /// The tools of this group that may run beside other calls, when there are any.
+    fn concurrent(&self) -> Option<&dyn ConcurrentGroup> {
+        None
+    }
     fn prepare_wire(&mut self, _wire: &mut [WireMessage]) {}
     fn loop_limit(&self, base: usize) -> usize {
         base
@@ -64,6 +149,8 @@ pub struct ToolRegistry {
     allowed_groups: Option<Vec<String>>,
     allowed_tools: Option<Vec<String>>,
     last_failed: bool,
+    /// Whether each call that ran failed, in call order, for a host that reads results later.
+    outcomes: Option<Rc<RefCell<VecDeque<bool>>>>,
 }
 
 impl Default for ToolRegistry {
@@ -80,6 +167,7 @@ impl ToolRegistry {
             allowed_groups: None,
             allowed_tools: None,
             last_failed: false,
+            outcomes: None,
         }
     }
 
@@ -108,6 +196,12 @@ impl ToolRegistry {
         tools: impl IntoIterator<Item = S>,
     ) -> Self {
         self.allowed_tools = Some(tools.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Pushes whether each call failed onto `queue`, in call order. A call a stop held back pushes nothing.
+    pub fn with_outcome_queue(mut self, queue: Rc<RefCell<VecDeque<bool>>>) -> Self {
+        self.outcomes = Some(queue);
         self
     }
 
@@ -154,19 +248,21 @@ impl ToolRegistry {
         })
     }
 
-    fn dispatch(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> Outcome {
+    /// The group that runs `name`, or the outcome of a call that cannot run: unknown, filtered out or short of
+    /// required arguments.
+    fn prepare(&self, name: &str, args: &Value) -> Result<usize, ToolOutcome> {
         let Some((at, spec)) = self.find(name) else {
             let names: Vec<&str> = self.specs().into_iter().map(ToolSpec::name).collect();
-            return Outcome::failed(format!(
+            return Err(ToolOutcome::failed(format!(
                 "TOOL ERROR: There is no tool called \"{name}\". Available tools: {}.",
                 names.join(", ")
-            ));
+            )));
         };
         // A tool outside what this turn was given is not there, however the model came to know its name.
         if !self.group_allowed(self.groups[at].group()) || !self.tool_allowed(name) {
-            return Outcome::ok(format!(
+            return Err(ToolOutcome::ok(format!(
                 "TOOL RESULT ({name}): This tool is not available here."
-            ));
+            )));
         }
         let missing: Vec<&str> = spec
             .required_args()
@@ -174,34 +270,137 @@ impl ToolRegistry {
             .filter(|key| matches!(args.get(*key), None | Some(Value::Null)) || args[*key] == "")
             .collect();
         if !missing.is_empty() {
-            return Outcome::failed(format!(
+            return Err(ToolOutcome::failed(format!(
                 "TOOL ERROR ({name}): missing required argument(s): {}.",
                 missing.join(", ")
-            ));
+            )));
         }
-        let result = self.groups[at].run(name, args, ctx, self.text.as_ref());
-        Outcome {
-            failed: reads_as_failure(&result),
-            text: result,
+        Ok(at)
+    }
+
+    fn dispatch(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> ToolOutcome {
+        match self.prepare(name, args) {
+            Ok(at) => self.groups[at].run_outcome(name, args, ctx, self.text.as_ref()),
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// How a call runs in a parallel batch: settled already, on a group's thread-safe side, or not beside others.
+    fn job(&self, name: &str, args: &Value) -> Option<Job<'_>> {
+        match self.prepare(name, args) {
+            Err(outcome) => Some(Job::Settled(outcome)),
+            Ok(at) => self.groups[at]
+                .concurrent()
+                .filter(|group| group.is_concurrent(name))
+                .map(Job::Run),
+        }
+    }
+
+    /// Notes how a call ended and hands back its text.
+    fn settle(&mut self, name: &str, outcome: ToolOutcome) -> String {
+        self.last_failed = outcome.failed;
+        if let Some(queue) = &self.outcomes {
+            queue.borrow_mut().push_back(outcome.failed);
+        }
+        if outcome.failed {
+            tracing::warn!(target: "agent-tools", tool = %name, chars = outcome.text.len(), "tool failed");
+        }
+        outcome.text
+    }
+
+    /// Runs calls that may overlap on up to `limit` threads. Threads take the next call in order until none is left or
+    /// the turn is stopped, so the calls that started are always the first ones.
+    fn run_together(
+        &self,
+        calls: &[(&str, &Value)],
+        jobs: &[Job<'_>],
+        limit: usize,
+        cancel: &CancelToken,
+    ) -> Vec<Option<ConcurrentOutcome>> {
+        let text = self.text.as_ref();
+        let next = AtomicUsize::new(0);
+        let mut slots: Vec<Option<ConcurrentOutcome>> = vec![None; calls.len()];
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..limit.max(1).min(calls.len()))
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        while !cancel.is_aborted() {
+                            let index = next.fetch_add(1, Ordering::SeqCst);
+                            let (Some((name, args)), Some(job)) =
+                                (calls.get(index), jobs.get(index))
+                            else {
+                                break;
+                            };
+                            done.push((index, job.run(name, args, cancel, text)));
+                        }
+                        done
+                    })
+                })
+                .collect();
+            for worker in workers {
+                let done = worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                for (index, outcome) in done {
+                    slots[index] = Some(outcome);
+                }
+            }
+        });
+        slots
+    }
+}
+
+/// One call of a parallel batch.
+enum Job<'a> {
+    Settled(ToolOutcome),
+    Run(&'a dyn ConcurrentGroup),
+}
+
+impl Job<'_> {
+    fn run(
+        &self,
+        name: &str,
+        args: &Value,
+        cancel: &CancelToken,
+        text: &dyn TextLookup,
+    ) -> ConcurrentOutcome {
+        let group = match self {
+            Self::Settled(outcome) => {
+                return ConcurrentOutcome {
+                    outcome: outcome.clone(),
+                    steps: Vec::new(),
+                    images: Vec::new(),
+                };
+            }
+            Self::Run(group) => *group,
+        };
+        let mut steps = Vec::new();
+        let mut ids = LocalIds(0);
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        let outcome = group.run_concurrent(name, args, &mut ctx, text);
+        let images = ctx.images;
+        ConcurrentOutcome {
+            outcome,
+            steps,
+            images,
         }
     }
 }
 
-struct Outcome {
-    text: String,
-    failed: bool,
-}
+/// Step ids for a call on its own thread. The turn gives each step a real id when it takes the call's steps.
+struct LocalIds(usize);
 
-impl Outcome {
-    fn ok(text: String) -> Self {
-        Self {
-            text,
-            failed: false,
-        }
-    }
-
-    fn failed(text: String) -> Self {
-        Self { text, failed: true }
+impl IdSource for LocalIds {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("local-{}", self.0)
     }
 }
 
@@ -242,11 +441,57 @@ impl ToolRuntime for ToolRegistry {
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
         let outcome = self.dispatch(name, args, ctx);
-        self.last_failed = outcome.failed;
-        if outcome.failed {
-            tracing::warn!(target: "agent-tools", tool = %name, chars = outcome.text.len(), "tool failed");
+        self.settle(name, outcome)
+    }
+
+    fn group(&self, name: &str) -> Option<&str> {
+        let (at, _) = self.find(name)?;
+        let group = self.groups[at].group();
+        (self.group_allowed(group) && self.tool_allowed(name)).then_some(group)
+    }
+
+    /// Stretches of calls a group can run on its own threads go out together; any other call runs alone, in order.
+    /// Steps and pictures land in call order, whichever call finished first.
+    fn run_parallel(
+        &mut self,
+        calls: &[(&str, &Value)],
+        limit: usize,
+        ctx: &mut ToolContext<'_>,
+    ) -> Vec<Option<String>> {
+        let mut results = Vec::with_capacity(calls.len());
+        let mut start = 0;
+        while start < calls.len() {
+            let jobs: Vec<Job<'_>> = calls[start..]
+                .iter()
+                .map_while(|(name, args)| self.job(name, args))
+                .collect();
+            if jobs.is_empty() {
+                let (name, args) = calls[start];
+                let started = !ctx.cancel.is_aborted();
+                results.push(started.then(|| self.run(name, args, ctx)));
+                start += 1;
+                continue;
+            }
+            let end = start + jobs.len();
+            let done = self.run_together(&calls[start..end], &jobs, limit, ctx.cancel);
+            drop(jobs);
+            for ((name, _), slot) in calls[start..end].iter().zip(done) {
+                results.push(slot.map(|done| {
+                    for mut step in done.steps {
+                        if step.id.is_some() {
+                            step.id = Some(ctx.new_id());
+                        }
+                        ctx.steps.push(step);
+                    }
+                    for image in done.images {
+                        ctx.attach_image(image);
+                    }
+                    self.settle(name, done.outcome)
+                }));
+            }
+            start = end;
         }
-        outcome.text
+        results
     }
 
     fn prepare_wire(&mut self, wire: &mut [WireMessage]) {

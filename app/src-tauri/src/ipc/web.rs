@@ -8,7 +8,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use draggy_documents::office_pdf::read_pdf;
 use draggy_web::http::ReqwestClient;
-use draggy_web::page::{BlockKind, PageCache, PageRead, ReadOutcome, ReqwestPageSource, read_page};
+use draggy_web::page::{
+    BlockKind, PageCache, PageRead, ReadOutcome, ReqwestPageSource, parse_page_arg, read_page,
+};
 use draggy_web::search::{
     Clock, Outcome, Provider, Search, SearchConfig, SearchResult, Status, SystemClock,
 };
@@ -214,19 +216,6 @@ async fn set_service_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     })
 }
 
-/// The page number, as `Number(page) || 1` with the integer check the reader applies.
-fn page_number(value: Option<&Value>) -> u64 {
-    let number = match value {
-        Some(Value::Number(number)) => number.as_f64(),
-        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
-        _ => None,
-    };
-    match number {
-        Some(n) if n >= 1.0 && n.is_finite() && n.fract() == 0.0 => n as u64,
-        _ => 1,
-    }
-}
-
 fn page_json(page: PageRead) -> Value {
     let mut out = Map::new();
     out.insert("title".to_owned(), json!(page.title));
@@ -276,7 +265,7 @@ fn read_json(outcome: ReadOutcome, url: &str) -> Value {
 
 async fn get_page_content(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let url = text(args.first());
-    let page = page_number(args.get(1));
+    let page = parse_page_arg(args.get(1));
     let Some(source) = PAGE_SOURCE.get_or_init(ReqwestPageSource::new).as_ref() else {
         return Ok(blocked_json(
             &url,
@@ -302,16 +291,6 @@ async fn get_page_content(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn page_number_matches_number_or_one() {
-        assert_eq!(page_number(None), 1);
-        assert_eq!(page_number(Some(&json!(3))), 3);
-        assert_eq!(page_number(Some(&json!("2"))), 2);
-        assert_eq!(page_number(Some(&json!(0))), 1);
-        assert_eq!(page_number(Some(&json!(1.5))), 1);
-        assert_eq!(page_number(Some(&json!("junk"))), 1);
-    }
 
     #[test]
     fn blocked_shapes_match_the_renderer() {

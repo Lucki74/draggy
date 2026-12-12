@@ -2,9 +2,10 @@
 //! how it ended.
 
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,27 +18,56 @@ use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
+use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent_tools::commands::CommandsGroup;
+use draggy_agent_tools::documents::DocumentsGroup;
+use draggy_agent_tools::files::FilesGroup;
+use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::mcp::{McpGroup, McpSession};
+use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
+use draggy_agent_tools::tasks::TasksGroup;
+use draggy_agent_tools::video::{
+    Frame, Frames, ImportedVideo, MediaVideoBackend, VideoBackend, VideoGroup,
+};
+use draggy_agent_tools::web::WebGroup;
+use draggy_agent_tools::{
+    CommandRunner, CoreTaskBackend, EditorFiles, EditorTerminal, TaskBackend, ToolRegistry,
+    ToolSpec, WorkspaceContext,
+};
+use draggy_media::{FfmpegPaths, VideoIndex};
 use draggy_providers::types::FinishReason;
+use draggy_storage::Storage;
+use draggy_tools::fs_guard::Guard;
+use draggy_tools::skills::{self as skill_files, Roots, Skills};
+use draggy_tools::tasks::TaskManager;
 use draggy_tools::vm::git_guard::{GitGuard, Notice};
+use draggy_web::page::{PageCache, ReqwestPageSource};
 
 use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
-use crate::host::{Asker, Counter, Elapsed, Host, NoEngine, NoSkills, Observer, PlainRefs};
-use crate::mcp::{self, McpSession};
+use crate::host::{Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs};
+use crate::mcp;
 use crate::model::{self, HttpModel, Sampling};
 use crate::stream::{Outcome, Sink, Summary, printable};
-use crate::tools::{self, CliTools, EditorFiles, EditorTerminal, Tool, Workspace};
 use crate::{Options, sandbox};
 
-/// Told to the model whenever it may run commands, since the shared tool description does not say where commands run and offers background tasks.
-const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder and cannot run in the background.";
+/// Told to the model whenever it may run commands, since the shared tool description does not say where commands run.
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder. You are not told when a background task ends; check with task_wait or task_output. A command past its time limit is stopped.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 /// draggy acp finds no shell on a stock Windows, so there commands run only in the sandbox.
 const NO_HOST_COMMANDS: &str =
     "commands are left out: on Windows draggy acp runs them only in the sandbox";
+/// The workspace id a turn files skills and files under. draggy acp has one folder per session, so one id.
+const WORKSPACE: &str = "cli";
+/// Where the switches the user flipped on the app's skills are kept.
+const SKILLS_ENABLED_KEY: &str = "skillsEnabled";
+
+/// Sessions started by this process, so each one's background tasks and their logs are its own.
+static SESSIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Why a turn was stopped from outside the loop. The first reason wins; the cancel signal stops the turn.
 pub struct Halt {
@@ -88,13 +118,146 @@ pub struct Session {
     connected: Connected,
     client: reqwest::blocking::Client,
     pub cwd: PathBuf,
-    offered: Vec<Tool>,
     runtime: Handle,
     /// Where commands run, when the sandbox VM is set up.
     vm: Option<sandbox::Vm>,
     pub notices: Notices,
     /// The app's "Never allow" rules, which hold here too.
     rules: Vec<PermissionRule>,
+    /// Variables commands and servers never inherit: the keys this run read.
+    keys: Vec<String>,
+    /// Whether `run_command` is mounted: offered, and somewhere to run.
+    commands: bool,
+    /// Background tasks of commands run on this computer, and the chat id they are filed under.
+    tasks: Option<(Arc<TaskManager>, String)>,
+    /// The page reader, and the pages it read, kept across turns.
+    web: Option<(ReqwestPageSource, Arc<Mutex<PageCache>>)>,
+    skills: Shelf,
+    /// draggy acp's own store and ffmpeg, for the video tools.
+    video: Option<(PathBuf, FfmpegPaths)>,
+    /// The editor's MCP servers, running for as long as the session.
+    mcp: Option<Arc<McpSession>>,
+    /// Every tool a turn offers, built-in and the editor's.
+    offered: Vec<ToolSpec>,
+}
+
+/// The skills a session's turns may use: where they are on disk, the user's switches, and the ones switched on.
+#[derive(Default)]
+struct Shelf {
+    roots: Roots,
+    overrides: BTreeMap<String, bool>,
+    installed: Vec<InstalledSkill>,
+}
+
+impl Shelf {
+    /// The user's skills in the app's data folder and the project's in `.draggy/skills`, with the app's switches.
+    fn read(data: Option<&Path>, cwd: &Path) -> Self {
+        let roots = Roots {
+            library: None,
+            user: data.map(|data| data.join("skills")),
+            project: Some(cwd.to_path_buf()),
+        };
+        let overrides: BTreeMap<String, bool> = data
+            .and_then(|data| draggy_storage::read_value(data, SKILLS_ENABLED_KEY))
+            .and_then(|raw| serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&raw).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, value)| value.as_bool().map(|on| (id, on)))
+            .collect();
+        let installed = Skills::default()
+            .list(&roots, &overrides)
+            .into_iter()
+            .filter(|skill| skill.enabled)
+            .map(|skill| InstalledSkill {
+                id: skill.id,
+                name: skill.name,
+                description: skill.description,
+                surface: Some(match skill.surface {
+                    skill_files::Surface::Chat => Surface::Chat,
+                    skill_files::Surface::Code => Surface::Code,
+                    skill_files::Surface::Both => Surface::Both,
+                }),
+                enabled: Some(true),
+                model_invocable: Some(skill.model_invocable),
+            })
+            .collect();
+        Self {
+            roots,
+            overrides,
+            installed,
+        }
+    }
+
+    fn source(&self) -> FsSkillSource {
+        FsSkillSource::new(self.roots.clone(), self.overrides.clone())
+    }
+}
+
+/// Where imported videos are kept, and the ffmpeg shipped beside this program, or on PATH. Without both there are no
+/// video tools.
+fn video_deps(data: Option<&Path>) -> Option<(PathBuf, FfmpegPaths)> {
+    let folder = data?.join(crate::store::FOLDER);
+    let here = std::env::current_exe()
+        .ok()
+        .and_then(|program| program.canonicalize().ok())
+        .and_then(|program| program.parent().map(Path::to_path_buf));
+    let paths = FfmpegPaths::find(here.as_deref(), true).ok()?;
+    Some((folder, paths))
+}
+
+/// The video tools' store, opened with the first call that needs it: draggy acp's own, never the app's chats.
+struct LazyVideo {
+    folder: PathBuf,
+    paths: FfmpegPaths,
+    runtime: Handle,
+    opened: Option<MediaVideoBackend>,
+}
+
+impl LazyVideo {
+    fn backend(&mut self) -> Result<&mut MediaVideoBackend, String> {
+        if self.opened.is_none() {
+            let storage = Storage::open(&self.folder).map_err(|error| error.to_string())?;
+            self.opened = Some(MediaVideoBackend::new(
+                Arc::new(storage),
+                self.paths.clone(),
+                self.runtime.clone(),
+            ));
+        }
+        self.opened
+            .as_mut()
+            .ok_or_else(|| "The video store did not open.".to_owned())
+    }
+}
+
+impl VideoBackend for LazyVideo {
+    fn index(&mut self, hash: &str) -> Option<VideoIndex> {
+        self.backend().ok()?.index(hash)
+    }
+
+    fn stored_index(&mut self, hash: &str) -> Option<VideoIndex> {
+        self.backend().ok()?.stored_index(hash)
+    }
+
+    fn import(&mut self, path: &Path) -> Result<ImportedVideo, String> {
+        self.backend()?.import(path)
+    }
+
+    fn frames(&mut self, hash: &str, times: &[f64], grid: bool) -> Result<Frames, String> {
+        self.backend()?.frames(hash, times, grid)
+    }
+
+    fn frame(&mut self, hash: &str, time_s: f64) -> Result<Frame, String> {
+        self.backend()?.frame(hash, time_s)
+    }
+}
+
+/// Background tasks stop with the session, so none outlives the editor that started it.
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some((tasks, _)) = &self.tasks {
+            tasks.shutdown();
+        }
+    }
 }
 
 /// Repositories named one by one in a notice; past this, a count stands for the rest.
@@ -202,14 +365,14 @@ impl Session {
         let no_proxy = model::is_loopback(&connected.target.connection.base_url);
         let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)
             .map_err(Refused::Failed)?;
-        let offered: Vec<Tool> = tools::catalog()
-            .into_iter()
-            .filter(|tool| options.tools.iter().any(|name| name == tool.name()))
-            .collect();
         let notices = Notices::default();
         notices.git(&GitGuard::global().notice(&cwd));
+        for reason in &servers.skipped {
+            notices.line(reason);
+        }
+        let offers_commands = options.tools.iter().any(|name| name == "run_command");
         // Every mode, YOLO too, sends commands to the VM when one is set up.
-        let vm = if offered.iter().any(|tool| tool.annotations.executes) {
+        let vm = if offers_commands {
             match sandbox::open(&runtime, &cwd, options.network, notices.clone()) {
                 Ok(vm) => Some(vm),
                 Err(reason) if options.network => return Err(Refused::Usage(reason)),
@@ -229,33 +392,146 @@ impl Session {
         } else {
             None
         };
-        let mut offered: Vec<Tool> = if cfg!(windows) && vm.is_none() {
-            offered
-                .into_iter()
-                .filter(|tool| !tool.annotations.executes)
-                .collect()
+        let data = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")).ok();
+        let commands = offers_commands && !(cfg!(windows) && vm.is_none());
+        let offers_tasks = options.tools.iter().any(|name| name.starts_with("task_"));
+        let tasks = if commands && offers_tasks && vm.is_none() && !cfg!(windows) {
+            data.as_deref().map(|dir| {
+                let chat = format!(
+                    "acp-{}-{}",
+                    draggy_tools::spawn::current_pid(),
+                    SESSIONS.fetch_add(1, Ordering::Relaxed) + 1
+                );
+                let logs = dir.join("acp-tasks");
+                (Arc::new(TaskManager::new(logs)), chat)
+            })
         } else {
-            offered
+            None
         };
-        // Last, since nothing after it can refuse the session and leave the servers running for nothing.
         let keys = vec!["DRAGGY_API_KEY".to_owned(), connected.key_variable.clone()];
-        let from_servers = McpSession::start(&runtime, &cwd, servers, &offered, &keys, &notices);
-        offered.extend(from_servers);
         let rules = never_allow_rules(&cwd);
-        Ok(Self {
+        let mut session = Self {
             options: options.clone(),
             connected,
             client,
+            skills: Shelf::read(data.as_deref(), &cwd),
+            video: video_deps(data.as_deref()),
             cwd,
-            offered,
             runtime,
             vm,
             notices,
             rules,
-        })
+            keys,
+            commands,
+            tasks,
+            web: ReqwestPageSource::new()
+                .map(|source| (source, Arc::new(Mutex::new(PageCache::new())))),
+            mcp: None,
+            offered: Vec::new(),
+        };
+        // Last, since nothing after it can refuse the session and leave the servers running for nothing. Server tools
+        // are named apart from every built-in tool, offered or not.
+        let builtin: Vec<String> = session
+            .registry(None, None, true)
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name().to_owned())
+            .collect();
+        let notices = session.notices.clone();
+        session.mcp = McpSession::start(
+            &session.runtime,
+            &session.cwd,
+            servers.servers,
+            &builtin,
+            &session.keys,
+            &|line| notices.line(line),
+        )
+        .map(Arc::new);
+        session.offered = session
+            .registry(None, None, true)
+            .with_allowed_tools(session.allowed())
+            .specs()
+            .into_iter()
+            .cloned()
+            .collect();
+        Ok(session)
     }
 
-    pub fn tools(&self) -> &[Tool] {
+    /// The built-in tools `--tools` chose, and every tool of the editor's servers, which `--tools` never filters.
+    fn allowed(&self) -> Vec<String> {
+        let servers = self
+            .mcp
+            .iter()
+            .flat_map(|mcp| mcp.names().map(str::to_owned));
+        self.options.tools.iter().cloned().chain(servers).collect()
+    }
+
+    /// Every group a turn mounts, before `--tools` filters them. Memory, the browser and image making are the app's
+    /// alone and never mounted here.
+    fn registry(
+        &self,
+        editor: Option<Box<dyn EditorFiles>>,
+        terminal: Option<Box<dyn EditorTerminal>>,
+        native_vision: bool,
+    ) -> ToolRegistry {
+        let workspace = WorkspaceContext::new(self.cwd.clone(), self.runtime.clone())
+            .with_scrub_keys(self.keys.clone());
+        let mut registry = ToolRegistry::new()
+            .with_group(FilesGroup::new(workspace.clone()).with_editor(editor))
+            .with_group(DocumentsGroup::new(self.cwd.clone(), false));
+        if self.commands {
+            let tasks = self.tasks.as_ref().map(|(manager, chat)| {
+                Arc::new(CoreTaskBackend::new(
+                    Arc::clone(manager),
+                    chat.clone(),
+                    workspace.clone(),
+                )) as Arc<dyn TaskBackend>
+            });
+            let vm = self
+                .vm
+                .clone()
+                .map(|vm| Box::new(vm) as Box<dyn CommandRunner>);
+            registry = registry.with_group(
+                CommandsGroup::new(workspace.clone())
+                    .with_vm(vm)
+                    .with_terminal(terminal)
+                    .with_tasks(tasks.clone()),
+            );
+            if let Some(tasks) = tasks {
+                registry = registry.with_group(TasksGroup::new(tasks));
+            }
+        }
+        registry = registry.with_group(GitGroup::new(workspace));
+        if let Some((source, cache)) = &self.web {
+            registry = registry.with_group(
+                WebGroup::new(source.clone(), self.runtime.clone())
+                    .with_shared_cache(Arc::clone(cache)),
+            );
+        }
+        registry = registry.with_group(PlanGroup::new());
+        if !self.skills.installed.is_empty() {
+            registry =
+                registry.with_group(SkillsGroup::new(Box::new(self.skills.source()), WORKSPACE));
+        }
+        if let Some((folder, paths)) = &self.video {
+            let backend = LazyVideo {
+                folder: folder.clone(),
+                paths: paths.clone(),
+                runtime: self.runtime.clone(),
+                opened: None,
+            };
+            registry = registry.with_group(
+                VideoGroup::new(Box::new(backend), Vec::new(), native_vision)
+                    .with_project(self.cwd.clone(), Guard::new([])),
+            );
+        }
+        if let Some(mcp) = &self.mcp {
+            registry = registry.with_group(McpGroup::new(Arc::clone(mcp)));
+        }
+        registry
+    }
+
+    pub fn tools(&self) -> &[ToolSpec] {
         &self.offered
     }
 
@@ -284,12 +560,24 @@ impl Session {
         } = outside;
         let native_vision =
             supports_vision(self.connected.target.connection.entry.as_ref(), &turn.model);
+        let failed = Rc::new(RefCell::new(VecDeque::new()));
+        let mut tools = self
+            .registry(editor, terminal, native_vision)
+            .with_allowed_tools(self.allowed())
+            .with_outcome_queue(Rc::clone(&failed));
+        let offered: Vec<ToolSpec> = tools.specs().into_iter().cloned().collect();
+        let skills = if offered.iter().any(|spec| spec.name() == "use_skill") {
+            self.skills.installed.clone()
+        } else {
+            Vec::new()
+        };
         let request = turn_request(
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
             turn.mode,
-            &self.offered,
+            &offered,
+            skills,
             &self.cwd,
             &turn.history,
             &turn.prompt,
@@ -308,25 +596,15 @@ impl Session {
             cancel: halt.cancel.clone(),
             sink: Rc::clone(&sink),
         };
-        let keys = vec![
-            "DRAGGY_API_KEY".to_owned(),
-            self.connected.key_variable.clone(),
-        ];
-        let workspace = Workspace::new(self.cwd.clone(), keys, self.runtime.clone())
-            .with_editor(editor)
-            .with_terminal(terminal)
-            .with_vm(self.vm.clone());
-        let named = |wanted: fn(&Tool) -> bool| {
-            self.offered
+        let named = |wanted: fn(&ToolSpec) -> bool| {
+            offered
                 .iter()
-                .filter(|tool| wanted(tool))
-                .map(|tool| tool.name().to_owned())
+                .filter(|spec| wanted(spec))
+                .map(|spec| spec.name().to_owned())
                 .collect()
         };
-        let commands = named(|tool| tool.annotations.executes);
-        let server_tools = named(|tool| tool.annotations.server_hints);
-        let failed = Rc::new(RefCell::new(VecDeque::new()));
-        let mut runtime_tools = CliTools::new(self.offered.clone(), workspace, Rc::clone(&failed));
+        let commands = named(|spec| spec.annotations.executes);
+        let server_tools = named(|spec| spec.annotations.server_hints);
         let place = if self.vm.is_some() {
             "in the sandbox VM, which sees only the project folder"
         } else {
@@ -337,6 +615,7 @@ impl Session {
             sink: Rc::clone(&sink),
             failed,
         };
+        let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
         let result = run_turn(
             &request,
@@ -344,8 +623,8 @@ impl Session {
             Ports {
                 model: &mut client,
                 engine: &mut NoEngine,
-                skills: &mut NoSkills,
-                tools: &mut runtime_tools,
+                skills: &mut skills,
+                tools: &mut tools,
                 host: &mut host,
                 observer: &mut observer,
                 refs: &mut PlainRefs,
@@ -365,16 +644,7 @@ fn project_folder(asked: &Path) -> Result<PathBuf, String> {
     if !folder.is_dir() {
         return Err(format!("{} is not a folder.", folder.display()));
     }
-    Ok(strip_verbatim(folder))
-}
-
-/// Windows canonical paths start with `\\?\`, which shells and the model read badly; a plain drive path is the same.
-pub fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => path,
-    }
+    Ok(draggy_agent_tools::workspace::strip_verbatim(folder))
 }
 
 /// Where commands run, as the app's prompt names it: macOS has no sandbox, so it gets the Mac note.
@@ -454,7 +724,8 @@ fn turn_request(
     model: &str,
     native_vision: bool,
     mode: PermissionMode,
-    offered: &[Tool],
+    offered: &[ToolSpec],
+    skills: Vec<InstalledSkill>,
     cwd: &Path,
     history: &[Message],
     prompt: &Message,
@@ -463,7 +734,7 @@ fn turn_request(
     vm_tools: Option<&[String]>,
 ) -> TurnRequest {
     let in_vm = vm_tools.is_some();
-    let runs_commands = offered.iter().any(|tool| tool.annotations.executes);
+    let runs_commands = offered.iter().any(|spec| spec.annotations.executes);
     let mut instructions: Vec<String> = options.system.iter().cloned().collect();
     if runs_commands && in_vm {
         instructions.push(VM_NOTE.to_owned());
@@ -491,7 +762,7 @@ fn turn_request(
             constrained_tool_calls: true,
             colibri: false,
         },
-        workspace_id: "cli".to_owned(),
+        workspace_id: WORKSPACE.to_owned(),
         settings: PromptSettings {
             effort: Effort::Medium,
             allow_max_in_chat: false,
@@ -503,15 +774,15 @@ fn turn_request(
             project_root: Some(cwd.display().to_string()),
             code_execution: runs_commands,
             library_ready: false,
-            has_skills: false,
+            has_skills: !skills.is_empty(),
             command_sandbox: Some(command_place(in_vm, cfg!(target_os = "macos"))),
             sandbox_network: in_vm && options.network,
             sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
         },
-        tools: offered.iter().map(|tool| tool.definition.clone()).collect(),
+        tools: offered.iter().map(|spec| spec.definition.clone()).collect(),
         prompt_tools: Vec::new(),
         memory: None,
-        skills: Vec::new(),
+        skills,
         date,
         now,
         messages: history.iter().chain([prompt]).cloned().collect(),
@@ -608,6 +879,17 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
 mod tests {
     use super::*;
 
+    /// The file and command tools, as a turn that may run commands offers them.
+    fn shared_specs() -> Vec<ToolSpec> {
+        [
+            include_str!("../../../../shared/tools/files.json"),
+            include_str!("../../../../shared/tools/commands.json"),
+        ]
+        .into_iter()
+        .flat_map(draggy_agent_tools::parse_specs)
+        .collect()
+    }
+
     #[test]
     fn acp_keeps_the_never_allow_rules_for_every_project() {
         let settings = r#"{"permissionRules":[
@@ -648,7 +930,8 @@ mod tests {
                 "@p/q",
                 true,
                 options.mode,
-                &tools::catalog(),
+                &shared_specs(),
+                Vec::new(),
                 Path::new("/p"),
                 &[],
                 &message("user", "hi", 0),
@@ -685,7 +968,8 @@ mod tests {
                 "@p/q",
                 true,
                 options.mode,
-                &tools::catalog(),
+                &shared_specs(),
+                Vec::new(),
                 Path::new("/p"),
                 &[],
                 &message("user", "hi", 0),
@@ -727,7 +1011,8 @@ mod tests {
             "@p/q",
             true,
             options.mode,
-            &tools::catalog(),
+            &shared_specs(),
+            Vec::new(),
             Path::new("/p"),
             &[],
             &message("user", "hi", 0),
@@ -802,7 +1087,8 @@ mod tests {
             "@p/q",
             true,
             options.mode,
-            &tools::catalog(),
+            &shared_specs(),
+            Vec::new(),
             Path::new("/p"),
             &[],
             &message("user", "hi", 0),

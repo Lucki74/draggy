@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::SearchStep;
-use draggy_documents::office_files::{is_executable_name, write_generated_file};
+use draggy_documents::office_files::{is_pdf, write_generated_file};
 use serde_json::{Value, json};
 
 use crate::registry::{TextLookup, ToolGroup};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::{js, patch_step};
+
+pub use draggy_documents::office_files::validate_generated_name;
 
 /// Prints a PDF from Markdown or HTML. The app prints through its webview, so a host without one passes none.
 pub trait PdfWriter {
@@ -27,9 +29,16 @@ pub struct DocumentsGroup {
 
 impl DocumentsGroup {
     /// Files go to `folder`. `in_chat_folder` says it is the chat's own folder, where `run_command` runs.
+    /// Outside Draggy's own folder, `create_file` drops its `sandboxed` flag so Ask mode asks before writing.
     pub fn new(folder: PathBuf, in_chat_folder: bool) -> Self {
+        let mut specs = parse_specs(include_str!("../../../../shared/tools/documents.json"));
+        if !in_chat_folder {
+            for spec in &mut specs {
+                spec.annotations.sandboxed = false;
+            }
+        }
         Self {
-            specs: parse_specs(include_str!("../../../../shared/tools/documents.json")),
+            specs,
             folder,
             in_chat_folder,
             pdf: None,
@@ -55,35 +64,6 @@ impl DocumentsGroup {
         }
         Ok(path)
     }
-}
-
-/// The last part of a name the way Node's `path.basename` gives it, for either slash.
-fn base_name(text: &str) -> &str {
-    text.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-}
-
-fn is_pdf(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-}
-
-/// The bare name a generated file is saved under, or why the name is refused.
-pub fn validate_generated_name(filename: &str) -> Result<String, String> {
-    let safe = base_name(filename);
-    // On Windows a colon names a drive (`D:x.md` joins to that drive's current folder) or an NTFS stream.
-    if safe.is_empty() || safe == "." || safe == ".." || safe.contains(':') {
-        return Err("That file name is not usable.".to_owned());
-    }
-    if is_executable_name(safe) {
-        return Err(format!(
-            "Refused to write {safe}: Draggy does not create executable or script files that Windows would run on a double-click. Use a .txt or .md extension instead."
-        ));
-    }
-    Ok(safe.to_owned())
 }
 
 impl ToolGroup for DocumentsGroup {
@@ -161,28 +141,5 @@ impl ToolGroup for DocumentsGroup {
                 )
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generated_names_lose_folders_and_refuse_scripts() {
-        assert_eq!(
-            validate_generated_name("../../a/notes.md").unwrap(),
-            "notes.md"
-        );
-        assert_eq!(validate_generated_name(r"C:\x\y.txt").unwrap(), "y.txt");
-        for unusable in ["", ".", "..", "a/..", "D:x.md", "a.md:stream"] {
-            assert_eq!(
-                validate_generated_name(unusable).unwrap_err(),
-                "That file name is not usable.",
-                "{unusable}"
-            );
-        }
-        let refused = validate_generated_name("run.bat").unwrap_err();
-        assert!(refused.starts_with("Refused to write run.bat: Draggy does not create executable"));
     }
 }

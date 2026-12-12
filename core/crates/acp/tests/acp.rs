@@ -2317,3 +2317,273 @@ fn client_terminal_kills_and_releases_on_cancel_and_timeout() {
     );
     assert_eq!(editor.finish(), Some(0));
 }
+
+/// Answers every permission request with allow_once until the prompt `id` ends, and returns its response.
+fn allow_all(editor: &mut Editor, id: u64) -> Value {
+    loop {
+        let message = editor.next();
+        if message["method"] == "session/request_permission" {
+            editor.answer(&message, select("allow_once"));
+        } else if message["id"] == id && message.get("method").is_none() {
+            return message;
+        }
+    }
+}
+
+/// The tool names the model was sent in the first request.
+fn offered(provider: &MockProvider) -> Vec<String> {
+    provider.requests()[0]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn every_tool_draggy_acp_offers_reaches_the_model_and_chat_search_never_does() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![Reply::text("Hello.")]);
+    let mut editor = Editor::with_env(&provider, dir.path(), &[], &[("APPDATA", appdata)]);
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Hi");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+
+    let names = offered(&provider);
+    for name in [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "create_file",
+        "git_status",
+        "git_diff",
+        "read_url",
+        "update_plan",
+    ] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "{name} missing from {names:?}"
+        );
+    }
+    for never in [
+        "search_chats",
+        "use_skill",
+        "browser_click",
+        "generate_image",
+    ] {
+        assert!(
+            !names.iter().any(|offered| offered == never),
+            "{never} offered: {names:?}"
+        );
+    }
+    if cfg!(unix) {
+        for name in [
+            "run_command",
+            "task_output",
+            "task_list",
+            "task_stop",
+            "task_wait",
+            "task_input",
+        ] {
+            assert!(
+                names.iter().any(|offered| offered == name),
+                "{name} missing from {names:?}"
+            );
+        }
+    }
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn a_plan_and_a_made_file_run_through_the_editor() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "update_plan",
+            json!({"steps": "[x] Read the notes\n[ ] Write the report"}),
+        ),
+        Reply::tool_call(
+            "create_file",
+            json!({"filename": "report.md", "content": "# Report\n\nMilk.\n"}),
+        ),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "update_plan,create_file"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Plan and write it");
+    // update_plan runs without asking, while create_file writes into the project and asks in Ask mode.
+    let ask = editor.until(is_request("session/request_permission"));
+    assert_eq!(
+        editor
+            .updates("tool_call")
+            .last()
+            .and_then(|call| call["title"].as_str()),
+        Some("create_file report.md")
+    );
+    editor.answer(&ask, select("allow_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+
+    let ran = outputs(&editor);
+    assert!(ran[0].contains("Plan recorded, 1 of 2 done."), "{ran:?}");
+    assert!(ran[1].contains("report.md"), "{ran:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("report.md")).expect("the made file"),
+        "# Report\n\nMilk.\n"
+    );
+    let titles: Vec<Value> = editor
+        .updates("tool_call")
+        .iter()
+        .map(|call| call["title"].clone())
+        .collect();
+    assert_eq!(titles[1], "create_file report.md", "{titles:?}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn read_url_refuses_a_local_address_and_names_it_in_the_title() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("read_url", json!({"url": "http://127.0.0.1:9/secret"})),
+        Reply::text("It is local."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "read_url"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Read it");
+    assert_eq!(
+        allow_all(&mut editor, prompt)["result"]["stopReason"],
+        "end_turn"
+    );
+
+    let ran = outputs(&editor);
+    assert!(ran[0].starts_with("TOOL RESULT (read_url): "), "{ran:?}");
+    assert!(!ran[0].contains("Title:"), "the page was read: {ran:?}");
+    let calls = editor.updates("tool_call");
+    assert_eq!(calls[0]["title"], "read_url http://127.0.0.1:9/secret");
+    assert_eq!(calls[0]["kind"], "read");
+    assert_eq!(calls[0]["locations"], json!([]));
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[test]
+fn a_project_skill_is_listed_for_the_model_and_loads_with_use_skill() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let skill = dir.path().join(".draggy").join("skills").join("milk-run");
+    std::fs::create_dir_all(&skill).expect("skill folder");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: Milk run\ndescription: How we buy milk.\n---\n\nAlways buy two.\n",
+    )
+    .expect("skill file");
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("use_skill", json!({"id": "milk-run"})),
+        Reply::text("Two it is."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "use_skill"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Buy milk");
+    assert_eq!(
+        allow_all(&mut editor, prompt)["result"]["stopReason"],
+        "end_turn"
+    );
+
+    assert_eq!(offered(&provider), ["use_skill"]);
+    let system = provider.requests()[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        system.contains("milk-run"),
+        "the skill is not listed: {system}"
+    );
+    let ran = outputs(&editor);
+    assert!(ran[0].contains("SKILL: Milk run"), "{ran:?}");
+    assert!(ran[0].contains("Always buy two."), "{ran:?}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_background_command_is_waited_for_read_and_stopped_as_a_task() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "run_command",
+            json!({"command": "echo server-up; sleep 30", "shell": "sh", "background": true}),
+        ),
+        Reply::tool_call(
+            "task_wait",
+            json!({"task_id": "t1", "until": "server-up", "seconds": 10}),
+        ),
+        Reply::tool_call("task_output", json!({"task_id": "t1"})),
+        Reply::tool_call("task_stop", json!({"task_id": "t1"})),
+        Reply::text("Stopped."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &[
+            "--tools",
+            "run_command,task_output,task_stop,task_wait",
+            "--mode",
+            "yolo",
+        ],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Start the server");
+    assert_eq!(
+        allow_all(&mut editor, prompt)["result"]["stopReason"],
+        "end_turn"
+    );
+
+    let ran = outputs(&editor);
+    assert_eq!(ran.len(), 4, "{ran:?}");
+    assert!(
+        ran[0].contains("Started in the background as task t1."),
+        "{ran:?}"
+    );
+    assert!(ran[1].contains("The output matched."), "{ran:?}");
+    assert!(ran[2].contains("server-up"), "{ran:?}");
+    assert_eq!(ran[3], "TOOL RESULT (task_stop): Task t1 is being stopped.");
+    let statuses: Vec<Value> = editor
+        .updates("tool_call_update")
+        .iter()
+        .filter(|update| update.get("content").is_some())
+        .map(|update| update["status"].clone())
+        .collect();
+    assert!(
+        statuses.iter().all(|status| status == "completed"),
+        "{statuses:?}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}

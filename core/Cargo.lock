@@ -572,8 +572,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "draggy-agent",
+ "draggy-agent-tools",
  "draggy-diagnostics",
  "draggy-mcp",
+ "draggy-media",
  "draggy-providers",
  "draggy-storage",
  "draggy-testkit",
@@ -610,6 +612,7 @@ dependencies = [
  "base64 0.22.1",
  "draggy-agent",
  "draggy-documents",
+ "draggy-mcp",
  "draggy-media",
  "draggy-storage",
  "draggy-tools",
