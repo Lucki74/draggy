@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { ChatStateEvent } from "../../types";
+import type { CoreAgentEvent } from "../../agent/coreBridge";
 
 /** A stand-in for the preload bridge. Component tests need the whole surface to exist, and only
  * ever care about two or three calls of it. */
@@ -55,6 +56,11 @@ export interface FakeApi {
   cliLink: Record<string, unknown> | null;
   cliChange: { success: boolean; error?: string; command?: string };
   cliCalls: string[];
+  /** The app's agent loop: what the window sent it, by channel, and its event channel. */
+  agentCalls: { channel: "run" | "abort" | "approve" | "answer"; payload: Record<string, unknown> }[];
+  agentEvents: Channel<CoreAgentEvent>;
+  /** What `agent.run` answers. */
+  agentStart: { success: boolean; error?: string };
 }
 
 /** Anything not spelled out below answers with an empty result rather than throwing, so a component
@@ -76,6 +82,7 @@ export function installFakeDraggyApi(): FakeApi {
   const browserPaneOpen = new Channel<void>();
   const ggufProgress = new Channel<Record<string, unknown>>();
   const chatState = new Channel<ChatStateEvent>();
+  const agentEvents = new Channel<CoreAgentEvent>();
   const fake: FakeApi = {
     updater,
     mcp,
@@ -96,9 +103,24 @@ export function installFakeDraggyApi(): FakeApi {
     cliLink: null,
     cliChange: { success: true },
     cliCalls: [],
+    agentCalls: [],
+    agentEvents,
+    agentStart: { success: true },
   };
+  const agentCall = (channel: FakeApi["agentCalls"][number]["channel"], answer: (payload: Record<string, unknown>) => unknown) =>
+    async (payload: Record<string, unknown>) => {
+      fake.agentCalls.push({ channel, payload });
+      return answer(payload);
+    };
 
   const api = {
+    agent: {
+      run: agentCall("run", (payload) => (fake.agentStart.success ? { success: true, runId: payload.runId } : fake.agentStart)),
+      abort: agentCall("abort", () => ({ success: true, aborted: true })),
+      approve: agentCall("approve", () => ({ success: true, resolved: true })),
+      answer: agentCall("answer", () => ({ success: true, resolved: true })),
+      onEvent: agentEvents.subscribe,
+    },
     // No sandbox image is set up and the sandbox reads ready; the rest of the sandbox bridge answers like any other stub.
     sandbox: new Proxy({ image: async () => null, status: async () => ({ state: "ready" }) } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),

@@ -22,6 +22,7 @@ macro_rules! register {
     };
 }
 
+mod agent;
 pub(crate) mod api_server;
 mod app;
 pub(crate) mod browser;
@@ -98,6 +99,7 @@ impl Registry {
             handlers: HashMap::new(),
             warned: Mutex::new(HashSet::new()),
         };
+        agent::register_all(&mut registry);
         app::register_all(&mut registry);
         cli_link::register_all(&mut registry);
         browser::register_all(&mut registry);
@@ -209,24 +211,42 @@ pub async fn ipc_invoke(
         Some(id) => staging::take(&id)?,
         None => args,
     };
-    // A popout bar may only run bar channels, against the page it belongs to.
+    if let Some(reason) = refusal(&label, &channel) {
+        return Err(reason.to_owned());
+    }
+    // A popout bar runs its channels against the page it belongs to.
     if let Some(page) = browser::popout_page_of(&label) {
-        if !browser::may_call(&label, &channel) {
-            return Err("a popout bar may only call browser-bar channels".to_owned());
-        }
         return browser::popout_bar_call(&app, &page, &channel, args)
             .await
             .map_err(|error| error.to_string());
     }
-    // The splash reads its own state and nothing else.
-    if label == crate::splash::LABEL && !splash::may_call(&channel) {
-        return Err("the splash may only call splash channels".to_owned());
-    }
-    // Browser channels drive the pane's pages and chat channels write the user's chats, so only the main window may call them.
-    if is_main_window_only(&channel) && !is_main_window(&label) {
-        return Err(format!("{channel} is only accepted from the main window"));
-    }
     run(app, channel, args).await
+}
+
+/// Why the webview `label` may not call `channel`, or `None` when it may.
+fn refusal(label: &str, channel: &str) -> Option<&'static str> {
+    // A popout bar may only run bar channels.
+    if browser::popout_page_of(label).is_some() {
+        return (!browser::may_call(label, channel))
+            .then_some("a popout bar may only call browser-bar channels");
+    }
+    // The splash reads its own state and nothing else.
+    if label == crate::splash::LABEL && !splash::may_call(channel) {
+        return Some("the splash may only call splash channels");
+    }
+    // Browser channels drive the pane's pages, so only the main window may call them.
+    if channel.starts_with("browser-") && !is_main_window(label) {
+        return Some("browser channels are only accepted from the main window");
+    }
+    // Chat channels write the user's chats and queues, so only the main window may call them.
+    if channel.starts_with("chats:") && !is_main_window(label) {
+        return Some("chat channels are only accepted from the main window");
+    }
+    // Agent channels run tools and answer the user's approvals, so only the main window may call them.
+    if channel.starts_with("agent:") && !is_main_window(label) {
+        return Some("agent channels are only accepted from the main window");
+    }
+    None
 }
 
 /// One chunk of a large invoke's arguments; `ipc_invoke` with the same `id` assembles them.
@@ -258,10 +278,6 @@ pub async fn ipc_send(
     run(app, channel, args).await.map(|_| ())
 }
 
-fn is_main_window_only(channel: &str) -> bool {
-    channel.starts_with("browser-") || channel.starts_with("chats:")
-}
-
 /// Only the main window may send; the api-server reply channels rely on this.
 fn is_main_window(label: &str) -> bool {
     label == "main"
@@ -286,7 +302,22 @@ pub fn emit(app: &AppHandle, channel: &str, value: Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_main_window, is_main_window_only};
+    use super::{is_main_window, refusal};
+
+    #[test]
+    fn agent_channels_are_refused_outside_the_main_window() {
+        for channel in ["agent:run", "agent:abort", "agent:approve", "agent:answer"] {
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for label in [
+                "splash",
+                "browser-pane-1",
+                "browser-popout-bar-1",
+                "settings",
+            ] {
+                assert!(refusal(label, channel).is_some(), "{label} {channel}");
+            }
+        }
+    }
 
     #[test]
     fn only_the_main_window_may_send() {
@@ -304,9 +335,17 @@ mod tests {
             "chats:folder",
             "browser-navigate",
         ] {
-            assert!(is_main_window_only(channel), "{channel}");
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for label in [
+                "splash",
+                "browser-pane-1",
+                "browser-popout-bar-1",
+                "settings",
+            ] {
+                assert!(refusal(label, channel).is_some(), "{label} {channel}");
+            }
         }
-        assert!(!is_main_window_only("db:load-chats"));
-        assert!(!is_main_window_only("splash:state"));
+        assert_eq!(refusal("settings", "db:load-chats"), None);
+        assert_eq!(refusal("splash", "splash:state"), None);
     }
 }

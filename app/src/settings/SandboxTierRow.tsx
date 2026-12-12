@@ -15,14 +15,14 @@ export default function SandboxTierRow({
   tiers: SandboxTierInfo[];
   value: SandboxTierId;
   onChange: (tier: SandboxTierId) => void;
-  /** In place of the chosen tier's own description, as while it downloads. */
-  description?: string;
+  /** In place of the chosen tier's own description, as while it downloads. Null shows none. */
+  description?: string | null;
   language: string;
   t: (key: string) => string;
 }) {
   const chosen = tiers.find((tier) => tier.id === value);
   return (
-    <Row label={t("sandboxTier")} description={description ?? (chosen && sandboxTierDescription(chosen, language, t))}>
+    <Row label={t("sandboxTier")} description={description === undefined ? chosen && sandboxTierDescription(chosen, language, t) : (description ?? undefined)}>
       <Select
         label={t("sandboxTier")}
         value={value}

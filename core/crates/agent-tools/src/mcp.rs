@@ -299,7 +299,7 @@ fn provider_name(qualified: &str) -> String {
     format!("{}_{}", &name[..MAX_TOOL_NAME - 9], digest(qualified))
 }
 
-/// `digest` in app/src/agent/lintLoop.ts: FNV-1a over UTF-16 units, as eight hex digits, so both sides name a tool alike.
+/// `digest` in app/src/tools/mcp.ts: FNV-1a over UTF-16 units, as eight hex digits, so both sides name a tool alike.
 fn digest(text: &str) -> String {
     let hash = text.encode_utf16().fold(0x811c_9dc5_u32, |hash, unit| {
         (hash ^ u32::from(unit)).wrapping_mul(0x0100_0193)
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn the_hash_is_the_apps() {
-        // `digest("abc")` in app/src/agent/lintLoop.ts.
+        // `digest("abc")` in app/src/tools/mcp.ts.
         assert_eq!(digest("abc"), "1a47e90b");
     }
 

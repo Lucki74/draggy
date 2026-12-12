@@ -6,7 +6,7 @@ export interface IpcLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   invoke(channel: string, ...args: unknown[]): Promise<any>;
   send(channel: string, ...args: unknown[]): void;
-  on(channel: string, listener: (event: unknown, value: unknown) => void): void;
+  on(channel: string, listener: (event: unknown, value: unknown) => void): Promise<void> | void;
   removeListener(channel: string, listener: (event: unknown, value: unknown) => void): void;
 }
 
@@ -20,7 +20,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
   const warnedChannels = new Set<string>();
   const subscribe = (channel: string, callback: (value: never) => void) => {
     const listener = (_event: unknown, value: unknown) => callback(value as never);
-    ipc.on(channel, listener);
+    const ready = Promise.resolve(ipc.on(channel, listener));
     const count = (listenerCounts.get(channel) ?? 0) + 1;
     listenerCounts.set(channel, count);
     if (count > MAX_LISTENERS_PER_CHANNEL && !warnedChannels.has(channel)) {
@@ -33,13 +33,14 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       });
     }
     let removed = false;
-    return () => {
+    const unsubscribe = () => {
       ipc.removeListener(channel, listener);
       if (!removed) {
         removed = true;
         listenerCounts.set(channel, Math.max(0, (listenerCounts.get(channel) ?? 1) - 1));
       }
     };
+    return Object.assign(unsubscribe, { ready });
   };
 
   /** What the window runs before Draggy quits. It answers with none registered too, so a quit from
@@ -78,6 +79,13 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
+    agent: {
+      run: (request) => ipc.invoke("agent:run", request),
+      abort: (target) => ipc.invoke("agent:abort", target),
+      approve: (payload) => ipc.invoke("agent:approve", payload),
+      answer: (payload) => ipc.invoke("agent:answer", payload),
+      onEvent: (callback) => subscribe("agent:event", callback),
+    },
     telegram: {
       status: () => ipc.invoke("telegram:status"),
       // Write-only: the status says whether a token is saved, never what it is.

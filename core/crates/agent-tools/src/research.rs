@@ -48,6 +48,16 @@ pub trait ResearchWebHook: Send + Sync {
 /// Asks the user to approve a drafted plan. `None` means they cancelled; a plan may come back edited.
 pub trait ResearchApprover: Send + Sync {
     fn approve(&self, plan: &ResearchPlan) -> Option<ResearchPlan>;
+
+    /// Like [`approve`](Self::approve), with access to the turn's timeline and strings so a host can show a plan card.
+    fn approve_in(
+        &self,
+        plan: &ResearchPlan,
+        _ctx: &mut ToolContext<'_>,
+        _text: &dyn TextLookup,
+    ) -> Option<ResearchPlan> {
+        self.approve(plan)
+    }
 }
 
 /// Approves every plan as drafted, for a host with nobody to ask.
@@ -173,7 +183,7 @@ where
         session.run_footer()
     }
 
-    fn start(&mut self, args: &Value, ctx: &mut ToolContext<'_>) -> String {
+    fn start(&mut self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
         if let Some(session) = lock(&self.session).as_ref() {
             return format!(
                 "TOOL RESULT (start_research): A research run is already going in this reply. Carry on with it.{}",
@@ -190,7 +200,7 @@ where
         };
         let cap = self.max_depth.map(Depth::as_str);
         drafted.depth = drafted.depth.clamp(cap);
-        let Some(mut approved) = self.approver.approve(&drafted) else {
+        let Some(mut approved) = self.approver.approve_in(&drafted, ctx, text) else {
             return "TOOL RESULT (start_research): The user cancelled the research. Do not search; ask what they want instead.".to_owned();
         };
         approved.depth = approved.depth.clamp(cap);
@@ -386,10 +396,10 @@ where
         name: &str,
         args: &Value,
         ctx: &mut ToolContext<'_>,
-        _text: &dyn TextLookup,
+        text: &dyn TextLookup,
     ) -> String {
         match name {
-            "start_research" => self.start(args, ctx),
+            "start_research" => self.start(args, ctx, text),
             "add_note" => self.add_note(args),
             "record_contradiction" => self.record_contradiction(args),
             "search_notes" => self.search_notes(args),

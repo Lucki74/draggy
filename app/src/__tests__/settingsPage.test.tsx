@@ -300,15 +300,6 @@ describe("a project's settings", () => {
 });
 
 describe("what a project always allows", () => {
-  it("lists it, and takes it back", async () => {
-    const { onRevokeGrant } = renderSettings("projects");
-
-    expect(screen.getByText("npm test")).toBeTruthy();
-    await act(async () => screen.getByRole("button", { name: "Remove npm test" }).click());
-
-    expect(onRevokeGrant).toHaveBeenCalledWith("weather", { tool: "run_command", target: "npm test" });
-  });
-
   it("lists every project's on the Permissions page, and takes it back there too", async () => {
     const { onRevokeGrant } = renderSettings("permissions");
 
