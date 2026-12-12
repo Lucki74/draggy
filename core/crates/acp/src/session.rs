@@ -55,7 +55,7 @@ use crate::stream::{Outcome, Sink, Summary, printable};
 use crate::{Options, sandbox};
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run.
-const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder.";
+const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder. You are not told when a background task ends; check with task_wait or task_output. A command past its time limit is stopped.";
 /// Told instead when commands go to the VM, where host paths do not exist.
 const VM_NOTE: &str = "Commands run in a Debian Linux VM that sees only the project folder, at /mnt/project: use paths relative to it. Each one starts in the project folder and cannot run in the background.";
 /// draggy acp finds no shell on a stock Windows, so there commands run only in the sandbox.
@@ -392,17 +392,22 @@ impl Session {
         } else {
             None
         };
-        let commands = offers_commands && !(cfg!(windows) && vm.is_none());
-        let tasks = (commands && vm.is_none() && !cfg!(windows)).then(|| {
-            let chat = format!(
-                "acp-{}-{}",
-                draggy_tools::spawn::current_pid(),
-                SESSIONS.fetch_add(1, Ordering::Relaxed) + 1
-            );
-            let logs = std::env::temp_dir().join("draggy-acp-tasks");
-            (Arc::new(TaskManager::new(logs)), chat)
-        });
         let data = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")).ok();
+        let commands = offers_commands && !(cfg!(windows) && vm.is_none());
+        let offers_tasks = options.tools.iter().any(|name| name.starts_with("task_"));
+        let tasks = if commands && offers_tasks && vm.is_none() && !cfg!(windows) {
+            data.as_deref().map(|dir| {
+                let chat = format!(
+                    "acp-{}-{}",
+                    draggy_tools::spawn::current_pid(),
+                    SESSIONS.fetch_add(1, Ordering::Relaxed) + 1
+                );
+                let logs = dir.join("acp-tasks");
+                (Arc::new(TaskManager::new(logs)), chat)
+            })
+        } else {
+            None
+        };
         let keys = vec!["DRAGGY_API_KEY".to_owned(), connected.key_variable.clone()];
         let rules = never_allow_rules(&cwd);
         let mut session = Self {
@@ -561,13 +566,18 @@ impl Session {
             .with_allowed_tools(self.allowed())
             .with_outcome_queue(Rc::clone(&failed));
         let offered: Vec<ToolSpec> = tools.specs().into_iter().cloned().collect();
+        let skills = if offered.iter().any(|spec| spec.name() == "use_skill") {
+            self.skills.installed.clone()
+        } else {
+            Vec::new()
+        };
         let request = turn_request(
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
             turn.mode,
             &offered,
-            self.skills.installed.clone(),
+            skills,
             &self.cwd,
             &turn.history,
             &turn.prompt,

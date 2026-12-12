@@ -16,9 +16,6 @@ pub struct SpecAnnotations {
     pub open_world: bool,
     pub sandboxed: bool,
     pub executes: bool,
-    /// A command that runs on this computer whatever the sandbox, as `request_outside_sandbox` does.
-    #[serde(default)]
-    pub outside_sandbox: bool,
 }
 
 impl From<SpecAnnotations> for ToolAnnotations {
@@ -30,7 +27,6 @@ impl From<SpecAnnotations> for ToolAnnotations {
             open_world: flags.open_world,
             sandboxed: flags.sandboxed,
             executes: flags.executes,
-            outside_sandbox: flags.outside_sandbox,
             ..Self::default()
         }
     }

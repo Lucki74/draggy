@@ -2422,10 +2422,17 @@ fn a_plan_and_a_made_file_run_through_the_editor() {
     editor.init(false);
     let session = editor.session(dir.path());
     let prompt = editor.prompt(&session, "Plan and write it");
+    // update_plan runs without asking, while create_file writes into the project and asks in Ask mode.
+    let ask = editor.until(is_request("session/request_permission"));
     assert_eq!(
-        allow_all(&mut editor, prompt)["result"]["stopReason"],
-        "end_turn"
+        editor
+            .updates("tool_call")
+            .last()
+            .and_then(|call| call["title"].as_str()),
+        Some("create_file report.md")
     );
+    editor.answer(&ask, select("allow_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
 
     let ran = outputs(&editor);
     assert!(ran[0].contains("Plan recorded, 1 of 2 done."), "{ran:?}");

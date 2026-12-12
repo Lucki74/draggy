@@ -29,9 +29,16 @@ pub struct DocumentsGroup {
 
 impl DocumentsGroup {
     /// Files go to `folder`. `in_chat_folder` says it is the chat's own folder, where `run_command` runs.
+    /// Outside Draggy's own folder, `create_file` drops its `sandboxed` flag so Ask mode asks before writing.
     pub fn new(folder: PathBuf, in_chat_folder: bool) -> Self {
+        let mut specs = parse_specs(include_str!("../../../../shared/tools/documents.json"));
+        if !in_chat_folder {
+            for spec in &mut specs {
+                spec.annotations.sandboxed = false;
+            }
+        }
         Self {
-            specs: parse_specs(include_str!("../../../../shared/tools/documents.json")),
+            specs,
             folder,
             in_chat_folder,
             pdf: None,

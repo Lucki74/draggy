@@ -7,21 +7,27 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use draggy_agent::agent_loop::{IdSource, MAX_TURN_IMAGES, ToolContext, ToolRuntime};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
+#[cfg(unix)]
+use draggy_agent_tools::CoreTaskBackend;
 use draggy_agent_tools::commands::{CommandsGroup, RunFuture};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::plan::PlanGroup;
+#[cfg(unix)]
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::{
-    CommandRunner, ConcurrentGroup, CoreTaskBackend, EditorFiles, EditorTerminal, TaskBackend,
-    TextLookup, ToolGroup, ToolOutcome, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
+    CommandRunner, ConcurrentGroup, EditorFiles, EditorTerminal, TaskBackend, TextLookup,
+    ToolGroup, ToolOutcome, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, ShellInvocation};
+#[cfg(unix)]
 use draggy_tools::tasks::TaskManager;
 use serde_json::{Value, json};
 
@@ -82,7 +88,9 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 fn workspace(root: &Path, runtime: &tokio::runtime::Runtime) -> WorkspaceContext {
-    let root = std::fs::canonicalize(root).expect("a real folder");
+    let root = draggy_agent_tools::workspace::strip_verbatim(
+        std::fs::canonicalize(root).expect("a real folder"),
+    );
     WorkspaceContext::new(root, runtime.handle().clone())
 }
 
