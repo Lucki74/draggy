@@ -179,6 +179,36 @@ pub fn is_executable_name(filename: &str) -> bool {
     EXECUTABLE_EXTENSIONS.contains(&extension_of(name).as_str())
 }
 
+/// The last part of a name the way Node's `path.basename` gives it, for either slash.
+fn base_name(text: &str) -> &str {
+    text.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+}
+
+/// Whether a file name has a `.pdf` extension, ignoring case.
+pub fn is_pdf(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// The bare name a generated file is saved under, or why the name is refused.
+pub fn validate_generated_name(filename: &str) -> Result<String, String> {
+    let safe = base_name(filename);
+    // On Windows a colon names a drive (`D:x.md` joins to that drive's current folder) or an NTFS stream.
+    if safe.is_empty() || safe == "." || safe == ".." || safe.contains(':') {
+        return Err("That file name is not usable.".to_owned());
+    }
+    if is_executable_name(safe) {
+        return Err(format!(
+            "Refused to write {safe}: Draggy does not create executable or script files that Windows would run on a double-click. Use a .txt or .md extension instead."
+        ));
+    }
+    Ok(safe.to_owned())
+}
+
 /// The text of an Office file or PDF, chosen by the name's extension. Other types are refused.
 pub fn extract_text(filename: &str, bytes: &[u8]) -> Result<String, OfficeError> {
     let result = match extension_of(filename).as_str() {
@@ -228,6 +258,31 @@ pub fn write_generated_file(path: &Path, content: &str) -> Result<(), OfficeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_name_takes_the_last_part_for_either_slash() {
+        assert_eq!(base_name(r"a\b\c.txt"), "c.txt");
+        assert_eq!(base_name("a/b/"), "b");
+        assert_eq!(base_name(""), "");
+    }
+
+    #[test]
+    fn generated_names_lose_folders_and_refuse_scripts() {
+        assert_eq!(
+            validate_generated_name("../../a/notes.md").unwrap(),
+            "notes.md"
+        );
+        assert_eq!(validate_generated_name(r"C:\x\y.txt").unwrap(), "y.txt");
+        for unusable in ["", ".", "..", "a/..", "D:x.md", "a.md:stream"] {
+            assert_eq!(
+                validate_generated_name(unusable).unwrap_err(),
+                "That file name is not usable.",
+                "{unusable}"
+            );
+        }
+        let refused = validate_generated_name("run.bat").unwrap_err();
+        assert!(refused.starts_with("Refused to write run.bat: Draggy does not create executable"));
+    }
 
     #[test]
     fn executable_names_are_refused_whatever_their_case() {

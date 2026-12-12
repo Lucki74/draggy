@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
 use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent_tools::{EditorFiles, EditorTerminal, ToolSpec};
 use draggy_tools::shell::{CommandOutput, NON_INTERACTIVE_ENV, ShellInvocation, clip};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
@@ -26,7 +27,6 @@ use crate::prompt::{self, Prompt};
 use crate::session::{self, Halt, Outside, Refused, Session, Turn};
 use crate::store::{Saved, Store};
 use crate::stream::{Event, Outcome, Report, Sink, printable};
-use crate::tools::{EditorFiles, EditorTerminal, Tool};
 use crate::{MODES, Options, mcp, mode_id, mode_of};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
@@ -843,7 +843,7 @@ struct Updates {
 }
 
 impl Updates {
-    fn tool(&self, name: &str) -> Option<&Tool> {
+    fn tool(&self, name: &str) -> Option<&ToolSpec> {
         self.slot
             .session
             .tools()
@@ -874,7 +874,16 @@ impl Updates {
         let command = (kind == "execute")
             .then(|| arguments["command"].as_str())
             .flatten();
-        let target = path.or(command);
+        // A page or a made file names what it is about too, though it is not a place the editor can open.
+        let named = matches!(kind, "read" | "edit")
+            .then(|| {
+                arguments["url"]
+                    .as_str()
+                    .or_else(|| arguments["filename"].as_str())
+            })
+            .flatten()
+            .filter(|named| !named.is_empty());
+        let target = path.or(command).or(named);
         let title = target.map_or_else(
             || name.to_owned(),
             |target| format!("{name} {}", printable(target)),

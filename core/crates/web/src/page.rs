@@ -14,6 +14,19 @@ use crate::policy::{UrlPolicy, refusal_for};
 use crate::readable;
 use crate::search::DESKTOP_USER_AGENT;
 
+/// The part a call asks for: a whole number from 1, or 1 for anything else, as `Number(page)` reads it.
+pub fn parse_page_arg(value: Option<&Value>) -> u64 {
+    let page = match value {
+        Some(Value::Number(number)) => number.as_f64(),
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match page {
+        Some(page) if page.is_finite() && page.fract() == 0.0 && page >= 1.0 => page as u64,
+        _ => 1,
+    }
+}
+
 /// Tags whose text is never part of what a reader sees.
 const SKIPPED: [&str; 9] = [
     "script", "style", "noscript", "template", "svg", "head", "iframe", "nav", "footer",
@@ -881,6 +894,20 @@ impl PageCache {
         self.entries.clear();
     }
 
+    /// Whether `url` has a fresh read, so `read_page` answers it without a fetch.
+    pub fn holds(&self, url: &str, now: u64) -> bool {
+        self.entries
+            .iter()
+            .any(|(key, at, _)| key == url && now.saturating_sub(*at) <= CACHE_TTL_MS)
+    }
+
+    /// Takes in the reads of `other`, a cache a fetch filled apart from this one.
+    pub fn absorb(&mut self, other: PageCache) {
+        for (url, at, stored) in other.entries {
+            self.put(&url, stored, at);
+        }
+    }
+
     fn get(&mut self, url: &str, now: u64) -> Option<&Stored> {
         let at = self.entries.iter().position(|(key, _, _)| key == url)?;
         if now.saturating_sub(self.entries[at].1) > CACHE_TTL_MS {
@@ -1077,7 +1104,19 @@ pub async fn read_page<S: PageSource>(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_wikimedia, page_text};
+    use serde_json::json;
+
+    use super::{is_wikimedia, page_text, parse_page_arg};
+
+    #[test]
+    fn a_page_is_a_whole_number_from_one() {
+        assert_eq!(parse_page_arg(None), 1);
+        assert_eq!(parse_page_arg(Some(&json!(3))), 3);
+        assert_eq!(parse_page_arg(Some(&json!("2"))), 2);
+        assert_eq!(parse_page_arg(Some(&json!(0))), 1);
+        assert_eq!(parse_page_arg(Some(&json!(1.5))), 1);
+        assert_eq!(parse_page_arg(Some(&json!("junk"))), 1);
+    }
 
     #[test]
     fn wikimedia_sites_get_their_own_user_agent() {

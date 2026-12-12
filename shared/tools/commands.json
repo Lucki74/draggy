@@ -1,0 +1,41 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "run_command",
+      "description": "Run a command in the project folder, the way a developer types it in a terminal: git, gh, npm, pnpm, cargo, python, tests, builds and linters. The system prompt says where commands run. Returns what it printed and its exit code. The folder and environment variables it ends with carry over to the next command. A command that outlasts its time limit keeps running as a background task instead of being stopped. Pass flags that avoid prompts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The command line to run, as it would be typed."
+          },
+          "shell": {
+            "type": "string",
+            "description": "Optional. One of \"pwsh\", \"powershell\", \"cmd\", \"bash\", \"sh\" or \"zsh\". Leave it out to use this computer's default shell. On Windows, bash passes /F-style flags through as written, so write `taskkill /F`, not `taskkill //F`."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Optional. How long it may run before it moves to the background, up to 600. Defaults to 120."
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Optional. Set true for something that keeps running, like a dev server or a watcher, or that takes long: it starts at once and you read it with task_output."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": true
+    }
+  }
+]

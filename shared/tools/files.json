@@ -1,0 +1,102 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "read_file",
+      "description": "Read a text file from the project folder. Use it before changing anything, and copy from what it returns when you edit.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file, relative to the project folder, for example src/App.tsx."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "write_file",
+      "description": "Write a file in the project folder, replacing everything in it. Use edit_file for a change to part of a file; this one is for new files and for rewrites.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file."
+          },
+          "content": {
+            "type": "string",
+            "description": "The whole contents of the file."
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "edit_file",
+      "description": "Replace an exact piece of text in a file. Read the file first and copy the lines you are replacing, whitespace included. The text has to appear exactly once unless you say how many times.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file."
+          },
+          "find": {
+            "type": "string",
+            "description": "The text to replace, copied exactly from the file, with enough of the surrounding lines to appear only once."
+          },
+          "replace": {
+            "type": "string",
+            "description": "What to put in its place."
+          },
+          "expected": {
+            "type": "integer",
+            "description": "How many times the text should appear. Defaults to one; the edit is refused if the count does not match."
+          }
+        },
+        "required": [
+          "path",
+          "find",
+          "replace"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]
