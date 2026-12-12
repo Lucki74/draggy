@@ -1807,9 +1807,12 @@ impl<'a> Turn<'a> {
     fn run(&mut self) -> Result<AgentResult, TurnError> {
         debug!(target: "agent.loop", model = self.model.as_str(), steps = self.steps.len(), "turn start");
         let outcome = self.body();
-        self.ports
-            .tools
-            .finish_turn(&self.full_text, self.aborted || outcome.is_err());
+        // User abort cancels any open research run. Engine errors and pass exhaustion leave the run resumable.
+        if self.aborted {
+            self.ports.tools.finish_turn(&self.full_text, true);
+        } else if outcome.is_ok() && (self.finished || self.passes_left()) {
+            self.ports.tools.finish_turn(&self.full_text, false);
+        }
         // Whatever the observer still has queued, including the metrics, is delivered before the turn returns.
         let now = self.ports.clock.now_ms();
         if let Some(batch) = self.events.flush(now) {

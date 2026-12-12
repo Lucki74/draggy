@@ -1,8 +1,9 @@
 //! Handlers for the research channels, on draggy.db through `draggy_research`. Runs saved by older builds in
 //! library.db are copied over once, read-only; library.db itself is never written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -54,13 +55,14 @@ impl Sessions {
         shared
     }
 
-    /// The live run, rebuilt from its ledger when this launch has not opened it yet.
+    /// The live run, rebuilt from its ledger under one map lock so two callers never split one run.
     fn get_or_resume(
         &self,
         storage: &Arc<Storage>,
         run_id: &str,
     ) -> Result<Arc<tokio::sync::Mutex<LiveSession>>, ResearchError> {
-        if let Some(found) = self.map().get(run_id) {
+        let mut map = self.map();
+        if let Some(found) = map.get(run_id) {
             return Ok(Arc::clone(found));
         }
         let session = ResearchSession::resume(
@@ -68,7 +70,17 @@ impl Sessions {
             SystemClock,
             run_id,
         )?;
-        Ok(self.insert(session))
+        let shared = Arc::new(tokio::sync::Mutex::new(session));
+        map.insert(run_id.to_owned(), Arc::clone(&shared));
+        Ok(shared)
+    }
+
+    fn contains(&self, run_id: &str) -> bool {
+        self.map().contains_key(run_id)
+    }
+
+    fn live_ids(&self) -> HashSet<String> {
+        self.map().keys().cloned().collect()
     }
 
     fn remove(&self, run_id: &str) {
@@ -81,6 +93,7 @@ impl Sessions {
 }
 
 pub(crate) static SESSIONS: LazyLock<Sessions> = LazyLock::new(Sessions::default);
+static NEXT_RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn now_ms() -> i64 {
     i64::try_from(
@@ -547,22 +560,35 @@ async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .await
 }
 
-/// Runs a restart can carry on: unsettled, with a ledger to rebuild them from.
+/// Runs a restart can carry on: unsettled, with a ledger to rebuild them from, and not already live in memory.
+fn resumable_runs(
+    sessions: &Sessions,
+    storage: &Storage,
+    workspace: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let live = sessions.live_ids();
+    let runs = storage
+        .list_resumable_research_runs(workspace, LIST_LIMIT)
+        .map_err(|error| error.to_string())?;
+    let mut kept = Vec::new();
+    for run in &runs {
+        if live.contains(&run.id) {
+            continue;
+        }
+        let events = storage
+            .load_research_events(&run.id, None)
+            .map_err(|error| error.to_string())?;
+        if !events.is_empty() {
+            kept.push(summary_json(run));
+        }
+    }
+    Ok(kept)
+}
+
 async fn resumable(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = workspace_arg(&args);
     with_library(&app, move |storage| {
-        let runs = storage
-            .list_resumable_research_runs(workspace.as_deref(), LIST_LIMIT)
-            .map_err(|error| error.to_string())?;
-        let mut kept = Vec::new();
-        for run in &runs {
-            let events = storage
-                .load_research_events(&run.id, None)
-                .map_err(|error| error.to_string())?;
-            if !events.is_empty() {
-                kept.push(summary_json(run));
-            }
-        }
+        let kept = resumable_runs(&SESSIONS, storage, workspace.as_deref())?;
         Ok(json!({ "success": true, "runs": kept }))
     })
     .await
@@ -676,7 +702,21 @@ fn session_call(
         let options = arg(0);
         let plan = read_plan(&options["plan"])
             .ok_or_else(|| ResearchError::Model("the research plan has no question".to_owned()))?;
-        let id = opt_text(options.get("id")).unwrap_or_else(|| format!("research-{}", now_ms()));
+        let id = opt_text(options.get("id")).unwrap_or_else(|| {
+            let seq = NEXT_RUN_SEQ.fetch_add(1, Ordering::Relaxed);
+            format!("research-{}-{seq}", now_ms())
+        });
+        if sessions.contains(&id) {
+            return Err(ResearchError::Model(format!(
+                "research run '{id}' is already active"
+            )));
+        }
+        let existing = storage.load_research_events(&id, None)?;
+        if !existing.is_empty() {
+            return Err(ResearchError::Model(format!(
+                "research run '{id}' already exists"
+            )));
+        }
         let session = ResearchSession::start(
             SqliteResearchStore::new(Arc::clone(storage)),
             SystemClock,
@@ -1169,6 +1209,54 @@ mod tests {
             assert!(channels.contains(&channel), "{channel}");
         }
         assert!(channels.contains(&"research:resumable"));
+    }
+
+    #[test]
+    fn duplicate_start_is_refused_and_resumable_skips_live_runs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        let sessions = Sessions::default();
+        let plan = json!({ "question": "Q?", "subQuestions": "A | a?", "depth": "quick" });
+        call(
+            &sessions,
+            &storage,
+            Op::Start,
+            json!([{ "id": "run-dup", "plan": plan }]),
+        );
+        assert!(
+            session_call(
+                &sessions,
+                &storage,
+                Op::Start,
+                &[json!({ "id": "run-dup", "plan": plan })]
+            )
+            .is_err(),
+            "a live run id cannot be overwritten"
+        );
+        assert!(
+            resumable_runs(&sessions, &storage, None)
+                .expect("resumable")
+                .is_empty(),
+            "a live run is not offered for resuming"
+        );
+        sessions.detach_all();
+        assert_eq!(
+            resumable_runs(&sessions, &storage, None)
+                .expect("resumable")
+                .len(),
+            1,
+            "once detached the run is offered for resuming"
+        );
+        assert!(
+            session_call(
+                &sessions,
+                &storage,
+                Op::Start,
+                &[json!({ "id": "run-dup", "plan": plan })]
+            )
+            .is_err(),
+            "an existing detached run id cannot be overwritten"
+        );
     }
 
     #[test]

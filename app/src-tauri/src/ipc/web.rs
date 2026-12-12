@@ -10,7 +10,7 @@ use draggy_documents::office_pdf::read_pdf;
 use draggy_web::http::ReqwestClient;
 use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{
-    BlockKind, PageCache, PageRead, ReadOutcome, ReqwestPageSource, parse_page_arg,
+    BlockKind, PageCache, PageRead, ReadOutcome, ReqwestPageSource, parse_page_arg, read_page,
 };
 use draggy_web::search::{
     Clock, Outcome, Provider, Search, SearchConfig, SearchResult, Status, SystemClock,
@@ -287,23 +287,31 @@ async fn get_page_content(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         ));
     };
     let pages = PAGE_CACHE.get_or_init(|| tokio::sync::Mutex::new(PageCache::new()));
-    let mut cache = pages.lock().await;
     let pdf = |bytes: &[u8]| read_pdf(bytes).map_err(|error| error.to_string());
-    // Only the OpenAlex key is read by the rescue; it stays in Rust and is never logged.
-    let keys = SourceKeys {
-        openalex: keys::OPENALEX.key(&app),
-        github: keys::GITHUB.key(&app),
+    let now = SystemClock.now_ms();
+    let outcome = {
+        let mut cache = pages.lock().await;
+        if cache.holds(&url, now) {
+            Some(read_page(&mut cache, source, &url, Some(page), now, &pdf).await)
+        } else {
+            None
+        }
     };
-    let outcome = read_page_with_rescue(
-        &mut cache,
-        source,
-        &keys,
-        &url,
-        Some(page),
-        SystemClock.now_ms(),
-        &pdf,
-    )
-    .await;
+    let outcome = match outcome {
+        Some(cached) => cached,
+        None => {
+            // Fetch and rescue outside the shared cache lock so parallel reads never stall behind one slow paper.
+            let keys = SourceKeys {
+                openalex: keys::OPENALEX.key(&app),
+                github: String::new(),
+            };
+            let mut fresh = PageCache::new();
+            let outcome =
+                read_page_with_rescue(&mut fresh, source, &keys, &url, Some(page), now, &pdf).await;
+            pages.lock().await.absorb(fresh);
+            outcome
+        }
+    };
     if let ReadOutcome::Page(PageRead {
         rescue: Some(rescue),
         ..

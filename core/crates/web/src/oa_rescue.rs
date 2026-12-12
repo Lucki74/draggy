@@ -19,6 +19,7 @@ pub const MIN_RESCUED_CHARS: usize = 800;
 const SHORT_PAGE_CHARS: usize = 1_500;
 /// A title shorter than this is too vague to match a paper by.
 const MIN_TITLE_CHARS: usize = 15;
+const MIN_TITLE_WORDS: usize = 4;
 /// Shared words a title search hit needs with the page title, as a share of all their words.
 const TITLE_MATCH: f64 = 0.8;
 /// OpenAlex copies tried per rescue, so a paper with many listed locations cannot fan out.
@@ -494,22 +495,31 @@ impl<S: PageSource> Attempt<'_, S> {
                 .title
                 .as_deref()
                 .filter(|title| title.chars().count() >= MIN_TITLE_CHARS)?;
+            let query_words = words(title);
+            if query_words.len() < MIN_TITLE_WORDS {
+                return None;
+            }
             let found = self
                 .api_json(&format!(
                     "https://api.openalex.org/works?filter=title.search:{}&per-page=5&select={OPENALEX_FIELDS}{key}",
-                    encode_uri_component(&words(title).join(" "))
+                    encode_uri_component(&query_words.join(" "))
                 ))
                 .await?;
-            found
+            let matches: Vec<&Value> = found
                 .get("results")?
                 .as_array()?
                 .iter()
-                .find(|work| {
+                .filter(|work| {
                     work.get("display_name")
                         .and_then(Value::as_str)
                         .is_some_and(|name| title_match(name, title) >= TITLE_MATCH)
-                })?
-                .clone()
+                })
+                .collect();
+            // Refuse ambiguous titles where more than one work matches closely, so a generic heading cannot pull an unrelated paper.
+            if matches.len() != 1 {
+                return None;
+            }
+            matches[0].clone()
         };
         let candidates = oa_candidates(&work, self.original);
         for candidate in candidates.iter().take(OPENALEX_TRIES) {
