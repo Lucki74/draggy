@@ -245,7 +245,9 @@ impl PageState {
             return false;
         }
         let title = self.title.to_lowercase();
-        let in_title = LOGIN_TITLE_MARKERS.iter().any(|marker| title.contains(marker));
+        let in_title = LOGIN_TITLE_MARKERS
+            .iter()
+            .any(|marker| title.contains(marker));
         let in_url = Url::parse(url).is_ok_and(|parsed| {
             let place = format!(
                 "{} {}",
