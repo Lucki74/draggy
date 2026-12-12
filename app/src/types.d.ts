@@ -1,7 +1,6 @@
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
-import type { ProjectLintConfig } from "./agent/lintLoop";
 
 /** Drops one listener from a main-process channel, leaving the others alone. */
 export type Unsubscribe = () => void;
@@ -1343,8 +1342,6 @@ export type WorkspaceOverrides = Partial<
     | "libraryEnabled"
   >
 > & {
-  /** Checks run after edits. Off unless the user confirmed the exact commands. */
-  lintLoop?: ProjectLintConfig;
   /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
   planReturn?: PermissionMode;
 };

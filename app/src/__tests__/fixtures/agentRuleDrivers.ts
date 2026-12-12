@@ -1,4 +1,4 @@
-// Drivers for the hook, lint-loop and skill-draft rules in src/agent. core/crates/agent/tests/machines/ runs the same
+// Drivers for the hook and skill-draft rules in src/agent. core/crates/agent/tests/machines/ runs the same
 // cases through the Rust port. A result that is undefined is returned as null, since JSON has no undefined.
 import {
   BLOCKING_EXIT_CODE,
@@ -21,24 +21,6 @@ import {
   sanitizeHookEntries,
 } from "../../agent/hooks";
 import type { HookEntry, HookEvent, HookPayload } from "../../agent/hooks";
-import {
-  CHECK_TIMEOUT_SECONDS,
-  DEFAULT_RETRY_CAP,
-  backgroundTaskId,
-  detectChecks,
-  digest,
-  failureReport,
-  isRefusedResult,
-  isSuccessfulEdit,
-  nextStep,
-  outcomeOf,
-  parseExitCode,
-  readLintConfig,
-  runnableChecks,
-  stripAnsi,
-  trimFailure,
-} from "../../agent/lintLoop";
-import type { CheckCommand, CheckOutcome, ManifestFiles, ProjectLintConfig } from "../../agent/lintLoop";
 import {
   SKILL_DRAFT_MIN_TOOL_CALLS,
   SKILL_NAME_MAX,
@@ -109,42 +91,6 @@ export function hooksCase(raw: Json): unknown {
       return describeCommandForLog(input.command as string);
     default:
       throw new Error(`no hooks case for ${JSON.stringify(input)}`);
-  }
-}
-
-export function lintCase(raw: Json): unknown {
-  const input = expandText(raw) as Json;
-  switch (input.op) {
-    case "constants":
-      return { DEFAULT_RETRY_CAP, CHECK_TIMEOUT_SECONDS };
-    case "digest":
-      return digest(input.text as string);
-    case "detectChecks":
-      return detectChecks(input.files as ManifestFiles);
-    case "runnableChecks":
-      return runnableChecks((input.config ?? undefined) as ProjectLintConfig | undefined, input.detected as CheckCommand[]);
-    case "backgroundTaskId":
-      return backgroundTaskId(input.result as string);
-    case "outcomeOf":
-      return outcomeOf(input.check as CheckCommand, input.result as string, input.body as string);
-    case "trimFailure":
-      return trimFailure(input.output as string, (input.max ?? undefined) as number | undefined);
-    case "failureReport":
-      return failureReport(input.outcomes as CheckOutcome[]);
-    case "nextStep":
-      return nextStep(input.passed as boolean, input.attempt as number, (input.cap ?? undefined) as number | undefined);
-    case "readLintConfig":
-      return readLintConfig(input.value) ?? null;
-    case "stripAnsi":
-      return stripAnsi(input.text as string);
-    case "parseExitCode":
-      return parseExitCode(input.result as string);
-    case "isRefusedResult":
-      return isRefusedResult(input.result as string);
-    case "isSuccessfulEdit":
-      return isSuccessfulEdit(input.name as string, input.result as string);
-    default:
-      throw new Error(`no lint case for ${JSON.stringify(input)}`);
   }
 }
 

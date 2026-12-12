@@ -51,7 +51,6 @@ import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import type { CheckCommand, ProjectLintConfig } from "./lintLoop";
 import { uiText } from "../i18n";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
@@ -67,8 +66,6 @@ export interface TaskHost {
   /** How much a turn may do here, and what the user has already allowed. */
   /** The resolved model for a background role, or null to use the active model. */
   getRoleModel?: (role: "plan" | "summary") => string | null;
-  /** Checks to run after edits, when the project turned them on. */
-  getLint?: () => { config?: ProjectLintConfig; detected: CheckCommand[] } | null;
   getPermission: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
@@ -710,7 +707,6 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         compaction: host.getSession(chatId)?.compaction,
         permission,
         agent: options.agent ?? null,
-        lint: host.getLint?.() ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
         workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
         chatId,
