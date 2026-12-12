@@ -286,6 +286,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             command_sandbox: None,
             sandbox_network: false,
             sandbox_tools: Vec::new(),
+            browser_not_set_up: false,
         },
         tools: registry(None, root).definitions(),
         prompt_tools: Vec::new(),
@@ -1011,6 +1012,41 @@ fn stopping_one_child_closes_its_approval_and_the_parent_goes_on() {
             .resolve_approval(&write, ApprovalAnswer::Once)
     );
     assert!(!harness.folder.path().join("out.txt").exists());
+}
+
+#[test]
+fn only_the_parent_hears_where_the_browser_can_be_set_up() {
+    const HINT: &str = "The agent browser is not set up on this computer";
+    let harness = Harness::new();
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![spawn_call("p1", "Task one", false), text_reply("Done.")],
+        )
+        .with_route("Task one", vec![text_reply("Found it.")]);
+    let mut request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    request.messages[0].content = "Parent 1".to_owned();
+    request.settings.web_mode = WebMode::On;
+    request.environment.browser_not_set_up = true;
+    let parts = build_with(
+        &gateway,
+        harness.folder.path(),
+        false,
+        child_parts(&gateway, harness.folder.path()),
+    );
+    harness
+        .runs
+        .start("run-1", "chat-1", request, parts)
+        .expect("started");
+    harness.ended_run("run-1").expect("done");
+    let system = |body: &Value| {
+        body["messages"][0]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert!(system(&gateway.bodies_for("Parent 1")[0]).contains(HINT));
+    assert!(!system(&gateway.bodies_for("Task one")[0]).contains(HINT));
 }
 
 #[test]

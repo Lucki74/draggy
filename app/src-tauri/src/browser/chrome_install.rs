@@ -39,16 +39,30 @@ pub enum DriverStatus {
         engine: &'static str,
         version: Option<String>,
     },
-    Missing {
-        version: String,
-        bytes: u64,
-        platform: String,
-        sha256: String,
-    },
-    Installing,
+    Missing(Setup),
+    Installing(Setup),
     Unavailable {
         reason: &'static str,
     },
+}
+
+/// What setting up Chrome for Testing costs and where it goes, as the setup card states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub version: String,
+    pub bytes: u64,
+    pub disk_bytes: u64,
+    pub platform: String,
+    pub sha256: String,
+    pub folder: PathBuf,
+}
+
+impl DriverStatus {
+    /// Missing or installing: a build exists for this computer and the agent cannot browse yet.
+    pub fn awaits_setup(&self) -> bool {
+        matches!(self, Self::Missing(_) | Self::Installing(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -180,20 +194,26 @@ impl ChromeInstaller {
         let Some(pin) = current_pin() else {
             return DriverStatus::Unavailable { reason: "arch" };
         };
-        if self.installing() {
-            return DriverStatus::Installing;
-        }
-        match installed_for(&install_root(data_dir), &pin) {
-            Some(_) => DriverStatus::Ready {
+        let root = install_root(data_dir);
+        let installing = self.installing();
+        if !installing && installed_for(&root, &pin).is_some() {
+            return DriverStatus::Ready {
                 engine: "chrome-for-testing",
                 version: Some(pin.version),
-            },
-            None => DriverStatus::Missing {
-                version: pin.version,
-                bytes: pin.size,
-                platform: pin.platform,
-                sha256: pin.sha256,
-            },
+            };
+        }
+        let setup = Setup {
+            version: pin.version,
+            bytes: pin.size,
+            disk_bytes: pin.unpacked_size,
+            platform: pin.platform,
+            sha256: pin.sha256,
+            folder: root,
+        };
+        if installing {
+            DriverStatus::Installing(setup)
+        } else {
+            DriverStatus::Missing(setup)
         }
     }
 
@@ -618,6 +638,7 @@ mod tests {
             platform: "linux64".to_owned(),
             url: url.to_owned(),
             size: bytes.len() as u64,
+            unpacked_size: 1,
             sha256: hex(bytes),
             binary: "chrome-test/Versions/1/chrome".to_owned(),
         }
@@ -924,6 +945,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installer = ChromeInstaller::default();
         let status = installer.status(dir.path());
+        assert_eq!(
+            status.awaits_setup(),
+            !cfg!(windows) && chrome_pin::current_platform_key().is_some()
+        );
         if cfg!(windows) {
             assert_eq!(
                 status,
@@ -935,10 +960,31 @@ mod tests {
         } else if chrome_pin::current_platform_key().is_none() {
             assert_eq!(status, DriverStatus::Unavailable { reason: "arch" });
         } else {
-            assert!(matches!(status, DriverStatus::Missing { .. }));
+            let DriverStatus::Missing(setup) = status else {
+                panic!("{status:?}");
+            };
+            assert!(setup.disk_bytes > setup.bytes);
+            assert_eq!(
+                setup.folder,
+                dir.path().join("browser").join("chrome-for-testing")
+            );
             *lock(&installer.in_flight) = Some(CancelToken::new());
-            assert_eq!(installer.status(dir.path()), DriverStatus::Installing);
+            assert_eq!(
+                installer.status(dir.path()),
+                DriverStatus::Installing(setup)
+            );
+            assert!(installer.status(dir.path()).awaits_setup());
         }
+    }
+
+    #[test]
+    fn a_ready_or_unavailable_browser_awaits_no_setup() {
+        let ready = DriverStatus::Ready {
+            engine: "chrome-for-testing",
+            version: None,
+        };
+        assert!(!ready.awaits_setup());
+        assert!(!DriverStatus::Unavailable { reason: "arch" }.awaits_setup());
     }
 
     #[test]
@@ -954,6 +1000,19 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DriverStatus::Unavailable { reason: "arch" }).unwrap(),
             serde_json::json!({ "state": "unavailable", "reason": "arch" })
+        );
+        let setup = Setup {
+            version: "1".to_owned(),
+            bytes: 2,
+            disk_bytes: 3,
+            platform: "linux64".to_owned(),
+            sha256: "ab".to_owned(),
+            folder: PathBuf::from("/data/browser/chrome-for-testing"),
+        };
+        assert_eq!(
+            serde_json::to_value(DriverStatus::Installing(setup)).unwrap(),
+            serde_json::json!({ "state": "installing", "version": "1", "bytes": 2, "diskBytes": 3,
+                "platform": "linux64", "sha256": "ab", "folder": "/data/browser/chrome-for-testing" })
         );
     }
 

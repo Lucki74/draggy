@@ -4,10 +4,12 @@ import { EMPTY_BROWSER_STATE, type BrowserState } from "./browserState";
 import BrowserTabStrip from "./BrowserTabStrip";
 import AgentControlBar from "./AgentControlBar";
 import AgentFooter from "./AgentFooter";
+import AgentSetupCard from "./AgentSetupCard";
 import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
+import { browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
 /** Keys sent to the agent's page as presses rather than text while the user is in control.
@@ -17,21 +19,34 @@ const PRESSED_KEYS = new Set([
   "Home", "End", "PageUp", "PageDown",
 ]);
 
-/** The Browser pane: the user's tabs and, while the agent browses, its own tab. The user's page is a native
- * view main lays over the body; a native view draws above all HTML, so it steps aside for menus and dialogs. */
+/** The Browser pane: the user's tabs and, while the agent browses, its own tab. On macOS and Linux an "Agent setup"
+ * tab offers Chrome for Testing until it is installed. The user's page is a native view main lays over
+ * the body; a native view draws above all HTML, so it steps aside for menus, dialogs and the setup card. */
 export default function BrowserPane({ t }: { t: (key: string) => string }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<BrowserState>(EMPTY_BROWSER_STATE);
   const [tabs, setTabs] = useState<BrowserTabItem[]>([]);
   const agent = useBrowserAgent();
-  const [viewingAgent, setViewingAgent] = useState(false);
+  const driver = useBrowserDriver();
+  const [paneView, setPaneView] = useState<"user" | "agent" | "setup">("user");
   const native = agentTabIsNative();
   const hasPage = page.loading || (Boolean(page.url) && page.url !== "about:blank");
   // A failed load has no page to show, so the native view steps aside for the error panel.
   const showPage = hasPage && !page.error;
-  const showAgent = viewingAgent && agent.active;
+  const showAgent = paneView === "agent" && agent.active;
+  const setup = browserDriverSetup(driver.status);
+  const installing = driver.installing || driver.status.state === "installing";
+  const showSetupTab = !agent.active && setup !== null;
+  const showSetup = paneView === "setup" && showSetupTab;
   // On Windows the agent's tab is a native view too; elsewhere its picture is drawn here instead.
-  const nativeShows = showAgent ? native : showPage;
+  const nativeShows = showSetup ? false : showAgent ? native : showPage;
+
+  useEffect(() => {
+    if (!native) void refreshBrowserDriver();
+  }, [native]);
+
+  // Once Chrome is installed the setup tab goes, and the user's tab comes back.
+  if (paneView === "setup" && !showSetupTab && driver.status.state !== "loading") setPaneView("user");
 
   useEffect(() => {
     if (page.error) logRendererEvent("browser", "WARN", "page load failed", { error: page.error, offline: navigator.onLine === false });
@@ -52,7 +67,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
     const started = agent.active && !before.active;
     const asked = agent.mode === "needs_user" && before.mode !== "needs_user";
     const stepped = native && agent.active && agent.stepCount !== before.stepCount;
-    if (started || asked || stepped) setViewingAgent(true);
+    if (started || asked || stepped) setPaneView("agent");
   }
 
   // Windows switches the native view between the user's front tab and the agent's.
@@ -107,7 +122,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
 
   const pane = window.draggy?.browserPane;
   const selectUserTab = (index: number) => {
-    setViewingAgent(false);
+    setPaneView("user");
     void pane?.tabs("select", { index });
   };
 
@@ -132,25 +147,34 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         onSelect={selectUserTab}
         onClose={(index) => void pane?.tabs("close", { index })}
         onNew={() => {
-          setViewingAgent(false);
+          setPaneView("user");
           void pane?.tabs("new");
         }}
-        onSelectAgent={() => setViewingAgent(true)}
+        onSelectAgent={() => setPaneView("agent")}
+        showSetup={showSetupTab}
+        viewingSetup={showSetup}
+        installingSetup={installing}
+        onSelectSetup={() => setPaneView("setup")}
       />
-      <BrowserBar t={t} embedded onState={setPage} agent={showAgent ? agent : undefined} />
+      <BrowserBar t={t} embedded onState={setPage} agent={showAgent ? agent : undefined} setup={showSetup} />
       {showAgent && <AgentControlBar t={t} agent={agent} />}
-      {!showAgent && page.loading && (
+      {!showAgent && !showSetup && page.loading && (
         <div role="progressbar" aria-label={t("browserLoading")} className="h-0.5 w-full animate-pulse bg-accent-ink" />
       )}
       <div ref={bodyRef} className="relative min-h-0 flex-1" data-browser-body>
         {showAgent && !native && <AgentViewport t={t} agent={agent} />}
-        {!showAgent && !hasPage && (
+        {showSetup && setup && (
+          <div className="flex h-full items-center justify-center overflow-auto bg-surface-canvas p-5">
+            <AgentSetupCard t={t} driver={driver} setup={setup} onNotNow={() => setPaneView("user")} />
+          </div>
+        )}
+        {!showAgent && !showSetup && !hasPage && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <Icon name="globe-simple" size={20} className="text-text-tertiary" />
             <p className="max-w-64 text-[0.8125rem] leading-5 text-text-secondary">{t("browserEmpty")}</p>
           </div>
         )}
-        {!showAgent && hasPage && page.error && (
+        {!showAgent && !showSetup && hasPage && page.error && (
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <Icon name="warning" size={20} className="text-text-tertiary" />
             <p className="max-w-72 text-[0.8125rem] leading-5 text-text-secondary">

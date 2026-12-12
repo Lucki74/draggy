@@ -18,6 +18,8 @@ pub struct PinnedArtifact {
     pub platform: String,
     pub url: String,
     pub size: u64,
+    /// The unpacked build's size on disk, as the pinned archive's entries add up.
+    pub unpacked_size: u64,
     pub sha256: String,
     /// The browser executable, relative to the folder the archive unpacks into.
     pub binary: String,
@@ -30,9 +32,11 @@ struct PinFile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PlatformPin {
     url: String,
     size: u64,
+    unpacked_size: u64,
     sha256: String,
     binary: String,
 }
@@ -58,6 +62,7 @@ fn parse(text: &str, key: &str) -> Option<PinnedArtifact> {
     let valid = !file.version.trim().is_empty()
         && is_sha256(&entry.sha256)
         && entry.size > 0
+        && entry.unpacked_size > 0
         && allowed_url(&entry.url)
         && is_inner_path(&entry.binary);
     valid.then(|| PinnedArtifact {
@@ -65,6 +70,7 @@ fn parse(text: &str, key: &str) -> Option<PinnedArtifact> {
         platform: key.to_owned(),
         url: entry.url.clone(),
         size: entry.size,
+        unpacked_size: entry.unpacked_size,
         sha256: entry.sha256.clone(),
         binary: entry.binary.clone(),
     })
@@ -113,6 +119,7 @@ mod tests {
             "linux64": {
                 "url": "https://storage.googleapis.com/chrome-for-testing-public/1.2.3/linux64/chrome-linux64.zip",
                 "size": 10,
+                "unpackedSize": 30,
                 "sha256": "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423",
                 "binary": "chrome-linux64/chrome"
             }
@@ -126,6 +133,10 @@ mod tests {
             assert_eq!(pin.platform, key);
             assert!(pin.url.ends_with(&format!("/{key}/chrome-{key}.zip")));
             assert!(pin.url.contains(&pin.version));
+            assert!(
+                pin.unpacked_size > pin.size,
+                "{key} unpacks larger than it downloads"
+            );
         }
         assert_eq!(pinned_for("win64"), None);
     }
@@ -147,6 +158,7 @@ mod tests {
         let pin = parse(GOOD, "linux64").unwrap();
         assert_eq!(pin.version, "1.2.3");
         assert_eq!(pin.size, 10);
+        assert_eq!(pin.unpacked_size, 30);
         assert_eq!(pin.binary, "chrome-linux64/chrome");
     }
 
@@ -155,6 +167,7 @@ mod tests {
         let broken = [
             GOOD.replace("\"1.2.3\",", "\" \","),
             GOOD.replace("\"size\": 10", "\"size\": 0"),
+            GOOD.replace("\"unpackedSize\": 30", "\"unpackedSize\": 0"),
             GOOD.replace("90a50ae5", "90A50AE5"),
             GOOD.replace("cca423", "cca42"),
             GOOD.replace("cca423", "cca42g"),

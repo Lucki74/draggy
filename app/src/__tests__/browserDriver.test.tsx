@@ -5,7 +5,8 @@ import type { BrowserDriverInstallResult, BrowserDriverProgress, BrowserDriverSt
 
 /** The store behind the agent's browser tools and the settings row: status, install progress, failures and removal. */
 
-const MISSING: BrowserDriverStatus = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
+const SETUP = { version: "131.0.6778.85", bytes: 160_000_000, diskBytes: 400_000_000, platform: "mac-arm64", sha256: "ab", folder: "/data/browser/chrome-for-testing" };
+const MISSING: BrowserDriverStatus = { state: "missing", ...SETUP };
 const READY: BrowserDriverStatus = { state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" };
 
 let status: BrowserDriverStatus;
@@ -74,6 +75,21 @@ describe("the browser driver store", () => {
     expect(store.browserDriverReady(hook.result.current.status)).toBe(false);
   });
 
+  it("offers the agent's browser tools only once Chrome is installed, and the setup only while it is not", async () => {
+    const { store } = await mount();
+    const installing: BrowserDriverStatus = { state: "installing", ...SETUP };
+    const unavailable: BrowserDriverStatus = { state: "unavailable", reason: "arch" };
+    const webview: BrowserDriverStatus = { state: "ready", engine: "webview2", version: null };
+    expect([MISSING, installing, READY, webview, unavailable].map(store.browserDriverReady)).toEqual([false, false, true, true, false]);
+    expect([MISSING, installing, READY, webview, unavailable].map((status) => store.browserDriverSetup(status) !== null)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it("publishes progress while installing, then reads the status again", async () => {
     const { store, hook } = await mount();
     const finish = await startInstall(store);
@@ -112,6 +128,50 @@ describe("the browser driver store", () => {
     const finish = await startInstall(store);
     await finish({ success: false, error: "checksum", detail: "sha256 mismatch" });
     expect(hook.result.current.failure).toBe("checksum");
+  });
+
+  describe("when an install started before this page loaded", () => {
+    const INSTALLING: BrowserDriverStatus = { state: "installing", ...SETUP };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      status = INSTALLING;
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function waitForStatus() {
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+    }
+
+    it("hears its progress and reads the status again when it ends", async () => {
+      const { hook } = await mount();
+      expect(hook.result.current.installing).toBe(true);
+      act(() => sendProgress?.({ phase: "download", received: 40, total: 100 }));
+      expect(hook.result.current.progress).toEqual({ phase: "download", received: 40, total: 100 });
+
+      status = READY;
+      await waitForStatus();
+      expect(hook.result.current).toMatchObject({ status: READY, installing: false, progress: null });
+      expect(sendProgress).toBeNull();
+    });
+
+    it("returns to the setup when it is cancelled", async () => {
+      const { store, hook } = await mount();
+      await act(() => store.cancelBrowserDriver());
+      status = MISSING;
+      await waitForStatus();
+      expect(hook.result.current).toMatchObject({ status: MISSING, installing: false, failure: null });
+    });
+  });
+
+  it("does not listen twice to an install this window started", async () => {
+    const { store } = await mount();
+    const finish = await startInstall(store);
+    status = { state: "installing", ...SETUP };
+    await act(() => store.refreshBrowserDriver());
+    expect(api.onProgress).toHaveBeenCalledTimes(1);
+    status = READY;
+    await finish({ success: true });
   });
 
   it("reads the status again after removing", async () => {
