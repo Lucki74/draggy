@@ -7,6 +7,7 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
+import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
 
 const ALL_ON: ToolEnvironment = {
   webMode: "on",
@@ -61,6 +62,18 @@ describe("browser tool failures", () => {
 
     expect(result).toContain("No element has that index.");
     expect(result).toContain("Call browser_get_elements again.");
+  });
+
+  it("tells the model the user closed the browser, in the words main sends", async () => {
+    const [closed] = browserClosed.cases;
+    stubBrowser({
+      browserNavigate: vi.fn().mockResolvedValue(closed.input.reply),
+      browserClick: vi.fn().mockResolvedValue(closed.input.reply),
+    });
+    const { context } = harness();
+    for (const [tool, args] of [["browser_navigate", { url: "https://example.com" }], ["browser_click", { ref: "e1" }]] as const) {
+      expect(await runTool(tool, args, context, ALL_ON)).toBe(closed.expected[tool]);
+    }
   });
 
   it("does the same for a refused navigation", async () => {

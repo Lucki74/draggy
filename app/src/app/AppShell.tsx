@@ -975,8 +975,12 @@ export default function AppShell({
         setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
         store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
       }
+      // However the Browser pane closes, the agent's browser closes with it.
+      if (currentDockLayout.panes.includes("browser") && !next.panes.includes("browser")) {
+        void window.draggy?.browserPane?.closed().catch(swallowed("browser", "main already logged the pane close"));
+      }
     },
-    [currentChatId, store],
+    [currentChatId, currentDockLayout, store],
   );
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.
@@ -1129,19 +1133,6 @@ export default function AppShell({
     window.addEventListener("keydown", handleBackground);
     return () => window.removeEventListener("keydown", handleBackground);
   }, []);
-
-  // Ctrl+\ closes the active pane in the dock.
-  useEffect(() => {
-    const handleClosePane = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey || e.shiftKey || e.key !== "\\") return;
-      if (currentDockLayout.active) {
-        e.preventDefault();
-        updateDockLayout(closePane(currentDockLayout, currentDockLayout.active));
-      }
-    };
-    window.addEventListener("keydown", handleClosePane);
-    return () => window.removeEventListener("keydown", handleClosePane);
-  }, [currentDockLayout, updateDockLayout]);
 
   const [paletteQuery, setPaletteQuery] = useState("");
   const paletteHits = useChatRecall(paletteQuery);

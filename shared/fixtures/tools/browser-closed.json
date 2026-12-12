@@ -1,0 +1,23 @@
+{
+  "area": "tools",
+  "description": "What the model reads when the user closes the Browser pane under a running browser step, in both runtimes",
+  "cases": [
+    {
+      "name": "a step cut off by closing the pane says the user closed the browser",
+      "input": {
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "browser_closed",
+            "message": "The user closed the browser, so this step was stopped.",
+            "hint": "Do not open the browser again in this turn unless the user asks for it."
+          }
+        }
+      },
+      "expected": {
+        "browser_navigate": "TOOL RESULT (browser_navigate): Failed - The user closed the browser, so this step was stopped. Do not open the browser again in this turn unless the user asks for it.",
+        "browser_click": "TOOL RESULT (browser_click): Failed: The user closed the browser, so this step was stopped. Do not open the browser again in this turn unless the user asks for it."
+      }
+    }
+  ]
+}

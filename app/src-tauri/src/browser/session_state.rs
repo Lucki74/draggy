@@ -15,6 +15,9 @@ pub enum AgentMode {
     Paused,
     Takeover,
     NeedsUser,
+    /// The user closed the Browser pane on the agent's browsing. Until the turn ends or the user shows the pane
+    /// again, no step runs, so the agent cannot open the pane, start its Chrome or add a tab.
+    Closed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,21 +54,45 @@ pub struct AgentSessionSnapshot {
     pub preview_data_url: Option<String>,
 }
 
-/// What a waiting step hears: carry on, hold, or give up because the user pressed Stop.
+/// What a waiting step hears: carry on, hold, or give up because the session was stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlSignal {
     Running,
     Paused,
     Takeover,
     NeedsUser,
-    Stopped,
+    Stopped(StopCause),
 }
 
-/// The session's state plus how many times the user pressed Stop, which ends the steps waiting then.
+/// Why the steps waiting on a session ended, which decides the failure the agent reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StopCause {
+    /// Stop, Esc or the end of the agent's turn.
+    #[default]
+    User,
+    /// The user closed the Browser pane.
+    PaneClosed,
+}
+
+impl StopCause {
+    /// The browser failure code a stopped step returns.
+    pub fn failure_code(self) -> &'static str {
+        match self {
+            Self::User => "user_took_over",
+            Self::PaneClosed => "browser_closed",
+        }
+    }
+}
+
+/// The session's state plus how many times it was stopped, which ends the steps waiting then.
 #[derive(Debug, Default)]
 pub struct AgentSession {
     snapshot: AgentSessionSnapshot,
     stops: u64,
+    last_stop: StopCause,
+    /// Whether the agent browsed since its turn began. A Stop does not clear it, so a close after a Stop still
+    /// keeps the agent out.
+    browsed: bool,
 }
 
 impl AgentSession {
@@ -77,6 +104,8 @@ impl AgentSession {
                 ..AgentSessionSnapshot::default()
             },
             stops: 0,
+            last_stop: StopCause::User,
+            browsed: false,
         }
     }
 
@@ -93,12 +122,11 @@ impl AgentSession {
         self.stops
     }
 
-    /// What a step that started waiting at `since` should do now.
+    /// What a step that started waiting at `since` should do now. Once the pane is closed every step hears so.
     pub fn signal(&self, since: u64) -> ControlSignal {
-        if self.stops != since {
-            return ControlSignal::Stopped;
-        }
         match self.snapshot.mode {
+            AgentMode::Closed => ControlSignal::Stopped(StopCause::PaneClosed),
+            _ if self.stops != since => ControlSignal::Stopped(self.last_stop),
             AgentMode::Idle | AgentMode::Active => ControlSignal::Running,
             AgentMode::Paused => ControlSignal::Paused,
             AgentMode::Takeover => ControlSignal::Takeover,
@@ -106,28 +134,38 @@ impl AgentSession {
         }
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.snapshot.mode == AgentMode::Closed
+    }
+
     fn set_mode(&mut self, mode: AgentMode) {
         self.snapshot.mode = mode;
-        self.snapshot.active = mode != AgentMode::Idle;
+        self.snapshot.active = !matches!(mode, AgentMode::Idle | AgentMode::Closed);
         if mode != AgentMode::NeedsUser {
             self.snapshot.handoff = None;
         }
     }
 
-    /// A tool step starts. Always a change, since the count moves.
-    pub fn begin_step(&mut self, step: &str, target_ref: Option<String>) -> bool {
+    /// A tool step starts, unless the user closed the pane. `Some(true)` when it is the first step of the
+    /// session, which opens the pane.
+    pub fn begin_step(&mut self, step: &str, target_ref: Option<String>) -> Option<bool> {
+        if self.is_closed() {
+            return None;
+        }
+        let starting = !self.snapshot.active;
+        self.browsed = true;
         self.set_mode(AgentMode::Active);
         self.snapshot.step = Some(step.to_owned());
         self.snapshot.target_ref = target_ref;
         self.snapshot.target_label = None;
         self.snapshot.step_count = self.snapshot.step_count.saturating_add(1);
-        true
+        Some(starting)
     }
 
     /// Names the element the step works on, once the step has found it.
     pub fn label_target(&mut self, name: &str) -> bool {
         let label = clean_label(name);
-        if self.snapshot.mode == AgentMode::Idle || self.snapshot.target_label == label {
+        if !self.snapshot.active || self.snapshot.target_label == label {
             return false;
         }
         self.snapshot.target_label = label;
@@ -136,7 +174,7 @@ impl AgentSession {
 
     /// A step ended on this page. A session the user stopped meanwhile stays stopped.
     pub fn end_step(&mut self, url: String, title: String, preview: Option<String>) -> bool {
-        if self.snapshot.mode == AgentMode::Idle {
+        if !self.snapshot.active {
             return false;
         }
         self.snapshot.step = None;
@@ -147,7 +185,7 @@ impl AgentSession {
 
     /// The page the agent is on, without touching the step.
     pub fn show_page(&mut self, url: String, title: String, preview: Option<String>) -> bool {
-        if self.snapshot.mode == AgentMode::Idle {
+        if !self.snapshot.active {
             return false;
         }
         self.snapshot.url = url;
@@ -186,28 +224,51 @@ impl AgentSession {
         )
     }
 
-    /// Ends the session and every step waiting on it.
+    /// Ends the session and every step waiting on it. A closed pane stays closed.
     pub fn stop(&mut self) -> bool {
+        let then = if self.is_closed() {
+            AgentMode::Closed
+        } else {
+            AgentMode::Idle
+        };
+        self.end(StopCause::User, then)
+    }
+
+    /// The user closed the Browser pane: the session ends, the waiting steps say why, and a turn that browsed
+    /// stays closed. A turn that has not browsed is not touched.
+    pub fn close(&mut self) -> bool {
+        let then = if self.browsed {
+            AgentMode::Closed
+        } else {
+            AgentMode::Idle
+        };
+        self.end(StopCause::PaneClosed, then)
+    }
+
+    /// The user showed the Browser pane again, so the agent may browse in it.
+    pub fn reopen(&mut self) -> bool {
+        self.move_from(&[AgentMode::Closed], AgentMode::Idle)
+    }
+
+    fn end(&mut self, cause: StopCause, then: AgentMode) -> bool {
         self.stops = self.stops.wrapping_add(1);
-        self.reset();
+        self.last_stop = cause;
+        self.snapshot = AgentSessionSnapshot {
+            isolated: self.snapshot.isolated,
+            mode: then,
+            ..AgentSessionSnapshot::default()
+        };
         true
     }
 
-    /// The agent's turn is over: the session ends and any waiting steps unblock as stopped.
+    /// The agent's turn is over: the session ends, any waiting steps unblock as stopped, and a closed pane
+    /// no longer holds the agent off.
     pub fn release(&mut self) -> bool {
+        self.browsed = false;
         if self.snapshot.mode == AgentMode::Idle && self.snapshot.step_count == 0 {
             return false;
         }
-        self.stops = self.stops.wrapping_add(1);
-        self.reset();
-        true
-    }
-
-    fn reset(&mut self) {
-        self.snapshot = AgentSessionSnapshot {
-            isolated: self.snapshot.isolated,
-            ..AgentSessionSnapshot::default()
-        };
+        self.end(StopCause::User, AgentMode::Idle)
     }
 
     fn move_from(&mut self, from: &[AgentMode], to: AgentMode) -> bool {
@@ -315,10 +376,106 @@ mod tests {
         session.pause();
         let waiting = session.stops();
         assert!(session.stop());
-        assert_eq!(session.signal(waiting), ControlSignal::Stopped);
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::User)
+        );
         assert!(!session.snapshot().active);
         assert_eq!(session.snapshot().step_count, 0);
         assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+    }
+
+    #[test]
+    fn closing_the_pane_ends_the_waiting_steps_with_its_own_cause() {
+        let mut session = AgentSession::new(true);
+        session.begin_step("navigating", None);
+        let waiting = session.stops();
+        assert!(session.close());
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::PaneClosed)
+        );
+        assert!(!session.snapshot().active);
+        session.release();
+        session.begin_step("navigating", None);
+        let next = session.stops();
+        session.stop();
+        assert_eq!(
+            session.signal(next),
+            ControlSignal::Stopped(StopCause::User)
+        );
+    }
+
+    #[test]
+    fn closing_the_pane_on_a_browsing_turn_keeps_its_later_steps_out() {
+        let mut session = AgentSession::new(true);
+        session.begin_step("navigating", None);
+        let running = session.stops();
+        session.close();
+        let queued = session.stops();
+        session.stop();
+        assert_eq!(
+            session.signal(running),
+            ControlSignal::Stopped(StopCause::PaneClosed),
+            "a Stop right after the close still reads as the close"
+        );
+        assert_eq!(
+            session.signal(queued),
+            ControlSignal::Stopped(StopCause::PaneClosed)
+        );
+        assert_eq!(session.begin_step("reading", None), None);
+        assert!(!session.snapshot().active);
+        assert!(session.release());
+        assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+        assert_eq!(
+            session.begin_step("navigating", None),
+            Some(true),
+            "the next turn opens the pane again"
+        );
+    }
+
+    #[test]
+    fn a_close_after_a_stop_keeps_the_turn_out_too() {
+        let mut session = AgentSession::new(true);
+        session.begin_step("navigating", None);
+        session.stop();
+        session.close();
+        assert_eq!(session.begin_step("navigating", None), None);
+    }
+
+    #[test]
+    fn showing_the_pane_again_lets_the_turn_browse() {
+        let mut session = AgentSession::new(true);
+        assert!(!session.reopen(), "nothing was closed");
+        session.begin_step("navigating", None);
+        session.close();
+        assert!(session.reopen());
+        assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+        assert_eq!(session.begin_step("navigating", None), Some(true));
+        session.close();
+        assert_eq!(
+            session.begin_step("reading", None),
+            None,
+            "a second close in the same turn holds again"
+        );
+    }
+
+    #[test]
+    fn closing_the_pane_before_the_turn_browses_changes_nothing() {
+        let mut session = AgentSession::new(true);
+        session.close();
+        assert_eq!(session.signal(session.stops()), ControlSignal::Running);
+        assert_eq!(session.begin_step("navigating", None), Some(true));
+        let mut ended = AgentSession::new(true);
+        ended.begin_step("navigating", None);
+        ended.stop();
+        ended.release();
+        ended.close();
+        assert_eq!(
+            ended.begin_step("navigating", None),
+            Some(true),
+            "a release clears the turn even when a Stop had emptied the session"
+        );
     }
 
     #[test]
@@ -339,7 +496,10 @@ mod tests {
         let waiting = session.stops();
         session.end_step("https://a.test/".into(), "A".into(), Some("data:".into()));
         assert!(session.release());
-        assert_eq!(session.signal(waiting), ControlSignal::Stopped);
+        assert_eq!(
+            session.signal(waiting),
+            ControlSignal::Stopped(StopCause::User)
+        );
         assert_eq!(session.snapshot(), AgentSession::new(true).snapshot());
         assert!(!session.release());
     }
