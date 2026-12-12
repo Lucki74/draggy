@@ -99,7 +99,7 @@ Pour utiliser les modèles de l'application, activez **Servir une API compatible
 
 ## Modes de permission
 
-Les modes correspondent aux [permissions](doc:permissions) de l'application, et l'éditeur peut passer de l'un à l'autre pendant une session (`session/set_mode`).
+Les modes correspondent aux [permissions](doc:permissions) de l'application, sauf que `yolo` utilise toujours le bac à sable, et l'éditeur peut passer de l'un à l'autre pendant une session (`session/set_mode`).
 
 - `plan` lit le projet et ne change rien.
 - `ask` demande avant chaque modification et chaque commande. C'est le mode par défaut.

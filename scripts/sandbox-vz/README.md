@@ -1,6 +1,6 @@
 # Sandbox kernel for macOS
 
-`build.sh` builds the two files Virtualization.framework needs to boot the [sandbox image](../sandbox-image/README.md) on Apple silicon: Debian's arm64 kernel as a raw `Image`, and `initramfs.cpio.gz`. The app downloads them from the release the pin names, after the user agrees, and check each against the pin (`core/crates/tools/src/vm/macos.rs`). The build is arm64 only; Intel Macs are not covered.
+`build.sh` builds the two files Virtualization.framework needs to boot the [sandbox image](../sandbox-image/README.md) on Apple silicon: Debian's arm64 kernel as a raw `Image`, and `initramfs.cpio.gz`. The app downloads them from the release the pin names, after the user agrees, and checks each against the pin (`core/crates/tools/src/vm/macos.rs`). The build is arm64 only; Intel Macs are not covered.
 
 The kernel is the `vmlinuz` from Debian's `linux-image-arm64` package, unchanged. Debian builds the virtio block, vsock and entropy drivers and ext4 as modules, so the initramfs carries them with busybox-static and `/init`, which:
 

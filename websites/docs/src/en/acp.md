@@ -99,7 +99,7 @@ To use the app's models, turn on **Serve an OpenAI-compatible API on this comput
 
 ## Permission modes
 
-The modes match the app's [permissions](doc:permissions), and the editor can switch between them during a session (`session/set_mode`).
+The modes match the app's [permissions](doc:permissions), except that `yolo` still uses the sandbox, and the editor can switch between them during a session (`session/set_mode`).
 
 - `plan` reads the project and changes nothing.
 - `ask` asks before every edit and every command. This is the default.

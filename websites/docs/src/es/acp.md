@@ -99,7 +99,7 @@ Para usar los modelos de la app, activa **Servir una API compatible con OpenAI e
 
 ## Modos de permiso
 
-Los modos son los mismos que los [permisos](doc:permissions) de la app, y el editor puede cambiar de uno a otro durante una sesión (`session/set_mode`).
+Los modos son los mismos que los [permisos](doc:permissions) de la app, salvo que `yolo` sigue usando el entorno aislado, y el editor puede cambiar de uno a otro durante una sesión (`session/set_mode`).
 
 - `plan` lee el proyecto y no cambia nada.
 - `ask` pregunta antes de cada edición y cada comando. Es el modo por defecto.
