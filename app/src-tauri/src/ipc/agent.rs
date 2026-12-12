@@ -888,7 +888,6 @@ mod tests {
         use draggy_agent::agent_loop::{IdSource, ToolContext};
         use draggy_agent_tools::research::ResearchApprover;
         use draggy_research::types::{ResearchPlan, SourceKind};
-        use draggy_tools::spawn::CancelToken;
 
         use crate::agent::RunContext;
         use crate::agent::events::{EventBody, EventEmitter, KeptEvents};
@@ -896,7 +895,7 @@ mod tests {
 
         struct FixedIds(u32);
         impl IdSource for FixedIds {
-            fn next(&mut self) -> String {
+            fn next_id(&mut self) -> String {
                 self.0 += 1;
                 format!("step-{}", self.0)
             }
@@ -921,6 +920,7 @@ mod tests {
         let plan = ResearchPlan {
             question: "Which engine is faster?".to_owned(),
             sub_questions: vec!["Latency | How fast is it?".to_owned()],
+            topics: vec!["Latency".to_owned()],
             depth: Depth::Quick,
             sources: vec![SourceKind::Web],
         };
@@ -929,7 +929,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let mut steps = Vec::new();
             let mut ids = FixedIds(0);
-            let cancel = CancelToken::new();
+            let cancel = CancelSignal::new();
             let mut ctx = ToolContext {
                 steps: &mut steps,
                 ids: &mut ids,
@@ -946,7 +946,7 @@ mod tests {
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
-            let events = kept_for_thread.take();
+            let events = kept_for_thread.0.lock().expect("kept").clone();
             if let Some(id) = events.iter().find_map(|event| match &event.body {
                 EventBody::ResearchPlan { id, .. } => Some(id.clone()),
                 _ => None,
