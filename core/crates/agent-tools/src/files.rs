@@ -1,16 +1,19 @@
 //! `read_file`, `write_file` and `edit_file` from `app/src/tools/files.ts` for a headless host: over
 //! `draggy_tools::files::FileOps` on disk, or through an editor that holds the files, unsaved changes included.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::project_memory::{find_memory, render_folder_rules};
 use draggy_tools::files::{ContentKind, FileOps, apply_edit};
 use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES};
 use serde_json::Value;
 
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
-use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, text};
+use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, strip_verbatim, text};
 
 /// The workspace id the file tools file everything under. A headless host has one folder, so one id.
 const WORKSPACE: &str = "cli";
@@ -33,6 +36,8 @@ pub struct FilesGroup {
     files: FileOps<NoCheckpoints, NoRecycler, Roots>,
     /// The editor's files, when it offers them; the tools then read and write through it.
     editor: Option<Box<dyn EditorFiles>>,
+    /// Folders whose rules were given, lowercased. A registry is built per turn, so this is once per turn.
+    ruled: Mutex<HashSet<String>>,
 }
 
 impl FilesGroup {
@@ -48,12 +53,42 @@ impl FilesGroup {
             ),
             workspace,
             editor: None,
+            ruled: Mutex::default(),
         }
     }
 
     pub fn with_editor(mut self, editor: Option<Box<dyn EditorFiles>>) -> Self {
         self.editor = editor;
         self
+    }
+
+    /// `folderRules` in `files.ts`: the closest `AGENTS.md` or `DRAGGY.md` below the root, the first time a file in its
+    /// folder is touched. The root file is already in the prompt, so it is never given here.
+    fn folder_rules(&self, path: &Path) -> String {
+        let folder = path
+            .parent()
+            .map(|folder| folder.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !self
+            .ruled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(folder)
+        {
+            return String::new();
+        }
+        // Resolved paths are canonical, so the root is too before the two are compared.
+        let root = std::fs::canonicalize(&self.workspace.root)
+            .map_or_else(|_| self.workspace.root.clone(), strip_verbatim);
+        let mut read = |relative: &str| std::fs::read_to_string(root.join(relative)).ok();
+        find_memory(
+            &mut read,
+            &root.to_string_lossy(),
+            Some(&path.to_string_lossy()),
+        )
+        .filter(|memory| memory.path.contains('/'))
+        .map(|memory| render_folder_rules(&memory))
+        .unwrap_or_default()
     }
 
     /// The editor, when it can do everything `needs` asks of it.
@@ -69,17 +104,19 @@ impl FilesGroup {
                 .and_then(|path| Ok((editor_text(editor, &path)?, path)));
             return match read {
                 Ok((contents, path)) => Ok(format!(
-                    "TOOL RESULT (read_file) {}:\n{contents}",
-                    path.display()
+                    "TOOL RESULT (read_file) {}:\n{contents}{}",
+                    path.display(),
+                    self.folder_rules(&path)
                 )),
                 Err(error) => Err(format!("TOOL RESULT (read_file): {error}")),
             };
         }
         match self.files.read(WORKSPACE, text(args, "path")) {
             Ok(opened) if opened.kind == ContentKind::Text => Ok(format!(
-                "TOOL RESULT (read_file) {}:\n{}",
+                "TOOL RESULT (read_file) {}:\n{}{}",
                 opened.path.display(),
-                opened.text
+                opened.text,
+                self.folder_rules(&opened.path)
             )),
             Ok(opened) => Err(format!(
                 "TOOL RESULT (read_file): {} is not a text file.",
@@ -102,9 +139,10 @@ impl FilesGroup {
                 });
             return match written {
                 Ok((created, path)) => Ok(format!(
-                    "TOOL RESULT (write_file): {} {}.",
+                    "TOOL RESULT (write_file): {} {}.{}",
                     if created { "Created" } else { "Replaced" },
-                    path.display()
+                    path.display(),
+                    self.folder_rules(&path)
                 )),
                 Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
             };
@@ -114,13 +152,14 @@ impl FilesGroup {
             .write(WORKSPACE, text(args, "path"), contents, None)
         {
             Ok(written) => Ok(format!(
-                "TOOL RESULT (write_file): {} {}.",
+                "TOOL RESULT (write_file): {} {}.{}",
                 if written.created {
                     "Created"
                 } else {
                     "Replaced"
                 },
-                written.path.display()
+                written.path.display(),
+                self.folder_rules(&written.path)
             )),
             Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
         }
@@ -154,8 +193,9 @@ impl FilesGroup {
                 });
             return match edited {
                 Ok((replaced, path)) => Ok(format!(
-                    "TOOL RESULT (edit_file): Replaced {replaced} occurrence(s) in {}.",
-                    path.display()
+                    "TOOL RESULT (edit_file): Replaced {replaced} occurrence(s) in {}.{}",
+                    path.display(),
+                    self.folder_rules(&path)
                 )),
                 Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
             };
@@ -170,9 +210,10 @@ impl FilesGroup {
         );
         match edited {
             Ok(edited) => Ok(format!(
-                "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.",
+                "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
                 edited.replaced,
-                edited.path.display()
+                edited.path.display(),
+                self.folder_rules(&edited.path)
             )),
             Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
         }
