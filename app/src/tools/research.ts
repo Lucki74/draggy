@@ -1,23 +1,21 @@
 /** The research tools: a plan the user approves, notes tied to read pages, and a checked finish.
- * Gathering itself goes through search_web and read_url, which feed the run in ctx.memo. */
+ * Gathering itself goes through search_web and read_url. Every call goes to the Rust research session
+ * through research/session.ts, which keeps the run and checks quotes against the saved pages. */
 import type { ToolSpec } from "./registry";
 import { registerTools } from "./registry";
-import { logSwallow, swallowed } from "../logger";
-import { judgeCitation } from "../research/citations";
-import { activeRun, openRunBlock, pageTexts, priorRun, runFooter, setRun, settleRun, spendCall, syncRun } from "../research/session";
+import { swallowed } from "../logger";
 import {
   addNote,
-  budgetOf,
-  coverage,
-  emptyQuestions,
-  unnotedReads,
-  createRun,
-  DEPTH_IDS,
-  DEPTHS,
-  readPlan,
-  type ResearchPlan,
-  clampDepth,
-} from "../research/run";
+  liveRun,
+  priorRun,
+  recordContradiction,
+  requestFinish,
+  runFooter,
+  searchNotes,
+  spendCall,
+  startRunSession,
+} from "../research/session";
+import { DEPTH_IDS, readPlan, clampDepth } from "../research/run";
 
 const webOn = (env: { webMode: string }) => env.webMode !== "off";
 
@@ -35,28 +33,6 @@ const READ_ONLY = {
   openWorld: false,
   openWorldHint: false,
 };
-
-const APPROVE = "approve";
-
-function planText(plan: ResearchPlan): string {
-  const spec = DEPTHS[plan.depth];
-  const lines = plan.subQuestions.map((text, index) => `${index + 1}. ${text}`);
-  return [
-    plan.question,
-    ...lines,
-    `${plan.depth}, up to ${Math.round(spec.wallMs / 60_000)} min, sources: ${plan.sources.join(", ")}`,
-  ].join("\n");
-}
-
-/** The card sends the edited plan back as JSON; anything unreadable keeps the draft. */
-function editedPlan(text: string, drafted: ResearchPlan): ResearchPlan {
-  try {
-    return readPlan({ ...JSON.parse(text), question: drafted.question }) ?? drafted;
-  } catch (error) {
-    logSwallow("research", error, "drafted plan unreadable, the draft is used");
-    return drafted;
-  }
-}
 
 const startResearch: ToolSpec = {
   name: "start_research",
@@ -78,7 +54,7 @@ const startResearch: ToolSpec = {
   annotations: READ_ONLY,
   available: mayStartResearch,
   run: async (args, ctx) => {
-    if (activeRun(ctx)) {
+    if (liveRun(ctx)) {
       return `TOOL RESULT (start_research): A research run is already going in this reply. Carry on with it.${runFooter(ctx)}`;
     }
     const firstDraft = readPlan({
@@ -89,31 +65,17 @@ const startResearch: ToolSpec = {
     });
     if (!firstDraft) return "TOOL RESULT (start_research): There was no question. Send the question to research.";
 
-    const cap = ctx.environment?.researchMaxDepth;
-    const drafted = { ...firstDraft, depth: clampDepth(firstDraft.depth, cap) };
-    let plan = drafted;
-    if (ctx.approveResearch) {
-      const approved = await ctx.approveResearch(drafted);
-      if (!approved) return "TOOL RESULT (start_research): The user cancelled the research. Do not search; ask what they want instead.";
-      plan = approved;
-    } else if (ctx.askUser) {
-      const id = ctx.newId();
-      const question = { id, text: planText(drafted), options: [APPROVE], multiple: false };
-      ctx.pushStep({ id, type: "research_plan", content: ctx.t("researchPlanTitle"), isComplete: false, question, researchPlan: drafted });
-      ctx.syncSteps();
-      const reply = await ctx.askUser(question);
-      ctx.patchStep(id, { reply: reply ?? "cancelled", isComplete: true });
-      ctx.syncSteps();
-      if (!reply || !reply.choices.includes(APPROVE)) {
+    const drafted = { ...firstDraft, depth: clampDepth(firstDraft.depth, ctx.environment?.researchMaxDepth) };
+    switch (await startRunSession(ctx, drafted)) {
+      case "cancelled":
+        return "TOOL RESULT (start_research): The user cancelled the research. Do not search; ask what they want instead.";
+      case "declined":
         return "TOOL RESULT (start_research): The user did not approve the plan. Do not search; ask what they want changed.";
-      }
-      plan = editedPlan(reply.text, drafted);
+      case "unavailable":
+        return "TOOL RESULT (start_research): Research could not be started in this build. Answer with search_web and read_url instead.";
+      case "approved":
+        return `TOOL RESULT (start_research): The plan is approved. Search for each sub-question, read the best pages with read_url, and after each useful page call add_note with the exact sentence it says.${runFooter(ctx)}`;
     }
-
-    const run = createRun(ctx.newId(), { ...plan, depth: clampDepth(plan.depth, cap) }, Date.now());
-    setRun(ctx, run);
-    openRunBlock(ctx, run);
-    return `TOOL RESULT (start_research): The plan is approved. Search for each sub-question, read the best pages with read_url, and after each useful page call add_note with the exact sentence it says.${runFooter(ctx)}`;
   },
 };
 
@@ -138,32 +100,17 @@ const addNoteTool: ToolSpec = {
   annotations: READ_ONLY,
   available: webOn,
   run: async (args, ctx) => {
-    const run = activeRun(ctx);
-    if (!run) return "TOOL RESULT (add_note): There is no research run. Call start_research first.";
-    spendCall(ctx);
-    const note = addNote(run, {
-      subQuestion: args.sub_question,
-      claim: args.claim,
-      quote: args.quote,
-      source: args.source_id,
-      confidence: args.confidence,
-    });
-    if (typeof note === "string") return `TOOL RESULT (add_note): ${note}`;
-    // Checked here, not only at finish: a paraphrased quote used to be dropped there, too late to fix.
-    const page = pageTexts(ctx).get(note.sourceId);
-    const verdict = page === undefined ? "unverified" : judgeCitation(note.quote, page);
-    if (verdict !== "verified") {
-      run.notes.pop();
-      const hint = verdict === "near" ? "It is close but not word for word." : "It does not appear on that page.";
-      return `TOOL RESULT (add_note): Not saved. The quote was not found on ${note.sourceId}. ${hint} Copy one sentence exactly as the page has it, with at least three words, or read the page again.`;
-    }
-    syncRun(ctx);
-    return `TOOL RESULT (add_note): Saved as ${note.id}.${runFooter(ctx)}`;
+    if (!liveRun(ctx)) return "TOOL RESULT (add_note): There is no research run. Call start_research first.";
+    await spendCall(ctx);
+    // The quote is checked against the saved page here, not only at finish, so a paraphrase can still be fixed.
+    const note = await addNote(ctx, args);
+    if (!note) return "TOOL RESULT (add_note): The note could not be saved. Try again.";
+    if ("rejected" in note) return `TOOL RESULT (add_note): ${note.rejected}`;
+    return `TOOL RESULT (add_note): Saved as ${note.kept.id}.${runFooter(ctx)}`;
   },
 };
 
-// Contradictions are kept by the Rust research session; this renderer run has nowhere to put one, so it stays hidden here.
-const recordContradiction: ToolSpec = {
+const recordContradictionTool: ToolSpec = {
   name: "record_contradiction",
   group: "web",
   description:
@@ -176,12 +123,17 @@ const recordContradiction: ToolSpec = {
   required: ["first_note", "second_note", "summary"],
   usage: '{"first_note": "n1", "second_note": "n3", "summary": "..."} → the contradiction id',
   annotations: READ_ONLY,
-  available: () => false,
-  run: async () =>
-    "TOOL RESULT (record_contradiction): Contradictions are not kept in this research run. Say in the report which claims disagree.",
+  available: webOn,
+  run: async (args, ctx) => {
+    if (!liveRun(ctx)) return "TOOL RESULT (record_contradiction): There is no research run. Call start_research first.";
+    const recorded = await recordContradiction(ctx, String(args.first_note ?? ""), String(args.second_note ?? ""), String(args.summary ?? ""));
+    if (!recorded) return "TOOL RESULT (record_contradiction): The contradiction could not be recorded. Try again.";
+    if ("rejected" in recorded) return `TOOL RESULT (record_contradiction): Not recorded. ${recorded.rejected}`;
+    return `TOOL RESULT (record_contradiction): Recorded as ${recorded.kept.id}. Look for a page that settles it, then add a note with supersedes.${runFooter(ctx)}`;
+  },
 };
 
-const searchNotes: ToolSpec = {
+const searchNotesTool: ToolSpec = {
   name: "search_notes",
   group: "web",
   description: "Look through the notes of this research run by keyword before searching the web again.",
@@ -191,29 +143,29 @@ const searchNotes: ToolSpec = {
   annotations: { ...READ_ONLY, idempotent: true, idempotentHint: true },
   available: webOn,
   run: async (args, ctx) => {
-    const live = activeRun(ctx);
-    const saved = live ? null : await priorRun(ctx);
-    if (!live && !saved) return "TOOL RESULT (search_notes): There is no research run.";
     const query = String(args.query ?? "");
+    if (liveRun(ctx)) {
+      const hits = (await searchNotes(ctx, query)) ?? [];
+      if (hits.length === 0) return "TOOL RESULT (search_notes): No notes match.";
+      return `TOOL RESULT (search_notes):\n${hits.map((note) => `${note.id} (${note.sourceId}): ${note.claim}\n  "${note.quote}"`).join("\n")}`;
+    }
+    const saved = await priorRun(ctx);
+    if (!saved) return "TOOL RESULT (search_notes): There is no research run.";
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = (live?.notes ?? saved?.notes ?? []).filter((note) => {
-      const text = `${note.claim} ${note.quote}`.toLowerCase();
-      return words.length === 0 || words.some((word) => text.includes(word));
-    });
-    const lines = hits.slice(0, 20).map((note) => `${note.id} (${note.sourceId}): ${note.claim}\n  "${note.quote}"`);
-    if (saved) {
-      const pages = await globalThis.window?.draggy?.research
-        ?.search(query, { runId: saved.id, limit: 5 })
-        .catch(swallowed("research", "only the notes are searched", null));
-      for (const hit of (pages?.hits ?? []).filter((entry) => entry.kind === "source").slice(0, 3)) {
-        lines.push(`page ${hit.ref}: ${hit.snippet}`);
-      }
+    const lines = saved.notes
+      .filter((note) => {
+        const text = `${note.claim} ${note.quote}`.toLowerCase();
+        return words.length === 0 || words.some((word) => text.includes(word));
+      })
+      .slice(0, 20)
+      .map((note) => `${note.id} (${note.sourceId}): ${note.claim}\n  "${note.quote}"`);
+    const pages = await globalThis.window?.draggy?.research
+      ?.search(query, { runId: saved.id, limit: 5 })
+      .catch(swallowed("research", "only the notes are searched", null));
+    for (const hit of (pages?.hits ?? []).filter((entry) => entry.kind === "source").slice(0, 3)) {
+      lines.push(`page ${hit.ref}: ${hit.snippet}`);
     }
-    if (lines.length === 0) {
-      return saved
-        ? "TOOL RESULT (search_notes): Nothing in the earlier research matches. Search the web for this."
-        : "TOOL RESULT (search_notes): No notes match.";
-    }
+    if (lines.length === 0) return "TOOL RESULT (search_notes): Nothing in the earlier research matches. Search the web for this.";
     return `TOOL RESULT (search_notes):\n${lines.join("\n")}`;
   },
 };
@@ -229,51 +181,15 @@ const finishResearch: ToolSpec = {
   annotations: READ_ONLY,
   available: webOn,
   run: async (_args, ctx) => {
-    const run = activeRun(ctx);
-    if (!run) return "TOOL RESULT (finish_research): There is no research run.";
-    // Searches alone give a report with nothing to cite, so the first early finish is turned back once.
-    const refusedKey = `finish-refused:${run.id}`;
-    const found = [...new Set(run.queries.flatMap((entry) => entry.urls))];
-    if (run.status === "gathering" && run.notes.length === 0 && found.length > 0 && !ctx.memo.has(refusedKey)) {
-      ctx.memo.set(refusedKey, true);
-      return [
-        "TOOL RESULT (finish_research): Not finished. No notes are kept, so the report would have no sources.",
-        `Read the best search results with read_url, for example:\n${found.slice(0, 3).join("\n")}`,
-        "After each useful page call add_note with the exact sentence it says, then call finish_research again.",
-      ].join("\n\n");
-    }
-    // Time left and a sub-question with nothing: sent back to fill it, a few times at most.
-    const holdKey = `finish-held:${run.id}`;
-    const held = (ctx.memo.get(holdKey) as number | undefined) ?? 0;
-    const empty = emptyQuestions(run);
-    if (run.status === "gathering" && found.length > 0 && empty.length > 0 && !budgetOf(run, Date.now()).wrap && held < 3) {
-      ctx.memo.set(holdKey, held + 1);
-      const unnoted = unnotedReads(run).map((source) => `${source.id} ${source.url}`);
-      return [
-        "TOOL RESULT (finish_research): Not finished. Time remains and these sub-questions have no notes:",
-        empty.map((entry) => `${entry.subQuestion}. ${entry.text}`).join("\n"),
-        unnoted.length > 0 ? `Pages you read without a note:\n${unnoted.join("\n")}\nCall add_note for the ones that answer a sub-question.` : "",
-        "Search and read for the empty sub-questions, call add_note after each useful page, then call finish_research again.",
-      ].filter(Boolean).join("\n\n") + runFooter(ctx);
-    }
-    const settled = await settleRun(ctx);
-    const dropped = settled?.dropped ?? 0;
-    const kept = run.notes.filter((note) => note.verified);
-    const cited = new Set(kept.map((note) => note.sourceId));
-    const sources = run.sources.filter((source) => cited.has(source.id));
-    const gaps = coverage(run).filter((entry) => !entry.enough).map((entry) => `${entry.subQuestion}. ${entry.text}`);
-    const parts = [
-      "TOOL RESULT (finish_research): Write the report now, directly in your reply. Answer the question first, then one section per sub-question. Cite every fact with its note id like [n1]; do not cite anything else.",
-      `Notes:\n${kept.map((note) => `${note.id} q${note.subQuestion} ${note.confidence}: ${note.claim}`).join("\n") || "(none)"}`,
-      `Sources:\n${sources.map((source) => `${source.id} ${source.title} ${source.url}`).join("\n") || "(none)"}`,
-    ];
-    if (dropped > 0) parts.push(`${dropped} notes were left out because their quote was not found on the page.`);
-    if (gaps.length > 0) parts.push(`Say plainly that these were not answered:\n${gaps.join("\n")}`);
-    return parts.join("\n\n");
+    if (!liveRun(ctx)) return "TOOL RESULT (finish_research): There is no research run.";
+    const finished = await requestFinish(ctx);
+    if (!finished) return "TOOL RESULT (finish_research): The run could not be finished. Write the report from your notes.";
+    // Rust words all three answers: turned back, held for empty sub-questions, or the brief to write from.
+    return `TOOL RESULT (finish_research): ${finished.text}`;
   },
 };
 
-export const RESEARCH_TOOLS: ToolSpec[] = [startResearch, addNoteTool, recordContradiction, searchNotes, finishResearch];
+export const RESEARCH_TOOLS: ToolSpec[] = [startResearch, addNoteTool, recordContradictionTool, searchNotesTool, finishResearch];
 
 export function registerResearchTools(): void {
   registerTools(RESEARCH_TOOLS);

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerBuiltinTools } from "../tools/builtin";
 import { resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
-import { createRun, DEPTHS } from "../research/run";
-import { activeRun, pageTexts, setRun } from "../research/session";
+import { liveRun, resumeRunSession } from "../research/session";
+import { gatheringRun, installResearch, type MemoryResearch } from "./helpers/researchSession";
 
 const WEB: ToolEnvironment = {
   webMode: "on",
@@ -28,9 +28,13 @@ function context(): ToolContext {
   } as unknown as ToolContext;
 }
 
-function researching(depth: "quick" | "standard" = "standard") {
+let research: MemoryResearch;
+
+/** A tool context holding a gathering run, as start_research leaves one. */
+async function researching(depth: "quick" | "standard" = "standard", runId = "r1") {
   const ctx = context();
-  setRun(ctx, createRun("r1", { question: "Q?", subQuestions: ["One"], depth, sources: ["web"] }, Date.now()));
+  if (!research.runs.has(runId)) await gatheringRun(research, { question: "Q?", subQuestions: ["One"], depth }, runId);
+  await resumeRunSession(ctx, runId);
   return ctx;
 }
 
@@ -42,73 +46,70 @@ beforeEach(() => {
   vi.stubGlobal("window", {
     draggy: {
       searchWebDetailed: vi.fn(async () => ({ results: [hit], status: "ok", tried: ["duckduckgo"], provider: "duckduckgo" })),
-      readUrl: vi.fn(async () => ({ title: "Page A", text: "The answer is forty two." })),
+      readUrl: vi.fn(async (): Promise<Record<string, unknown>> => ({ title: "Page A", text: "The answer is forty two." })),
     },
   });
+  research = installResearch();
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("web tools during a research run", () => {
-  it("log searches, give read pages a source id and keep their text", async () => {
-    const ctx = researching();
+  it("log searches, give read pages a source id and hand their text to the session", async () => {
+    const ctx = await researching();
     const searched = await runTool("search_web", { query: "speed of X" }, ctx, WEB);
-    expect(searched).toMatch(/Budget|budget|calls/);
+    expect(searched).toContain("RESEARCH: Q?");
     const read = await runTool("read_url", { url: hit.url }, ctx, WEB);
     expect(read).toMatch(/Source id: s1/);
-    const run = activeRun(ctx)!;
-    expect(run.queries).toHaveLength(1);
-    expect(run.sources[0]).toMatchObject({ id: "s1", status: "read", title: "Page A" });
-    expect(pageTexts(ctx).get("s1")).toBe("The answer is forty two.");
+    const run = research.runs.get("r1")!;
+    expect(run.sources[0]).toMatchObject({ id: "s1", status: "read", text: "The answer is forty two." });
+    expect(liveRun(ctx)?.view.sources[0]).toMatchObject({ id: "s1", title: "Page A" });
   });
 
-  it("turn away a reworded search the run already made", async () => {
-    const ctx = researching();
-    await runTool("search_web", { query: "speed of X" }, ctx, WEB);
-    const again = await runTool("search_web", { query: "X speed" }, ctx, WEB);
+  it("turn away a search the run already made, also from a later turn", async () => {
+    await researching();
+    const first = await researching();
+    await runTool("search_web", { query: "speed of X" }, first, WEB);
+    const later = await researching();
+    const again = await runTool("search_web", { query: "speed of X" }, later, WEB);
     expect(again).toMatch(/already ran a search like/);
     expect(window.draggy!.searchWebDetailed).toHaveBeenCalledTimes(1);
   });
 
-  it("stop gathering once the budget is spent", async () => {
-    const ctx = researching("quick");
-    activeRun(ctx)!.toolCalls = 1_000;
-    const result = await runTool("read_url", { url: hit.url }, ctx, WEB);
-    expect(result).toMatch(/budget is spent/);
+  it("stop gathering once the session says the budget is spent", async () => {
+    await researching("quick");
+    (research.runs.get("r1") as unknown as { calls: number }).calls = 1_000;
+    const result = await runTool("read_url", { url: hit.url }, await researching("quick"), WEB);
+    expect(result).toMatch(/Gathering has ended/);
     expect(window.draggy!.readUrl).not.toHaveBeenCalled();
   });
 
-  it("still read pages after a burst of searches with no note yet", async () => {
-    const ctx = researching();
-    for (const query of ["alpha engines", "beta rockets", "gamma fuel", "delta orbits"]) {
-      await runTool("search_web", { query }, ctx, WEB);
-    }
+  it("pass an open-access rescue to the session and name it to the model", async () => {
+    const ctx = await researching();
+    vi.mocked(window.draggy!.readUrl).mockResolvedValueOnce({
+      title: "Paper",
+      text: "The answer is forty two.",
+      canonicalUrl: "https://europepmc.org/article/PMC/PMC1",
+      oaRescue: { provider: "europepmc", originalUrl: hit.url, rescuedUrl: "https://europepmc.org/article/PMC/PMC1", doi: null },
+    });
     const read = await runTool("read_url", { url: hit.url }, ctx, WEB);
-    expect(read).toMatch(/Source id: s1/);
-    expect(activeRun(ctx)!.status).toBe("gathering");
-  });
-
-  it("name the real reason when gathering stops", async () => {
-    const ctx = researching();
-    const run = activeRun(ctx)!;
-    run.dryStreak = 3;
-    run.startedAt -= DEPTHS[run.plan.depth].wallMs / 2;
-    const result = await runTool("read_url", { url: hit.url }, ctx, WEB);
-    expect(result).toMatch(/found nothing new/);
-    expect(result).not.toMatch(/budget is spent/);
+    expect(read).toContain("\nOpen-Access Rescue: europepmc (https://europepmc.org/article/PMC/PMC1)\n");
+    expect(read).not.toContain("Canonical:");
+    expect(liveRun(ctx)?.view.sources[0]).toMatchObject({ oaProvider: "europepmc", rescuedUrl: "https://europepmc.org/article/PMC/PMC1" });
   });
 
   it("mark a page that failed as a failed source", async () => {
-    const ctx = researching();
+    const ctx = await researching();
     vi.mocked(window.draggy!.readUrl).mockRejectedValueOnce(new Error("boom"));
     await runTool("read_url", { url: hit.url }, ctx, WEB);
-    expect(activeRun(ctx)!.sources[0].status).toBe("failed");
+    expect(research.runs.get("r1")!.sources[0].status).toBe("failed");
   });
 
   it("say nothing about research outside a run", async () => {
     const ctx = context();
     const read = await runTool("read_url", { url: hit.url }, ctx, WEB);
     expect(read).not.toMatch(/Source id/);
-    expect(activeRun(ctx)).toBeNull();
+    expect(liveRun(ctx)).toBeNull();
+    expect(research.runs.size).toBe(0);
   });
 });

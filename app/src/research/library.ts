@@ -1,5 +1,5 @@
-/** The renderer side of the research library: the saved shapes and the record a finished run becomes. */
-import type { ResearchNote, ResearchPlan, ResearchRun, ResearchSource, RunStatus } from "./run";
+/** The renderer side of the research library: the saved shapes and the live session channels. */
+import type { ResearchNote, ResearchPlan, ResearchSource, RunStatus } from "./run";
 
 export interface RunSummary {
   id: string;
@@ -58,32 +58,28 @@ export interface RunRecord {
   notes: ResearchNote[];
 }
 
-/** Builds what the library stores from a run and the page texts read during it. */
-export function toRecord(
-  run: ResearchRun,
-  pages: Map<string, string>,
-  extra: { workspaceId?: string; chatId?: string; reportRef?: string; budgetUsed: number; now: number },
-): RunRecord {
-  return {
-    id: run.id,
-    ...(extra.workspaceId ? { workspaceId: extra.workspaceId } : {}),
-    ...(extra.chatId ? { chatId: extra.chatId } : {}),
-    ...(extra.reportRef ? { reportRef: extra.reportRef } : {}),
-    status: run.status === "cancelled" ? "cancelled" : "done",
-    startedAt: run.startedAt,
-    endedAt: run.endedAt ?? extra.now,
-    budgetUsed: extra.budgetUsed,
-    contactedHosts: run.contactedHosts,
-    plan: run.plan,
-    sources: run.sources.map((source) => {
-      const text = pages.get(source.id);
-      return text ? { ...source, text } : source;
-    }),
-    notes: run.notes,
-  };
+/** A note as the live session keeps it. */
+export interface SessionNote extends ResearchNote {
+  contradicts?: string[];
+  supersedes?: string;
 }
 
-/** What a call on a live Rust research run answers. The run fields come with every answer that succeeded. */
+/** What `verify_report` made of a finished report's citations. */
+export interface ReportCheck {
+  citations: number;
+  supported: number;
+  dangling: string[];
+  malformed: string[];
+  unverified: string[];
+  disputed: string[];
+  uncited: string[];
+  citationPrecision: number;
+  citationRecall: number;
+  passed: boolean;
+}
+
+/** What a call on a live Rust research run answers. The run fields come with every answer that succeeded;
+ * the rest belong to one call each. */
 export interface ResearchSessionReply {
   success: boolean;
   error?: string;
@@ -91,7 +87,31 @@ export interface ResearchSessionReply {
   status?: RunStatus;
   run?: import("./runView").ResearchRunView;
   footer?: string;
-  [field: string]: unknown;
+  /** spend: gathering is over, report that instead of working. */
+  stop?: boolean;
+  /** repeatSearch: what the earlier search found, or null for a new search. */
+  urls?: string[] | null;
+  /** recordRead: the source to cite, or null once gathering is over. */
+  source?: (import("./runView").RunViewSource & { canonicalUrl?: string }) | null;
+  /** addNote: the kept note, or why it was turned back. contradiction: why it could not be recorded. */
+  note?: SessionNote;
+  rejected?: string;
+  contradiction?: import("./runView").RunContradiction;
+  /** searchNotes. */
+  notes?: SessionNote[];
+  /** nudge: what to tell a model that answered mid-run, or null when it may write. */
+  nudge?: string | null;
+  /** finish: turned back, held, or the brief to write the report from. */
+  outcome?: "refused" | "held" | "ready";
+  text?: string;
+  dropped?: number;
+  /** complete. */
+  check?: ReportCheck;
+  stopped?: boolean;
+  cancelled?: boolean;
+  /** prepareWire: the entries sent, with receipts in place and stale footers cut. */
+  wire?: { role: string; content: string }[];
+  receipts?: number;
 }
 
 /** Pushed on `research:run-updated` after a live run changed. */

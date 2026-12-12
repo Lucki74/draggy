@@ -3,7 +3,8 @@
  * Research bench: runs the 40 multi-hop questions against a model whose search_web and read_url come
  * from the fixed corpus in shared/fixtures/research-bench/corpus. Run it by hand only.
  * Replay mode gives the model the two web tools alone. Pipeline mode runs Draggy's own research tools
- * (start_research, add_note, finish_research), loaded from src through Vite.
+ * (start_research, add_note, finish_research), loaded from src through Vite, against an in-memory stand-in
+ * for the Rust research session (research-bench/session.mjs) whose quote check is stricter than the app's.
  *
  *   node scripts/research-bench.mjs --endpoint http://127.0.0.1:8080/v1 --model name [--api-key KEY]
  *        [--mode replay|pipeline] [--depth quick|standard|deep] [--grader-model name] [--ids m01,m02]
@@ -149,8 +150,9 @@ async function loadPipelineTools() {
     resetRegistry: registry.resetRegistry,
     toolDefinitions: registry.toolDefinitions,
     runTool: registry.runTool,
-    activeRun: session.activeRun,
+    liveRun: session.liveRun,
     gatherNudge: session.gatherNudge,
+    completeRun: session.completeRun,
   };
   return { server, tools, flushLogs: logger.flushLogs };
 }

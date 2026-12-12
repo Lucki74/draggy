@@ -126,9 +126,8 @@ import {
 import { generateId, isBinary, safeJsonParse } from "../utils";
 import { raceAbort } from "./abortRace";
 import { describeEnded, inputFor, isHarmlessInput } from "../tools/tasks";
-import { activeRun, gatherNudge, settleRun } from "../research/session";
+import { cancelRun, completeRun, detachRun, gatherNudge, loopLimit, prepareWire, resumeRunSession, withoutFooter } from "../research/session";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
-import { applyReceipts, dropStaleFooters, withoutFooter } from "../research/receipts";
 import {
   DEFAULT_RETRY_CAP,
   failureReport,
@@ -147,7 +146,6 @@ import {
 import { toolGrammar } from "./toolGrammar";
 import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
-import { loopLimitFor } from "../research/run";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type {
   AppSettings,
@@ -388,6 +386,8 @@ export interface AgentRequest {
   contextBase?: { tokens: number; chars: number } | null;
   /** Checks to run after edits. Left out or not confirmed, the loop does nothing. */
   lint?: { config?: ProjectLintConfig; detected: CheckCommand[] } | null;
+  /** An interrupted research run this turn carries on, from the state saved in draggy.db. */
+  resumeResearchRunId?: string;
   signal: AbortSignal;
 }
 
@@ -956,11 +956,15 @@ export async function runAgentTurn(request: AgentRequest, host: AgentHost): Prom
   let context: ToolContext | undefined;
   try {
     const result = await runTurn(request, host, (made) => (context = made));
-    // Stop skips the end of the loop, so a run still open is settled here as cancelled.
-    if (result.aborted && context) await settleRun(context, "cancelled");
+    // Stop skips the end of the loop, so a run still open is cancelled here.
+    if (result.aborted && context) await cancelRun(context);
     return result;
   } catch (error) {
-    if (context) await settleRun(context, "cancelled").catch(swallowed("agent", "the turn error is rethrown below"));
+    // A failed turn is not the user's choice: the run is let go as it stands, so it can be resumed.
+    if (context) {
+      const settle = request.signal.aborted ? cancelRun : detachRun;
+      await settle(context).catch(swallowed("agent", "the turn error is rethrown below"));
+    }
     throw error;
   } finally {
     end();
@@ -1524,6 +1528,13 @@ async function runTurn(
   } = await prepareTurn(request);
   if (request.chatId && request.permission) recordSentMode(request.chatId, request.permission.mode);
   onContext?.(toolContext);
+  if (request.resumeResearchRunId) {
+    // The saved run state goes with the user's own message, so chat templates that want turns to alternate still take it.
+    const resumed = await resumeRunSession(toolContext, request.resumeResearchRunId);
+    const asked = wire.findLastIndex((entry) => entry.role === "user");
+    if (resumed && asked >= 0) wire[asked] = { ...wire[asked], content: `${wire[asked].content}\n\n${resumed}`.trim() };
+    else if (resumed) wire.push({ role: "user", content: resumed });
+  }
   toolContext.vision = nativeVision;
   // The tool list was built with these flags, so a call to a tool that needs them is checked against the same ones.
   environment.vision = nativeVision;
@@ -1535,7 +1546,7 @@ async function runTurn(
   // A parent waits on its subagent, so only a subagent keeps the pass cap; a turn runs until it ends or is stopped.
   const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
-  const currentLimit = () => loopLimitFor(activeRun(toolContext), baseLimit);
+  const currentLimit = () => loopLimit(toolContext, baseLimit);
   const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
@@ -1761,9 +1772,7 @@ ${report}` });
 
     // Pages already noted shrink to receipts. The run state rides on each research tool result,
     // not in the system prompt, so the cached prefix survives the run.
-    const researchRun = activeRun(toolContext);
-    if (researchRun) applyReceipts(wire, researchRun);
-    dropStaleFooters(wire);
+    await prepareWire(toolContext, wire);
 
     const loopController = new AbortController();
     const abortHandler = () => loopController.abort();
@@ -2410,7 +2419,7 @@ ${report}` });
           syncSteps();
         }
         // A research run with empty sub-questions and time left is not over because the model stopped calling tools.
-        const nudge = loopCount < currentLimit() ? gatherNudge(toolContext) : null;
+        const nudge = loopCount < currentLimit() ? await gatherNudge(toolContext) : null;
         if (nudge) {
           if (textContent.trim()) {
             showText(textContent);
@@ -2602,11 +2611,13 @@ ${report}` });
     }
   }
 
-  // A run the model never finished, such as after Stop, is still checked and saved.
-  const openRun = activeRun(toolContext);
-  if (openRun && openRun.endedAt === undefined) await settleRun(toolContext, signal.aborted ? "cancelled" : "done");
-
   const exhausted = !isFinished && loopCount >= currentLimit();
+  // The reply is the report: its citations are checked and the run saved. A turn out of passes did not
+  // write one, so its run stays open to resume. A stopped turn's run is cancelled in runAgentTurn.
+  if (!signal.aborted) {
+    if (exhausted) await detachRun(toolContext);
+    else await completeRun(toolContext, fullFinalTextContent);
+  }
 
   if (exhausted) {
     dropLive();

@@ -1882,6 +1882,8 @@ declare global {
         /** Why a refused or unreachable address failed, worded for the model. */
         reason?: string;
         url?: string;
+        /** Set when a paywalled paper was read from an open-access copy instead. */
+        oaRescue?: { provider: string; originalUrl: string; rescuedUrl: string; doi?: string | null };
       }>;
 
       browserNavigate: (url: string) => Promise<BrowserResult<{ title: string; url: string }>>;
