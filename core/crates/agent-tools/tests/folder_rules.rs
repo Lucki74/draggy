@@ -81,7 +81,10 @@ fn a_folders_rules_come_once_per_turn_and_the_root_file_never() {
         "edit_file",
         json!({ "path": "pkg/one.txt", "find": "one", "replace": "uno" }),
     );
-    assert!(edited.ends_with("pkg/one.txt."), "{edited}");
+    assert!(
+        edited.replace('\\', "/").ends_with("pkg/one.txt."),
+        "{edited}"
+    );
 
     let deep = call(
         &mut registry,

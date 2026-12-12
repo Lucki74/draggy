@@ -65,6 +65,7 @@ impl FilesGroup {
     /// `folderRules` in `files.ts`: the closest `AGENTS.md` or `DRAGGY.md` below the root, the first time a file in its
     /// folder is touched. The root file is already in the prompt, so it is never given here.
     fn folder_rules(&self, path: &Path) -> String {
+        let path = strip_verbatim(path.to_path_buf());
         let folder = path
             .parent()
             .map(|folder| folder.to_string_lossy().to_lowercase())
