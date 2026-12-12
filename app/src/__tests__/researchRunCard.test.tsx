@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import ResearchRunCard from "../chat/ResearchRunCard";
+import ResearchResumeBanner from "../chat/ResearchResumeBanner";
 import WorkBlock from "../chat/WorkBlock";
 import { CitationContext } from "../chat/citationContext";
 import { MARKDOWN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
-import { createRun, readPlan, type ResearchRun } from "../research/run";
-import { openRunBlock, recordReading, recordRead, stopRun } from "../research/session";
-import { toRunView, type ResearchRunView } from "../research/runView";
+import { recordRead, recordReading, resumeRunSession } from "../research/session";
+import type { ResearchRunView } from "../research/runView";
+import { gatheringRun, installResearch } from "./helpers/researchSession";
 import { FILL_EVENT } from "../chat/mentions";
 import type { SearchStep } from "../types";
 
@@ -91,6 +92,22 @@ describe("ResearchRunCard", () => {
     expect(screen.queryByRole("button", { name: /researchRunStop/ })).toBeNull();
   });
 
+  it("lists the contradictions the model recorded", () => {
+    const contradictions = [{ id: "c1", noteIds: ["n1", "n2"] as [string, string], summary: "They disagree on speed." }];
+    render(<ResearchRunCard step={runStep({ researchRun: view({ contradictions }) })} t={t} />);
+    // Counted on the line, and listed with what the notes disagree about inside.
+    expect(screen.getByText(/researchRunNotesOne · researchRunFailed · researchContradictionsOne/)).toBeTruthy();
+    expect(screen.getByText("They disagree on speed.")).toBeTruthy();
+    expect(screen.getByText("n1 / n2")).toBeTruthy();
+  });
+
+  it("marks a source read from an open-access copy", () => {
+    const sources = [{ id: "s1", url: "https://journal.example/a", title: "Paper", status: "read" as const, oaProvider: "arxiv", rescuedUrl: "https://arxiv.org/html/1" }];
+    render(<ResearchRunCard step={runStep({ researchRun: view({ sources, notes: [] }) })} t={(key) => (key === "researchOaRescued" ? "Open access · {provider}" : key)} />);
+    fireEvent.click(screen.getByRole("button", { name: /researchDepthStandard/ }));
+    expect(screen.getByText("Open access · arxiv").getAttribute("title")).toBe("https://arxiv.org/html/1");
+  });
+
   it("warns when a finished run kept no sourced notes", () => {
     const ended = { endedAt: Date.now(), gathering: false };
     render(<ResearchRunCard step={runStep({ isComplete: true, researchRun: view({ ...ended, notes: [] }) })} t={t} />);
@@ -105,34 +122,45 @@ describe("ResearchRunCard", () => {
 });
 
 describe("Stop", () => {
-  const build = () => {
+  it("asks the session to end gathering and redraws the block from its push", async () => {
+    const research = installResearch();
+    await gatheringRun(research, { question: "Q", subQuestions: ["A", "B"] }, "run9");
     const steps = new Map<string, SearchStep>();
-    let n = 0;
+    let next = 0;
     const ctx = {
       memo: new Map<string, unknown>(),
-      newId: () => `id${++n}`,
+      newId: () => `id${++next}`,
       t,
-      pushStep: (s: SearchStep) => steps.set(s.id, s),
-      patchStep: (id: string, p: Partial<SearchStep>) => steps.set(id, { ...steps.get(id)!, ...p }),
+      pushStep: (step: SearchStep) => steps.set(step.id, step),
+      patchStep: (id: string, patch: Partial<SearchStep>) => steps.set(id, { ...steps.get(id)!, ...patch }),
       syncSteps: () => {},
     };
-    const run: ResearchRun = createRun("run9", readPlan({ question: "Q", subQuestions: "A\nB" })!, Date.now());
-    ctx.memo.set("research:run", run);
-    return { ctx, run, steps };
-  };
+    await resumeRunSession(ctx as never, "run9");
+    await recordReading(ctx as never, "https://example.com/a");
+    await recordRead(ctx as never, { url: "https://example.com/a", title: "A", ok: true, text: "x" });
+    const block = () => [...steps.values()].find((step) => step.type === "research_run")!;
+    expect(block().researchRun?.sources[0].status).toBe("read");
+    expect(block().researchRun?.hosts).toEqual(["example.com"]);
 
-  it("ends gathering and redraws the block", () => {
-    const { ctx, run, steps } = build();
-    openRunBlock(ctx as never, run);
-    recordReading(ctx as never, "https://example.com/a");
-    recordRead(ctx as never, { url: "https://example.com/a", title: "A", ok: true, text: "x" });
-    const block = [...steps.values()].find((s) => s.type === "research_run")!;
-    expect(block.researchRun?.sources[0].status).toBe("read");
-    expect(stopRun("run9")).toBe(true);
-    expect(run.status).toBe("writing");
-    expect(stopRun("run9")).toBe(false);
-    expect([...steps.values()].find((s) => s.type === "research_run")!.researchRun?.gathering).toBe(false);
-    expect(toRunView(run, Date.now()).hosts).toEqual(["example.com"]);
+    render(<ResearchRunCard step={block()} t={t} />);
+    fireEvent.click(screen.getByRole("button", { name: "researchRunStop" }));
+
+    await waitFor(() => expect(block().researchRun?.gathering).toBe(false));
+    expect(research.runs.get("run9")?.status).toBe("writing");
+  });
+});
+
+describe("resume banner", () => {
+  it("names the interrupted question and offers Resume and Discard", () => {
+    const onResume = vi.fn();
+    const onDiscard = vi.fn();
+    const run = { id: "r9", workspaceId: null, chatId: "c1", question: "Why?", depth: "quick" as const, status: "gathering" as const, startedAt: 0, endedAt: null, sourceCount: 1, noteCount: 0 };
+    render(<ResearchResumeBanner run={run} onResume={onResume} onDiscard={onDiscard} t={(key) => (key === "researchInterruptedBanner" ? "Research on “{question}” was interrupted." : key)} />);
+    expect(screen.getByText("Research on “Why?” was interrupted.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "researchResumeChat" }));
+    fireEvent.click(screen.getByRole("button", { name: "researchDiscard" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onDiscard).toHaveBeenCalledTimes(1);
   });
 });
 

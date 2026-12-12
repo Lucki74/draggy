@@ -15,8 +15,8 @@ import type { PlanItem } from "../plan/plan";
 import { registerTool, registerTools, resetRegistry } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
 import { createHookRunner } from "../agent/hookRunner";
-import { addNote, addSource, createRun, readPlan, type ResearchRun } from "../research/run";
-import { setRun } from "../research/session";
+import { resumeRunSession } from "../research/session";
+import { gatheringRun, installResearch, type MemoryResearch } from "./helpers/researchSession";
 import { BUILTIN_TOOLS } from "../tools/builtin";
 import type { CommandSandbox, ToolEnvironment, ToolSpec } from "../tools/registry";
 import { forgetContextSize, forgetModelInfo, getModelInfo, warmModel } from "../llama";
@@ -3370,8 +3370,9 @@ describe("local model metrics collection", () => {
 });
 
 
-describe("a research run when the turn does not end cleanly", () => {
-  let memo: Map<string, unknown> | undefined;
+describe("a research run kept by the research session", () => {
+  let research: MemoryResearch;
+  /** A tool that picks up run rx as this turn's run, the way start_research or a resume leaves one. */
   const openRun = (onRun?: () => void): ToolSpec => ({
     name: "open_run",
     group: "web",
@@ -3381,45 +3382,36 @@ describe("a research run when the turn does not end cleanly", () => {
     usage: "{}",
     available: () => true,
     run: async (_args, ctx) => {
-      const made = createRun("rx", readPlan({ question: "Q", subQuestions: "A\nB" })!, 0);
-      addSource(made, { url: "https://a.example/x", title: "A", status: "read" });
-      addSource(made, { url: "https://b.example/y", status: "reading" });
-      addNote(made, { claim: "A is fast", quote: "A is fast", source: "s1" });
-      setRun(ctx, made);
-      memo = ctx.memo;
+      await resumeRunSession(ctx, "rx");
       onRun?.();
       return "ok";
     },
   });
   const opening = { toolCalls: [{ function: { name: "open_run", arguments: {} } }] };
+  const sentText = (request: Record<string, unknown>) =>
+    (request as { messages: { role: string; content: string }[] }).messages.map((entry) => entry.content).join("\n");
 
-  beforeEach(() => {
-    memo = undefined;
-  });
+  async function setUp(turns: Turn[]) {
+    const fetched = installFetch(turns, ["tools"]);
+    research = installResearch();
+    await gatheringRun(research, { question: "Q", subQuestions: ["A", "B"] });
+    return fetched;
+  }
 
-  it("settles as cancelled with the notes kept when the user stops", async () => {
-    const save = vi.fn(async () => ({ success: true }));
+  it("is cancelled when the user stops", async () => {
     const stop = new AbortController();
     registerTool(openRun(() => stop.abort()));
-    installFetch([opening, { content: ["done"] }], ["tools"]);
-    (window as unknown as { draggy: Record<string, unknown> }).draggy.research = { save };
+    await setUp([opening, { content: ["done"] }]);
 
     const result = await run([userMessage("go")], stop.signal).promise;
 
-    const settled = memo!.get("research:run") as ResearchRun;
     expect(result.aborted).toBe(true);
-    expect(settled.status).toBe("cancelled");
-    expect(settled.endedAt).toBeDefined();
-    expect(settled.notes).toHaveLength(1);
-    expect(settled.sources[1].status).toBe("skipped");
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "rx", status: "cancelled" }));
+    expect(research.runs.get("rx")?.status).toBe("cancelled");
   });
 
-  it("settles as cancelled when the loop throws", async () => {
-    const save = vi.fn(async () => ({ success: true }));
+  it("is let go to resume, not cancelled, when the loop throws", async () => {
     registerTool(openRun());
-    const { requests } = installFetch([opening], ["tools"]);
-    (window as unknown as { draggy: Record<string, unknown> }).draggy.research = { save };
+    const { requests } = await setUp([opening]);
     const inner = globalThis.fetch;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       if (url === "draggy-ai://chat" && requests.length >= 1) throw new Error("engine fell over");
@@ -3428,9 +3420,51 @@ describe("a research run when the turn does not end cleanly", () => {
 
     await expect(run([userMessage("go")]).promise).rejects.toThrow();
 
-    const settled = memo!.get("research:run") as ResearchRun;
-    expect(settled.status).toBe("cancelled");
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "rx", status: "cancelled" }));
+    expect(research.runs.get("rx")?.status).toBe("gathering");
+    expect((await research.resumable()).runs.map((entry) => entry.id)).toEqual(["rx"]);
+  });
+
+  it("is completed with the reply as its report when the turn ends", async () => {
+    registerTool(openRun());
+    const { requests } = await setUp([opening, { content: ["Early answer."] }, { content: ["Still the answer."] }, { content: ["Answer."] }, { content: ["Final [n1]."] }]);
+
+    const { promise, host } = run([userMessage("go")]);
+    const result = await promise;
+
+    // Sub-questions without notes send the model back to gather a few times before it may write.
+    expect(sentText(requests[2])).toContain("The research is still gathering");
+    expect(result.textContent).toContain("Final");
+    expect(research.runs.get("rx")?.status).toBe("done");
+    const block = host.steps.find((step) => step.type === "research_run");
+    expect(block?.isComplete).toBe(true);
+    expect(block?.researchRun?.endedAt).toBeDefined();
+  });
+
+  it("carries on an interrupted run from its saved state", async () => {
+    const { requests } = await setUp([{ content: ["Report [n1]."] }]);
+    await research.session.recordSearch("rx", "a query", "web", ["https://a.example/x"]);
+    const host = makeHost();
+
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("Resume the research on: Q")],
+        resumeResearchRunId: "rx",
+        signal: new AbortController().signal,
+      },
+      host.host,
+    );
+
+    const asked = (requests[0] as { messages: { role: string; content: string }[] }).messages.filter((entry) => entry.role === "user");
+    // One user message: the saved state rides on it, so templates that want turns to alternate still take it.
+    expect(asked).toHaveLength(1);
+    expect(asked[0].content).toContain("Resume the research on: Q");
+    expect(asked[0].content).toContain("This research run was interrupted");
+    expect(asked[0].content).toContain("These sub-questions have no notes yet: A / B");
+    expect(asked[0].content).toContain("RESEARCH: Q");
+    expect(host.steps.some((step) => step.type === "research_run" && step.researchRun?.id === "rx")).toBe(true);
   });
 });
 

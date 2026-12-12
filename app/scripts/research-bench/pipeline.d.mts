@@ -14,8 +14,9 @@ export type PipelineTools = {
   resetRegistry: () => void;
   toolDefinitions: (environment: never) => unknown[];
   runTool: (name: string, args: Record<string, unknown>, context: never, environment: never) => Promise<string>;
-  activeRun: (ctx: never) => unknown;
-  gatherNudge: (ctx: never) => string | null;
+  liveRun: (ctx: never) => unknown;
+  gatherNudge: (ctx: never) => Promise<string | null>;
+  completeRun: (ctx: never, report: string) => Promise<unknown>;
 };
 
 export const PIPELINE_SYSTEM: string;

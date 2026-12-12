@@ -1,6 +1,8 @@
 // Research bench, pipeline mode: one question through Draggy's own research tools (start_research,
 // search_web, read_url, add_note, finish_research) with the web served from the corpus.
 // The tool modules are passed in, so the bench loads them through Vite and the tests import them directly.
+// The run is kept by the in-memory stand-in for the Rust research session (session.mjs), so its note checks
+// are simpler than the app's: quotes must appear on the page as written.
 import { replayApi } from "./replay.mjs";
 
 export const PIPELINE_SYSTEM = [
@@ -12,7 +14,7 @@ export const PIPELINE_SYSTEM = [
 
 /** Runs one question and returns the answer, the run and counts of what the tools turned back. */
 export async function runPipelineQuestion({ chat, model, maxSteps, depth, corpus, question, tools }) {
-  const { registerBuiltinTools, registerResearchTools, resetRegistry, toolDefinitions, runTool, activeRun, gatherNudge } = tools;
+  const { registerBuiltinTools, registerResearchTools, resetRegistry, toolDefinitions, runTool, liveRun, gatherNudge, completeRun } = tools;
   const environment = {
     webMode: "on",
     browserAvailable: false,
@@ -56,13 +58,15 @@ export async function runPipelineQuestion({ chat, model, maxSteps, depth, corpus
       messages.push(reply);
       if (!reply.tool_calls?.length) {
         // The app sends a model that answers mid-run back to gather; the bench does the same.
-        const nudge = gatherNudge(ctx);
+        const nudge = await gatherNudge(ctx);
         if (nudge) {
           nudges += 1;
           messages.push({ role: "user", content: nudge });
           continue;
         }
         answer = reply.content ?? "";
+        // The app checks the reply's citations and saves the run once the turn ends; so does the bench.
+        await completeRun(ctx, answer);
         break;
       }
       for (const call of reply.tool_calls) {
@@ -81,7 +85,8 @@ export async function runPipelineQuestion({ chat, model, maxSteps, depth, corpus
     if (hadWindow) globalThis.window = previousWindow;
     else delete globalThis.window;
   }
-  const run = activeRun(ctx);
+  const handle = liveRun(ctx);
+  const run = handle ? { ...handle.view, status: handle.status } : null;
   const queries = toolLog.filter((entry) => entry.tool === "search_web").map((entry) => String(entry.args.query ?? "").trim().toLowerCase());
   return {
     answer,

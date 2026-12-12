@@ -5,7 +5,7 @@ import { StepLine, linkClass } from "./StepLine";
 import { useViewOverride } from "./transcriptView";
 import { fillComposer } from "./mentions";
 import { hostnameOf } from "../utils";
-import { stopRun } from "../research/session";
+import { swallowed } from "../logger";
 import type { Depth, SourceStatus } from "../research/run";
 import type { ResearchRunView, RunViewSource } from "../research/runView";
 import type { SearchStep } from "../types";
@@ -64,6 +64,11 @@ function SourceRow({ source, t }: { source: RunViewSource; t: (key: string) => s
       >
         <SiteBadge hostname={host} small />
         <span className="min-w-0 truncate">{title}</span>
+        {source.oaProvider && (
+          <span title={source.rescuedUrl} className="flex-none rounded-xs bg-surface-tint px-1 text-[0.6875rem] text-text-tertiary">
+            {t("researchOaRescued").replace("{provider}", source.oaProvider)}
+          </span>
+        )}
         <span className="ms-auto max-w-[40%] flex-none truncate ps-2 text-[0.75rem] text-text-tertiary">{host}</span>
         {source.status === "reading" && <span className="live-sweep flex-none text-[0.75rem]">{t(STATUS_KEY.reading)}</span>}
         {source.status === "skipped" && <span className="flex-none text-[0.75rem] text-text-tertiary">{t(STATUS_KEY.skipped)}</span>}
@@ -123,6 +128,7 @@ function RunTree({ run, t }: { run: ResearchRunView; t: (key: string) => string 
           <SourceList sources={other} t={t} />
         </div>
       )}
+      {(run.contradictions?.length ?? 0) > 0 && <Contradictions run={run} t={t} />}
       {run.endedAt !== undefined && !run.notes.some((note) => note.verified !== false) && (
         <p role="note" className="m-0 flex items-start gap-2 pt-1 text-[0.75rem] leading-[1.125rem] text-text-tertiary">
           <span className="flex h-[18px] flex-shrink-0 items-center">
@@ -134,6 +140,35 @@ function RunTree({ run, t }: { run: ResearchRunView; t: (key: string) => string 
     </div>
   );
 }
+
+/** Notes the model recorded as disagreeing, each pair with what they disagree about. */
+function Contradictions({ run, t }: { run: ResearchRunView; t: (key: string) => string }) {
+  const list = run.contradictions ?? [];
+  return (
+    <div>
+      <div className="min-h-6 pt-0.5 text-[0.75rem] text-text-tertiary">
+        {count(t, list.length, "researchContradictionsOne", "researchContradictions")}
+      </div>
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0 ps-4">
+        {list.map((entry) => (
+          <li key={entry.id} className="flex min-w-0 items-start gap-2 text-[0.78125rem] leading-[1.125rem] text-text-secondary">
+            <Icon name="warning" size={12} className="mt-[3px] flex-none text-text-tertiary" />
+            <span className="min-w-0 break-words">
+              <span className="tabular-nums text-text-tertiary">{entry.noteIds.join(" / ")}</span> {entry.summary}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The Stop button: Rust ends gathering and pushes the run back, so the block redraws from that. */
+const stopGathering = (runId: string) => {
+  void window.draggy?.research?.session
+    .stop(runId)
+    .catch(swallowed("research", "the run keeps gathering until its budget ends"));
+};
 
 const TICKS = 3;
 
@@ -182,6 +217,8 @@ export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string
   parts.push(count(t, read, "researchRunSourcesOne", "researchRunSources"));
   parts.push(count(t, notes, "researchRunNotesOne", "researchRunNotes"));
   if (failed > 0) parts.push(t("researchRunFailed").replace("{n}", String(failed)));
+  const disputed = run.contradictions?.length ?? 0;
+  if (disputed > 0) parts.push(count(t, disputed, "researchContradictionsOne", "researchContradictions"));
 
   return (
     <div role="group" aria-label={t("researchRunTitle")}>
@@ -194,7 +231,7 @@ export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string
         hoverCaret
         actions={
           live && run.gathering ? (
-            <button type="button" onClick={() => stopRun(run.id)} className={linkClass}>
+            <button type="button" onClick={() => stopGathering(run.id)} className={linkClass}>
               {t("researchRunStop")}
             </button>
           ) : undefined

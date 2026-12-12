@@ -99,11 +99,11 @@ ${repeat}
 Do not search for this again. Use what you have, or read one of the URLs.`;
     }
 
-    const earlier = repeatedSearch(ctx, query, kind);
+    const earlier = await repeatedSearch(ctx, query, kind);
     if (earlier) {
       return `TOOL RESULT (search_web): This research already ran a search like "${query}". It found:\n${earlier.join("\n") || "(nothing)"}\n\nSearch for a different sub-question, or read one of these.${runFooter(ctx)}`;
     }
-    if (spendCall(ctx)) return runSpent("search_web", ctx);
+    if (await spendCall(ctx)) return runSpent("search_web", ctx);
 
     // Read fresh after the search too: searches run side by side, and a count taken before the await
     // would let each one overwrite the others.
@@ -133,7 +133,7 @@ Do not search for this again. Use what you have, or read one of the URLs.`;
       const { results, status } = outcome;
 
       if (results.length === 0) {
-        if (status !== "blocked" && status !== "unavailable") recordSearch(ctx, query, [], kind);
+        if (status !== "blocked" && status !== "unavailable") await recordSearch(ctx, query, [], kind);
         const failures = failureCount();
         ctx.memo.set(SEARCH_FAILURES, failures + 1);
         ctx.patchStep(stepId, { isComplete: true, type: "error" });
@@ -181,7 +181,7 @@ Snippet: ${result.snippet}`,
         .join("\n\n");
 
       asked.set(key, summary);
-      recordSearch(ctx, query, results.map((result) => result.url), kind);
+      await recordSearch(ctx, query, results.map((result) => result.url), kind);
 
       return `TOOL RESULT (search_web, via ${outcome.provider ?? "unknown"}):
 ${summary}
@@ -227,7 +227,7 @@ const readUrl: ToolSpec = {
   run: async (args, ctx) => {
     const url = String(args.url);
     const wanted = Number.isInteger(Number(args.page)) && Number(args.page) > 0 ? Number(args.page) : 1;
-    if (spendCall(ctx)) return runSpent("read_url", ctx);
+    if (await spendCall(ctx)) return runSpent("read_url", ctx);
     const stepId = ctx.newId();
 
     ctx.pushStep({
@@ -238,7 +238,7 @@ const readUrl: ToolSpec = {
       url,
       retryUrl: url,
     });
-    recordReading(ctx, url);
+    await recordReading(ctx, url);
 
     try {
       const page = await api()?.readUrl(url, wanted);
@@ -246,7 +246,7 @@ const readUrl: ToolSpec = {
 
       // An address the tools will not fetch. Saying so once, and why, is what
       // stops the model looking for a way around it.
-      if (page.blocked) recordRead(ctx, { url, title: page.title, ok: false });
+      if (page.blocked) await recordRead(ctx, { url, title: page.title, ok: false });
       if (page.blocked === "refused" || page.blocked === "unreachable") {
         ctx.patchStep(stepId, { isComplete: true, type: "error" });
         ctx.syncSteps();
@@ -274,13 +274,15 @@ const readUrl: ToolSpec = {
       });
       ctx.syncSteps();
 
-      const source = recordRead(ctx, {
+      const source = await recordRead(ctx, {
         url,
         title: page.title,
         text: page.text,
         site: page.site,
         published: page.published,
+        author: page.author,
         ok: true,
+        ...(page.oaRescue ? { oaProvider: page.oaRescue.provider, rescuedUrl: page.oaRescue.rescuedUrl } : {}),
       });
       const cite = source ? `Source id: ${source.id}. Next, call add_note for each fact on this page that answers a sub-question, with this id and the exact sentence.\n` : "";
       const facts = [
@@ -289,7 +291,12 @@ const readUrl: ToolSpec = {
         page.published ? `Published: ${page.published}` : "",
         page.modified ? `Modified: ${page.modified}` : "",
         page.language ? `Language: ${page.language}` : "",
-        page.canonicalUrl && page.canonicalUrl !== url ? `Canonical: ${page.canonicalUrl}` : "",
+        // A rescued page names the open copy it came from; its canonical address is that copy's own.
+        page.oaRescue
+          ? `Open-Access Rescue: ${page.oaRescue.provider} (${page.oaRescue.rescuedUrl})`
+          : page.canonicalUrl && page.canonicalUrl !== url
+            ? `Canonical: ${page.canonicalUrl}`
+            : "",
         page.pageNote ?? "",
       ].filter(Boolean);
       const meta = facts.length ? `${facts.join("\n")}\n` : "";
@@ -299,7 +306,7 @@ const readUrl: ToolSpec = {
       logRendererEvent("renderer.tools", "ERROR", "read_url failed", {
         error: error instanceof Error ? error.name : "Error",
       }, ctx.correlationId);
-      recordRead(ctx, { url, ok: false });
+      await recordRead(ctx, { url, ok: false });
       ctx.patchStep(stepId, { isComplete: true, type: "error" });
       ctx.syncSteps();
       return `TOOL RESULT (read_url): Failed to read URL.`;
