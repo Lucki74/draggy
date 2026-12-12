@@ -151,13 +151,18 @@ mod tests {
 
     #[test]
     fn a_big_embedded_file_is_cut_on_a_character_boundary() {
+        let (uri, expected) = if cfg!(windows) {
+            ("file:///C:/p/big.txt", r"C:\p\big.txt")
+        } else {
+            ("file:///p/big.txt", "/p/big.txt")
+        };
         let text = "é".repeat(MAX_FILE_BYTES);
         let prompt = parse(&json!([{"type": "resource", "resource": {
-            "uri": "file:///p/big.txt", "text": text,
+            "uri": uri, "text": text,
         }}]))
         .expect("parsed");
         let file = &prompt.attachments[0];
-        assert_eq!(file.name, "/p/big.txt");
+        assert_eq!(file.name, expected);
         assert!(file.content.len() < MAX_FILE_BYTES + 100);
         assert!(file.content.ends_with("Read the file for the rest.]"));
     }

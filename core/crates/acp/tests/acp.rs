@@ -1677,23 +1677,34 @@ fn images_and_mentioned_files_from_the_editor_reach_the_model() {
     let mut editor = Editor::start(&provider, dir.path());
     editor.init(false);
     let session = editor.session(dir.path());
-    let notes = dir.path().join("notes.txt");
-    let notes = notes.to_str().expect("utf-8");
+    let notes_path = dir.path().join("notes.txt");
+    let notes = notes_path.to_str().expect("utf-8");
+    let notes_uri = url::Url::from_file_path(&notes_path)
+        .expect("file uri")
+        .to_string();
+    let (plan_uri, plan_path) = if cfg!(windows) {
+        ("file:///C:/elsewhere/plan.md", r"C:\elsewhere\plan.md")
+    } else {
+        ("file:///elsewhere/plan.md", "/elsewhere/plan.md")
+    };
     let prompt = editor.send(
         "session/prompt",
         json!({"sessionId": session, "prompt": [
             {"type": "text", "text": "What is in"},
             {"type": "image", "mimeType": "image/png", "data": PIXEL},
             {"type": "resource", "resource": {
-                "uri": format!("file://{notes}"), "mimeType": "text/plain", "text": "remember the milk\n",
+                "uri": notes_uri, "mimeType": "text/plain", "text": "remember the milk\n",
             }},
-            {"type": "resource_link", "uri": "file:///elsewhere/plan.md", "name": "plan.md"},
+            {"type": "resource_link", "uri": plan_uri, "name": "plan.md"},
         ]}),
     );
     assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
     let (text, images) = asked(&provider.requests()[0]);
     assert_eq!(images, [format!("data:image/png;base64,{PIXEL}")]);
-    assert!(text.starts_with("What is in\n/elsewhere/plan.md"), "{text}");
+    assert!(
+        text.starts_with(&format!("What is in\n{plan_path}")),
+        "{text}"
+    );
     assert!(
         text.contains(&format!(
             "--- ATTACHED FILE: {notes} ---\nremember the milk"
