@@ -21,6 +21,8 @@ export interface DockProps {
   onStartResize?: (e: React.PointerEvent) => void;
   paneTitles?: Partial<Record<PaneId, string>>;
   paneIcons?: Partial<Record<PaneId, IconName>>;
+  /** A dot on a tab: ember while the agent works there, warn while it waits for the user. */
+  paneBadges?: Partial<Record<PaneId, "ember" | "warn">>;
   /** Kinds of tab the + button can add, such as the shells installed here. The button shows only with these. */
   newMenu?: Array<{ id: string; label: string }>;
   onNewPane?: (id: string) => void;
@@ -52,6 +54,7 @@ export function Dock({
   onToggleMaximize,
   paneTitles = {},
   paneIcons = {},
+  paneBadges = {},
   newMenu = [],
   onNewPane,
   isOverlay = false,
@@ -183,6 +186,13 @@ export function Dock({
                   }`}
                 >
                   <Icon name={iconOf(pane)} size={14} className="flex-shrink-0" />
+                  {paneBadges[pane] && (
+                    <span
+                      aria-hidden
+                      data-badge={paneBadges[pane]}
+                      className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${paneBadges[pane] === "warn" ? "bg-warn" : "bg-accent motion-safe:animate-pulse"}`}
+                    />
+                  )}
                   <span className="truncate max-w-[140px]">{titleOf(pane)}</span>
                   <button
                     type="button"

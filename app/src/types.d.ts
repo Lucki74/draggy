@@ -371,6 +371,47 @@ export interface BrowserBarState {
   adblock: boolean;
 }
 
+/** One of the user's own pane tabs. The agent's tabs are never listed. */
+export interface BrowserTabItem {
+  index: number;
+  title: string;
+  url: string;
+  active: boolean;
+}
+
+export type BrowserTabAction = "list" | "new" | "select" | "close" | "select-agent";
+
+export type BrowserAgentMode = "idle" | "active" | "paused" | "takeover" | "needs_user";
+
+export type BrowserHandoffKind = "captcha" | "login" | "sensitive_field";
+
+/** What the agent is doing in the browser. Fields past `step` are optional so older senders still fit. */
+export interface BrowserAgentState {
+  active: boolean;
+  step: string | null;
+  mode?: BrowserAgentMode;
+  targetRef?: string | null;
+  /** The element's name, at most 48 characters; never text the agent typed. */
+  targetLabel?: string | null;
+  stepCount?: number;
+  url?: string;
+  title?: string;
+  /** Only the host of the page that needs the user. */
+  handoff?: { kind: BrowserHandoffKind; host: string } | null;
+  isolated?: boolean;
+  visionCaptioner?: boolean;
+  /** A JPEG of the agent's page on macOS and Linux, where its Chrome has no window. */
+  previewDataUrl?: string | null;
+}
+
+/** The user's input on the agent's page while they are in control. Points are fractions of the picture. */
+export type BrowserAgentInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; dx: number; dy: number }
+  | { kind: "history"; action: "back" | "forward" | "reload" };
+
 export interface AppInfo {
   version: string;
   node: string;
@@ -1408,6 +1449,32 @@ export interface ChatSession {
   dock?: import("./app/dockLayout").DockLayout;
 }
 
+/** Chat fields the user sets, written without the transcript. A missing field is left as stored; null clears
+ * `view`, `generation` and `plan`. */
+export interface ChatMetaPatch {
+  title?: string;
+  pinned?: boolean;
+  workspaceId?: string;
+  view?: import("./chat/transcriptView").TranscriptView | null;
+  generation?: ChatSession["generation"] | null;
+  plan?: PlanItem[] | null;
+}
+
+/** A queued message as the database keeps it. Attachments are not kept. */
+export interface StoredQueueItem {
+  id: string;
+  content: string;
+  typedText?: string;
+  agent?: AgentTurn;
+}
+
+/** A chat whose stored state changed outside the window: its session, its queue, or both. */
+export interface ChatStateEvent {
+  chatId: string;
+  session?: ChatSession;
+  queue?: StoredQueueItem[];
+}
+
 export type SearchProvider =
   | "auto"
   | "duckduckgo"
@@ -2343,6 +2410,31 @@ declare global {
       chats: {
         /** Makes the chat's own folder if needed, and shows it in the file manager when asked. */
         folder: (chatId: string, open?: boolean) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** Writes only the fields the patch names. `updated` is false when the chat is not stored. */
+        patchMeta: (chatId: string, patch: ChatMetaPatch) => Promise<{ success: boolean; updated?: boolean; error?: string }>;
+        /** Stores a chat unless one with its id is already stored, which is left as it is. */
+        create: (chat: ChatSession) => Promise<{ success: boolean; created?: boolean; error?: string }>;
+        /** Copies a stored chat up to a message into a new chat, as the window's fork does. */
+        fork: (request: { chatId: string; index?: number; messageId?: string; newId: string; title: string }) => Promise<{
+          success: boolean;
+          chat?: ChatSession;
+          /** The wording of the user message the fork started from. */
+          draft?: string | null;
+          error?: string;
+        }>;
+        /** Adds one message after the last. With a workspace, a chat that is not stored yet is created first. */
+        appendMessage: (request: { chatId: string; workspaceId?: string; title?: string; message: Message }) => Promise<{
+          success: boolean;
+          appended?: boolean;
+          error?: string;
+        }>;
+        /** Removes one notice message the user closed, leaving ordinary messages untouched. */
+        dismissNotice: (chatId: string, messageId: string) => Promise<{ success: boolean; removed?: boolean; error?: string }>;
+        /** Every stored queue by chat id. */
+        loadQueues: () => Promise<{ success: boolean; queues?: Record<string, StoredQueueItem[]>; error?: string }>;
+        /** Stores queues kept elsewhere, skipping chats that are gone or already have a stored queue. */
+        importQueues: (queues: Record<string, StoredQueueItem[]>) => Promise<{ success: boolean; imported?: number; error?: string }>;
+        onState: (callback: (event: ChatStateEvent) => void) => () => void;
       };
 
       hooks: {
@@ -2505,12 +2597,18 @@ declare global {
         setBounds: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
         setVisible: (visible: boolean) => Promise<{ success: boolean }>;
         onOpen: (callback: () => void) => Unsubscribe;
+        tabs: (action: BrowserTabAction, options?: { index?: number }) => Promise<{ success: boolean; tabs?: BrowserTabItem[] }>;
+        onTabs: (callback: (tabs: BrowserTabItem[]) => void) => Unsubscribe;
       };
 
       browserAgent: {
         stop: () => Promise<{ success: boolean }>;
         release: () => Promise<{ success: boolean }>;
-        onState: (callback: (state: { active: boolean; step: string | null }) => void) => Unsubscribe;
+        pause: () => Promise<{ success: boolean }>;
+        resume: () => Promise<{ success: boolean }>;
+        takeOver: () => Promise<{ success: boolean }>;
+        sendInput: (input: BrowserAgentInput) => Promise<{ success: boolean }>;
+        onState: (callback: (state: BrowserAgentState) => void) => Unsubscribe;
         onConsent: (callback: (ask: BrowserConsentAsk | null) => void) => Unsubscribe;
         answerConsent: (id: string, choice: "session" | "once" | "always" | "deny") => Promise<{ success: boolean }>;
         trustedSites: () => Promise<string[]>;

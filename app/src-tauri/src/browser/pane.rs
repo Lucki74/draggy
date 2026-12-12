@@ -151,6 +151,82 @@ impl<T> Tabs<T> {
     }
 }
 
+/// Who a pane tab belongs to. The user's tab strip lists only theirs, and the agent works only in its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TabOwner {
+    #[default]
+    User,
+    Agent,
+}
+
+/// The user's tabs and the agent's, side by side. One set is on screen at a time, each with its own front tab.
+#[derive(Debug)]
+pub struct OwnedTabs<T> {
+    user: Tabs<T>,
+    agent: Tabs<T>,
+    showing: TabOwner,
+}
+
+impl<T> Default for OwnedTabs<T> {
+    fn default() -> Self {
+        Self {
+            user: Tabs::default(),
+            agent: Tabs::default(),
+            showing: TabOwner::User,
+        }
+    }
+}
+
+impl<T> OwnedTabs<T> {
+    pub fn of(&self, owner: TabOwner) -> &Tabs<T> {
+        match owner {
+            TabOwner::User => &self.user,
+            TabOwner::Agent => &self.agent,
+        }
+    }
+
+    pub fn of_mut(&mut self, owner: TabOwner) -> &mut Tabs<T> {
+        match owner {
+            TabOwner::User => &mut self.user,
+            TabOwner::Agent => &mut self.agent,
+        }
+    }
+
+    pub fn show(&mut self, owner: TabOwner) {
+        self.showing = owner;
+    }
+
+    pub fn set_visible(&mut self, on: bool) {
+        self.user.set_visible(on);
+        self.agent.set_visible(on);
+    }
+
+    pub fn set_bounds(&mut self, bounds: Bounds) {
+        self.user.set_bounds(bounds);
+        self.agent.set_bounds(bounds);
+    }
+
+    /// Whether this owner's front tab is the one on screen.
+    pub fn shown(&self, owner: TabOwner) -> bool {
+        self.showing == owner && self.of(owner).shown()
+    }
+
+    /// Every tab with where it belongs: only the showing owner's front tab gets a rectangle.
+    pub fn layout(&self) -> Vec<(&T, Option<Bounds>)> {
+        [TabOwner::User, TabOwner::Agent]
+            .into_iter()
+            .flat_map(|owner| {
+                let tabs = self.of(owner);
+                let showing = owner == self.showing;
+                tabs.views()
+                    .iter()
+                    .zip(tabs.layout())
+                    .map(move |(view, slot)| (view, slot.filter(|_| showing)))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -280,6 +356,38 @@ mod tests {
         assert_eq!(tabs.front(), 0);
         assert_eq!(tabs.close(0), None, "the last tab stays");
         assert_eq!(tabs.close(5), None);
+    }
+
+    #[test]
+    fn the_users_tabs_never_list_the_agents() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("docs").unwrap();
+        tabs.of_mut(TabOwner::Agent).open("agent page").unwrap();
+        tabs.of_mut(TabOwner::User).open("news").unwrap();
+        assert_eq!(tabs.of(TabOwner::User).views(), ["docs", "news"]);
+        assert_eq!(tabs.of(TabOwner::Agent).views(), ["agent page"]);
+        assert_eq!(
+            tabs.of(TabOwner::User).front(),
+            1,
+            "the agent's tab did not take the front"
+        );
+    }
+
+    #[test]
+    fn only_the_showing_owners_front_tab_is_on_screen() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("mine").unwrap();
+        tabs.of_mut(TabOwner::Agent).open("agent").unwrap();
+        tabs.set_bounds(rect());
+        tabs.set_visible(true);
+        assert_eq!(tabs.layout(), [(&"mine", Some(rect())), (&"agent", None)]);
+        assert!(tabs.shown(TabOwner::User));
+        assert!(!tabs.shown(TabOwner::Agent));
+        tabs.show(TabOwner::Agent);
+        assert_eq!(tabs.layout(), [(&"mine", None), (&"agent", Some(rect()))]);
+        assert!(tabs.shown(TabOwner::Agent));
+        tabs.set_visible(false);
+        assert_eq!(tabs.layout(), [(&"mine", None), (&"agent", None)]);
     }
 
     #[test]

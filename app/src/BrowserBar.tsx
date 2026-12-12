@@ -3,6 +3,9 @@ import { IconButton } from "./ui/IconButton";
 import { Icon } from "./ui/icons/Icon";
 import { Menu, type MenuEntry } from "./ui/Menu";
 import { EMPTY_BROWSER_STATE, type BrowserState } from "./browser/browserState";
+import { splitAddress } from "./browser/browserAgent";
+import { fillComposer } from "./chat/mentions";
+import type { BrowserAgentState } from "./types";
 
 /** The chrome above an opened page. The page itself is a separate view in the web session, so the
  * bar keeps the app's policy and the page gets none of it. Everything below goes through IPC.
@@ -11,25 +14,21 @@ import { EMPTY_BROWSER_STATE, type BrowserState } from "./browser/browserState";
  * window, which still opens when the user pops a page out. */
 
 type Action = "back" | "forward" | "reload" | "stop" | "navigate" | "external" | "popout";
-
-const AGENT_STEP_KEYS: Record<string, string> = {
-  navigating: "browserAgentNavigating",
-  reading: "browserAgentReading",
-  clicking: "browserAgentClicking",
-  typing: "browserAgentTyping",
-  pressing: "browserAgentPressing",
-};
+type HistoryStep = "back" | "forward" | "reload";
 
 interface BrowserBarProps {
   t: (key: string) => string;
   /** In the Browser pane rather than its own window. Adds "Pop out" and leaves menu room alone. */
   embedded?: boolean;
   onState?: (state: BrowserState) => void;
+  /** The agent's page while the pane shows it: the address is read-only and history waits for Take over. */
+  agent?: BrowserAgentState;
 }
 
-export default function BrowserBar({ t, embedded = false, onState }: BrowserBarProps) {
+export default function BrowserBar({ t, embedded = false, onState, agent }: BrowserBarProps) {
   const [state, setState] = useState<BrowserState>(EMPTY_BROWSER_STATE);
   const [draft, setDraft] = useState("");
+  const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   /** Whether the address bar belongs to the user now. A ref, because the subscription is registered
@@ -52,14 +51,6 @@ export default function BrowserBar({ t, embedded = false, onState }: BrowserBarP
     });
   }, []);
 
-  const [agent, setAgent] = useState<{ active: boolean; step: string | null }>({ active: false, step: null });
-  useEffect(() => {
-    // Only the pane is driven by the agent; the separate window has no agent step to show.
-    const api = window.draggy?.browserAgent;
-    if (!embedded || !api) return;
-    return api.onState(setAgent);
-  }, [embedded]);
-
   const act = (name: Action, value?: string) => window.draggy?.browserBar.action(name, value);
 
   const submit = (event: React.FormEvent) => {
@@ -70,26 +61,63 @@ export default function BrowserBar({ t, embedded = false, onState }: BrowserBarP
   };
 
   const hasPage = Boolean(state.url) && state.url !== "about:blank";
+  const webPage = /^https?:\/\//i.test(state.url);
+  const adblockItem: MenuEntry = {
+    id: "adblock",
+    label: t("adBlocker"),
+    icon: <Icon name="shield" size={16} />,
+    checked: state.adblock,
+    toggle: true,
+    onSelect: () => window.draggy?.browserBar.setAdblock(!state.adblock),
+  };
+  const menu = (items: MenuEntry[]) => (
+    <Menu
+      label={t("browserSettings")}
+      align="end"
+      items={items}
+      // The separate window draws the menu inside the toolbar view, which has to grow to fit it.
+      onOpenChange={embedded ? undefined : (open) => window.draggy?.browserBar.setMenuOpen(open)}
+      trigger={(props) => <IconButton {...props} name="dots-three" size="dense" label={t("browserSettings")} />}
+    />
+  );
+
+  if (agent) {
+    const inControl = agent.mode === "takeover";
+    const step = (action: HistoryStep) => window.draggy?.browserAgent.sendInput({ kind: "history", action });
+    const address = splitAddress(agent.url ?? "");
+    return (
+      <div className="flex h-10 w-full flex-shrink-0 items-center gap-0.5 border-b border-rule bg-surface-canvas px-1.5">
+        <IconButton name="arrow-left" size="dense" mirrored label={t("browserBack")} disabled={!inControl} onClick={() => step("back")} />
+        <IconButton name="arrow-right" size="dense" mirrored label={t("browserForward")} disabled={!inControl} onClick={() => step("forward")} />
+        <IconButton name="arrow-clockwise" size="dense" label={t("browserReload")} disabled={!inControl} onClick={() => step("reload")} />
+        <div
+          aria-label={t("browserAddress")}
+          className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-pill bg-surface-base px-2.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--rule-control)]"
+        >
+          {address?.secure && <Icon name="lock-simple" size={12} className="flex-shrink-0 text-ok" />}
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-text-primary">{address?.host ?? agent.url}</span>
+            <span className="text-text-tertiary">{address?.rest}</span>
+          </span>
+          {agent.isolated && (
+            <span className="flex-shrink-0 rounded-pill px-1.5 font-mono text-[0.625rem] text-text-tertiary shadow-[inset_0_0_0_1px_var(--rule-control)]">
+              {t("browserIsolated")}
+            </span>
+          )}
+        </div>
+        {menu([adblockItem])}
+      </div>
+    );
+  }
+
+  const address = splitAddress(state.url);
+  const showAddress = !focused && hasPage && address !== null;
 
   const items: MenuEntry[] = [
-    {
-      id: "adblock",
-      label: t("adBlocker"),
-      icon: <Icon name="shield" size={16} />,
-      checked: state.adblock,
-      toggle: true,
-      onSelect: () => window.draggy?.browserBar.setAdblock(!state.adblock),
-    },
-    { type: "separator", id: "sep" },
-    {
-      id: "external",
-      label: t("browserOpenExternal"),
-      icon: <Icon name="globe-simple" size={16} />,
-      disabled: !/^https?:\/\//i.test(state.url),
-      onSelect: () => act("external"),
-    },
+    adblockItem,
     ...(embedded
       ? [
+          { type: "separator" as const, id: "sep" },
           {
             id: "popout",
             label: t("browserPopOut"),
@@ -98,7 +126,16 @@ export default function BrowserBar({ t, embedded = false, onState }: BrowserBarP
             onSelect: () => act("popout"),
           },
         ]
-      : []),
+      : [
+          { type: "separator" as const, id: "sep" },
+          {
+            id: "external",
+            label: t("browserOpenExternal"),
+            icon: <Icon name="globe-simple" size={16} />,
+            disabled: !webPage,
+            onSelect: () => act("external"),
+          },
+        ]),
   ];
 
   return (
@@ -127,55 +164,81 @@ export default function BrowserBar({ t, embedded = false, onState }: BrowserBarP
         onClick={() => act(state.loading ? "stop" : "reload")}
       />
 
-      <form onSubmit={submit} className="min-w-0 flex-1 px-1">
-        <input
-          ref={inputRef}
-          type="text"
-          value={draft}
-          spellCheck={false}
-          onChange={(event) => setDraft(event.target.value)}
-          onFocus={(event) => {
-            editingRef.current = true;
-            event.target.select();
-          }}
-          onBlur={() => {
-            editingRef.current = false;
-            setDraft(state.url);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
+      <form
+        onSubmit={submit}
+        className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-pill bg-surface-base px-2.5 shadow-[inset_0_0_0_1px_var(--rule-control)] focus-within:shadow-[inset_0_0_0_1px_var(--focus)]"
+      >
+        {showAddress && address.secure && <Icon name="lock-simple" size={12} className="flex-shrink-0 text-ok" />}
+        <div className="relative min-w-0 flex-1">
+          <input
+            ref={inputRef}
+            type="text"
+            value={draft}
+            spellCheck={false}
+            onChange={(event) => setDraft(event.target.value)}
+            onFocus={(event) => {
+              editingRef.current = true;
+              setFocused(true);
+              event.target.select();
+            }}
+            onBlur={() => {
+              editingRef.current = false;
+              setFocused(false);
               setDraft(state.url);
-              inputRef.current?.blur();
-            }
-          }}
-          placeholder={t("browserAddress")}
-          aria-label={t("browserAddress")}
-          className="h-7 w-full truncate rounded-md border border-rule-control bg-surface-base px-2.5 text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary focus:border-focus"
-        />
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                // Esc only leaves the address; it does not reach the dock's restore or the agent's stop.
+                event.stopPropagation();
+                setDraft(state.url);
+                inputRef.current?.blur();
+              }
+            }}
+            placeholder={t("browserAddress")}
+            aria-label={t("browserAddress")}
+            className={`h-7 w-full truncate bg-transparent text-[0.8125rem] outline-none placeholder:text-text-tertiary ${showAddress ? "text-transparent" : "text-text-primary"}`}
+          />
+          {showAddress && (
+            <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center truncate text-[0.8125rem]">
+              <span className="truncate">
+                <span className="text-text-primary">{address.host}</span>
+                <span className="text-text-tertiary">{address.rest}</span>
+              </span>
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-label={t("adBlocker")}
+          aria-pressed={state.adblock}
+          title={t("adBlocker")}
+          onClick={() => window.draggy?.browserBar.setAdblock(!state.adblock)}
+          className="flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          <Icon name={state.adblock ? "shield-check" : "shield"} size={14} />
+        </button>
       </form>
 
-      {agent.active && (
+      {embedded && (
         <>
-          <span role="status" className="flex-shrink-0 truncate text-[0.75rem] text-text-secondary">
-            {t(AGENT_STEP_KEYS[agent.step ?? ""] ?? "browserAgentWorking")}
-          </span>
-          <button
-            type="button"
-            onClick={() => window.draggy?.browserAgent.stop()}
-            className="h-7 flex-shrink-0 rounded-md border border-rule-control px-2 text-[0.75rem] text-text-primary hover:bg-surface-raised"
-          >
-            {t("browserAgentTakeOver")}
-          </button>
+          <IconButton
+            name="chat-circle"
+            size="dense"
+            label={t("browserSendToChat")}
+            disabled={!webPage}
+            onClick={() => fillComposer(state.url)}
+            className="text-accent-ink"
+          />
+          <IconButton
+            name="arrow-square-out"
+            size="dense"
+            label={t("browserOpenExternal")}
+            disabled={!webPage}
+            onClick={() => act("external")}
+          />
         </>
       )}
-      <Menu
-        label={t("browserSettings")}
-        align="end"
-        items={items}
-        // The separate window draws the menu inside the toolbar view, which has to grow to fit it.
-        onOpenChange={embedded ? undefined : (open) => window.draggy?.browserBar.setMenuOpen(open)}
-        trigger={(props) => <IconButton {...props} name="dots-three" size="dense" label={t("browserSettings")} />}
-      />
+      {menu(items)}
     </div>
   );
 }
