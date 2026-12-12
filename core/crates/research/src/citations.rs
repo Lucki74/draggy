@@ -47,7 +47,8 @@ pub fn quote_appears(quote: &str, page: &str) -> bool {
 
 /// The longest contiguous run of quote words found in the page, as a share of the quote.
 pub fn best_match_ratio(quote: &str, page: &str) -> f64 {
-    let normal_quote = normalise_for_match(quote);
+    const MAX_QUOTE_CHARS: usize = 4_000;
+    let normal_quote = normalise_for_match(truncate_chars(quote, MAX_QUOTE_CHARS));
     let quote_words = split_words(&normal_quote);
     if quote_words.is_empty() {
         return 0.0;
@@ -161,15 +162,12 @@ enum Segment {
     Refs(Vec<String>),
 }
 
-/// `n1`, `s2`: letters then digits. Anything else in brackets is prose.
+/// `n1`, `s2`: lowercase `n` or `s` followed by digits. Anything else in brackets (such as `[RFC7231]`) is prose.
 fn is_ref_token(token: &str) -> bool {
-    let letters = token.len()
-        - token
-            .trim_start_matches(|character: char| character.is_ascii_alphabetic())
-            .len();
-    letters > 0
-        && token.len() > letters
-        && token[letters..].bytes().all(|byte| byte.is_ascii_digit())
+    let bytes = token.as_bytes();
+    bytes.len() > 1
+        && matches!(bytes[0], b'n' | b's')
+        && bytes[1..].iter().all(|byte| byte.is_ascii_digit())
 }
 
 fn citation_group(inner: &str) -> Option<Vec<String>> {
@@ -289,11 +287,14 @@ fn sentences_of(unit: &str, sentences: &mut Vec<ReportSentence>) {
     close_sentence(sentences, &mut text, &mut refs);
 }
 
-fn fence_of(line: &str) -> Option<char> {
+fn fence_of(line: &str) -> Option<(char, usize, bool)> {
     let trimmed = line.trim_start();
-    ['`', '~']
+    let mark = ['`', '~']
         .into_iter()
-        .find(|mark| trimmed.starts_with(&mark.to_string().repeat(3)))
+        .find(|mark| trimmed.starts_with(&mark.to_string().repeat(3)))?;
+    let count = trimmed.chars().take_while(|ch| *ch == mark).count();
+    let rest = trimmed[count..].trim();
+    Some((mark, count, !rest.is_empty()))
 }
 
 fn list_item(line: &str) -> Option<&str> {
@@ -325,17 +326,21 @@ fn is_source_list(heading: &str) -> bool {
 pub fn parse_report_citations(report: &str) -> Vec<ReportSentence> {
     let mut sentences = Vec::new();
     let mut paragraph = String::new();
-    let mut fence: Option<char> = None;
+    let mut fence: Option<(char, usize)> = None;
     for line in report.lines() {
-        if let Some(mark) = fence {
-            if fence_of(line) == Some(mark) {
+        if let Some((open_mark, open_len)) = fence {
+            if let Some((mark, len, has_info)) = fence_of(line)
+                && mark == open_mark
+                && len >= open_len
+                && !has_info
+            {
                 fence = None;
             }
             continue;
         }
-        if let Some(mark) = fence_of(line) {
+        if let Some((mark, len, _)) = fence_of(line) {
             sentences_of(&std::mem::take(&mut paragraph), &mut sentences);
-            fence = Some(mark);
+            fence = Some((mark, len));
             continue;
         }
         let trimmed = line.trim();

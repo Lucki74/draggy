@@ -136,9 +136,20 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         for source in &run.sources {
             if let Some(hash) = &source.snapshot_hash
                 && source.status == SourceStatus::Read
-                && let Some(text) = store.snapshot_text(hash)?
             {
-                pages.insert(source.id.clone(), text);
+                match store.snapshot_text(hash)? {
+                    Some(text) => {
+                        pages.insert(source.id.clone(), text);
+                    }
+                    None => {
+                        tracing::warn!(
+                            target: "research.session",
+                            run_id,
+                            source_id = source.id.as_str(),
+                            "snapshot missing on resume"
+                        );
+                    }
+                }
             }
         }
         Ok(Self {
@@ -184,11 +195,16 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         Ok(())
     }
 
-    /// Starts gathering with the approved plan, or the draft when none came back. The question stays the draft's.
+    /// Starts gathering with the approved plan, or the draft when none came back. The question stays the draft's,
+    /// and an edited plan with no sub-questions keeps the draft's questions so the run does not stop empty.
     pub fn approve_plan(&mut self, edited: Option<ResearchPlan>) -> Result<(), ResearchError> {
         let plan = match edited {
             Some(mut plan) => {
                 plan.question.clone_from(&self.run.plan.question);
+                if plan.sub_questions.is_empty() {
+                    plan.sub_questions.clone_from(&self.run.plan.sub_questions);
+                    plan.topics.clone_from(&self.run.plan.topics);
+                }
                 plan
             }
             None => self.run.plan.clone(),
@@ -595,7 +611,9 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         Ok(true)
     }
 
-    fn save_library(&self) -> Result<(), ResearchError> {
+    /// Saves the settled run to the searchable library tables. Exposed so a caller can retry if saving failed after
+    /// the run was already marked done or cancelled in the ledger.
+    pub fn save_library(&self) -> Result<(), ResearchError> {
         let run = &self.run;
         let ended_at = run.ended_at.unwrap_or_else(|| self.now());
         let record = RunSave {

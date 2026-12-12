@@ -124,3 +124,19 @@ fn a_report_with_no_citations_fails() {
     assert_eq!(check.citations, 0);
     assert!(!check.passed);
 }
+
+#[test]
+fn prose_brackets_and_nested_code_fences_are_not_citations() {
+    let report = "HTTP caching follows [RFC7231] and version 3.4 is current [n1].\n\
+                  ````markdown\n\
+                  ```python\n\
+                  cite = \"[n99]\"\n\
+                  ```\n\
+                  ````\n\
+                  Every release since 3.0.0 is under MPL-2.0 [n2].";
+    let check = verify_report(report, &notes());
+    assert!(check.malformed.is_empty(), "{check:?}");
+    assert!(check.dangling.is_empty(), "{check:?}");
+    assert_eq!(check.citations, 2);
+    assert!(check.passed, "{check:?}");
+}
