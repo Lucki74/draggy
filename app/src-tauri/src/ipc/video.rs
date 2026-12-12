@@ -154,7 +154,7 @@ fn jobs() -> &'static Jobs {
 
 /// The packaged sidecars in `sidecar_dir`, without the target triple. Debug builds also look at the staged
 /// copies and the vendor folder, then PATH; a release build never runs an ffmpeg it did not ship.
-fn ffmpeg_paths(resource_dir: Option<&Path>) -> Result<FfmpegPaths, MediaError> {
+pub(crate) fn ffmpeg_paths(resource_dir: Option<&Path>) -> Result<FfmpegPaths, MediaError> {
     if let Some(dir) = crate::mcp::sidecar_dir(resource_dir)
         && let Ok(found) = FfmpegPaths::find(Some(&dir), false)
     {
@@ -477,7 +477,7 @@ fn status_json(status: &Status, hash: &str) -> Value {
     }
 }
 
-async fn start_index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn start_index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(hash) = hash_arg(request(&args)) else {
         return Ok(failed("E_BAD_ARGS", "A video hash is required."));
     };
@@ -558,7 +558,7 @@ async fn run_index(
     Ok(())
 }
 
-async fn index_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn index_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(hash) = hash_arg(request(&args)) else {
         return Ok(failed("E_BAD_ARGS", "A video hash is required."));
     };

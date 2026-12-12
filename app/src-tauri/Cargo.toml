@@ -30,6 +30,8 @@ axum = "0.8"
 base64 = "0.22"
 notify = "8"
 unicode-normalization = "0.1.26"
+draggy-agent = { path = "../../core/crates/agent" }
+draggy-agent-tools = { path = "../../core/crates/agent-tools" }
 draggy-api = { path = "../../core/crates/api" }
 draggy-diagnostics = { path = "../../core/crates/diagnostics" }
 tracing = "0.1"

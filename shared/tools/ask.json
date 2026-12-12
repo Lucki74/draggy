@@ -1,0 +1,41 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "ask_user",
+      "description": "Ask the user a question and wait for the answer. Use it when the request is ambiguous or you cannot go on without a choice only they can make, such as which of two approaches to take. Give options for a pick, or none for a written answer. Put related questions in one call with more instead of asking one at a time. Do not use it for things you can find out or decide yourself.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "The question, short and specific."
+          },
+          "options": {
+            "type": "string",
+            "description": "The choices, one per line. Leave out for a written answer."
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "True when the user may pick more than one option."
+          },
+          "more": {
+            "type": "string",
+            "description": "Follow-up questions for the same card, as a JSON list, at most four: [{\"question\": \"...\", \"options\": \"A\\nB\", \"multiple\": false}]"
+          }
+        },
+        "required": [
+          "question"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

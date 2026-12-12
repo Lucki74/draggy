@@ -1210,6 +1210,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-agent"
+version = "0.1.0"
+dependencies = [
+ "draggy-providers",
+ "fancy-regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "draggy-agent-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "draggy-agent",
+ "draggy-documents",
+ "draggy-mcp",
+ "draggy-media",
+ "draggy-research",
+ "draggy-storage",
+ "draggy-tools",
+ "draggy-web",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "draggy-api"
 version = "0.1.0"
 dependencies = [
@@ -1415,6 +1446,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "block2",
+ "draggy-agent",
+ "draggy-agent-tools",
  "draggy-api",
  "draggy-diagnostics",
  "draggy-documents",

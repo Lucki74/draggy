@@ -40,7 +40,7 @@ static WAITS: LazyLock<Mutex<HashMap<String, CancelToken>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The task manager, made on first use. Its logs live in the app data folder and go on quit.
-pub(super) fn tasks_manager(app: &AppHandle) -> &'static TaskManager {
+pub(crate) fn tasks_manager(app: &AppHandle) -> &'static TaskManager {
     TASKS.get_or_init(|| {
         let logs: PathBuf = app.state::<AppState>().storage.data_dir().join("task-logs");
         let app = app.clone();
