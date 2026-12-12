@@ -2,10 +2,11 @@
 //! Port of `src/agent/resume.ts`. Side effects are kept; repeating a write is not free.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::compaction::utf16_prefix;
 use crate::js::{is_js_space, trim_js, utf16_len, utf16_suffix};
+use crate::subagent::SubagentStepState;
 
 /// Total characters the recap may occupy.
 pub const RESUME_BUDGET: usize = 2000;
@@ -69,6 +70,18 @@ pub struct SearchStep {
     /// Every other key the step was sent with, kept so a saved step is not trimmed.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl SearchStep {
+    /// The child run a `subagent` step shows. It stays in `extra`, so a card this build cannot read survives a copy.
+    pub fn subagent(&self) -> Option<SubagentStepState> {
+        let state = self.extra.get("subagent")?;
+        serde_json::from_value(state.clone()).ok()
+    }
+
+    pub fn set_subagent(&mut self, state: &SubagentStepState) {
+        self.extra.insert("subagent".to_string(), json!(state));
+    }
 }
 
 /// A picture a step is drawing or has drawn.

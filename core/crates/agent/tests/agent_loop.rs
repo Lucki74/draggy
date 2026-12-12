@@ -22,6 +22,7 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
+use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use serde_json::{Value, json};
@@ -392,6 +393,7 @@ impl Harness {
             ids: &mut self.ids,
             clock: &self.clock,
             cancel: &self.cancel,
+            subagents: None,
         };
         run_turn(request, &mut self.tail_notes, ports)
     }
@@ -413,6 +415,7 @@ impl Harness {
             ids: &mut self.ids,
             clock: &self.clock,
             cancel: &self.cancel,
+            subagents: None,
         };
         let outcome = run_turn_with_quiet_retry(request, &mut self.tail_notes, ports, &mut |ms| {
             waits.push(ms)
@@ -579,6 +582,7 @@ fn request(messages: Vec<Message>) -> TurnRequest {
         compaction: None,
         permission: None,
         context_base: None,
+        subagent: SubagentConfig::default(),
     }
 }
 
@@ -3865,6 +3869,7 @@ fn a_window_that_has_grown_is_sent_again_on_the_next_turn_without_giving_it_back
             ids: &mut h.ids,
             clock: &h.clock,
             cancel: &h.cancel,
+            subagents: None,
         };
         run_turn(&turn, &mut h.tail_notes, ports).expect("the turn runs");
     }
@@ -4074,4 +4079,102 @@ fn a_stopped_turn_is_not_retried() {
     let (_, waits) = harness.run_retrying(&remote_request("@openai/gpt-x", vec![user("hi")]));
 
     assert!(waits.is_empty());
+}
+
+/// The tools a turn offers natively, by name.
+fn offered(turn: &TurnRequest) -> Vec<String> {
+    let prepared = prepare_turn(
+        turn,
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+    prepared
+        .definitions
+        .iter()
+        .map(|definition| definition.function.name.clone())
+        .collect()
+}
+
+/// The tools a text-channel turn's prompt lists, by name.
+fn turn_prompt_tools(turn: &TurnRequest) -> Vec<String> {
+    let prepared = prepare_turn(
+        turn,
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+    turn.prompt_tools
+        .iter()
+        .filter(|tool| prepared.system.contains(&tool.usage))
+        .map(|tool| tool.name.clone())
+        .collect()
+}
+
+fn spawning_turn(config: SubagentConfig) -> TurnRequest {
+    let mut turn = native_request(vec![user("Look around.")]);
+    turn.tools = vec![
+        definition("read_file", &["path"]),
+        definition("run_subagent", &["task"]),
+    ];
+    turn.subagent = config;
+    turn
+}
+
+#[test]
+fn a_child_turn_is_never_offered_run_subagent() {
+    assert_eq!(
+        offered(&spawning_turn(SubagentConfig::default())),
+        ["read_file", "run_subagent"]
+    );
+    for config in [
+        SubagentConfig {
+            depth: 1,
+            ..SubagentConfig::default()
+        },
+        SubagentConfig {
+            read_only_tools: true,
+            ..SubagentConfig::default()
+        },
+    ] {
+        assert_eq!(offered(&spawning_turn(config)), ["read_file"]);
+    }
+    let mut text = request(vec![user("Look around.")]);
+    text.prompt_tools = ["read_file", "run_subagent"]
+        .map(|name| PromptTool {
+            name: name.to_string(),
+            group: "files".to_string(),
+            usage: format!("{name} usage line"),
+            required: Vec::new(),
+        })
+        .to_vec();
+    text.subagent.depth = 1;
+    assert_eq!(turn_prompt_tools(&text), ["read_file"]);
+}
+
+#[test]
+fn a_parent_is_offered_a_tier_only_when_a_tier_runs_another_model() {
+    let tier_of = |config: SubagentConfig| {
+        let prepared = prepare_turn(
+            &spawning_turn(config),
+            &mut TailNotes::default(),
+            &mut FakeRefs,
+            &mut FakeSkills::default(),
+        );
+        prepared.definitions[1].function.parameters["properties"]
+            .get("tier")
+            .cloned()
+    };
+    assert_eq!(tier_of(SubagentConfig::default()), None);
+    let mut config = SubagentConfig::default();
+    config.settings.tier_models.strong = Some("@cloud/big".to_string());
+    assert!(tier_of(config.clone()).is_some());
+    config.depth = 1;
+    let prepared = prepare_turn(
+        &spawning_turn(config),
+        &mut TailNotes::default(),
+        &mut FakeRefs,
+        &mut FakeSkills::default(),
+    );
+    assert_eq!(prepared.definitions.len(), 1);
 }

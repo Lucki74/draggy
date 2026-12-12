@@ -288,6 +288,7 @@ impl Runs {
             ids: &mut ids,
             clock: &clock,
             cancel: &context.cancel,
+            subagents: None,
         };
         let mut pause = |ms: u64| pause(ms, &context.cancel);
         run_turn_with_quiet_retry(request, &mut guard.notes, ports, &mut pause)

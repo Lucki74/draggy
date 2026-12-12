@@ -157,6 +157,8 @@ pub struct ToolRegistry {
     text: Box<dyn TextLookup>,
     allowed_groups: Option<Vec<String>>,
     allowed_tools: Option<Vec<String>>,
+    /// Only tools that change nothing run, as a subagent without `allow_edits` is given.
+    read_only: bool,
     last_failed: bool,
     /// Whether each call that ran failed, in call order, for a host that reads results later.
     outcomes: Option<Rc<RefCell<VecDeque<bool>>>>,
@@ -175,6 +177,7 @@ impl ToolRegistry {
             text: Box::new(EnglishText),
             allowed_groups: None,
             allowed_tools: None,
+            read_only: false,
             last_failed: false,
             outcomes: None,
         }
@@ -208,6 +211,12 @@ impl ToolRegistry {
         self
     }
 
+    /// Only read-only tools are offered or run; a write tool a model names anyway is not there.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     /// Pushes whether each call failed onto `queue`, in call order. A call a stop held back pushes nothing.
     pub fn with_outcome_queue(mut self, queue: Rc<RefCell<VecDeque<bool>>>) -> Self {
         self.outcomes = Some(queue);
@@ -225,7 +234,7 @@ impl ToolRegistry {
             .iter()
             .filter(|group| self.group_allowed(group.group()))
             .flat_map(|group| group.specs())
-            .filter(|spec| self.tool_allowed(spec.name()))
+            .filter(|spec| self.spec_allowed(spec))
             .collect()
     }
 
@@ -249,6 +258,11 @@ impl ToolRegistry {
             .is_none_or(|allowed| allowed.iter().any(|name| name == tool))
     }
 
+    /// Whether the turn's tool and read-only filters let `spec` through; the group filter is checked apart.
+    fn spec_allowed(&self, spec: &ToolSpec) -> bool {
+        self.tool_allowed(spec.name()) && (!self.read_only || spec.annotations.read_only)
+    }
+
     /// The group that holds `name` and its spec, filtered or not.
     fn find(&self, name: &str) -> Option<(usize, &ToolSpec)> {
         self.groups.iter().enumerate().find_map(|(at, group)| {
@@ -268,7 +282,7 @@ impl ToolRegistry {
             )));
         };
         // A tool outside what this turn was given is not there, however the model came to know its name.
-        if !self.group_allowed(self.groups[at].group()) || !self.tool_allowed(name) {
+        if !self.group_allowed(self.groups[at].group()) || !self.spec_allowed(spec) {
             return Err(ToolOutcome::ok(format!(
                 "TOOL RESULT ({name}): This tool is not available here."
             )));
@@ -440,7 +454,7 @@ impl ToolRuntime for ToolRegistry {
     fn annotations(&self, name: &str) -> ToolAnnotations {
         match self.find(name) {
             Some((at, spec))
-                if self.group_allowed(self.groups[at].group()) && self.tool_allowed(name) =>
+                if self.group_allowed(self.groups[at].group()) && self.spec_allowed(spec) =>
             {
                 spec.annotations
             }
@@ -454,9 +468,9 @@ impl ToolRuntime for ToolRegistry {
     }
 
     fn group(&self, name: &str) -> Option<&str> {
-        let (at, _) = self.find(name)?;
+        let (at, spec) = self.find(name)?;
         let group = self.groups[at].group();
-        (self.group_allowed(group) && self.tool_allowed(name)).then_some(group)
+        (self.group_allowed(group) && self.spec_allowed(spec)).then_some(group)
     }
 
     /// Stretches of calls a group can run on its own threads go out together; any other call runs alone, in order.
@@ -540,7 +554,90 @@ impl ToolRuntime for ToolRegistry {
 
 #[cfg(test)]
 mod tests {
+    use draggy_agent::task_manager::CancelSignal;
+    use draggy_agent::tool_channel::FunctionDefinition;
+    use serde_json::json;
+
     use super::*;
+
+    /// One tool that reads and one that writes; running either says which ran.
+    struct Pair(Vec<ToolSpec>);
+
+    impl Pair {
+        fn new() -> Self {
+            let spec = |name: &str, read_only: bool| ToolSpec {
+                definition: ToolDefinition {
+                    kind: "function".to_string(),
+                    function: FunctionDefinition {
+                        name: name.to_string(),
+                        description: String::new(),
+                        parameters: json!({"type": "object", "properties": {}, "required": []}),
+                    },
+                },
+                annotations: ToolAnnotations {
+                    read_only,
+                    ..ToolAnnotations::default()
+                },
+            };
+            Self(vec![spec("read_it", true), spec("write_it", false)])
+        }
+    }
+
+    impl ToolGroup for Pair {
+        fn group(&self) -> &'static str {
+            "files"
+        }
+
+        fn specs(&self) -> &[ToolSpec] {
+            &self.0
+        }
+
+        fn run(
+            &mut self,
+            name: &str,
+            _: &Value,
+            _: &mut ToolContext<'_>,
+            _: &dyn TextLookup,
+        ) -> String {
+            format!("ran {name}")
+        }
+    }
+
+    fn call(registry: &mut ToolRegistry, name: &str) -> String {
+        let mut steps = Vec::new();
+        let mut ids = LocalIds(0);
+        let cancel = CancelSignal::new();
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        registry.run(name, &json!({}), &mut ctx)
+    }
+
+    #[test]
+    fn a_read_only_registry_offers_and_runs_read_only_tools_only() {
+        let mut open = ToolRegistry::new().with_group(Pair::new());
+        let names: Vec<&str> = open.specs().into_iter().map(ToolSpec::name).collect();
+        assert_eq!(names, ["read_it", "write_it"]);
+        assert_eq!(call(&mut open, "write_it"), "ran write_it");
+
+        let mut held = ToolRegistry::new()
+            .with_group(Pair::new())
+            .with_read_only(true);
+        let names: Vec<&str> = held.specs().into_iter().map(ToolSpec::name).collect();
+        assert_eq!(names, ["read_it"]);
+        assert_eq!(call(&mut held, "read_it"), "ran read_it");
+        // A write tool a model names anyway never runs.
+        assert_eq!(
+            call(&mut held, "write_it"),
+            "TOOL RESULT (write_it): This tool is not available here."
+        );
+        assert_eq!(held.group("write_it"), None);
+        assert!(!held.annotations("write_it").read_only && held.annotations("read_it").read_only);
+    }
 
     #[test]
     fn failures_read_like_the_reference_pattern() {

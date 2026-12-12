@@ -19,6 +19,7 @@ use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
 use draggy_agent::skills::{InstalledSkill, Surface};
+use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::commands::CommandsGroup;
 use draggy_agent_tools::documents::DocumentsGroup;
@@ -638,6 +639,7 @@ impl Session {
                 ids: &mut Counter::default(),
                 clock: &clock,
                 cancel: &halt.cancel,
+                subagents: None,
             },
         );
         summarize(result, halt, &sink)
@@ -824,6 +826,7 @@ fn turn_request(
             host_commands: !in_vm,
         }),
         context_base: None,
+        subagent: SubagentConfig::default(),
     }
 }
 

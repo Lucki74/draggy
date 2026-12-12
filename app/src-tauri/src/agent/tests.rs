@@ -11,6 +11,7 @@ use draggy_agent::effort::Effort;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
 use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::plan::PlanGroup;
@@ -254,6 +255,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             host_commands: false,
         }),
         context_base: None,
+        subagent: SubagentConfig::default(),
     }
 }
 

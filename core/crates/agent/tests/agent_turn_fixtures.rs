@@ -1,6 +1,6 @@
 //! Whole-turn golden fixtures: `run_turn` driven by the scripted model, tools and host each case in
 //! `shared/fixtures/agentturn` describes. `app/src/__tests__/fixtures/agentTurn.test.ts` runs the same JSON through
-//! `runAgentTurn`, so both loops must agree.
+//! `runAgentTurn`, so both loops must agree. A file marked `rustOnly` scripts child turns the TypeScript driver cannot.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
-    Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, IdSource, MessageRefs,
-    ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports, RepairRequest,
+    Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics, IdSource,
+    MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports, RepairRequest,
     StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent,
     TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
 };
@@ -20,6 +20,10 @@ use draggy_agent::prompts::{
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::subagent::{
+    ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentHost, SubagentInbox,
+    SubagentUpdate, run_child_loop,
+};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use serde_json::{Map, Value, json};
@@ -54,6 +58,8 @@ struct EventLog {
     tool_runs: Vec<Value>,
     approvals: Vec<Value>,
     grants: Vec<Value>,
+    /// The status each subagent card last showed, so only a change is logged.
+    subagent_status: BTreeMap<String, String>,
 }
 
 type Log = Rc<RefCell<EventLog>>;
@@ -237,12 +243,35 @@ fn request_shape(request: &ChatRequest, window_details: bool) -> Value {
     shape
 }
 
+/// The inbox of the child running now. A pass with `sendToChild` delivers its messages as it is served.
+#[derive(Default)]
+struct Mail {
+    inbox: SubagentInbox,
+    child: Option<String>,
+}
+
+type SharedMail = Rc<RefCell<Mail>>;
+
 struct FakeModel {
     passes: VecDeque<Value>,
     repairs: VecDeque<String>,
     requests: Vec<Value>,
     cancel: CancelSignal,
     window_details: bool,
+    mail: SharedMail,
+}
+
+/// One script of passes for the parent and every child, served in the order the requests come.
+struct SharedModel(Rc<RefCell<FakeModel>>);
+
+impl ModelClient for SharedModel {
+    fn stream(&mut self, request: ChatRequest) -> Result<ChunkStream, TurnError> {
+        self.0.borrow_mut().stream(request)
+    }
+
+    fn repair(&mut self, request: RepairRequest) -> Option<String> {
+        self.0.borrow_mut().repair(request)
+    }
 }
 
 impl ModelClient for FakeModel {
@@ -260,6 +289,12 @@ impl ModelClient for FakeModel {
             ));
         }
         self.passes.pop_front();
+        let mut mail = self.mail.borrow_mut();
+        let Mail { inbox, child } = &mut *mail;
+        for note in strings(&pass["sendToChild"]) {
+            let child = child.as_deref().expect("a pass sends to a running child");
+            inbox.push(child, &note);
+        }
         if let Some(body) = pass["overflow"].as_str() {
             return Err(TurnError::Model(body.to_string()));
         }
@@ -484,7 +519,40 @@ struct FakeTools {
     log: Log,
 }
 
-impl ToolRuntime for FakeTools {
+/// The fixture's tools as one turn sees them: all of them for the parent, a child's groups for a child.
+struct SharedTools {
+    inner: Rc<RefCell<FakeTools>>,
+    visible: Option<Vec<String>>,
+}
+
+impl SharedTools {
+    fn shows(&self, name: &str) -> bool {
+        self.visible
+            .as_ref()
+            .is_none_or(|visible| visible.iter().any(|shown| shown == name))
+    }
+}
+
+impl ToolRuntime for SharedTools {
+    fn annotations(&self, name: &str) -> ToolAnnotations {
+        if !self.shows(name) {
+            return ToolAnnotations::default();
+        }
+        self.inner.borrow().annotations(name)
+    }
+
+    fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
+        let mut tools = self.inner.borrow_mut();
+        // The registry's words for a tool outside the turn's groups or its read-only filter.
+        if tools.tools.contains_key(name) && !self.shows(name) {
+            return format!("TOOL RESULT ({name}): This tool is not available here.");
+        }
+        let listed = self.visible.clone().unwrap_or_else(|| tools.names.clone());
+        tools.run_listed(name, args, ctx, &listed)
+    }
+}
+
+impl FakeTools {
     fn annotations(&self, name: &str) -> ToolAnnotations {
         self.tools
             .get(name)
@@ -492,12 +560,18 @@ impl ToolRuntime for FakeTools {
             .unwrap_or_default()
     }
 
-    fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
+    fn run_listed(
+        &mut self,
+        name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        listed: &[String],
+    ) -> String {
         let Some(tool) = self.tools.get_mut(name) else {
             // The registry's words, so the model reads the same refusal on both sides.
             return format!(
                 "TOOL ERROR: There is no tool called \"{name}\". Available tools: {}.",
-                self.names.join(", ")
+                listed.join(", ")
             );
         };
         let mut log = self.log.borrow_mut();
@@ -513,9 +587,17 @@ impl ToolRuntime for FakeTools {
     }
 }
 
-struct FakeHost {
+/// The user's answers and the budget's, shared by the parent turn and every child turn.
+struct HostState {
     can_ask: bool,
     answers: VecDeque<ApprovalAnswer>,
+    check_budget: VecDeque<Option<String>>,
+    pass_budget: VecDeque<Option<String>>,
+}
+
+#[derive(Clone)]
+struct FakeHost {
+    state: Rc<RefCell<HostState>>,
     log: Log,
 }
 
@@ -525,7 +607,24 @@ impl TurnHost for FakeHost {
     }
 
     fn can_ask(&self) -> bool {
-        self.can_ask
+        self.state.borrow().can_ask
+    }
+
+    fn check_budget(&mut self, _model: &str) -> Option<String> {
+        self.state.borrow_mut().check_budget.pop_front().flatten()
+    }
+
+    fn pass_budget(&mut self, _model: &str, _spent: &[GenerationMetrics]) -> Option<String> {
+        self.state.borrow_mut().pass_budget.pop_front().flatten()
+    }
+
+    fn on_child_metrics(&mut self, metrics: &GenerationMetrics) {
+        self.log.borrow_mut().events.push(json!({
+            "type": "childMetrics",
+            "model": metrics.model,
+            "promptTokens": count(metrics.prompt_tokens),
+            "responseTokens": count(metrics.response_tokens),
+        }));
     }
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
@@ -540,7 +639,9 @@ impl TurnHost for FakeHost {
             "reason": request.reason,
         }));
         Some(
-            self.answers
+            self.state
+                .borrow_mut()
+                .answers
                 .pop_front()
                 .unwrap_or_else(|| panic!("the fixture has no approval answer left")),
         )
@@ -597,9 +698,212 @@ impl TurnObserver for FakeObserver {
                     "promptTokens": count(metrics.prompt_tokens),
                     "responseTokens": count(metrics.response_tokens),
                 })),
-                TurnEvent::Steps(_) | TurnEvent::Live(_) => {}
+                TurnEvent::Steps(steps) => {
+                    for (id, state) in steps
+                        .iter()
+                        .filter_map(|step| Some((step.id.clone()?, step.subagent()?)))
+                    {
+                        let status = state.status.name().to_string();
+                        if log.subagent_status.get(&id) != Some(&status) {
+                            log.events
+                                .push(json!({"type": "subagent", "status": status}));
+                            log.subagent_status.insert(id, status);
+                        }
+                    }
+                }
+                TurnEvent::Live(_) => {}
             }
         }
+    }
+}
+
+/// A child turn's host: the parent's answers and budget, and this child's inbox for notes sent while it runs.
+struct ChildHost {
+    parent: FakeHost,
+    mail: SharedMail,
+    step_id: String,
+}
+
+impl TurnHost for ChildHost {
+    fn text(&self, key: &str) -> String {
+        key.to_string()
+    }
+
+    fn can_ask(&self) -> bool {
+        self.parent.can_ask()
+    }
+
+    fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
+        self.parent.request_approval(request)
+    }
+
+    fn on_grant(&mut self, grant: &Grant) {
+        self.parent.on_grant(grant);
+    }
+
+    fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
+        None
+    }
+
+    fn on_plan(&mut self, _items: &[PlanItem]) {}
+
+    fn take_steering(&mut self) -> Vec<String> {
+        self.mail.borrow_mut().inbox.take(&self.step_id).0
+    }
+
+    fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        self.parent.pass_budget(model, spent)
+    }
+}
+
+/// Hands a child turn's steps on to the parent's card.
+struct ChildObserver<'a> {
+    on_steps: &'a mut dyn FnMut(&[SearchStep]),
+}
+
+impl TurnObserver for ChildObserver<'_> {
+    fn on_events(&mut self, events: &[TurnEvent]) {
+        for event in events {
+            if let TurnEvent::Steps(steps) = event {
+                (self.on_steps)(steps);
+            }
+        }
+    }
+}
+
+/// Runs each child in process, on the same scripted model, tools and answers as its parent.
+struct FixtureSubagents<'a> {
+    input: &'a Value,
+    model: Rc<RefCell<FakeModel>>,
+    tools: Rc<RefCell<FakeTools>>,
+    host: FakeHost,
+    mail: SharedMail,
+}
+
+impl SubagentHost for FixtureSubagents<'_> {
+    fn run(
+        &mut self,
+        spec: ChildRunSpec,
+        on_update: &mut dyn FnMut(SubagentUpdate),
+    ) -> ChildRunResult {
+        self.host.log.borrow_mut().events.push(json!({
+            "type": "childRun",
+            "model": spec.model,
+            "groups": spec.groups,
+            "readOnlyTools": spec.read_only_tools,
+            "slots": spec.slots,
+            "loopLimit": spec.loop_limit,
+        }));
+        {
+            let mut mail = self.mail.borrow_mut();
+            mail.inbox.open(&spec.step_id);
+            mail.child = Some(spec.step_id.clone());
+        }
+        let mut turns = FixtureChildTurns {
+            owner: self,
+            ids: 0,
+        };
+        let result = run_child_loop(&spec, &mut turns, on_update);
+        let mut mail = self.mail.borrow_mut();
+        mail.inbox.close(&spec.step_id);
+        mail.child = None;
+        result
+    }
+}
+
+struct FixtureChildTurns<'a, 'b> {
+    owner: &'a FixtureSubagents<'b>,
+    ids: u32,
+}
+
+impl FixtureChildTurns<'_, '_> {
+    /// The fixture tools in the child's groups, read-only ones only unless it may edit.
+    fn visible(&self, spec: &ChildRunSpec) -> Vec<String> {
+        let tools = self.owner.input["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        tools
+            .iter()
+            .filter(|tool| {
+                spec.groups
+                    .contains(&tool["group"].as_str().unwrap_or("files").to_string())
+            })
+            .filter(|tool| !spec.read_only_tools || flag(&tool["annotations"], "readOnly"))
+            .map(|tool| text(tool, "name"))
+            .collect()
+    }
+}
+
+impl ChildTurns for FixtureChildTurns<'_, '_> {
+    fn run_turn(
+        &mut self,
+        turn: ChildTurn<'_>,
+        on_steps: &mut dyn FnMut(&[SearchStep]),
+    ) -> Result<AgentResult, TurnError> {
+        let spec = turn.spec;
+        let visible = self.visible(spec);
+        let mut request = turn_request(self.owner.input);
+        request.profile.model = spec.model.clone();
+        request.profile.loop_limit = Some(spec.loop_limit);
+        request
+            .tools
+            .retain(|tool| visible.contains(&tool.function.name));
+        request
+            .prompt_tools
+            .retain(|tool| visible.contains(&tool.name));
+        request.messages = turn.conversation.to_vec();
+        request.seed = None;
+        request.is_continuation = false;
+        request.permission = Some(spec.permission.clone());
+        request.subagent = spec.child_config();
+        let mut engine = FakeEngine::of(self.owner.input, request.profile.fixed_context);
+        let mut tools = SharedTools {
+            inner: self.owner.tools.clone(),
+            visible: Some(visible),
+        };
+        let mut host = ChildHost {
+            parent: self.owner.host.clone(),
+            mail: self.owner.mail.clone(),
+            step_id: spec.step_id.clone(),
+        };
+        let mut observer = ChildObserver { on_steps };
+        let clock = StepClock(Cell::new(1_000.0));
+        run_turn(
+            &request,
+            &mut TailNotes::default(),
+            Ports {
+                model: &mut SharedModel(self.owner.model.clone()),
+                engine: &mut engine,
+                skills: &mut NoSkills,
+                tools: &mut tools,
+                host: &mut host,
+                observer: &mut observer,
+                refs: &mut Refs,
+                ids: &mut Ids::default(),
+                clock: &clock,
+                cancel: &spec.cancel,
+                subagents: None,
+            },
+        )
+    }
+
+    fn take_messages(&mut self) -> Vec<String> {
+        let step_id = self.owner.mail.borrow().child.clone().unwrap_or_default();
+        self.owner.mail.borrow_mut().inbox.take(&step_id).0
+    }
+
+    fn check_budget(&mut self, model: &str) -> Option<String> {
+        self.owner.host.clone().check_budget(model)
+    }
+
+    fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        self.owner.host.clone().pass_budget(model, spent)
+    }
+
+    fn next_id(&mut self) -> String {
+        self.ids += 1;
+        format!("c{}", self.ids)
     }
 }
 
@@ -628,6 +932,23 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
+    }
+    if let Some(state) = step.subagent() {
+        let mut card = json!({
+            "task": state.task,
+            "label": state.label,
+            "status": state.status,
+            "readOnly": state.read_only,
+            "toolCount": state.tool_count,
+            "steps": state.steps.iter().map(step_shape).collect::<Vec<_>>(),
+        });
+        if let Some(summary) = state.summary {
+            card["summary"] = json!(summary);
+        }
+        if let Some(reply) = state.reply {
+            card["reply"] = json!(reply);
+        }
+        shape.insert("subagent".into(), card);
     }
     Value::Object(shape)
 }
@@ -780,6 +1101,7 @@ fn turn_request(input: &Value) -> TurnRequest {
         compaction: None,
         permission: permission_of(&input["permission"]),
         context_base: None,
+        subagent: serde_json::from_value(input["subagent"].clone()).unwrap_or_default(),
     }
 }
 
@@ -801,6 +1123,9 @@ fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> V
         shape["toolResults"] = json!(result.tool_results);
         shape["outOfContextInfo"] = json!(result.out_of_context_info);
     }
+    if let Some(stop) = &result.budget_stop {
+        shape["budgetStop"] = json!(stop);
+    }
     shape
 }
 
@@ -809,7 +1134,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     let request = turn_request(input);
     let log: Log = Rc::default();
     let cancel = CancelSignal::new();
-    let mut model = FakeModel {
+    let mail = SharedMail::default();
+    let model = Rc::new(RefCell::new(FakeModel {
         passes: input["passes"]
             .as_array()
             .cloned()
@@ -819,10 +1145,11 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         requests: Vec::new(),
         cancel: cancel.clone(),
         window_details: flag(input, "windowDetails"),
-    };
+        mail: mail.clone(),
+    }));
     let mut engine = FakeEngine::of(input, request.profile.fixed_context);
     let fixture_tools = input["tools"].as_array().cloned().unwrap_or_default();
-    let mut tools = FakeTools {
+    let tools = Rc::new(RefCell::new(FakeTools {
         names: fixture_tools
             .iter()
             .map(|tool| text(tool, "name"))
@@ -841,15 +1168,39 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             })
             .collect(),
         log: log.clone(),
+    }));
+    let budget = |key: &str| -> VecDeque<Option<String>> {
+        input[key]
+            .as_array()
+            .map(|answers| {
+                answers
+                    .iter()
+                    .map(|answer| answer.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     let mut host = FakeHost {
-        can_ask: input["permission"]["canAsk"].as_bool().unwrap_or(true),
-        answers: strings(&input["approvals"])
-            .iter()
-            .map(|answer| serde_json::from_value(json!(answer)).expect("a known answer"))
-            .collect(),
+        state: Rc::new(RefCell::new(HostState {
+            can_ask: input["permission"]["canAsk"].as_bool().unwrap_or(true),
+            answers: strings(&input["approvals"])
+                .iter()
+                .map(|answer| serde_json::from_value(json!(answer)).expect("a known answer"))
+                .collect(),
+            check_budget: budget("checkBudget"),
+            pass_budget: budget("passBudget"),
+        })),
         log: log.clone(),
     };
+    let mut subagents = FixtureSubagents {
+        input,
+        model: model.clone(),
+        tools: tools.clone(),
+        host: host.clone(),
+        mail,
+    };
+    // A case runs children only when it sets them up; `hosted: false` leaves the host out.
+    let hosted = input["subagent"].is_object() && input["subagent"]["hosted"] != false;
     let mut observer = FakeObserver { log: log.clone() };
     if flag(input, "abortBeforeStart") {
         cancel.abort();
@@ -859,31 +1210,36 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         &request,
         &mut TailNotes::default(),
         Ports {
-            model: &mut model,
+            model: &mut SharedModel(model.clone()),
             engine: &mut engine,
             skills: &mut NoSkills,
-            tools: &mut tools,
+            tools: &mut SharedTools {
+                inner: tools,
+                visible: None,
+            },
             host: &mut host,
             observer: &mut observer,
             refs: &mut Refs,
             ids: &mut Ids::default(),
             clock: &clock,
             cancel: &cancel,
+            subagents: hosted.then_some(&mut subagents as &mut dyn SubagentHost),
         },
     );
     let log = log.borrow();
+    let requests = std::mem::take(&mut model.borrow_mut().requests);
     match outcome {
         Ok(result) => (
             json!({
                 "outcome": "ok",
-                "requests": model.requests,
+                "requests": requests,
                 "result": result_shape(&result, &log, flag(input, "windowDetails")),
                 "events": log.events,
             }),
             None,
         ),
         Err(error) => (
-            json!({"outcome": "error", "requests": model.requests, "events": log.events}),
+            json!({"outcome": "error", "requests": requests, "events": log.events}),
             Some(error.to_string()),
         ),
     }
