@@ -21,6 +21,8 @@ struct Editor {
     next: u64,
     /// Every message the agent sent, in order.
     seen: Vec<Value>,
+    /// Keeps the default empty data folder alive until the child exits.
+    _data: Option<tempfile::TempDir>,
 }
 
 impl Editor {
@@ -37,27 +39,43 @@ impl Editor {
     }
 
     fn with_env(provider: &MockProvider, dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> Self {
-        let args: Vec<String> = [
-            "acp",
+        let flags = [
             "-p",
             "custom",
             "--base-url",
             provider.url(),
             "-m",
             "mock-model",
-        ]
-        .iter()
-        .chain(extra)
-        .map(|arg| (*arg).to_owned())
-        .collect();
-        let env = env
+        ];
+        let args: Vec<&str> = flags.iter().chain(extra).copied().collect();
+        Self::bare(dir, &args, env)
+    }
+
+    /// `draggy acp` with only these flags, so the provider and the model come from the app's data folder.
+    fn bare(dir: &Path, flags: &[&str], env: &[(&str, &str)]) -> Self {
+        let args: Vec<String> = ["acp"]
             .iter()
-            .map(|(name, value)| ((*name).into(), (*value).into()));
+            .chain(flags)
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        let sets_data = env
+            .iter()
+            .any(|(name, _)| *name == "APPDATA" || *name == "XDG_DATA_HOME");
+        let default_data = (!sets_data).then(|| tempfile::tempdir().expect("temp data dir"));
+        let extra: Vec<(std::ffi::OsString, std::ffi::OsString)> = default_data
+            .as_ref()
+            .map(|temp| ("APPDATA".into(), temp.path().as_os_str().to_os_string()))
+            .into_iter()
+            .chain(
+                env.iter()
+                    .map(|(name, value)| ((*name).into(), (*value).into())),
+            )
+            .collect();
         let mut child = spawn_task_blocking(
             Path::new(env!("CARGO_BIN_EXE_draggy")),
             &args,
             dir,
-            std::env::vars_os().chain(env),
+            std::env::vars_os().chain(extra),
         )
         .expect("start draggy acp");
         let stdin = child.stdin.take();
@@ -76,6 +94,7 @@ impl Editor {
             lines,
             next: 0,
             seen: Vec::new(),
+            _data: default_data,
         }
     }
 
@@ -646,8 +665,7 @@ fn a_command_titled_by_a_path_beside_it_shows_the_command() {
     assert_eq!(editor.finish(), Some(0));
 }
 
-/// The output of each command the agent ran in a prompt, in order.
-#[cfg(not(windows))]
+/// The output of each tool call the agent ran in a prompt, in order.
 fn outputs(editor: &Editor) -> Vec<String> {
     editor
         .updates("tool_call_update")
@@ -859,7 +877,7 @@ fn install_from(files: &str, launcher: &str, data: &Path) {
 }
 
 /// Sets the sandbox up from local copies of the pinned files, then runs one command per mode: the editor allows it in
-/// ask mode, yolo runs it without asking, and both run it in the VM. Runs only when the VM variables are set.
+/// ask mode, turbo and yolo run it without asking, and all run it in the VM. Runs only when the VM variables are set.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn once_installed_commands_run_in_the_vm_in_every_mode() {
@@ -911,7 +929,7 @@ fn once_installed_commands_run_in_the_vm_in_every_mode() {
         (output, system)
     };
 
-    for mode in ["ask", "yolo"] {
+    for mode in ["ask", "turbo", "yolo"] {
         let (output, system) = run(mode);
         assert!(output.contains("Debian GNU/Linux"), "{mode}: {output}");
         assert!(output.contains("remember the milk"), "{mode}: {output}");
@@ -1003,6 +1021,294 @@ fn parallel_read_only_calls_report_each_result_under_its_own_call_id() {
             .unwrap_or_default()
             .contains("beta-body"),
         "{results:?}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// The variables that would pick a provider or a model, blanked so the app's data folder decides.
+const NO_CHOICE: [(&str, &str); 3] = [
+    ("DRAGGY_MODEL", ""),
+    ("DRAGGY_API_KEY", ""),
+    ("OPENAI_API_KEY", ""),
+];
+
+/// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
+fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
+    use draggy_storage::secrets::{SecretStore, WindowsVault, load_or_create_key};
+    let secret = match load_or_create_key(folder) {
+        Ok(secret) => secret,
+        Err(error) => {
+            eprintln!("skipped: the keystore needs this machine's id: {error}");
+            return false;
+        }
+    };
+    let fields = json!({"apiKey": key})
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    SecretStore::new(folder, WindowsVault::new(secret)).set(owner, &fields)
+}
+
+fn save_value(folder: &Path, key: &str, value: &Value) {
+    draggy_storage::Storage::open(folder)
+        .expect("storage")
+        .set_value(key, &value.to_string())
+        .expect("saved");
+}
+
+/// Without a provider flag the session talks to the running app's local API, with its saved key, and picks a model
+/// it lists, never the app's own agent.
+#[test]
+fn without_a_provider_the_running_apps_local_api_answers() {
+    let models = json!({"object": "list", "data": [
+        {"id": "draggy-agent", "object": "model", "owned_by": "draggy"},
+        {"id": "gpt-x", "object": "model", "owned_by": "openai"},
+        {"id": "qwen", "object": "model", "owned_by": "local"},
+    ]});
+    let provider = MockProvider::start(vec![
+        Reply::status(200, &models.to_string()),
+        Reply::text("Hello from the app."),
+    ]);
+    let port = provider
+        .url()
+        .rsplit(':')
+        .next()
+        .and_then(|rest| rest.split('/').next())
+        .expect("port");
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    if !save_key(&folder, "__draggy_api_server", "local-key") {
+        return;
+    }
+    let port: u16 = port.parse().expect("a port");
+    save_value(
+        &folder,
+        "apiServer",
+        &json!({"enabled": true, "port": port}),
+    );
+    let dir = project();
+    let appdata = data.path().to_str().expect("utf-8");
+    let env: Vec<(&str, &str)> = NO_CHOICE
+        .iter()
+        .copied()
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
+        .collect();
+    let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &env);
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Hi");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let text: String = editor
+        .updates("agent_message_chunk")
+        .iter()
+        .filter_map(|update| update["content"]["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(text.contains("Hello from the app."), "{text}");
+    let heads: Vec<String> = provider
+        .heads()
+        .iter()
+        .map(|head| head.to_lowercase())
+        .collect();
+    assert!(heads[0].starts_with("get /v1/models "), "{heads:?}");
+    for head in &heads {
+        assert!(head.contains("authorization: bearer local-key"), "{head}");
+    }
+    assert_eq!(provider.requests()[1]["model"], "qwen");
+    assert_eq!(editor.finish(), Some(0));
+    assert!(!folder.join("acp.json").exists());
+}
+
+/// A provider added in the app brings its address, headers and saved key, with no variable set.
+#[test]
+fn a_provider_added_in_the_app_is_reached_with_its_saved_key() {
+    let provider = MockProvider::start(vec![Reply::text("Done.")]);
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    std::fs::create_dir(&folder).expect("data folder");
+    if !save_key(&folder, "provider:openai", "sk-saved") {
+        return;
+    }
+    save_value(
+        &folder,
+        "providers",
+        &json!({"instances": [{
+            "id": "openai", "type": "openai", "label": "OpenAI", "enabled": true,
+            "baseUrl": provider.url(), "headers": {"X-Team": "a"},
+        }]}),
+    );
+    let dir = project();
+    let appdata = data.path().to_str().expect("utf-8");
+    let env: Vec<(&str, &str)> = NO_CHOICE
+        .iter()
+        .copied()
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
+        .collect();
+    let mut editor = Editor::bare(
+        dir.path(),
+        &["-p", "openai", "-m", "mock-model", "--tools", "read_file"],
+        &env,
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Hi");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    let head = provider.heads()[0].to_lowercase();
+    assert!(head.contains("authorization: bearer sk-saved"), "{head}");
+    assert!(head.contains("x-team: a"), "{head}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// With neither a provider nor the app, session/new says how to start one, and nothing is written to the data folder.
+#[test]
+fn without_a_provider_or_the_app_the_session_says_what_to_do() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let appdata = data.path().to_str().expect("utf-8");
+    let env: Vec<(&str, &str)> = NO_CHOICE
+        .iter()
+        .copied()
+        .chain([
+            ("APPDATA", appdata),
+            ("HTTP_PROXY", "http://127.0.0.1:1"),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ])
+        .collect();
+    let mut editor = Editor::bare(dir.path(), &["--tools", "read_file"], &env);
+    editor.init(false);
+    let answer = editor.call("session/new", json!({"cwd": dir.path(), "mcpServers": []}));
+    let message = answer["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        message.contains("The Draggy app is not running"),
+        "{answer}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+    assert!(!data.path().join("Draggy").join("draggy.db").exists());
+    assert!(!data.path().join("Draggy").join("secrets.bin").exists());
+}
+
+/// The editor sees every mode, starts in `--mode`, and a switch holds from the next prompt: turbo writes without a
+/// question, plan refuses without one.
+#[test]
+fn the_editor_switches_modes_and_the_next_prompt_follows() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "turbo.txt", "content": "x\n"})),
+        Reply::text("Done."),
+        Reply::tool_call("write_file", json!({"path": "plan.txt", "content": "x\n"})),
+        Reply::text("Understood."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let answer = editor.call("session/new", json!({"cwd": dir.path(), "mcpServers": []}));
+    let session = answer["result"]["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let modes = &answer["result"]["modes"];
+    assert_eq!(modes["currentModeId"], "ask", "{answer}");
+    let ids: Vec<&str> = modes["availableModes"]
+        .as_array()
+        .expect("modes")
+        .iter()
+        .filter_map(|mode| mode["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["plan", "ask", "accept-edits", "turbo", "yolo"]);
+
+    let switched = editor.call(
+        "session/set_mode",
+        json!({"sessionId": session, "modeId": "turbo"}),
+    );
+    assert_eq!(switched["result"], json!({}), "{switched}");
+    let told = editor.updates("current_mode_update");
+    assert_eq!(
+        told.last().map(|update| update["currentModeId"].clone()),
+        Some(json!("turbo"))
+    );
+    let prompt = editor.prompt(&session, "Write it");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(dir.path().join("turbo.txt").exists());
+
+    let bogus = editor.call(
+        "session/set_mode",
+        json!({"sessionId": session, "modeId": "auto"}),
+    );
+    assert_eq!(bogus["error"]["code"], -32602, "{bogus}");
+    let unknown = editor.call(
+        "session/set_mode",
+        json!({"sessionId": "sess_9", "modeId": "plan"}),
+    );
+    assert_eq!(unknown["error"]["code"], -32002, "{unknown}");
+
+    editor.call(
+        "session/set_mode",
+        json!({"sessionId": session, "modeId": "plan"}),
+    );
+    let prompt = editor.prompt(&session, "Write it");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(!dir.path().join("plan.txt").exists());
+    assert!(
+        outputs(&editor)
+            .last()
+            .is_some_and(|output| output.contains("plan mode"))
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Turbo without the sandbox: edits in the folder run unasked, while each command and each path outside the folder
+/// still asks.
+#[cfg(not(windows))]
+#[test]
+fn turbo_without_the_sandbox_asks_for_commands_and_paths_outside_the_folder() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "write_file",
+            json!({"path": "inside.txt", "content": "x\n"}),
+        ),
+        Reply::tool_call("run_command", json!({"command": "echo turbo-ran"})),
+        Reply::tool_call(
+            "write_file",
+            json!({"path": "../outside.txt", "content": "x\n"}),
+        ),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "write_file,run_command", "--mode", "turbo"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Go");
+    let command = editor.until(is_request("session/request_permission"));
+    assert_eq!(kinds(&command), ["allow_once", "reject_once"]);
+    editor.answer(&command, select("allow_once"));
+    let outside = editor.until(is_request("session/request_permission"));
+    editor.answer(&outside, select("reject_once"));
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(dir.path().join("inside.txt").exists());
+    assert!(outputs(&editor)[1].contains("turbo-ran"));
+    assert!(
+        !dir.path()
+            .parent()
+            .expect("parent")
+            .join("outside.txt")
+            .exists()
     );
     assert_eq!(editor.finish(), Some(0));
 }

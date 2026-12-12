@@ -15,16 +15,16 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
-use draggy_agent::permissions::Grant;
+use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::Options;
 use crate::host::{Asker, STOP_POLL};
 use crate::session::{self, Halt, Outside, Refused, Session};
 use crate::stream::{Event, Outcome, Report, Sink, printable};
 use crate::tools::{EditorFiles, Tool};
+use crate::{MODES, Options, mode_id, mode_of};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -119,7 +119,8 @@ struct FileAccess {
     write: bool,
 }
 
-/// One session: its setup, the conversation so far, the grants its "always" answers made, and the running prompt.
+/// One session: its setup, the conversation so far, its mode, the grants its "always" answers made, and the running
+/// prompt.
 struct Slot {
     id: String,
     session: Session,
@@ -128,9 +129,10 @@ struct Slot {
     calls: AtomicU64,
 }
 
-#[derive(Default)]
 struct State {
     history: Vec<Message>,
+    /// Starts as `--mode`; the editor changes it with `session/set_mode`, from the next prompt on.
+    mode: PermissionMode,
     grants: Vec<Grant>,
     running: Option<Arc<Halt>>,
 }
@@ -249,6 +251,7 @@ impl Server<'_> {
                 "Send initialize before anything else.".to_owned(),
             )),
             "session/new" => self.new_session(params),
+            "session/set_mode" => self.set_mode(params),
             "session/prompt" => return self.prompt(id, params),
             _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
         };
@@ -322,11 +325,45 @@ impl Server<'_> {
             Arc::new(Slot {
                 id: id.clone(),
                 session,
-                state: Mutex::new(State::default()),
+                state: Mutex::new(State {
+                    history: Vec::new(),
+                    mode: self.options.mode,
+                    grants: Vec::new(),
+                    running: None,
+                }),
                 calls: AtomicU64::new(0),
             }),
         );
-        Ok(json!({"sessionId": id}))
+        let available: Vec<Value> = MODES
+            .iter()
+            .map(|(id, _, name, description)| {
+                json!({"id": id, "name": name, "description": description})
+            })
+            .collect();
+        Ok(json!({
+            "sessionId": id,
+            "modes": {"currentModeId": mode_id(self.options.mode), "availableModes": available},
+        }))
+    }
+
+    /// Switches the session's mode for its next prompts, and tells the editor, as the spec has the agent do.
+    fn set_mode(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let slot = self.slot(params)?;
+        let wanted = params["modeId"].as_str().unwrap_or_default();
+        let mode =
+            mode_of(wanted).map_err(|_| (INVALID_PARAMS, format!("Unknown mode `{wanted}`.")))?;
+        slot.state
+            .lock()
+            .map_err(|_| (INTERNAL_ERROR, "poisoned".to_owned()))?
+            .mode = mode;
+        let _ = self.peer.notify(
+            "session/update",
+            json!({"sessionId": slot.id, "update": {
+                "sessionUpdate": "current_mode_update",
+                "currentModeId": mode_id(mode),
+            }}),
+        );
+        Ok(json!({}))
     }
 
     fn slot(&self, params: &Value) -> Result<Arc<Slot>, (i64, String)> {
@@ -452,9 +489,9 @@ fn run_prompt(
     halt: &Halt,
     limit: Duration,
 ) -> Result<&'static str, String> {
-    let (history, grants) = match slot.state.lock() {
-        Ok(state) => (state.history.clone(), state.grants.clone()),
-        Err(_) => (Vec::new(), Vec::new()),
+    let (history, mode, grants) = {
+        let state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+        (state.history.clone(), state.mode, state.grants.clone())
     };
     let current = Rc::new(Current::default());
     let editor = Editor {
@@ -481,7 +518,9 @@ fn run_prompt(
     };
     // What opening the session printed, such as where commands run; stderr alone may never reach the user.
     let _ = send_notices(peer, slot);
-    let summary = slot.session.prompt(&history, text, grants, outside, halt);
+    let summary = slot
+        .session
+        .prompt(&history, text, mode, grants, outside, halt);
     if let Ok(mut state) = slot.state.lock() {
         state.running = None;
         if summary.stop_reason != Outcome::Failed {

@@ -27,7 +27,7 @@ pub struct ToolAnnotations {
     pub sandboxed: bool,
     /// Runs a command on the user's computer, which can do anything the user can.
     pub executes: bool,
-    /// Runs outside the sandbox. Never allowed without a question, whatever the mode but auto.
+    /// Reaches past the project sandbox. Never allowed without a question, whatever the mode but YOLO.
     pub outside_sandbox: bool,
     /// The flags come from an outside MCP server, so its read-only claim never skips a question on its own.
     pub server_hints: bool,
@@ -216,7 +216,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         return verdict(Decision::Allow, "The user has already allowed this.");
     }
 
-    if query.mode == PermissionMode::Turbo {
+    if query.mode == PermissionMode::Turbo && !annotations.outside_sandbox {
         return verdict(
             Decision::Allow,
             "Turbo has no limits inside the project folder.",

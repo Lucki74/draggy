@@ -2142,6 +2142,45 @@ fn a_grant_does_not_cover_a_command_with_no_shell_that_another_grammar_splits() 
 }
 
 #[test]
+fn turbo_edits_inside_the_project_without_asking_and_asks_for_a_path_outside_it() {
+    let root = std::env::temp_dir().join("turbo-project");
+    let outside = std::env::temp_dir().join("elsewhere.txt");
+    let write = |path: &str| native_call("write_file", json!({"path": path, "content": "x"}));
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        write("src/a.txt"),
+        write("src/./b.txt"),
+        write("../outside.txt"),
+        write("src/../../escape.txt"),
+        write(&outside.display().to_string()),
+        reply(&["Done."]),
+    ]));
+    for _ in 0..3 {
+        harness.host.answers.push_back(Some(ApprovalAnswer::No));
+    }
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.project_root = Some(root.display().to_string());
+    turn.tools
+        .push(definition("write_file", &["path", "content"]));
+    run_ok(&mut harness, &turn);
+
+    let asked: Vec<Option<String>> = harness
+        .host
+        .approvals
+        .iter()
+        .map(|approval| approval.target.clone())
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            Some("../outside.txt".to_string()),
+            Some("src/../../escape.txt".to_string()),
+            Some(outside.display().to_string()),
+        ]
+    );
+    assert_eq!(harness.tools.calls.len(), 2);
+}
+
+#[test]
 fn a_command_on_this_computer_asks_each_time_in_yolo_and_leaves_no_grant() {
     let call = || native_call("run_command", json!({"command": "npm test"}));
     let mut harness = Harness::new(FakeModel::with_passes(vec![

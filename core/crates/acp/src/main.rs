@@ -2,6 +2,7 @@
 //! tools, commands and read-only git.
 
 mod acp;
+mod connect;
 mod host;
 mod model;
 #[cfg_attr(
@@ -27,11 +28,11 @@ Speaks the Agent Client Protocol (version {acp}) on stdin and stdout, so an edit
 editor sends the prompts and the project folder, and answers the permission questions.
 
 Options:
-  -p, --provider <id>    Catalog provider id (default: ollama)
+  -p, --provider <id>    A catalog provider, or one added in the app (default: the running Draggy app)
   -m, --model <id>       Model id (or set DRAGGY_MODEL)
       --base-url <url>   Override the provider's address (needed for `custom`)
       --tools <list>     all, none, or names joined by commas (default: all)
-      --mode <mode>      plan, ask, accept-edits or yolo (default: ask)
+      --mode <mode>      plan, ask, accept-edits, turbo or yolo (default: ask)
       --network          Let commands in the sandbox VM reach the public internet through a proxy
       --max-turns <n>    Most model requests in one prompt
       --system <text>    Extra instructions for the model
@@ -43,12 +44,14 @@ Options:
 
 Tools: {tools}. {commands}
 
-Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. yolo asks for
-nothing while commands go to the VM. Without the VM every command asks first, in every mode but plan.
+Modes: plan only reads. ask asks before edits and commands. accept-edits asks only before commands. turbo asks only
+before changes outside the project folder, and runs commands in the VM without asking. yolo asks for nothing while
+commands go to the VM. Without the VM every command asks first, in every mode but plan. The editor can switch modes.
 
-The key comes from DRAGGY_API_KEY, or <PROVIDER>_API_KEY such as OPENAI_API_KEY. Keys saved in the app are not read.";
+Without --provider, draggy acp uses the local API of the running Draggy app (Settings > API), or the provider and
+model in acp.json in the app's data folder. With one, the key comes from DRAGGY_API_KEY, <PROVIDER>_API_KEY such as
+OPENAI_API_KEY, or the keys saved in the app.";
 
-const DEFAULT_PROVIDER: &str = "ollama";
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
 const USAGE_EXIT: u8 = 2;
 
@@ -62,8 +65,10 @@ enum Command {
 /// The flags of `draggy acp`, shared by every session the editor opens.
 #[derive(Debug, Clone, PartialEq)]
 struct Options {
-    provider: String,
-    model: String,
+    /// `None` uses `acp.json` or the running app; see `connect`.
+    provider: Option<String>,
+    /// `None` reads DRAGGY_MODEL, then what the provider or the app offers.
+    model: Option<String>,
     base_url: Option<String>,
     system: Option<String>,
     max_tokens: Option<i64>,
@@ -124,24 +129,60 @@ fn positive<T: std::str::FromStr + PartialOrd + Default>(
     }
 }
 
-fn mode_of(text: &str) -> Result<PermissionMode, String> {
-    match text {
-        "plan" => Ok(PermissionMode::Plan),
-        "ask" => Ok(PermissionMode::Ask),
-        "accept-edits" => Ok(PermissionMode::AcceptEdits),
-        "yolo" => Ok(PermissionMode::Auto),
-        "turbo" => Err(
-            "--mode turbo needs the command sandbox the app sets up, which draggy acp does not have yet. Use yolo to run commands without asking."
-                .to_owned(),
-        ),
-        other => Err(format!(
-            "--mode must be plan, ask, accept-edits or yolo, not `{other}`"
-        )),
-    }
+/// Every mode by the id `--mode` and the editor use, with the name and description the editor shows.
+pub(crate) const MODES: [(&str, PermissionMode, &str, &str); 5] = [
+    (
+        "plan",
+        PermissionMode::Plan,
+        "Plan",
+        "Reads the project and changes nothing.",
+    ),
+    (
+        "ask",
+        PermissionMode::Ask,
+        "Ask",
+        "Asks before every edit and every command.",
+    ),
+    (
+        "accept-edits",
+        PermissionMode::AcceptEdits,
+        "Accept edits",
+        "Edits without asking, and asks before commands.",
+    ),
+    (
+        "turbo",
+        PermissionMode::Turbo,
+        "Turbo",
+        "Edits the project and runs commands in the sandbox without asking. Asks before anything outside them.",
+    ),
+    (
+        "yolo",
+        PermissionMode::Auto,
+        "YOLO",
+        "Asks for nothing. Commands still run in the sandbox when it is set up.",
+    ),
+];
+
+pub(crate) fn mode_of(text: &str) -> Result<PermissionMode, String> {
+    MODES
+        .iter()
+        .find(|(id, ..)| *id == text)
+        .map(|(_, mode, ..)| *mode)
+        .ok_or_else(|| {
+            format!("--mode must be plan, ask, accept-edits, turbo or yolo, not `{text}`")
+        })
+}
+
+/// The id `--mode` and the editor know a mode by.
+pub(crate) fn mode_id(mode: PermissionMode) -> &'static str {
+    MODES
+        .iter()
+        .find(|(_, known, ..)| *known == mode)
+        .map_or("ask", |(id, ..)| id)
 }
 
 /// Reads the arguments after the program name.
-fn parse_args(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Command, String> {
+fn parse_args(args: &[String]) -> Result<Command, String> {
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
@@ -221,16 +262,13 @@ fn parse_args(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<C
         index += 1;
     }
 
-    let model = model
-        .or_else(|| env("DRAGGY_MODEL").filter(|value| !value.trim().is_empty()))
-        .ok_or("No model. Pass --model <id> or set DRAGGY_MODEL.")?;
     let tools = match tools {
         Some(tools) => tools,
         None => tools::choose("all")?,
     };
 
     Ok(Command::Acp(Box::new(Options {
-        provider: provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_owned()),
+        provider,
         model,
         base_url,
         system,
@@ -274,7 +312,7 @@ fn start_log() {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match parse_args(&args, &|name| std::env::var(name).ok()) {
+    match parse_args(&args) {
         Ok(Command::Help) => {
             println!("{}", usage());
             ExitCode::SUCCESS
@@ -307,7 +345,7 @@ mod tests {
     }
 
     fn parse(args: &[&str]) -> Result<Command, String> {
-        parse_args(&strings(args), &|_| None)
+        parse_args(&strings(args))
     }
 
     fn options(args: &[&str]) -> Options {
@@ -319,8 +357,9 @@ mod tests {
 
     #[test]
     fn defaults_are_every_tool_in_ask_mode() {
-        let parsed = options(&["acp", "-m", "x"]);
-        assert_eq!(parsed.provider, "ollama");
+        let parsed = options(&["acp"]);
+        assert_eq!(parsed.provider, None);
+        assert_eq!(parsed.model, None);
         assert_eq!(parsed.tools, tools::choose("all").unwrap());
         assert_eq!(parsed.mode, PermissionMode::Ask);
         assert_eq!(parsed.max_turns, None);
@@ -361,23 +400,29 @@ mod tests {
     }
 
     #[test]
-    fn turbo_and_unknown_modes_are_usage_errors() {
-        assert!(
-            parse(&["acp", "-m", "x", "--mode", "turbo"])
-                .unwrap_err()
-                .contains("sandbox")
+    fn every_mode_reads_back_to_its_id_and_unknown_ones_are_usage_errors() {
+        assert_eq!(
+            options(&["acp", "--mode", "turbo"]).mode,
+            PermissionMode::Turbo
         );
-        assert!(parse(&["acp", "-m", "x", "--mode", "auto"]).is_err());
+        for (id, mode, ..) in MODES {
+            assert_eq!(mode_of(id), Ok(mode));
+            assert_eq!(mode_id(mode), id);
+        }
+        assert!(
+            parse(&["acp", "-m", "x", "--mode", "auto"])
+                .unwrap_err()
+                .contains("turbo")
+        );
         assert!(parse(&["acp", "-m", "x", "--tools", "browser_click"]).is_err());
         assert!(parse(&["acp", "-m", "x", "--max-turns", "0"]).is_err());
     }
 
     #[test]
-    fn model_falls_back_to_the_environment_and_is_required() {
-        let env = |name: &str| (name == "DRAGGY_MODEL").then(|| "llama3".to_owned());
-        let parsed = parse_args(&strings(&["acp"]), &env);
-        assert!(matches!(parsed, Ok(Command::Acp(ref o)) if o.model == "llama3"));
-        assert!(parse(&["acp"]).unwrap_err().contains("No model"));
+    fn provider_and_model_wait_for_the_session_to_be_chosen() {
+        let parsed = options(&["acp", "-p", "openai", "-m", "gpt"]);
+        assert_eq!(parsed.provider.as_deref(), Some("openai"));
+        assert_eq!(parsed.model.as_deref(), Some("gpt"));
     }
 
     #[test]

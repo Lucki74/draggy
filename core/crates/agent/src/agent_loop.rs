@@ -2,6 +2,7 @@
 //! turn runs the same way against a scripted fake in a test as against a real engine. Clock and ids come in as values.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Component, Path, PathBuf};
 
 use draggy_providers::types::TokenUsage;
 use serde::{Deserialize, Serialize};
@@ -1592,6 +1593,8 @@ struct Turn<'a> {
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     host_commands: bool,
+    /// The project folder; an edit that names a path outside it is asked about even in Turbo.
+    project_root: Option<PathBuf>,
     wire: Vec<WireMessage>,
     steps: Vec<SearchStep>,
     events: Batcher,
@@ -1648,6 +1651,26 @@ struct Checked {
     target: Option<String>,
     kind: Option<&'static str>,
     remembered: Vec<Grant>,
+}
+
+/// Whether `path`, read from `root`, stays inside it once `.` and `..` are worked out. Nothing on disk is looked at.
+fn within(root: &Path, path: &str) -> bool {
+    let lexical = |path: &Path| {
+        let mut resolved = PathBuf::new();
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir if !resolved.pop() => return None,
+                Component::ParentDir => {}
+                other => resolved.push(other),
+            }
+        }
+        Some(resolved)
+    };
+    match (lexical(root), lexical(&root.join(path))) {
+        (Some(root), Some(resolved)) => resolved.starts_with(root),
+        _ => false,
+    }
 }
 
 /// The arguments of a call that its tool declares; the permission check reads nothing else. A tool that declares
@@ -1737,6 +1760,12 @@ impl<'a> Turn<'a> {
             grants,
             rules,
             host_commands,
+            project_root: request
+                .environment
+                .project_root
+                .as_deref()
+                .filter(|root| !root.is_empty())
+                .map(PathBuf::from),
             steps,
             events: Batcher::new(BATCH_INTERVAL_MS),
             is_continuation: request.is_continuation,
@@ -2832,7 +2861,7 @@ impl<'a> Turn<'a> {
 
     /// The verdict on a call, and what an approval would show and remember.
     fn check_permission(&mut self, name: &str, args: &Value) -> Checked {
-        let annotations = self.ports.tools.annotations(name);
+        let mut annotations = self.ports.tools.annotations(name);
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
         let declared = declared_args(&self.prepared.definitions, name, args);
@@ -2853,6 +2882,17 @@ impl<'a> Turn<'a> {
         } else {
             paths_from_args(args)
         };
+        if !annotations.executes
+            && !annotations.read_only
+            && let Some(root) = &self.project_root
+        {
+            let named: Vec<&str> = if paths.is_empty() {
+                target.as_deref().into_iter().collect()
+            } else {
+                paths.iter().map(String::as_str).collect()
+            };
+            annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
+        }
         let host_fallback = self.host_commands && annotations.executes;
         let verdict = decide(&PermissionQuery {
             mode: self.mode,

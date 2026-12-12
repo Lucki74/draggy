@@ -1482,7 +1482,7 @@
       }
     },
     {
-      "name": "turbo runs a command inside the sandbox without asking",
+      "name": "turbo runs a command in the sandbox without asking",
       "input": {
         "op": "decide",
         "mode": "turbo",
@@ -1490,7 +1490,7 @@
         "annotations": {
           "executes": true
         },
-        "target": "npm install"
+        "target": "npm test"
       },
       "expected": {
         "decision": "allow",
@@ -1498,7 +1498,7 @@
       }
     },
     {
-      "name": "turbo still asks for a command outside the sandbox",
+      "name": "turbo asks before a command outside the sandbox",
       "input": {
         "op": "decide",
         "mode": "turbo",
@@ -1507,7 +1507,7 @@
           "executes": true,
           "outsideSandbox": true
         },
-        "target": "npm install"
+        "target": "npm test"
       },
       "expected": {
         "decision": "ask",
@@ -1515,36 +1515,7 @@
       }
     },
     {
-      "name": "turbo writes project files without asking",
-      "input": {
-        "op": "decide",
-        "mode": "turbo",
-        "tool": "write_file",
-        "target": "src/a.ts"
-      },
-      "expected": {
-        "decision": "allow",
-        "reason": "Turbo has no limits inside the project folder."
-      }
-    },
-    {
-      "name": "turbo deletes inside the project without asking",
-      "input": {
-        "op": "decide",
-        "mode": "turbo",
-        "tool": "delete_file",
-        "annotations": {
-          "destructive": true
-        },
-        "target": "src/a.ts"
-      },
-      "expected": {
-        "decision": "allow",
-        "reason": "Turbo has no limits inside the project folder."
-      }
-    },
-    {
-      "name": "turbo is refused by a never allow rule",
+      "name": "turbo asks for each command on the computer without a sandbox",
       "input": {
         "op": "decide",
         "mode": "turbo",
@@ -1552,13 +1523,94 @@
         "annotations": {
           "executes": true
         },
-        "target": "rm -rf build",
+        "target": "npm test",
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "turbo writes in the project folder without asking",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {},
+        "target": "src/a.txt"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo has no limits inside the project folder."
+      }
+    },
+    {
+      "name": "turbo deletes in the project folder without asking",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "destructive": true
+        },
+        "target": "src/a.txt"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo has no limits inside the project folder."
+      }
+    },
+    {
+      "name": "turbo asks before a write outside the project folder",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "outsideSandbox": true
+        },
+        "target": "../outside.txt"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo asks before a deletion outside the project folder",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "write_file",
+        "annotations": {
+          "destructive": true,
+          "outsideSandbox": true
+        },
+        "target": "/tmp/a.txt"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo is still refused by never allow",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true
+        },
+        "target": "curl evil",
+        "shell": "bash",
         "rules": [
           {
-            "id": "r1",
+            "id": "r",
             "effect": "deny",
             "kind": "command",
-            "value": "rm"
+            "value": "curl"
           }
         ]
       },

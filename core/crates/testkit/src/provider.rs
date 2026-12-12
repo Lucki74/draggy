@@ -74,6 +74,7 @@ impl Reply {
 pub struct MockProvider {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    heads: Arc<Mutex<Vec<String>>>,
 }
 
 impl MockProvider {
@@ -85,16 +86,21 @@ impl MockProvider {
             listener.local_addr().expect("local address").port()
         );
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let heads = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
-        let seen = Arc::clone(&requests);
+        let seen = (Arc::clone(&requests), Arc::clone(&heads));
         std::thread::spawn(move || {
             for socket in listener.incoming().flatten() {
-                let seen = Arc::clone(&seen);
+                let seen = (Arc::clone(&seen.0), Arc::clone(&seen.1));
                 let script = Arc::clone(&script);
-                std::thread::spawn(move || serve(socket, &seen, &script));
+                std::thread::spawn(move || serve(socket, &seen.0, &seen.1, &script));
             }
         });
-        Self { url, requests }
+        Self {
+            url,
+            requests,
+            heads,
+        }
     }
 
     /// The base URL to pass as `--base-url`, ending in `/v1`.
@@ -109,15 +115,31 @@ impl MockProvider {
             .map(|seen| seen.clone())
             .unwrap_or_default()
     }
+
+    /// The request line and headers of every request so far, one text each, in the order they came.
+    pub fn heads(&self) -> Vec<String> {
+        self.heads
+            .lock()
+            .map(|seen| seen.clone())
+            .unwrap_or_default()
+    }
 }
 
-fn serve(socket: TcpStream, seen: &Mutex<Vec<Value>>, script: &Mutex<VecDeque<Reply>>) {
+fn serve(
+    socket: TcpStream,
+    seen: &Mutex<Vec<Value>>,
+    heads: &Mutex<Vec<String>>,
+    script: &Mutex<VecDeque<Reply>>,
+) {
     let Ok(reader) = socket.try_clone() else {
         return;
     };
-    let Some(body) = read_request(&mut BufReader::new(reader)) else {
+    let Some((head, body)) = read_request(&mut BufReader::new(reader)) else {
         return;
     };
+    if let Ok(mut heads) = heads.lock() {
+        heads.push(head);
+    }
     if let Ok(mut seen) = seen.lock() {
         seen.push(serde_json::from_str(&body).unwrap_or(Value::String(body)));
     }
@@ -133,9 +155,10 @@ fn serve(socket: TcpStream, seen: &Mutex<Vec<Value>>, script: &Mutex<VecDeque<Re
     let _ = socket.shutdown(Shutdown::Write);
 }
 
-/// The body of one request, read by its content length.
-fn read_request(reader: &mut impl BufRead) -> Option<String> {
+/// The head and the body of one request, the body read by its content length.
+fn read_request(reader: &mut impl BufRead) -> Option<(String, String)> {
     let mut length = 0usize;
+    let mut head = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -145,6 +168,8 @@ fn read_request(reader: &mut impl BufRead) -> Option<String> {
         if line.is_empty() {
             break;
         }
+        head.push_str(line);
+        head.push('\n');
         if let Some((name, value)) = line.split_once(':')
             && name.eq_ignore_ascii_case("content-length")
         {
@@ -153,7 +178,7 @@ fn read_request(reader: &mut impl BufRead) -> Option<String> {
     }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).ok()?;
-    String::from_utf8(body).ok()
+    Some((head, String::from_utf8(body).ok()?))
 }
 
 fn respond(mut socket: TcpStream, reply: &Reply) -> std::io::Result<()> {
