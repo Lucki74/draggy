@@ -30,7 +30,7 @@ npm run check
 
 | Папка | Содержит |
 | --- | --- |
-| `core/` | Общее рабочее пространство Rust: движок, провайдеры, инструменты, документы, MCP и хранилище |
+| `core/` | Общее рабочее пространство Rust, по крейту на папку в `core/crates/`: `acp` (`draggy acp`), `agent`, `agent-tools`, `api`, `diagnostics`, `documents`, `engine`, `mcp`, `media`, `models`, `providers`, `research`, `storage`, `testkit`, `tools` и `web` |
 | `app/` | Приложение Draggy для Windows, macOS и Linux: `src-tauri/` для оболочки на Rust и `src/` для фронтенда на React |
 | `shared/` | Данные о ценах, фикстуры и иконки приложения |
 

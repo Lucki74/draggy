@@ -30,7 +30,7 @@ Typage, lint et les tests (`tsc -b`, `eslint .`, `vitest run`). La CI lance la m
 
 | Dossier | Contient |
 | --- | --- |
-| `core/` | Espace de travail Rust partagé : moteur, fournisseurs, outils, documents, MCP et stockage |
+| `core/` | Espace de travail Rust partagé, un crate par dossier de `core/crates/` : `acp` (`draggy acp`), `agent`, `agent-tools`, `api`, `diagnostics`, `documents`, `engine`, `mcp`, `media`, `models`, `providers`, `research`, `storage`, `testkit`, `tools` et `web` |
 | `app/` | L'application Draggy pour Windows, macOS et Linux : `src-tauri/` pour le shell Rust et `src/` pour l'interface React |
 | `shared/` | Données de tarifs, jeux de test et icônes |
 

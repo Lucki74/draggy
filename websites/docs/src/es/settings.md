@@ -10,7 +10,7 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 
 | Página | Contiene |
 | --- | --- |
-| General | Tema, tamaño del texto, idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la [herramienta de línea de comandos](doc:cli) `draggy` |
+| General | Tema, tamaño del texto, idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp) |
 | Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo (local o en la nube) y el tamaño de las imágenes |
 | Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
 | Búsqueda web | Automática, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo o Startpage |

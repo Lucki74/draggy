@@ -25,6 +25,10 @@
   "redirects": [
     { "source": "/en", "destination": "/", "permanent": true },
     { "source": "/en/:path*", "destination": "/:path*", "permanent": true },
-    { "source": "/index.html", "destination": "/", "permanent": true }
+    { "source": "/index.html", "destination": "/", "permanent": true },
+    { "source": "/cli", "destination": "/acp", "permanent": true },
+    { "source": "/fr/cli", "destination": "/fr/acp", "permanent": true },
+    { "source": "/es/cli", "destination": "/es/acp", "permanent": true },
+    { "source": "/ru/cli", "destination": "/ru/acp", "permanent": true }
   ]
 }

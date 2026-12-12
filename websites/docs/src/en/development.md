@@ -30,7 +30,7 @@ Typecheck, lint and the tests (`tsc -b`, `eslint .`, `vitest run`). CI runs the 
 
 | Folder | Holds |
 | --- | --- |
-| `core/` | Shared Rust workspace: engine, providers, tools, documents, MCP and storage |
+| `core/` | Shared Rust workspace, one crate per folder in `core/crates/`: `acp` (`draggy acp`), `agent`, `agent-tools`, `api`, `diagnostics`, `documents`, `engine`, `mcp`, `media`, `models`, `providers`, `research`, `storage`, `testkit`, `tools` and `web` |
 | `app/` | The Draggy app for Windows, macOS and Linux: `src-tauri/` for the Rust shell and `src/` for the React frontend |
 | `shared/` | Shared fixtures, pricing data and app icons |
 
