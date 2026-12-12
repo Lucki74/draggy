@@ -4,8 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
+use draggy_agent::prompts::PromptTool;
 use draggy_agent::resume::{SearchStep, StepQuestion};
+use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_channel::ToolDefinition;
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::memory::{MemoryGroup, StorageChatSearch};
@@ -19,13 +22,13 @@ use draggy_agent_tools::{
 };
 use draggy_research::ports::SystemClock;
 use draggy_research::store::SqliteResearchStore;
-use draggy_research::types::ResearchPlan;
+use draggy_research::types::{Depth, ResearchPlan};
 use draggy_tools::fs_guard::Guard;
 use draggy_web::page::PageCache;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::events::EventBody;
+use super::events::{EventBody, EventEmitter, KeptEvents};
 use super::host::AppText;
 use super::prompts::{QuestionItem, UserQuestion, UserReply};
 use super::{RunContext, media};
@@ -45,8 +48,14 @@ pub struct ToolSetup {
     pub vision: bool,
     /// Where commands run.
     pub commands: super::commands::CommandPlace,
+    /// Whether `run_command` and the task tools are offered. `None` matches `project_root.is_some()`.
+    pub can_run_commands: Option<bool>,
     /// The chat has a folder of its own, where created files go.
     pub chat_folder: bool,
+    /// Whether the model may call `start_research` itself. `None` allows it.
+    pub research_model_start: Option<bool>,
+    /// The deepest research the user allows.
+    pub research_max_depth: Option<Depth>,
     pub image_ready: bool,
     pub library_ready: bool,
     /// The chat's pictures and videos, from `media::chat_images` and `media::chat_videos` of its messages.
@@ -84,12 +93,16 @@ pub fn app_registry(
             Some(run.chat_id.clone()),
         ));
         if setup.web {
-            let research =
+            let mut research =
                 ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), SystemClock)
                     .with_workspace(setup.workspace_id.clone())
                     .with_chat(run.chat_id.clone())
+                    .with_model_start(setup.research_model_start != Some(false))
                     .with_approver(Arc::new(AppResearchApprover(run.clone())))
                     .with_prior_search(storage);
+            if let Some(depth) = setup.research_max_depth {
+                research = research.with_max_depth(depth);
+            }
             if let Some(source) = crate::ipc::web::page_source() {
                 let mut web = WebGroup::new(source, runtime.clone())
                     .with_shared_cache(page_cache())
@@ -159,15 +172,67 @@ pub fn app_registry(
         }
         registry = registry.with_group(video);
     }
+    let command_root = if setup
+        .can_run_commands
+        .unwrap_or(setup.project_root.is_some())
+    {
+        setup.project_root.clone().or_else(|| {
+            setup
+                .chat_folder
+                .then(|| {
+                    let dir = state.storage.chat_dir(&run.chat_id)?;
+                    let _ = std::fs::create_dir_all(&dir);
+                    Some(dir)
+                })
+                .flatten()
+        })
+    } else {
+        None
+    };
     // Last, so MCP tool names are chosen around every built-in one.
-    super::commands::with_command_tools(
-        registry,
-        app,
-        run,
-        setup.project_root.as_deref(),
-        setup.commands,
-    )
-    .with_text(text)
+    super::commands::with_command_tools(registry, app, run, command_root.as_deref(), setup.commands)
+        .with_text(text)
+}
+
+/// What run `run_id` of `chat_id` offers the model: the native definitions, and the same tools as a text-mode prompt
+/// lists them. Read from a registry built before the run's own one, which is built on its thread. It waits on the MCP
+/// host, so it must not run on the async runtime.
+pub fn offered(
+    app: &AppHandle,
+    setup: &ToolSetup,
+    text: AppText,
+    run_id: &str,
+    chat_id: &str,
+) -> (Vec<ToolDefinition>, Vec<PromptTool>) {
+    let detached = RunContext {
+        run_id: run_id.to_owned(),
+        chat_id: chat_id.to_owned(),
+        cancel: CancelSignal::new(),
+        prompts: Arc::default(),
+        events: EventEmitter {
+            run_id: run_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            sink: Arc::new(KeptEvents::default()),
+        },
+        windows: Arc::default(),
+        browser_used: Arc::default(),
+    };
+    let registry = app_registry(app, setup, &detached, text);
+    let listed = registry
+        .specs()
+        .into_iter()
+        .map(|spec| PromptTool {
+            name: spec.name().to_owned(),
+            group: registry.group(spec.name()).unwrap_or_default().to_owned(),
+            usage: spec.definition.function.description.clone(),
+            required: spec
+                .required_args()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        })
+        .collect();
+    (registry.definitions(), listed)
 }
 
 /// The app's skill library, the user's skills and the project's `.draggy/skills`, with the user's switches.
@@ -219,6 +284,23 @@ impl EditorFiles for AppFiles {
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.
 pub struct AppResearchApprover(pub RunContext);
 
+/// Plain-text summary of a research plan, matching `planText` in `app/src/tools/research.ts`.
+fn research_plan_text(plan: &ResearchPlan) -> String {
+    let minutes = (plan.depth.spec().wall_ms + 30_000) / 60_000;
+    let sources: Vec<&str> = plan.sources.iter().map(|source| source.as_str()).collect();
+    let mut lines = Vec::with_capacity(plan.sub_questions.len() + 2);
+    lines.push(plan.question.clone());
+    for (index, item) in plan.sub_questions.iter().enumerate() {
+        lines.push(format!("{}. {item}", index + 1));
+    }
+    lines.push(format!(
+        "{}, up to {minutes} min, sources: {}",
+        plan.depth.as_str(),
+        sources.join(", ")
+    ));
+    lines.join("\n")
+}
+
 impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
     fn approve(&self, plan: &ResearchPlan) -> Option<ResearchPlan> {
         let run = &self.0;
@@ -230,6 +312,60 @@ impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
                     plan: plan.clone(),
                 });
             })
+    }
+
+    fn approve_in(
+        &self,
+        plan: &ResearchPlan,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+    ) -> Option<ResearchPlan> {
+        let run = &self.0;
+        let id = ctx.new_id();
+        let mut question_extra = serde_json::Map::new();
+        question_extra.insert("id".to_owned(), json!(id));
+        question_extra.insert("options".to_owned(), json!(["approve"]));
+        question_extra.insert("multiple".to_owned(), json!(false));
+        let mut step_extra = serde_json::Map::new();
+        step_extra.insert("researchPlan".to_owned(), json!(plan));
+        ctx.steps.push(SearchStep {
+            id: Some(id.clone()),
+            kind: "research_plan".to_owned(),
+            content: Some(text.text("researchPlanTitle")),
+            is_complete: Some(false),
+            question: Some(StepQuestion {
+                text: research_plan_text(plan),
+                more: None,
+                extra: question_extra,
+            }),
+            extra: step_extra,
+            ..SearchStep::default()
+        });
+        let snapshot = ctx.steps.clone();
+        let approved = run.prompts.research_plan(&run.run_id, &id, ctx.cancel, || {
+            run.events.emit(EventBody::Steps { steps: snapshot });
+            run.events.emit(EventBody::ResearchPlan {
+                id: id.clone(),
+                plan: plan.clone(),
+            });
+        });
+        if let Some(step) = ctx
+            .steps
+            .iter_mut()
+            .find(|step| step.id.as_deref() == Some(id.as_str()))
+        {
+            step.reply = Some(approved.as_ref().map_or_else(
+                || json!("cancelled"),
+                |plan| {
+                    json!({
+                        "choices": ["approve"],
+                        "text": serde_json::to_string(plan).unwrap_or_default(),
+                    })
+                },
+            ));
+            step.is_complete = Some(true);
+        }
+        approved
     }
 }
 
@@ -396,9 +532,11 @@ impl ToolGroup for AskUserGroup {
             ..SearchStep::default()
         });
         let run = &self.run;
+        let snapshot = ctx.steps.clone();
         let reply = run
             .prompts
             .question(&run.run_id, &question.id, ctx.cancel, || {
+                run.events.emit(EventBody::Steps { steps: snapshot });
                 run.events.emit(EventBody::Question {
                     id: question.id.clone(),
                     question: question.clone(),

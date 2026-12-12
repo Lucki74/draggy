@@ -51,7 +51,7 @@ function createTauriIpc(): IpcLike {
       const entry: { unlisten?: UnlistenFn; removed: boolean } = { removed: false };
       if (!active.has(channel)) active.set(channel, new Map());
       active.get(channel)!.set(listener, entry);
-      listen(channel, (event) => listener({}, event.payload))
+      return listen(channel, (event) => listener({}, event.payload))
         .then((unlisten) => {
           if (entry.removed) unlisten();
           else entry.unlisten = unlisten;

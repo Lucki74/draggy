@@ -19,8 +19,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{
-    AgentResult, Engine, MessageRefs, ModelClient, Ports, TailNotes, ToolRuntime, TurnError,
-    TurnHost, TurnRequest,
+    AgentResult, Engine, MessageRefs, ModelClient, PlanItem, Ports, TailNotes, ToolRuntime,
+    TurnError, TurnHost, TurnRequest,
 };
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::SkillReader;
@@ -72,6 +72,8 @@ pub struct HostOptions {
     pub text: AppText,
     /// Sampling settings sent with each request, such as `temperature`.
     pub sampling: Map<String, Value>,
+    /// The chat's plan as the window holds it.
+    pub plan: Option<Vec<PlanItem>>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -108,7 +110,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 prompts: Arc::clone(&run.prompts),
                 events: run.events.clone(),
                 cancel: run.cancel.clone(),
-                plan: None,
+                plan: options.plan,
             }),
             refs: Box::new(AppMessageRefs),
         }

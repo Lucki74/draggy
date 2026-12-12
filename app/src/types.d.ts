@@ -1807,6 +1807,8 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
+  agentRuntime?: "web" | "core";
 }
 
 declare global {
@@ -1815,6 +1817,18 @@ declare global {
       notifyDone: (title: string, body: string) => Promise<{ shown: boolean }>;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** The agent loop the app runs. Only the main window may call it. */
+      agent?: {
+        run: (request: import("./agent/coreBridge").CoreRunRequest) => Promise<{ success: boolean; runId?: string; error?: string }>;
+        abort: (target: { runId?: string; chatId?: string }) => Promise<{ success: boolean; aborted?: boolean; error?: string }>;
+        approve: (
+          payload:
+            | { approvalId: string; kind?: "tool"; answer: Exclude<ApprovalAnswer, "sandbox"> }
+            | { approvalId: string; kind: "research"; plan: import("./research/run").ResearchPlan | null },
+        ) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
+        answer: (payload: { questionId: string; reply: UserReply | null }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
+        onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => (() => void) & { ready?: Promise<void> };
+      };
       telegram: {
         status: () => Promise<TelegramStatus>;
         setToken: (token: string) => Promise<TelegramStatus>;

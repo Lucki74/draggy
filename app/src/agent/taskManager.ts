@@ -14,6 +14,7 @@ import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
 import { charsPerTokenOf } from "./tokenCount";
 import { measureTurn, runAgentTurn } from "./agentLoop";
+import { runCoreAgentTurn } from "./coreBridge";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
@@ -838,15 +839,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
       };
 
+      // The app's loop runs a turn only when asked to, and not yet a file-defined agent's, which narrows the tools.
+      // It retries quietly itself, so it is not retried here too.
+      const useCore = request.settings.agentRuntime === "core" && Boolean(window.draggy?.agent) && !request.agent;
       let result: Awaited<ReturnType<typeof runAgentTurn>>;
       for (let attempt = 1; ; attempt++) {
         try {
-          result = await runAgentTurn(request, callbacks);
+          result = useCore ? await runCoreAgentTurn(request, callbacks) : await runAgentTurn(request, callbacks);
           break;
         } catch (err: unknown) {
           const kind = err instanceof Error && err.name !== "AbortError" ? classifyTurnError(err.message) : null;
           // Once a tool has run, trying again would run it twice.
-          if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
+          if (useCore || !kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
 
           logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId);
           patch({

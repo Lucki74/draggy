@@ -80,3 +80,13 @@ fn the_session_import_channel_is_served_and_called() {
     );
     assert!(renderer_channels().contains("chat:import-session"));
 }
+
+#[test]
+fn the_agent_channels_are_served_and_called() {
+    let registered = Registry::build().channels();
+    let called = renderer_channels();
+    for channel in ["agent:run", "agent:abort", "agent:approve", "agent:answer"] {
+        assert!(registered.contains(&channel), "{channel} is not served");
+        assert!(called.contains(channel), "{channel} is not called");
+    }
+}
