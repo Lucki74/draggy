@@ -362,6 +362,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   tone = "danger",
+  children,
 }: {
   title: string;
   body: string;
@@ -371,6 +372,7 @@ export function ConfirmDialog({
   onCancel: () => void;
   /** Red for what cannot be undone; the primary look for a choice that only goes ahead. */
   tone?: "danger" | "primary";
+  children?: React.ReactNode;
 }) {
   return (
     <Dialog
@@ -389,6 +391,8 @@ export function ConfirmDialog({
           </UiButton>
         </>
       }
-    />
+    >
+      {children}
+    </Dialog>
   );
 }

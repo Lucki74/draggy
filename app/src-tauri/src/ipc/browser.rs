@@ -1171,6 +1171,10 @@ where
     F: FnOnce(u64) -> Fut,
     Fut: Future<Output = Value>,
 {
+    #[cfg(not(windows))]
+    if let Some(reply) = missing_driver(&app.state::<Panes>()) {
+        return reply;
+    }
     let since = app.state::<Panes>().agent.borrow().stops();
     if let Err(stopped) = await_control(app, since).await {
         return stopped;
@@ -1186,6 +1190,14 @@ where
         Ok(reply) => reply,
         Err(closed) => return closed,
     };
+    // Chrome can be removed while a step waits for it.
+    #[cfg(not(windows))]
+    if reply.pointer("/error/code").and_then(Value::as_str) == Some("driver_not_installed") {
+        if starting {
+            update_session(app, AgentSession::release);
+        }
+        return reply;
+    }
     let reply = match handoff_kind(&reply) {
         Some(kind) => hand_off(app, since, kind, reply).await,
         None => reply,
@@ -1208,6 +1220,13 @@ async fn unless_closed(
         reply = step => Ok(reply),
         signal = closed => Err(stop_failure(signal)),
     }
+}
+
+/// A step's reply when the agent's Chrome is not set up. It ends the step before the session starts.
+#[cfg(not(windows))]
+fn missing_driver(panes: &Panes) -> Option<Value> {
+    (!crate::browser::driver_available(&panes.data_dir))
+        .then(|| pages::failure("driver_not_installed", None))
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -1602,6 +1621,12 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
+/// Chrome for Testing has a build here and is not installed, which is when the Browser pane shows Agent setup.
+pub(crate) fn driver_awaits_setup(app: &AppHandle) -> bool {
+    let panes = app.state::<Panes>();
+    panes.installer.status(&panes.data_dir).awaits_setup()
+}
+
 pub(crate) fn driver_available(app: &AppHandle) -> bool {
     crate::browser::driver_available(&app.state::<Panes>().data_dir)
 }
@@ -1616,7 +1641,7 @@ async fn driver_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
     Ok(json!(panes.installer.status(&panes.data_dir)))
 }
 
-/// Downloads, checks and unpacks the pinned Chrome for Testing, after the user agreed in Settings.
+/// Downloads, checks and unpacks the pinned Chrome for Testing, once the user agreed to it.
 async fn driver_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let (installer, data_dir) = {
         let panes = app.state::<Panes>();
@@ -2903,6 +2928,21 @@ mod tests {
         let second = FakeCdp::default();
         second.answer("Page.getNavigationHistory", json!({ "currentIndex": 1 }));
         assert!(can_go_back(&second).await);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_step_without_chrome_points_the_model_at_the_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        let reply = missing_driver(&Panes::new(dir.path())).expect("no Chrome in an empty folder");
+        assert_eq!(reply["error"]["code"], "driver_not_installed");
+        let hint = reply["error"]["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("Browser pane")
+                && hint.contains("read_url")
+                && hint.contains("this turn"),
+            "{hint}"
+        );
     }
 
     #[test]

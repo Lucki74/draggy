@@ -2,7 +2,12 @@
  * macOS and Linux once the user downloads it. One status shared by the agent's tool list and the settings row. */
 import { useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
-import type { BrowserDriverInstallResult, BrowserDriverProgress, BrowserDriverStatus } from "../types";
+import type {
+  BrowserDriverInstallResult,
+  BrowserDriverProgress,
+  BrowserDriverSetup,
+  BrowserDriverStatus,
+} from "../types";
 
 export type BrowserDriverFailure = Exclude<NonNullable<BrowserDriverInstallResult["error"]>, "cancelled">;
 
@@ -14,6 +19,16 @@ export interface BrowserDriverState {
   /** Why the last install failed. A cancelled install is not a failure. */
   failure: BrowserDriverFailure | null;
 }
+
+export const BROWSER_DRIVER_FAILURE_KEYS: Record<BrowserDriverFailure, string> = {
+  offline: "agentBrowserOffline",
+  checksum: "agentBrowserChecksum",
+  http: "agentBrowserFailed",
+  busy: "agentBrowserFailed",
+  failed: "agentBrowserFailed",
+};
+
+export const browserDriverMegabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 
 // Windows always has WebView2, so its tools are offered at once, before the main process answers.
 const WINDOWS = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
@@ -46,28 +61,34 @@ export function browserDriverReady(status: BrowserDriverState["status"]): boolea
   return status.state === "ready";
 }
 
+/** What setting up Chrome for Testing costs and where it goes, while it is missing or installing. */
+export function browserDriverSetup(status: BrowserDriverState["status"]): BrowserDriverSetup | null {
+  return status.state === "missing" || status.state === "installing" ? status : null;
+}
+
 export async function refreshBrowserDriver(): Promise<void> {
   const api = window.draggy?.browserDriver;
   if (!api) return;
   try {
-    publish({ status: await api.status() });
+    const status = await api.status();
+    publish({ status });
+    if (status.state === "installing") void follow(api, () => installEnds(api));
   } catch (error) {
     logRendererError("browser-driver", "status failed", error);
   }
 }
 
+type DriverApi = NonNullable<NonNullable<typeof window.draggy>["browserDriver"]>;
+
 let install: Promise<void> | null = null;
 
-/** Downloads Chrome for Testing; call it only after the user agreed. A second call joins the running install. */
-export function installBrowserDriver(): Promise<void> {
-  const api = window.draggy?.browserDriver;
-  if (!api) return Promise.resolve();
+/** Publishes progress until `run` settles, then reads the status again. A second call joins the running one. */
+function follow(api: DriverApi, run: () => Promise<BrowserDriverFailure | null>): Promise<void> {
   install ??= (async () => {
     publish({ installing: true, progress: null, failure: null });
     const stopListening = api.onProgress((progress) => publish({ progress }));
     try {
-      const result = await api.install();
-      publish({ failure: result.success || result.error === "cancelled" ? null : (result.error ?? "failed") });
+      publish({ failure: await run() });
     } catch (error) {
       logRendererError("browser-driver", "install failed", error);
       publish({ failure: "failed" });
@@ -79,6 +100,23 @@ export function installBrowserDriver(): Promise<void> {
     }
   })();
   return install;
+}
+
+// An install begun before a reload sends no result to this page, so its end shows only in the status.
+async function installEnds(api: DriverApi): Promise<null> {
+  do await new Promise((resolve) => setTimeout(resolve, 1000));
+  while ((await api.status()).state === "installing");
+  return null;
+}
+
+/** Downloads Chrome for Testing; call it only after the user agreed. */
+export function installBrowserDriver(): Promise<void> {
+  const api = window.draggy?.browserDriver;
+  if (!api) return Promise.resolve();
+  return follow(api, async () => {
+    const result = await api.install();
+    return result.success || result.error === "cancelled" ? null : (result.error ?? "failed");
+  });
 }
 
 /** The running install then ends as `cancelled` and reads the status again. */

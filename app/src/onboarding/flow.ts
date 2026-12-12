@@ -3,20 +3,15 @@
 
 import { ggufLadder } from "../modelRecommendations";
 
-export type StepId = "welcome" | "appearance" | "source" | "local" | "provider" | "preferences" | "ready";
+export type StepId = "welcome" | "appearance" | "source" | "local" | "provider" | "preferences" | "browser" | "ready";
 
 /** How the user chose to run the AI, on the where-the-AI-runs step. */
 export type SetupPath = "local" | "provider" | "both";
 
-export function stepsFor(path: SetupPath): StepId[] {
-  switch (path) {
-    case "local":
-      return ["welcome", "appearance", "source", "local", "preferences", "ready"];
-    case "provider":
-      return ["welcome", "appearance", "source", "provider", "preferences", "ready"];
-    case "both":
-      return ["welcome", "appearance", "source", "local", "provider", "preferences", "ready"];
-  }
+/** `agentBrowser`: Chrome for Testing has a build for this computer and is not installed, so it gets its own step. */
+export function stepsFor(path: SetupPath, agentBrowser = false): StepId[] {
+  const brain: StepId[] = path === "both" ? ["local", "provider"] : [path];
+  return ["welcome", "appearance", "source", ...brain, "preferences", ...(agentBrowser ? ["browser" as const] : []), "ready"];
 }
 
 /** A rung under ~2B parameters (budget under 3 GB): local still works, but a provider deserves a mention. */
@@ -62,6 +57,7 @@ export function canContinue(step: StepId, state: FlowState): boolean {
     case "appearance":
     case "source":
     case "preferences":
+    case "browser":
       return true;
     case "local":
       if (!state.choice) return false;

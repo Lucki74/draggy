@@ -99,7 +99,7 @@ import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
-import { browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
+import { browserDriverReady, browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 
@@ -160,7 +160,8 @@ export default function AppShell({
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [libraryReady, setLibraryReady] = useState(false);
   // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
-  const browserAvailable = browserDriverReady(useBrowserDriver().status);
+  const browserStatus = useBrowserDriver().status;
+  const browserAvailable = browserDriverReady(browserStatus);
   useEffect(() => void refreshBrowserDriver(), []);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
@@ -396,6 +397,7 @@ export default function AppShell({
     webMode: effectiveSettings.webMode,
     browserAvailable,
     browserActions: browserAvailable && effectiveSettings.browserActions !== false,
+    browserNotSetUp: browserDriverSetup(browserStatus) !== null,
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),

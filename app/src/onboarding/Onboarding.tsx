@@ -11,7 +11,7 @@ import { speechDevice, voiceParts, type SpeechDevice } from "../voice/voiceParts
 import { installedMatch, tierForEmbed } from "../embedModel";
 import { adoptInstalled, planFirstDownload, type FirstDownloadPlan } from "../boot/bootSequence";
 import { getRecommendedImageModel } from "../images/imageRecommendations";
-import type { AppSettings, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
+import type { AppSettings, BrowserDriverSetup, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
 import { useProviders } from "../providers/useProviders";
 import { canContinue, nextStep, previousStep, stepsFor, type SetupPath, type StepId } from "./flow";
 import { localeToLanguage } from "./locale";
@@ -28,13 +28,15 @@ import { logSwallow, swallowed } from "../logger";
 import Logo from "../Logo";
 import type { IconName } from "../ui/icons/Icon";
 import { ensureSandbox, refreshSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
+import { browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
+import AgentSetupCard from "../browser/AgentSetupCard";
 import type { ExtraDownload } from "./useFirstDownload";
 
 /** The sidebar's four sections, each over the steps it holds. */
 const SECTIONS: { id: string; label: string; icon: IconName; steps: StepId[] }[] = [
   { id: "welcome", label: "onbNavWelcome", icon: "sparkle", steps: ["welcome", "appearance"] },
   { id: "brain", label: "onbNavBrain", icon: "brain", steps: ["source", "local", "provider"] },
-  { id: "extras", label: "onbNavExtras", icon: "puzzle-piece", steps: ["preferences"] },
+  { id: "extras", label: "onbNavExtras", icon: "puzzle-piece", steps: ["preferences", "browser"] },
   { id: "install", label: "onbNavInstall", icon: "download-simple", steps: ["ready"] },
 ];
 
@@ -89,7 +91,12 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   const t = useTranslator(settings.language);
   const api = window.draggy;
   const [path, setPath] = useState<SetupPath>("local");
-  const steps = useMemo(() => stepsFor(path), [path]);
+  const driver = useBrowserDriver();
+  // Kept once seen, so a download that finishes on the step leaves the step, and the flow, as they were.
+  const [browserSetup, setBrowserSetup] = useState<BrowserDriverSetup | null>(null);
+  const setupNow = browserDriverSetup(driver.status);
+  if (setupNow && setupNow !== browserSetup) setBrowserSetup(setupNow);
+  const steps = useMemo(() => stepsFor(path, browserSetup !== null), [path, browserSetup]);
   const providers = useProviders({ scanOnOpen: false });
 
   const [step, setStep] = useState<StepId>(steps[0]);
@@ -129,6 +136,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   useEffect(() => {
     api?.onboarding?.start().catch(swallowed("onboarding", "the main process already logged this call"));
     void refreshSandbox();
+    void refreshBrowserDriver();
     if (firstVisit && settings.language === "en") {
       const guessed = localeToLanguage(navigator.language, CODES);
       if (guessed !== "en") onUpdateSettings({ language: guessed });
@@ -287,6 +295,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   }, [download, finish]);
 
   useEffect(() => {
+    // Focus on Download would let Enter start a 200 MB download, so it stays on Continue.
+    if (step === "browser") return;
     const timer = setTimeout(() => {
       const root = stepRef.current;
       const target =
@@ -469,6 +479,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               language={settings.language}
               t={t}
             />
+          )}
+          {step === "browser" && browserSetup && (
+            <div className="flex justify-center">
+              <AgentSetupCard t={t} driver={driver} setup={browserSetup} onNotNow={next} />
+            </div>
           )}
           {step === "ready" && (
             <Install parts={parts} onSkip={(id) => setSkipped((current) => new Set(current).add(id))} onOpen={open} t={t} />

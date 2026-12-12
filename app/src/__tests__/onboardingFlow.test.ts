@@ -14,6 +14,14 @@ describe("the setup's screens", () => {
     expect(stepsFor("both")).toEqual(["welcome", "appearance", "source", "local", "provider", "preferences", "ready"]);
   });
 
+  it("puts the Agent browser step between preferences and ready on every path, only when asked", () => {
+    expect(stepsFor("local", true)).toEqual(["welcome", "appearance", "source", "local", "preferences", "browser", "ready"]);
+    expect(stepsFor("provider", true)).toEqual(["welcome", "appearance", "source", "provider", "preferences", "browser", "ready"]);
+    expect(stepsFor("both", true)).toEqual(["welcome", "appearance", "source", "local", "provider", "preferences", "browser", "ready"]);
+    expect(stepsFor("both", false)).not.toContain("browser");
+    expect(canContinue("browser", blank)).toBe(true);
+  });
+
   it("calls a machine weak only when the ladder lands under ~2B parameters", () => {
     const weak = ggufLadder.filter((rung) => smallModelsOnly(rung.model)).map((rung) => rung.params);
     expect(weak).toEqual(["0.8B", "2B"]);

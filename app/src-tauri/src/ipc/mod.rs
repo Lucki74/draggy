@@ -306,7 +306,14 @@ mod tests {
 
     #[test]
     fn agent_channels_are_refused_outside_the_main_window() {
-        for channel in ["agent:run", "agent:abort", "agent:approve", "agent:answer"] {
+        for channel in [
+            "agent:run",
+            "agent:abort",
+            "agent:approve",
+            "agent:answer",
+            "agent:subagent-stop",
+            "agent:subagent-message",
+        ] {
             assert_eq!(refusal("main", channel), None, "{channel}");
             for label in [
                 "splash",
