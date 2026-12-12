@@ -7,9 +7,9 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
-import { stepView } from "../chat/stepView";
 import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
+import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
 
 const ALL_ON: ToolEnvironment = {
   webMode: "on",
@@ -66,24 +66,30 @@ describe("browser tool failures", () => {
     expect(result).toContain("Call browser_get_elements again.");
   });
 
-  it("shows the user why each browser step failed and counts none of them as a file read", async () => {
-    const fail = vi.fn().mockResolvedValue(failure);
-    stubBrowser({ browserNavigate: fail, browserGetText: fail, browserGetElements: fail, browserSnapshot: fail, browserScreenshot: fail, browserClick: fail, browserType: fail });
-    const { context, steps } = harness();
-    const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
-    const calls = [
-      ["browser_navigate", { url: "https://example.org" }],
-      ["browser_get_text", {}],
-      ["browser_get_elements", {}],
-      ["browser_snapshot", {}],
-      ["browser_screenshot", {}],
-      ["browser_click", { index: 3 }],
-      ["browser_type", { index: 1, text: "x" }],
-    ] as const;
-    for (const [tool, args] of calls) await runTool(tool, args, vision, ALL_ON);
-
-    expect(steps.map((step) => stepView(step)?.result)).toEqual(calls.map(() => "No element has that index."));
-    expect(summarizeWork(steps, "en", (key) => key)).toEqual({ text: "workFailed_other", failed: calls.length });
+  it("builds each browser step from the pane's reply as the shared fixture says", async () => {
+    const args: Record<string, Record<string, unknown>> = {
+      browser_navigate: { url: "https://example.org" },
+      browser_click: { index: 3 },
+      browser_type: { index: 1, text: "x" },
+      browser_press_key: { key: "Enter" },
+      browser_hover: { ref: "e1" },
+      browser_drag: { from: "e1", to: "e2" },
+      browser_select_option: { ref: "e1", label: "A" },
+      browser_history: { action: "back" },
+      browser_tabs: { action: "list" },
+      browser_dialog: { action: "accept" },
+    };
+    const methods = ["Navigate", "GetText", "GetElements", "Snapshot", "Screenshot", "Click", "Type", "PressKey", "Hover", "Drag", "Scroll", "SelectOption", "Wait", "History", "Tabs", "Trace", "Dialog"];
+    for (const { name, input, expected } of browserSteps.cases) {
+      stubBrowser(Object.fromEntries(methods.map((method) => [`browser${method}`, vi.fn().mockResolvedValue(input.reply)])));
+      for (const [tool, fields] of Object.entries(expected)) {
+        const { context, steps } = harness();
+        const vision = { ...context, vision: true, attachImage: () => true } as ToolContext;
+        await runTool(tool, args[tool] ?? {}, vision, { ...ALL_ON, browserActions: true });
+        expect(steps, `${name}: ${tool}`).toHaveLength(1);
+        expect(steps[0], `${name}: ${tool}`).toMatchObject(fields);
+      }
+    }
   });
 
   it("counts a screenshot of a page as reading that site, not a file", async () => {

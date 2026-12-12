@@ -72,7 +72,7 @@ impl BrowserGroup {
     {
         let id = push_step(ctx, "clicking", done.to_owned());
         let result = self.call(handler, args);
-        settle_step(ctx, &id, text, done, succeeded(result.as_ref()));
+        finish_step(ctx, &id, Done::Action(done), result.as_ref(), text);
         result
     }
 }
@@ -106,16 +106,75 @@ fn patch_step(ctx: &mut ToolContext<'_>, id: &str, patch: impl FnOnce(&mut Searc
     }
 }
 
-/// Ends an action step: `done`, or `browserActionFailed (done)` as an error.
-fn settle_step(ctx: &mut ToolContext<'_>, id: &str, text: &dyn TextLookup, done: &str, ok: bool) {
-    patch_step(ctx, id, |step| {
-        if ok {
-            step.content = Some(done.to_owned());
-        } else {
-            step.kind = "error".to_owned();
+/// What a browser step says once the pane answers.
+#[derive(Clone, Copy)]
+enum Done<'a> {
+    Opened,
+    Elements,
+    Snapshot,
+    Screenshot,
+    PageText,
+    /// An action, with the words for it done.
+    Action(&'a str),
+}
+
+fn finish_step(
+    ctx: &mut ToolContext<'_>,
+    id: &str,
+    done: Done<'_>,
+    result: Option<&Value>,
+    text: &dyn TextLookup,
+) {
+    patch_step(ctx, id, |step| settle(step, done, result, text));
+}
+
+/// A browser step from the pane's reply, as the TypeScript tools build it: the shared fixture holds both to it.
+fn settle(step: &mut SearchStep, done: Done<'_>, result: Option<&Value>, text: &dyn TextLookup) {
+    let Some(reply) = result.filter(|_| succeeded(result)) else {
+        step.kind = "error".to_owned();
+        let reason = result
+            .filter(|reply| reply.get("ok") == Some(&json!(false)))
+            .and_then(|reply| reply.pointer("/error/message"))
+            .and_then(Value::as_str);
+        if let Some(reason) = reason {
+            step.extra.insert("reason".to_owned(), json!(reason));
+        }
+        if let Done::Action(done) = done {
             step.content = Some(format!("{} ({done})", text.text("browserActionFailed")));
         }
-    });
+        return;
+    };
+    let found = |count: String| {
+        text.text("foundElements")
+            .replacen("{count}", &format!("**{count}**"), 1)
+    };
+    let content = match done {
+        Done::Opened => {
+            let asked = step.extra.get("url").map(|url| js_text(Some(url)));
+            let opened = text_arg(reply.get("url")).or(asked).unwrap_or_default();
+            format!("{} **{opened}**", text.text("openedSite"))
+        }
+        Done::Elements => found(list(result, "elements").len().to_string()),
+        Done::Snapshot => {
+            let count = js_number(reply.get("total")) - js_number(reply.get("omitted"));
+            found(number_text(if count.is_nan() || count == 0.0 {
+                0.0
+            } else {
+                count
+            }))
+        }
+        Done::Screenshot => text.text("readPage"),
+        Done::PageText => format!(
+            "{} **{}**",
+            text.text("readSite"),
+            js_text(reply.get("url"))
+        ),
+        Done::Action(done) => done.to_owned(),
+    };
+    step.content = Some(content);
+    if let (Done::Screenshot | Done::PageText, Some(url)) = (done, reply.get("url")) {
+        step.extra.insert("url".to_owned(), url.clone());
+    }
 }
 
 /// JavaScript truthiness of a reply field.
@@ -503,14 +562,10 @@ impl BrowserGroup {
             step.extra.insert("url".to_owned(), json!(url));
         }
         let result = self.call(pane::navigate, vec![json!(url)]);
+        finish_step(ctx, &id, Done::Opened, result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {
-            patch_step(ctx, &id, |step| step.kind = "error".to_owned());
             return format!("Failed - {}", failure(result.as_ref()));
         };
-        let opened = text_arg(reply.get("url")).unwrap_or_else(|| url.clone());
-        patch_step(ctx, &id, |step| {
-            step.content = Some(format!("{} **{opened}**", text.text("openedSite")));
-        });
         format!(
             "Opened \"{}\" at {}. Use browser_get_elements to see interactive elements, or browser_get_text to read the page.",
             js_text(reply.get("title")),
@@ -521,17 +576,9 @@ impl BrowserGroup {
     fn get_elements(&self, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
         let id = push_step(ctx, "scanned", text.text("scanningPage"));
         let result = self.call(pane::get_elements, Vec::new());
-        let ok = succeeded(result.as_ref());
+        finish_step(ctx, &id, Done::Elements, result.as_ref(), text);
         let elements = list(result.as_ref(), "elements");
-        let count = if ok { elements.len() } else { 0 };
-        patch_step(ctx, &id, |step| {
-            step.content = Some(text.text("foundElements").replacen(
-                "{count}",
-                &format!("**{count}**"),
-                1,
-            ));
-        });
-        if !ok {
+        if !succeeded(result.as_ref()) {
             return format!("Failed: {}", failure(result.as_ref()));
         }
         if elements.is_empty() {
@@ -570,19 +617,11 @@ impl BrowserGroup {
             ("maxItems", max_items.map(number_value)),
         ]);
         let result = self.call(pane::snapshot, vec![call]);
-        let ok = succeeded(result.as_ref());
-        let count = result
-            .as_ref()
-            .filter(|_| ok)
-            .map(|reply| js_number(reply.get("total")) - js_number(reply.get("omitted")))
-            .filter(|count| *count != 0.0 && !count.is_nan())
-            .unwrap_or(0.0);
-        patch_step(ctx, &id, |step| {
-            let count = format!("**{}**", number_text(count));
-            step.content = Some(text.text("foundElements").replacen("{count}", &count, 1));
-        });
+        finish_step(ctx, &id, Done::Snapshot, result.as_ref(), text);
         match &result {
-            Some(reply) if ok => format!("\n{}", page_content(&js_text(reply.get("text")))),
+            Some(reply) if succeeded(result.as_ref()) => {
+                format!("\n{}", page_content(&js_text(reply.get("text"))))
+            }
             _ => format!("Failed: {}", failure(result.as_ref())),
         }
     }
@@ -609,7 +648,7 @@ impl BrowserGroup {
             ),
         ]);
         let result = self.call(pane::screenshot, vec![call]);
-        patch_step(ctx, &id, |step| step.content = Some(text.text("readPage")));
+        finish_step(ctx, &id, Done::Screenshot, result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {
             return format!("Failed: {}", failure(result.as_ref()));
         };
@@ -673,13 +712,8 @@ impl BrowserGroup {
         });
         let id = push_step(ctx, "clicking", text.text("bsClicking"));
         let result = self.call(pane::click, vec![target, click.unwrap_or(Value::Null)]);
-        settle_step(
-            ctx,
-            &id,
-            text,
-            &text.text("bsClicked"),
-            succeeded(result.as_ref()),
-        );
+        let clicked = text.text("bsClicked");
+        finish_step(ctx, &id, Done::Action(&clicked), result.as_ref(), text);
         acted(result.as_ref(), "Clicked.")
     }
 
@@ -694,13 +728,8 @@ impl BrowserGroup {
         });
         let id = push_step(ctx, "typing", text.text("bsTyping"));
         let result = self.call(pane::type_text, vec![target, json!(typed), flags]);
-        settle_step(
-            ctx,
-            &id,
-            text,
-            &text.text("bsTyped"),
-            succeeded(result.as_ref()),
-        );
+        let done = text.text("bsTyped");
+        finish_step(ctx, &id, Done::Action(&done), result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {
             return format!("Failed: {}", failure(result.as_ref()));
         };
@@ -835,18 +864,11 @@ impl BrowserGroup {
             Value::Null
         };
         let result = self.call(pane::get_text, vec![call]);
+        finish_step(ctx, &id, Done::PageText, result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {
-            patch_step(ctx, &id, |step| step.content = Some(text.text("readPage")));
             return format!("Failed: {}", failure(result.as_ref()));
         };
         let url = js_text(reply.get("url"));
-        patch_step(ctx, &id, |step| {
-            step.content = Some(format!("{} **{url}**", text.text("readSite")));
-            step.extra.insert(
-                "url".to_owned(),
-                reply.get("url").cloned().unwrap_or(Value::Null),
-            );
-        });
         format!(
             "\nTitle: {}\nURL: {url}\nContent:\n{}",
             js_text(reply.get("title")),
@@ -901,6 +923,49 @@ mod tests {
             ),
             case["expected"]["browser_click"]
         );
+    }
+
+    struct Keys;
+    impl TextLookup for Keys {
+        fn text(&self, key: &str) -> String {
+            key.to_owned()
+        }
+    }
+
+    /// The step each tool builds from the pane's reply, as the TypeScript tools build it. The tools themselves need a running app.
+    #[test]
+    fn steps_read_as_the_shared_fixture_says() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/browser-steps.json"
+        ))
+        .unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let reply = &case["input"]["reply"];
+            for (tool, expected) in case["expected"].as_object().unwrap() {
+                let done = match tool.as_str() {
+                    "browser_navigate" => Done::Opened,
+                    "browser_get_elements" => Done::Elements,
+                    "browser_snapshot" => Done::Snapshot,
+                    "browser_screenshot" => Done::Screenshot,
+                    "browser_get_text" => Done::PageText,
+                    _ => Done::Action("done"),
+                };
+                let kind = if tool == "browser_screenshot" {
+                    "reading"
+                } else {
+                    "clicking"
+                };
+                let mut step = SearchStep {
+                    kind: kind.to_owned(),
+                    ..SearchStep::default()
+                };
+                settle(&mut step, done, Some(reply), &Keys);
+                let built = serde_json::to_value(&step).unwrap();
+                for (field, value) in expected.as_object().unwrap() {
+                    assert_eq!(&built[field], value, "{} {tool} {field}", case["name"]);
+                }
+            }
+        }
     }
 
     #[test]

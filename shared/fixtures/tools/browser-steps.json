@@ -1,0 +1,112 @@
+{
+  "area": "tools",
+  "description": "What a browser step shows in the chat once the pane answers, in both runtimes",
+  "cases": [
+    {
+      "name": "a failed step is an error that shows the pane's reason",
+      "input": {
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "element_not_found",
+            "message": "No element has that index.",
+            "hint": "Call browser_get_elements again."
+          }
+        }
+      },
+      "expected": {
+        "browser_navigate": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_get_elements": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_snapshot": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_screenshot": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_get_text": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_click": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_type": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_press_key": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_hover": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_drag": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_scroll": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_select_option": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_wait": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_history": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_tabs": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_console": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_network": {
+          "type": "error",
+          "reason": "No element has that index."
+        },
+        "browser_dialog": {
+          "type": "error",
+          "reason": "No element has that index."
+        }
+      }
+    },
+    {
+      "name": "a screenshot names the page it read",
+      "input": {
+        "reply": {
+          "ok": true,
+          "data": "x",
+          "width": 1,
+          "height": 1,
+          "url": "https://example.org/"
+        }
+      },
+      "expected": {
+        "browser_screenshot": {
+          "type": "reading",
+          "content": "readPage",
+          "url": "https://example.org/"
+        }
+      }
+    }
+  ]
+}
