@@ -406,6 +406,15 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       revokeSite: (origin) => ipc.invoke("browser-grants:revoke", String(origin)),
     },
 
+    // The pinned Chrome for Testing the agent's browser tools run in on macOS and Linux.
+    browserDriver: {
+      status: () => ipc.invoke("browser-driver:status"),
+      install: () => ipc.invoke("browser-driver:install"),
+      cancel: () => ipc.invoke("browser-driver:cancel"),
+      remove: () => ipc.invoke("browser-driver:remove"),
+      onProgress: (callback) => subscribe("browser-driver:progress", callback),
+    },
+
     mcp: {
       catalogue: () => ipc.invoke("mcp:catalogue"),
       config: () => ipc.invoke("mcp:config"),

@@ -2,7 +2,7 @@
 
 const DEFAULT_IPC_SLOW_MS: u64 = 2_000;
 
-const IPC_SLOW_MS: [(&str, u64); 23] = [
+const IPC_SLOW_MS: [(&str, u64); 24] = [
     ("models:download", 30_000),
     ("gguf:download", 30_000),
     ("gguf:setup-engine", 60_000),
@@ -19,6 +19,7 @@ const IPC_SLOW_MS: [(&str, u64); 23] = [
     ("mcp:start", 60_000),
     ("mcp:start-enabled", 60_000),
     ("updater:download", 120_000),
+    ("browser-driver:install", 300_000),
     ("updater:check", 15_000),
     ("search-web", 15_000),
     ("search-web-detailed", 30_000),
