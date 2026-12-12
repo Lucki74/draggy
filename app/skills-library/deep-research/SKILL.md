@@ -26,8 +26,7 @@ Give the user a report they can check. Every fact cites a note the agent recorde
 7. Cross-check each important claim against one independent source. Independent means it did not copy the first. Where sources differ, find the reason: definition, date, sample or method.
 8. Call `finish_research` once the sub-questions are covered or the tools report the budget spent. Stop gathering there.
 9. Write the report from the notes that `finish_research` returns. Cite each fact with its note id in brackets, such as [n1], and cite nothing else. Order: three-sentence answer, findings by sub-question, where sources disagree, what is not known, sources.
-10. Save the report with `create_file` when it runs past about 1,500 words or when the user asks for a file. Put the plan and source list in that file so the work can be rerun later.
-11. Reread the report against the notes. Every factual sentence needs a note id. Cut or soften any that has none.
+10. Reread the report against the notes. Every factual sentence needs a note id. Cut or soften any that has none.
 
 ## Gotchas
 
@@ -42,4 +41,4 @@ Give the user a report they can check. Every fact cites a note the agent recorde
 
 ## Output
 
-A report under plain headings. Open with the answer, then findings by sub-question, then "Where sources disagree", "What is not known" and "Sources" with the URL and the date read. No intro. If the user asked for a short version, give the three-sentence answer and offer the file.
+A report under plain headings. Open with the answer, then findings by sub-question, then "Where sources disagree", "What is not known" and "Sources" with the URL and the date read. No intro. If the user asked for a short version, give the three-sentence answer.
