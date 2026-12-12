@@ -5719,6 +5719,162 @@
       }
     },
     {
+      "name": "a running turn writes its own reply even when a message follows it",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "hi"
+          },
+          {
+            "op": "append",
+            "chatId": "a",
+            "message": {
+              "id": "t1",
+              "role": "user",
+              "content": "spoken meanwhile"
+            }
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "reply",
+            "content": "answer",
+            "textContent": "answer",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": true
+              }
+            ]
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "answer",
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b"
+          }
+        ],
+        "finished": [
+          "a"
+        ],
+        "folds": [
+          {
+            "chatId": "a",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hi",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "answer",
+                "failed": false,
+                "textContent": "answer",
+                "steps": [
+                  "search"
+                ],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "spoken meanwhile",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
       "name": "the plan a turn writes lands on its chat",
       "input": {
         "model": "qwen3:8b",
