@@ -193,11 +193,12 @@ impl AgentSession {
         true
     }
 
-    /// The agent's turn is over: the session ends, and nothing was waiting.
+    /// The agent's turn is over: the session ends and any waiting steps unblock as stopped.
     pub fn release(&mut self) -> bool {
         if self.snapshot.mode == AgentMode::Idle && self.snapshot.step_count == 0 {
             return false;
         }
+        self.stops = self.stops.wrapping_add(1);
         self.reset();
         true
     }
@@ -334,8 +335,11 @@ mod tests {
         let mut session = AgentSession::new(true);
         assert!(!session.release());
         session.begin_step("reading", None);
+        session.pause();
+        let waiting = session.stops();
         session.end_step("https://a.test/".into(), "A".into(), Some("data:".into()));
         assert!(session.release());
+        assert_eq!(session.signal(waiting), ControlSignal::Stopped);
         assert_eq!(session.snapshot(), AgentSession::new(true).snapshot());
         assert!(!session.release());
     }

@@ -16,7 +16,7 @@ const PAGE_STATE_SCRIPT: &str = r#"(() => {
     readyState: document.readyState,
     textLength: body.trim().length,
     head: body.substring(0, 2000),
-    hasPasswordInput: !!document.querySelector("input[type=password]"),
+    hasPasswordInput: Array.from(document.querySelectorAll("input[type=password]")).some((el) => el.getClientRects().length > 0),
     formCount: document.forms.length,
   };
 })()"#;
@@ -38,8 +38,7 @@ const LOGIN_URL_WORDS: [&str; 7] = [
     "sso",
     "authorize",
 ];
-const LOGIN_TITLE_MARKERS: [&str; 6] =
-    ["sign in", "sign-in", "signin", "log in", "log-in", "login"];
+const LOGIN_TITLE_WORDS: [&str; 3] = ["signin", "login", "logon"];
 
 /// Navigation waits give up after this many page reads, each one `pace` apart.
 const NAVIGATE_READS: usize = 6;
@@ -238,16 +237,27 @@ impl PageState {
             || BOT_CHALLENGE_MARKERS.iter().any(|m| self.head.contains(m))
     }
 
-    /// A password form on a page whose address or title says sign in. A page that only hides a login
+    /// A visible password form on a page whose address or title says sign in. A page that only hides a login
     /// dialog somewhere does not count.
     pub fn is_login_wall(&self, url: &str) -> bool {
         if !self.has_password_input || self.form_count == 0 {
             return false;
         }
-        let title = self.title.to_lowercase();
-        let in_title = LOGIN_TITLE_MARKERS
+        let title_words: Vec<String> = self
+            .title
+            .to_lowercase()
+            .split(|letter: char| !letter.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let in_title = title_words.windows(2).any(|pair| {
+            matches!(
+                (pair[0].as_str(), pair[1].as_str()),
+                ("sign" | "log", "in" | "on")
+            )
+        }) || title_words
             .iter()
-            .any(|marker| title.contains(marker));
+            .any(|word| LOGIN_TITLE_WORDS.contains(&word.as_str()));
         let in_url = Url::parse(url).is_ok_and(|parsed| {
             let place = format!(
                 "{} {}",
@@ -623,5 +633,22 @@ mod tests {
         assert!(!forward_available(&at_end));
         assert!(forward_available(&mid));
         assert!(!forward_available(&json!({})));
+    }
+
+    #[test]
+    fn login_wall_matches_whole_title_words_not_substrings() {
+        let state = |title: &str| PageState {
+            title: title.to_owned(),
+            ready_state: "complete".to_owned(),
+            text_length: 200,
+            head: String::new(),
+            has_password_input: true,
+            form_count: 1,
+        };
+        assert!(!state("Design in Figma").is_login_wall("https://example.com/guide"));
+        assert!(!state("Blog in 2024").is_login_wall("https://example.com/posts"));
+        assert!(!state("Catalog in stock").is_login_wall("https://example.com/shop"));
+        assert!(state("Sign in to GitHub").is_login_wall("https://example.com/"));
+        assert!(state("Log-in | Portal").is_login_wall("https://example.com/"));
     }
 }

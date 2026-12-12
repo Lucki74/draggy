@@ -269,9 +269,9 @@ pub(crate) async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let reply = match action {
         "list" => json!({ "ok": true, "tabs": tab_rows(&app).await }),
-        "new" => new_tab(&app, &options).await,
-        "select" => select_tab(&app, &options).await,
-        "close" => close_tab(&app, &options).await,
+        "new" => agent_step(&app, "navigating", None, |_| new_tab(&app, &options)).await,
+        "select" => agent_step(&app, "navigating", None, |_| select_tab(&app, &options)).await,
+        "close" => agent_step(&app, "navigating", None, |_| close_tab(&app, &options)).await,
         _ => pages::failure("invalid_input", Some(TABS_ACTION)),
     };
     Ok(reply)
@@ -1079,7 +1079,12 @@ where
                     Err(failure) => return failure.reply(),
                 },
                 () = dialogs.opened() => json!({}),
-                () = interrupted(&gate, since) => return pages::failure("user_took_over", None),
+                signal = interrupted(&gate, since) => {
+                    if signal == ControlSignal::Takeover {
+                        return wait_takeover(&gate, since, &cdp).await;
+                    }
+                    return pages::failure("user_took_over", None);
+                }
             };
             sleep(Duration::from_millis(500)).await;
             if let Some(open) = dialogs.pending() {
@@ -1258,6 +1263,13 @@ async fn signal_where(
 /// Holds a step while the user has paused, taken over or been asked; a Stop fails it.
 async fn await_control(app: &AppHandle, since: u64) -> Result<(), Value> {
     let rx = app.state::<Panes>().agent.subscribe();
+    let initial = rx.borrow().signal(since);
+    if matches!(
+        initial,
+        ControlSignal::Paused | ControlSignal::Takeover | ControlSignal::NeedsUser
+    ) {
+        emit(app, "browser-pane-open", Value::Null);
+    }
     match signal_where(rx, since, |signal| {
         matches!(signal, ControlSignal::Running | ControlSignal::Stopped)
     })
@@ -1268,13 +1280,34 @@ async fn await_control(app: &AppHandle, since: u64) -> Result<(), Value> {
     }
 }
 
-/// Resolves once the user takes over or stops a step that is running. A step that ends first never sees it.
-async fn interrupted(app: &AppHandle, since: u64) {
+/// Holds an interrupted action while the user is in control, with no deadline, until Resume or Stop.
+async fn wait_takeover(app: &AppHandle, since: u64, cdp: &PageCdp) -> Value {
+    let (url, title, preview) = page_facts(app).await;
+    update_session(app, |session| session.show_page(url, title, preview));
+    let rx = app.state::<Panes>().agent.subscribe();
+    match signal_where(rx, since, |signal| {
+        matches!(signal, ControlSignal::Running | ControlSignal::Stopped)
+    })
+    .await
+    {
+        ControlSignal::Running => json!({
+            "ok": true,
+            "resumed": true,
+            "url": page_url(cdp).await,
+            "title": pages::title(cdp).await,
+            "changed": RESUMED,
+        }),
+        _ => pages::failure("user_took_over", None),
+    }
+}
+
+/// Resolves with `Takeover` or `Stopped` once the user interrupts a running step.
+async fn interrupted(app: &AppHandle, since: u64) -> ControlSignal {
     let rx = app.state::<Panes>().agent.subscribe();
     signal_where(rx, since, |signal| {
         matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped)
     })
-    .await;
+    .await
 }
 
 /// Applies a change to the session and tells the main window when it changed anything.
@@ -1347,6 +1380,7 @@ async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
 async fn end_session(app: &AppHandle) {
     update_session(app, AgentSession::stop);
     hide_overlay(app).await;
+    show_owner(app, TabOwner::User);
 }
 
 async fn agent_pause(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1446,6 +1480,7 @@ pub(crate) fn release_agent(app: &AppHandle) {
 async fn agent_release(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     update_session(&app, AgentSession::release);
     hide_overlay(&app).await;
+    show_owner(&app, TabOwner::User);
     Ok(json!({ "success": true }))
 }
 
@@ -2023,13 +2058,13 @@ pub(crate) async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Va
         ));
     };
     let text = args.get(1).and_then(Value::as_str).map(str::to_owned);
-    if let Err(failed) = ensure_page(&app).await {
-        return Ok(failed);
-    }
-    let (Some(cdp), Some(state)) = (page_cdp(&app), dialogs_of(&app)) else {
-        return Ok(pages::failure("pane_unavailable", None));
-    };
-    Ok(
+    Ok(agent_step(&app, "clicking", None, |_| async {
+        if let Err(failed) = ensure_page(&app).await {
+            return failed;
+        }
+        let (Some(cdp), Some(state)) = (page_cdp(&app), dialogs_of(&app)) else {
+            return pages::failure("pane_unavailable", None);
+        };
         match dialogs::answer(&state, &cdp, accept, text.as_deref()).await {
             Ok(Some(dialog)) => {
                 sleep(Duration::from_millis(300)).await;
@@ -2037,8 +2072,9 @@ pub(crate) async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Va
             }
             Ok(None) => pages::failure("no_dialog", None),
             Err(error) => Fail::from(error).reply(),
-        },
-    )
+        }
+    })
+    .await)
 }
 
 /// The renderer's dialog action: accept is true, dismiss is false, anything else is refused.
@@ -2531,7 +2567,7 @@ async fn pane_tab(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             show_owner(&app, TabOwner::Agent);
             return Ok(json!({ "success": true }));
         }
-        _ => return Ok(pages::failure("invalid_input", Some(PANE_TAB_ACTION))),
+        _ => return Ok(json!({ "success": false, "error": PANE_TAB_ACTION })),
     };
     if done && action != "list" {
         show_owner(&app, TabOwner::User);

@@ -227,12 +227,17 @@ describe("BrowserPane", () => {
     expect(sendInput).not.toHaveBeenCalled();
 
     act(() => pushAgent({ ...AGENT, mode: "takeover" }));
+    const interactive = screen.getByRole("application", { name: t("browserAgentViewport") });
     fireEvent.click(picture, { clientX: 1000, clientY: 380 });
-    expect(sendInput).toHaveBeenCalledWith({ kind: "click", x: 0.5, y: 0.5 });
-    fireEvent.keyDown(viewport, { key: "a" });
-    fireEvent.keyDown(viewport, { key: "Enter" });
-    expect(sendInput).toHaveBeenCalledWith({ kind: "type", text: "a" });
-    expect(sendInput).toHaveBeenCalledWith({ kind: "key", key: "Enter" });
+    fireEvent.keyDown(interactive, { key: "a" });
+    fireEvent.keyDown(interactive, { key: "Enter" });
+    fireEvent.keyDown(interactive, { key: "Tab" });
+    await act(async () => {});
+    expect(sendInput.mock.calls).toEqual([
+      [{ kind: "click", x: 0.5, y: 0.5 }],
+      [{ kind: "type", text: "a" }],
+      [{ kind: "key", key: "Enter" }],
+    ]);
   });
 
   it("stops the agent on Esc from its page without reaching the dock", async () => {

@@ -10,9 +10,10 @@ import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
-/** Keys sent to the agent's page as presses rather than text while the user is in control. */
+/** Keys sent to the agent's page as presses rather than text while the user is in control.
+ * Tab and Escape stay outside so keyboard users can always move focus back to Resume or Stop. */
 const PRESSED_KEYS = new Set([
-  "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Enter", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "Home", "End", "PageUp", "PageDown",
 ]);
 
@@ -55,7 +56,7 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
   }
 
   // Windows switches the native view between the user's front tab and the agent's.
-  const shownAgent = useRef(false);
+  const shownAgent = useRef<boolean | null>(null);
   useEffect(() => {
     const api = window.draggy?.browserPane;
     if (!native || !api || shownAgent.current === showAgent) return;
@@ -175,17 +176,27 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
 function AgentViewport({ t, agent }: { t: (key: string) => string; agent: BrowserAgentState }) {
   const inControl = agent.mode === "takeover";
   const scrolling = useRef(false);
-  const send = (input: BrowserAgentInput) =>
-    window.draggy?.browserAgent.sendInput(input).catch(swallowed("browser", "main already logged the input"));
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const send = (input: BrowserAgentInput) => {
+    const next = queue.current.then(() =>
+      window.draggy?.browserAgent.sendInput(input).catch(swallowed("browser", "main already logged the input")),
+    );
+    queue.current = next;
+    return next;
+  };
 
   return (
     <div
-      role="img"
+      role={inControl ? "application" : "img"}
       aria-label={t("browserAgentViewport")}
       tabIndex={inControl ? 0 : -1}
       data-agent-viewport
       onKeyDown={(event) => {
         if (!inControl) return;
+        if (event.key === "Escape") {
+          event.currentTarget.blur();
+          return;
+        }
         const chord = [event.ctrlKey && "Control", event.altKey && "Alt", event.metaKey && "Meta"].filter(Boolean);
         if (event.key.length === 1 && chord.length === 0) void send({ kind: "type", text: event.key });
         else if (PRESSED_KEYS.has(event.key) || (event.key.length === 1 && chord.length > 0))

@@ -6763,7 +6763,7 @@ export const translations: Record<string, Record<string, string>> = {
     browserAgentStop: "Остановить",
     browserAgentPaused: "На паузе",
     browserAgentInControl: "Управление у вас",
-    browserNeedsYou: "Нужны вы",
+    browserNeedsYou: "Нужна ваша помощь",
     browserHandoffLogin: "Войдите на {host}",
     browserHandoffCaptcha: "Проверка на {host}",
     browserHandoffSensitive: "Заполните конфиденциальное поле на {host}",
