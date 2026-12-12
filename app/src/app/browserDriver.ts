@@ -2,7 +2,12 @@
  * macOS and Linux once the user downloads it. One status shared by the agent's tool list and the settings row. */
 import { useSyncExternalStore } from "react";
 import { logRendererError, logSwallow, swallowed } from "../logger";
-import type { BrowserDriverInstallResult, BrowserDriverProgress, BrowserDriverStatus } from "../types";
+import type {
+  BrowserDriverInstallResult,
+  BrowserDriverProgress,
+  BrowserDriverSetup,
+  BrowserDriverStatus,
+} from "../types";
 
 export type BrowserDriverFailure = Exclude<NonNullable<BrowserDriverInstallResult["error"]>, "cancelled">;
 
@@ -13,8 +18,6 @@ export interface BrowserDriverState {
   progress: BrowserDriverProgress | null;
   /** Why the last install failed. A cancelled install is not a failure. */
   failure: BrowserDriverFailure | null;
-  /** The user chose "Not now" on the Browser pane's setup card, so the pane stops offering it. */
-  setupDismissed: boolean;
   /** The agent needed Chrome for Testing; the Browser pane opens its setup card once and clears this. */
   setupRequested: boolean;
 }
@@ -57,7 +60,6 @@ let state: BrowserDriverState = {
   installing: false,
   progress: null,
   failure: null,
-  setupDismissed: readDismissed(),
   setupRequested: false,
 };
 const listeners = new Set<() => void>();
@@ -78,8 +80,15 @@ export function useBrowserDriver(): BrowserDriverState {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-export function browserDriverReady(status: BrowserDriverState["status"]): boolean {
-  return status.state === "ready";
+/** The agent's browser tools are offered once Chrome for Testing is there or can be set up. Before setup a call
+ * fails at once and asks the Browser pane for the setup card. */
+export function browserToolsOffered(status: BrowserDriverState["status"]): boolean {
+  return status.state === "ready" || browserDriverSetup(status) !== null;
+}
+
+/** What setting up Chrome for Testing costs and where it goes, while it is missing or installing. */
+export function browserDriverSetup(status: BrowserDriverState["status"]): BrowserDriverSetup | null {
+  return status.state === "missing" || status.state === "installing" ? status : null;
 }
 
 export async function refreshBrowserDriver(): Promise<void> {
@@ -134,16 +143,23 @@ export async function removeBrowserDriver(): Promise<void> {
   await refreshBrowserDriver();
 }
 
+/** "Not now": the agent's later attempts no longer open the card. The pane's Agent setup tab still offers it. */
 export function dismissBrowserDriverSetup(): void {
   saveDismissed(true);
-  publish({ setupDismissed: true, setupRequested: false });
+  publish({ setupRequested: false });
 }
 
-/** The agent tried to browse without Chrome for Testing, so the pane offers the setup again even after "Not now". */
-export function requestBrowserDriverSetup(): void {
-  saveDismissed(false);
-  publish({ setupDismissed: false, setupRequested: true });
-  void refreshBrowserDriver();
+/** Opens the Browser pane on its setup card each time the agent tries to browse without Chrome, unless the user
+ * said "Not now". Nothing downloads until the user presses the card's button. */
+export function watchBrowserDriverNeeds(openPane: () => void): () => void {
+  return (
+    window.draggy?.browserDriver?.onNeeded?.(() => {
+      if (readDismissed()) return;
+      openPane();
+      publish({ setupRequested: true });
+      void refreshBrowserDriver();
+    }) ?? (() => {})
+  );
 }
 
 export function consumeBrowserDriverSetupRequest(): void {

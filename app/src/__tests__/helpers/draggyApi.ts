@@ -35,6 +35,8 @@ export interface FakeApi {
   bootOpen: Channel<string>;
   /** Main asking the renderer to show the Browser pane. */
   browserPaneOpen: Channel<void>;
+  /** Main saying the agent tried to browse before Chrome for Testing was set up. */
+  browserDriverNeeded: Channel<void>;
   /** The engine and model downloads' shared progress channel. */
   ggufProgress: Channel<Record<string, unknown>>;
   /** Chats whose stored state changed outside the window. */
@@ -80,6 +82,7 @@ export function installFakeDraggyApi(): FakeApi {
   const mcp = new Channel<Record<string, unknown>>();
   const bootOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
+  const browserDriverNeeded = new Channel<void>();
   const ggufProgress = new Channel<Record<string, unknown>>();
   const chatState = new Channel<ChatStateEvent>();
   const agentEvents = new Channel<CoreAgentEvent>();
@@ -88,6 +91,7 @@ export function installFakeDraggyApi(): FakeApi {
     mcp,
     bootOpen,
     browserPaneOpen,
+    browserDriverNeeded,
     ggufProgress,
     chatState,
     paneCalls: [],
@@ -160,7 +164,7 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       remove: async () => ({ success: true }),
       onProgress: () => () => {},
-      onNeeded: () => () => {},
+      onNeeded: browserDriverNeeded.subscribe,
     },
     createFile: async (filename: string, content: string) => {
       fake.created.push({ filename, content });

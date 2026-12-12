@@ -268,17 +268,27 @@ describe("BrowserPane", () => {
 });
 
 describe("the Agent setup tab", () => {
-  const MISSING = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
+  const MISSING = {
+    state: "missing",
+    version: "131.0.6778.85",
+    bytes: 160_000_000,
+    diskBytes: 400_000_000,
+    platform: "mac-arm64",
+    sha256: "ab",
+    folder: "/data/browser/chrome-for-testing",
+  };
   const READY = { state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" };
   let driverStatus: Record<string, unknown>;
   let finishInstall: (result: { success: boolean; error?: string }) => void;
   let sendProgress: ((progress: Record<string, unknown>) => void) | null;
   let driver: Record<string, ReturnType<typeof vi.fn>>;
+  let needed: (() => void) | null;
 
   beforeEach(() => {
     localStorage.clear();
     driverStatus = MISSING;
     sendProgress = null;
+    needed = null;
     driver = {
       status: vi.fn(async () => driverStatus),
       install: vi.fn(
@@ -293,6 +303,12 @@ describe("the Agent setup tab", () => {
         sendProgress = callback;
         return () => {
           sendProgress = null;
+        };
+      }),
+      onNeeded: vi.fn((callback: () => void) => {
+        needed = callback;
+        return () => {
+          needed = null;
         };
       }),
     };
@@ -328,6 +344,7 @@ describe("the Agent setup tab", () => {
     expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(calls.at(-1)).toBe(true);
+    expect(driver.install).not.toHaveBeenCalled();
   });
 
   it("hides the native page behind the card, and brings it back on the user's tab", async () => {
@@ -338,10 +355,14 @@ describe("the Agent setup tab", () => {
     expect(calls.at(-1)).toBe(false);
     expect(screen.getByText(t("browserSetupAddress"))).toBeTruthy();
     const facts = screen.getAllByRole("listitem").map((item) => item.textContent);
-    expect(facts).toHaveLength(4);
-    expect(facts[0]).toContain("about 160 MB");
-    expect(facts[1]).toContain("On demand (0 RAM when idle)");
-    expect(facts[2]).toContain(t("browserIsolatedProfile"));
+    expect(facts).toEqual([
+      "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download, about 400 MB on disk",
+      "Stored on this computer · /data/browser/chrome-for-testing",
+      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, about 5 minutes after its last step, or when Draggy quits",
+      "Isolated profile · Separate from your personal Chrome, its cookies and its history",
+      "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
+    ]);
+    expect(driver.install).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("tab", { name: /SQLite/ }));
     expect(calls.at(-1)).toBe(true);
@@ -387,35 +408,56 @@ describe("the Agent setup tab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("drops the tab on Not now and remembers it", async () => {
+  it("keeps the tab after Not now, and opening it shows the card again", async () => {
     await renderPane();
     await openSetup();
     fireEvent.click(screen.getByRole("button", { name: t("browserSetupNotNow") }));
-    expect(setupTab()).toBeNull();
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(setupTab()?.getAttribute("aria-selected")).toBe("false");
     expect(calls.at(-1)).toBe(true);
     expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
 
     cleanup();
     await renderPane();
-    expect(setupTab()).toBeNull();
+    await openSetup();
+    expect(screen.getByText(t("browserSetupTitle"))).toBeTruthy();
+    expect(driver.install).not.toHaveBeenCalled();
   });
 
-  it("opens the setup when the agent needs Chrome, even after Not now", async () => {
-    localStorage.setItem("draggy_browser_setup_dismissed", "1");
+  it("opens the setup when the agent needs Chrome, and downloads nothing", async () => {
     const store = await renderPane();
-    expect(setupTab()).toBeNull();
-
-    await act(async () => store.requestBrowserDriverSetup());
+    store.watchBrowserDriverNeeds(() => {});
+    await act(async () => needed?.());
     expect(setupTab()?.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText(t("browserSetupTitle"))).toBeTruthy();
     expect(calls.at(-1)).toBe(false);
-    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBeNull();
+    expect(driver.install).not.toHaveBeenCalled();
+  });
+
+  it("stays on the user's tab when the agent needs Chrome after Not now", async () => {
+    localStorage.setItem("draggy_browser_setup_dismissed", "1");
+    const store = await renderPane();
+    store.watchBrowserDriverNeeds(() => {});
+    await act(async () => needed?.());
+    expect(setupTab()?.getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
+    expect(calls.at(-1)).toBe(true);
+    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
+  });
+
+  it("states the size while an install from Settings is running", async () => {
+    driverStatus = { ...MISSING, state: "installing" };
+    await renderPane();
+    await openSetup();
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain("A 160 MB download, about 400 MB on disk");
+    expect(screen.getByRole("button", { name: t("cancel") })).toBeTruthy();
   });
 
   it("never offers it on Windows, which drives WebView2", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     const store = await renderPane();
-    await act(async () => store.requestBrowserDriverSetup());
+    store.watchBrowserDriverNeeds(() => {});
+    await act(async () => needed?.());
     expect(setupTab()).toBeNull();
     expect(screen.queryByText(t("browserSetupTitle"))).toBeNull();
     expect(calls.at(-1)).toBe(true);

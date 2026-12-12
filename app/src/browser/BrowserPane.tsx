@@ -10,6 +10,7 @@ import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
 import {
+  browserDriverSetup,
   consumeBrowserDriverSetupRequest,
   dismissBrowserDriverSetup,
   refreshBrowserDriver,
@@ -25,7 +26,7 @@ const PRESSED_KEYS = new Set([
 ]);
 
 /** The Browser pane: the user's tabs and, while the agent browses, its own tab. On macOS and Linux an "Agent setup"
- * tab offers Chrome for Testing until it is installed or declined. The user's page is a native view main lays over
+ * tab offers Chrome for Testing until it is installed. The user's page is a native view main lays over
  * the body; a native view draws above all HTML, so it steps aside for menus, dialogs and the setup card. */
 export default function BrowserPane({ t }: { t: (key: string) => string }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -39,8 +40,9 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
   // A failed load has no page to show, so the native view steps aside for the error panel.
   const showPage = hasPage && !page.error;
   const showAgent = paneView === "agent" && agent.active;
+  const setup = browserDriverSetup(driver.status);
   const installing = driver.installing || driver.status.state === "installing";
-  const showSetupTab = !native && !agent.active && (installing || (driver.status.state === "missing" && !driver.setupDismissed));
+  const showSetupTab = !native && !agent.active && setup !== null;
   const showSetup = paneView === "setup" && showSetupTab;
   // On Windows the agent's tab is a native view too; elsewhere its picture is drawn here instead.
   const nativeShows = showSetup ? false : showAgent ? native : showPage;
@@ -49,8 +51,8 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
     if (!native) void refreshBrowserDriver();
   }, [native]);
 
-  // The agent asked for Chrome for Testing, maybe before this pane was open. Once Chrome is installed or declined
-  // the setup tab goes, and the user's tab comes back.
+  // The agent asked for Chrome for Testing, maybe before this pane was open. Once Chrome is installed the setup
+  // tab goes, and the user's tab comes back.
   if (driver.setupRequested) {
     if (!native && paneView !== "setup") setPaneView("setup");
   } else if (paneView === "setup" && !showSetupTab && driver.status.state !== "loading") {
@@ -175,8 +177,16 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       )}
       <div ref={bodyRef} className="relative min-h-0 flex-1" data-browser-body>
         {showAgent && !native && <AgentViewport t={t} agent={agent} />}
-        {showSetup && (
-          <AgentSetupCard t={t} driver={driver} onDismiss={dismissBrowserDriverSetup} />
+        {showSetup && setup && (
+          <AgentSetupCard
+            t={t}
+            driver={driver}
+            setup={setup}
+            onDismiss={() => {
+              dismissBrowserDriverSetup();
+              setPaneView("user");
+            }}
+          />
         )}
         {!showAgent && !showSetup && !hasPage && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

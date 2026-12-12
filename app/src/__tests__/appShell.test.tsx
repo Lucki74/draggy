@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
@@ -337,5 +337,71 @@ describe("an engine install a local model's start began", () => {
     await screen.findByRole("radio", { name: "Chat" });
     await act(async () => api.ggufProgress.emit({ label: "model.gguf", phase: "downloading", percent: 40 }));
     expect(screen.queryByText("Setting up the AI engine")).toBeNull();
+  });
+});
+
+describe("the agent trying to browse before Chrome for Testing is set up", () => {
+  let api: FakeApi;
+  let install: ReturnType<typeof vi.fn>;
+  const MISSING = {
+    state: "missing",
+    version: "159.0.8154.59",
+    bytes: 208_943_154,
+    diskBytes: 432_614_026,
+    platform: "linux64",
+    sha256: "90a5",
+    folder: "/data/browser/chrome-for-testing",
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+    install = vi.fn(async () => ({ success: true }));
+    const driver = (window as unknown as { draggy: { browserDriver: Record<string, unknown> } }).draggy.browserDriver;
+    Object.assign(driver, { status: async () => MISSING, install });
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  const browserBody = () => document.querySelector("[data-browser-body]");
+
+  /** The chat hydrates after the first paint, and before that there is no dock to open a pane in, so `send`
+   * repeats for up to a second until the pane shows. */
+  async function sendUntilPaneOpens(send: () => void) {
+    for (let tries = 0; tries < 50 && !browserBody(); tries++) {
+      await act(async () => {
+        send();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+  }
+
+  it("opens the Browser pane on the setup card, and downloads nothing", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    expect(browserBody()).toBeNull();
+
+    await sendUntilPaneOpens(() => api.browserDriverNeeded.emit());
+    expect(await screen.findByText(translations.en.browserSetupTitle)).toBeTruthy();
+    expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Download and enable (209 MB)" })).toBeTruthy();
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("asks for nothing after Not now: the pane opened later shows the user's tab", async () => {
+    localStorage.setItem("draggy_browser_setup_dismissed", "1");
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+
+    await act(async () => api.browserDriverNeeded.emit());
+    await sendUntilPaneOpens(() => api.browserPaneOpen.emit());
+    expect(screen.getByRole("tab", { name: translations.en.browserSetupTab }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByText(translations.en.browserSetupTitle)).toBeNull();
+    expect(localStorage.getItem("draggy_browser_setup_dismissed")).toBe("1");
+    expect(install).not.toHaveBeenCalled();
   });
 });

@@ -1675,9 +1675,19 @@ export type SandboxTierId = "minimal" | "standard" | "full";
  * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac. */
 export type BrowserDriverStatus =
   | { state: "ready"; engine: "webview2" | "chrome-for-testing"; version: string | null }
-  | { state: "missing"; version: string; bytes: number; platform: string; sha256: string }
-  | { state: "installing" }
+  | ({ state: "missing" } & BrowserDriverSetup)
+  | ({ state: "installing" } & BrowserDriverSetup)
   | { state: "unavailable"; reason: "arch" };
+
+/** The pinned Chrome for Testing: its download and unpacked sizes in bytes, and the folder it goes in. */
+export interface BrowserDriverSetup {
+  version: string;
+  bytes: number;
+  diskBytes: number;
+  platform: string;
+  sha256: string;
+  folder: string;
+}
 
 /** How far a Chrome for Testing install is, in bytes for the download and in the archive's own units for unpacking. */
 export interface BrowserDriverProgress {

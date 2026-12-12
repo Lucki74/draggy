@@ -7,6 +7,7 @@ import {
   installBrowserDriver,
   type BrowserDriverState,
 } from "../app/browserDriver";
+import type { BrowserDriverSetup } from "../types";
 
 const PILL = "inline-flex h-8 items-center gap-1.5 rounded-pill px-3.5 text-[0.8125rem] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const PRIMARY = `${PILL} bg-accent text-[var(--accent-text)] hover:bg-[var(--accent-hover)]`;
@@ -16,18 +17,25 @@ const SECONDARY = `${PILL} bg-surface-raised text-text-primary shadow-[inset_0_0
 export default function AgentSetupCard({
   t,
   driver,
+  setup,
   onDismiss,
 }: {
   t: (key: string) => string;
   driver: BrowserDriverState;
+  setup: BrowserDriverSetup;
   onDismiss: () => void;
 }) {
   const { status, installing, progress, failure } = driver;
-  const size = status.state === "missing" ? browserDriverMegabytes(status.bytes) : "200";
+  const size = browserDriverMegabytes(setup.bytes);
   const busy = installing || status.state === "installing";
   const percent = progress && progress.total > 0 ? Math.floor((progress.received / progress.total) * 100) : 0;
+  const verified = t("browserSetupFactVerifiedDetail")
+    .replace("{version}", setup.version)
+    .replace("{size}", size)
+    .replace("{disk}", browserDriverMegabytes(setup.diskBytes));
   const facts: { icon: IconName; tone: string; title: string; detail: string }[] = [
-    { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: t("browserSetupFactVerifiedDetail").replace("{size}", size) },
+    { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: verified },
+    { icon: "hard-drive", tone: "text-text-secondary", title: t("browserSetupFactStoredTitle"), detail: setup.folder },
     { icon: "power", tone: "text-text-secondary", title: t("browserSetupFactOnDemandTitle"), detail: t("browserSetupFactOnDemandDetail") },
     { icon: "lock-simple", tone: "text-text-secondary", title: t("browserIsolatedProfile"), detail: t("browserSetupFactIsolatedDetail") },
     { icon: "eye-slash", tone: "text-text-tertiary", title: t("browserSetupFactVisionTitle"), detail: t("browserSetupFactVisionDetail") },
@@ -51,7 +59,8 @@ export default function AgentSetupCard({
             <li key={fact.icon} className="flex items-start gap-2 text-[0.71875rem] leading-[1.4] text-text-secondary">
               <Icon name={fact.icon} size={14} className={`mt-px flex-shrink-0 ${fact.tone}`} />
               <span>
-                <strong className="font-semibold text-text-primary">{fact.title}</strong> · {fact.detail}
+                <strong className="font-semibold text-text-primary">{fact.title}</strong> ·{" "}
+                <span className="break-all">{fact.detail}</span>
               </span>
             </li>
           ))}
