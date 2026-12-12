@@ -404,7 +404,7 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
     fireEvent.change(composer, { target: { value: "Book me a table" } });
     await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
     await vi.waitFor(() => expect(turn).toHaveBeenCalled());
-    expect(turn.mock.calls[0][0].environment.browserNotSetUp).toBe(true);
+    expect(turn.mock.calls[0][0].environment.browserAbsence).toBe("notSetUp");
   });
 });
 

@@ -20,6 +20,7 @@ use tokio::sync::{broadcast, oneshot};
 use super::cdp::Cdp;
 use super::cdp_ws::{WsConnection, WsSession};
 use super::chrome_install::{install_root, installed_binary, profile_dir};
+use super::chrome_sandbox;
 use super::dialogs::{self, DialogState};
 use super::pane::Tabs;
 use super::trace::{self, Trace};
@@ -429,20 +430,19 @@ impl ChromeSession {
         }
         let binary = installed_binary(&self.data_dir)
             .ok_or_else(|| pages::failure("driver_not_installed", None))?;
-        let conn = self
-            .launch(&binary)
-            .await
-            .map_err(|message| pages::failure("pane_unavailable", Some(&message)))?;
+        let conn = self.launch(&binary).await?;
         self.start_reaper(&conn);
         Ok(conn)
     }
 
-    async fn launch(self: &Arc<Self>, binary: &Path) -> Result<Arc<WsConnection>, String> {
+    async fn launch(self: &Arc<Self>, binary: &Path) -> Result<Arc<WsConnection>, Value> {
         let profile = profile_dir(&self.data_dir);
-        private_dir(&profile).map_err(|error| error.to_string())?;
+        private_dir(&profile).map_err(|error| unavailable(&error.to_string()))?;
         let mut child = spawn_hidden_server(binary, &launch_args(&profile), |_| {})
-            .map_err(|error| format!("Chrome did not start: {error}"))?;
-        let pid = child.id().ok_or("Chrome stopped as soon as it started.")?;
+            .map_err(|error| unavailable(&format!("Chrome did not start: {error}")))?;
+        let pid = child
+            .id()
+            .ok_or_else(|| unavailable("Chrome stopped as soon as it started."))?;
         let record = PidRecord {
             pid,
             binary: binary.to_string_lossy().into_owned(),
@@ -458,23 +458,28 @@ impl ChromeSession {
             Some(stderr) => {
                 match tokio::time::timeout(STARTUP_WAIT, devtools_endpoint(stderr)).await {
                     Ok(Ok(endpoint)) => Ok(endpoint),
-                    Ok(Err(head)) => Err(explain_exit(&head)),
-                    Err(_) => Err("Chrome did not open its DevTools port in time.".to_owned()),
+                    Ok(Err(head)) => Err(startup_failure(&head)),
+                    Err(_) => Err(unavailable(
+                        "Chrome did not open its DevTools port in time.",
+                    )),
                 }
             }
-            None => Err("Chrome's output could not be read.".to_owned()),
+            None => Err(unavailable("Chrome's output could not be read.")),
         };
         let ready = match endpoint {
-            Ok(endpoint) => self.connect(&endpoint).await,
-            Err(message) => Err(message),
+            Ok(endpoint) => self
+                .connect(&endpoint)
+                .await
+                .map_err(|message| unavailable(&message)),
+            Err(failure) => Err(failure),
         };
         let conn = match ready {
             Ok(conn) => conn,
-            Err(message) => {
+            Err(failure) => {
                 tracing::warn!(target: SCOPE, "agent browser did not start");
                 kill_tree(pid, false).await;
                 let _ = fs::remove_file(pid_file(&self.data_dir));
-                return Err(message);
+                return Err(failure);
             }
         };
         *lock(&self.running) = Some(Running {
@@ -495,7 +500,7 @@ impl ChromeSession {
             if let Some(running) = started {
                 stop(running, &self.data_dir).await;
             }
-            return Err(error.0);
+            return Err(unavailable(&error.0));
         }
         tracing::info!(target: SCOPE, "agent browser started");
         Ok(conn)
@@ -755,7 +760,7 @@ fn follow_children(parent: WsSession, hosts: Arc<HostCheck>) {
 
 /// Reads Chrome's stderr to its DevTools address, keeping the first lines in case it exits instead.
 /// The rest is read and dropped, so Chrome never blocks on a full pipe.
-async fn devtools_endpoint(
+pub(crate) async fn devtools_endpoint(
     stderr: impl AsyncRead + Unpin + Send + 'static,
 ) -> Result<String, String> {
     let (found, answer) = oneshot::channel();
@@ -801,25 +806,37 @@ fn floor_char_boundary(text: &str, limit: usize) -> usize {
     cut
 }
 
-async fn drain(stream: impl AsyncRead + Unpin) {
+pub(crate) async fn drain(stream: impl AsyncRead + Unpin) {
     let mut lines = BufReader::new(stream).lines();
     while let Ok(Some(_)) = lines.next_line().await {}
 }
 
-/// Chrome's own words when it quit before it was ready, led by what the user can do about it.
-fn explain_exit(head: &str) -> String {
-    let first = head
-        .lines()
+fn unavailable(message: &str) -> Value {
+    pages::failure("pane_unavailable", Some(message))
+}
+
+/// Why Chrome quit before it was ready. A sandbox that cannot start has its own code, which turns the browser off.
+fn startup_failure(head: &str) -> Value {
+    if chrome_sandbox::is_sandbox_failure(head) {
+        tracing::warn!(target: SCOPE, "Chrome could not start its sandbox: {}", first_line(head));
+        return pages::failure("sandbox_blocked", None);
+    }
+    unavailable(&explain_exit(head))
+}
+
+fn first_line(head: &str) -> String {
+    head.lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or("")
         .chars()
         .take(400)
-        .collect::<String>();
-    if head.contains("No usable sandbox") || head.contains("SUID sandbox") {
-        format!(
-            "Chrome for Testing could not start its sandbox on this system, and Draggy never runs it without one. Many distributions block it with AppArmor's user namespace restriction. Chrome said: {first}"
-        )
-    } else if head.contains("error while loading shared libraries") {
+        .collect()
+}
+
+/// Chrome's own words when it quit before it was ready, led by what the user can do about it.
+fn explain_exit(head: &str) -> String {
+    let first = first_line(head);
+    if head.contains("error while loading shared libraries") {
         format!("Chrome for Testing needs a system library that is missing. Chrome said: {first}")
     } else {
         format!("Chrome for Testing stopped before it was ready. Chrome said: {first}")
@@ -993,11 +1010,10 @@ mod tests {
 
     #[test]
     fn startup_failures_name_the_sandbox_or_the_library() {
-        let sandbox = explain_exit(
+        let sandbox = startup_failure(
             "[1:1:FATAL:zygote_host_impl_linux.cc(145)] No usable sandbox! If you are running on Ubuntu 23.10+\n",
         );
-        assert!(sandbox.contains("could not start its sandbox"));
-        assert!(sandbox.contains("No usable sandbox"));
+        assert_eq!(sandbox["error"]["code"], "sandbox_blocked");
         let library = explain_exit(
             "chrome: error while loading shared libraries: libnss3.so: cannot open shared object file\n",
         );

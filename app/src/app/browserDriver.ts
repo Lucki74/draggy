@@ -2,11 +2,13 @@
  * macOS and Linux once the user downloads it. One status shared by the agent's tool list and the settings row. */
 import { useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
+import type { ToolEnvironment } from "../tools/registry";
 import type {
   BrowserDriverInstallResult,
   BrowserDriverProgress,
   BrowserDriverSetup,
   BrowserDriverStatus,
+  BrowserSandboxBlocked,
 } from "../types";
 
 export type BrowserDriverFailure = Exclude<NonNullable<BrowserDriverInstallResult["error"]>, "cancelled">;
@@ -64,6 +66,23 @@ export function browserDriverReady(status: BrowserDriverState["status"]): boolea
 /** What setting up Chrome for Testing costs and where it goes, while it is missing or installing. */
 export function browserDriverSetup(status: BrowserDriverState["status"]): BrowserDriverSetup | null {
   return status.state === "missing" || status.state === "installing" ? status : null;
+}
+
+/** Chrome's sandbox cannot start on this system, so there is nothing to set up and only an explanation to show. */
+export function browserSandboxBlocked(status: BrowserDriverState["status"]): BrowserSandboxBlocked | null {
+  return status.state === "unavailable" && status.reason === "sandbox" ? status : null;
+}
+
+export const BROWSER_SANDBOX_CAUSE_KEYS: Record<BrowserSandboxBlocked["cause"], string> = {
+  appArmor: "agentBrowserNoSandboxAppArmor",
+  usernsOff: "agentBrowserNoSandboxUsernsOff",
+  other: "agentBrowserNoSandboxOther",
+};
+
+/** What the model hears about a browser it cannot use. An Intel Mac, with no build at all, hears nothing. */
+export function browserAbsence(status: BrowserDriverState["status"]): ToolEnvironment["browserAbsence"] {
+  if (browserDriverSetup(status)) return "notSetUp";
+  return browserSandboxBlocked(status) ? "unavailable" : undefined;
 }
 
 export async function refreshBrowserDriver(): Promise<void> {

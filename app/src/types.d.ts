@@ -1672,12 +1672,22 @@ export interface ExchangeRates {
 export type SandboxTierId = "minimal" | "standard" | "full";
 
 /** What the agent's browser tools drive. Windows uses WebView2; macOS and Linux use a pinned Chrome for Testing the
- * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac. */
+ * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac, or a Linux
+ * system where Chrome's sandbox cannot start, which Draggy never runs Chrome without. */
 export type BrowserDriverStatus =
   | { state: "ready"; engine: "webview2" | "chrome-for-testing"; version: string | null }
   | ({ state: "missing" } & BrowserDriverSetup)
   | ({ state: "installing" } & BrowserDriverSetup)
-  | { state: "unavailable"; reason: "arch" };
+  | { state: "unavailable"; reason: "arch" }
+  | BrowserSandboxBlocked;
+
+/** Chrome's sandbox cannot start here, named by its cause. `installed`: a copy from before is there to remove. */
+export interface BrowserSandboxBlocked {
+  state: "unavailable";
+  reason: "sandbox";
+  cause: "appArmor" | "usernsOff" | "other";
+  installed: boolean;
+}
 
 /** The pinned Chrome for Testing: its download and unpacked sizes in bytes, and the folder it goes in. */
 export interface BrowserDriverSetup {

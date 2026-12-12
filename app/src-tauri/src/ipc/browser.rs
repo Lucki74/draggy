@@ -30,7 +30,7 @@ use crate::browser::cdp::Cdp;
 use crate::browser::cdp_webview2::WebView2Cdp;
 #[cfg(not(windows))]
 use crate::browser::cdp_ws::WsSession;
-use crate::browser::chrome_install::{ChromeInstaller, OnProgress, Progress};
+use crate::browser::chrome_install::{ChromeInstaller, DriverStatus, OnProgress, Progress};
 #[cfg(not(windows))]
 use crate::browser::chrome_session::ChromeSession;
 use crate::browser::dialogs::{self, DialogState};
@@ -1213,9 +1213,14 @@ where
         Ok(reply) => reply,
         Err(closed) => return closed,
     };
-    // Chrome can be removed while a step waits for it.
+    // Chrome can be removed while a step waits for it, and a system can stop its sandbox while Draggy runs.
     #[cfg(not(windows))]
-    if reply.pointer("/error/code").and_then(Value::as_str) == Some("driver_not_installed") {
+    if let Some(code @ ("driver_not_installed" | "sandbox_blocked")) =
+        reply.pointer("/error/code").and_then(Value::as_str)
+    {
+        if code == "sandbox_blocked" {
+            app.state::<Panes>().installer.sandbox_failed_at_launch();
+        }
         if starting {
             update_session(app, AgentSession::release);
         }
@@ -1245,11 +1250,17 @@ async fn unless_closed(
     }
 }
 
-/// A step's reply when the agent's Chrome is not set up. It ends the step before the session starts.
+/// A step's reply when the agent's Chrome is not set up or cannot start here. It ends the step before the session
+/// starts.
 #[cfg(not(windows))]
 fn missing_driver(panes: &Panes) -> Option<Value> {
-    (!crate::browser::driver_available(&panes.data_dir))
-        .then(|| pages::failure("driver_not_installed", None))
+    match panes.installer.status(&panes.data_dir) {
+        DriverStatus::Ready { .. } => None,
+        DriverStatus::Unavailable(crate::browser::chrome_install::Unavailable::Sandbox {
+            ..
+        }) => Some(pages::failure("sandbox_blocked", None)),
+        _ => Some(pages::failure("driver_not_installed", None)),
+    }
 }
 
 /// The failures only the user can get past. The agent never solves a check or fills a password.
@@ -1648,24 +1659,35 @@ pub(crate) async fn screenshot(app: AppHandle, args: Vec<Value>) -> Result<Value
     .await)
 }
 
-/// Chrome for Testing has a build here and is not installed, which is when the Browser pane shows Agent setup.
-pub(crate) fn driver_awaits_setup(app: &AppHandle) -> bool {
-    let panes = app.state::<Panes>();
-    panes.installer.status(&panes.data_dir).awaits_setup()
+/// The agent browser's status once this run's sandbox check has settled.
+pub(crate) async fn checked_driver_status(app: &AppHandle) -> DriverStatus {
+    let (installer, data_dir) = {
+        let panes = app.state::<Panes>();
+        (panes.installer.clone(), panes.data_dir.clone())
+    };
+    installer.check_sandbox(&data_dir).await;
+    installer.status(&data_dir)
 }
 
+/// Whether the browser tools are offered, read after `checked_driver_status` in the same turn.
 pub(crate) fn driver_available(app: &AppHandle) -> bool {
-    crate::browser::driver_available(&app.state::<Panes>().data_dir)
+    let panes = app.state::<Panes>();
+    matches!(
+        panes.installer.status(&panes.data_dir),
+        DriverStatus::Ready { .. }
+    )
 }
 
 async fn browser_available(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let available = driver_available(&app);
+    let available = matches!(
+        checked_driver_status(&app).await,
+        DriverStatus::Ready { .. }
+    );
     Ok(json!({ "available": available }))
 }
 
 async fn driver_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let panes = app.state::<Panes>();
-    Ok(json!(panes.installer.status(&panes.data_dir)))
+    Ok(json!(checked_driver_status(&app).await))
 }
 
 /// Downloads, checks and unpacks the pinned Chrome for Testing, once the user agreed to it.

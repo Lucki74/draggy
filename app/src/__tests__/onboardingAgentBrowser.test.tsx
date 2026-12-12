@@ -182,6 +182,17 @@ describe("the Agent browser step", () => {
     expect(driver.install).toHaveBeenCalledTimes(1);
   });
 
+  it("says in the step why the agent browser cannot run when the check after the download finds no sandbox", async () => {
+    await toBrowserStep();
+    await act(async () => fireEvent.click(download()));
+    status = { state: "unavailable", reason: "sandbox", cause: "usernsOff", installed: true };
+    await act(async () => finishInstall({ success: true }));
+    expect(screen.getByRole("heading", { name: en("agentBrowserNoSandboxTitle") })).toBeTruthy();
+    expect(screen.getByText(en("agentBrowserNoSandboxUsernsOff"))).toBeTruthy();
+    expect(screen.queryByText(en("browserSetupDone"))).toBeNull();
+    expect(continueButton().disabled).toBe(false);
+  });
+
   it("says why a download failed, in the step", async () => {
     await toBrowserStep();
     await act(async () => fireEvent.click(download()));
@@ -194,6 +205,7 @@ describe("the Agent browser step", () => {
     ["Windows, which drives WebView2", { state: "ready", engine: "webview2", version: null }],
     ["a computer with no build, such as an Intel Mac or Linux on ARM", { state: "unavailable", reason: "arch" }],
     ["a computer where Chrome for Testing is already installed", READY],
+    ["Linux where Chrome's sandbox cannot start", { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: false }],
   ])("is not shown on %s", async (_, answer) => {
     status = answer;
     await toPreferences();

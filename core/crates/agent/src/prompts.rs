@@ -104,6 +104,9 @@ If the user asks for up-to-date, recent or specific information you do not know,
 /// Chrome for Testing has a build for this computer but is not installed, so the browser tools are hidden.
 const BROWSER_NOT_SET_UP_PROMPT: &str = r##"The agent browser is not set up on this computer: when the user asks for something that needs clicking or filling in a page, tell them they can set it up in the Browser pane under "Agent setup", and otherwise use read_url and search_web."##;
 
+/// Chrome's sandbox cannot start on this system and Draggy never runs Chrome without it, so there is nothing to set up.
+const BROWSER_UNAVAILABLE_PROMPT: &str = r##"The agent browser is not available on this system: use read_url and search_web, and when the user asks for something that needs clicking or filling in a page, tell them the agent browser cannot run here."##;
+
 const LIBRARY_PROMPT: &str = r##"The user indexed local documents in a private library. Call search_library before web search when questions may involve their files, notes, contracts, or code. Base answers on returned passages, citing the source filename. If no relevant documents exist, state so plainly."##;
 
 const COMMANDS_PROMPT: &str = r##"Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
@@ -261,8 +264,16 @@ pub struct PromptEnvironment {
     pub sandbox_network: bool,
     /// The Debian packages the VM's image comes with, its tier's, once the VM is ready.
     pub sandbox_tools: Vec<String>,
-    /// Chrome for Testing has a build for this computer and is not installed: the prompt says where to set it up.
-    pub browser_not_set_up: bool,
+    /// Why the agent browser's tools are missing, when the model should hear it.
+    pub browser_absence: Option<BrowserAbsence>,
+}
+
+/// `NotSetUp`: Chrome for Testing has a build for this computer and is not installed, so the prompt says where to set
+/// it up. `Unavailable`: Chrome's sandbox cannot start on this system, so there is nothing to set up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserAbsence {
+    NotSetUp,
+    Unavailable,
 }
 
 /// `CommandSandbox`: the sandbox VM; a setup the commands wait for; this computer after a yes for each command because
@@ -531,8 +542,12 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
             if !mode.native_tools {
                 parts.push(BROWSING_WORKFLOW_PROMPT.to_string());
             }
-            if environment.browser_not_set_up {
-                parts.push(BROWSER_NOT_SET_UP_PROMPT.to_string());
+            match environment.browser_absence {
+                Some(BrowserAbsence::NotSetUp) => parts.push(BROWSER_NOT_SET_UP_PROMPT.to_string()),
+                Some(BrowserAbsence::Unavailable) => {
+                    parts.push(BROWSER_UNAVAILABLE_PROMPT.to_string());
+                }
+                None => {}
             }
         }
     }

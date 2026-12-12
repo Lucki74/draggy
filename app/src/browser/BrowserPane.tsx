@@ -4,12 +4,12 @@ import { EMPTY_BROWSER_STATE, type BrowserState } from "./browserState";
 import BrowserTabStrip from "./BrowserTabStrip";
 import AgentControlBar from "./AgentControlBar";
 import AgentFooter from "./AgentFooter";
-import AgentSetupCard from "./AgentSetupCard";
+import AgentSetupCard, { AgentBrowserUnavailableCard } from "./AgentSetupCard";
 import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
-import { browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
+import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
 /** Keys sent to the agent's page as presses rather than text while the user is in control.
@@ -36,7 +36,8 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
   const showAgent = paneView === "agent" && agent.active;
   const setup = browserDriverSetup(driver.status);
   const installing = driver.installing || driver.status.state === "installing";
-  const showSetupTab = !agent.active && setup !== null;
+  const blocked = browserSandboxBlocked(driver.status);
+  const showSetupTab = !agent.active && (setup !== null || blocked !== null);
   const showSetup = paneView === "setup" && showSetupTab;
   // On Windows the agent's tab is a native view too; elsewhere its picture is drawn here instead.
   const nativeShows = showSetup ? false : showAgent ? native : showPage;
@@ -180,6 +181,11 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       )}
       <div ref={bodyRef} className="relative min-h-0 flex-1" data-browser-body>
         {showAgent && !native && <AgentViewport t={t} agent={agent} />}
+        {showSetup && blocked && (
+          <div className="flex h-full items-center justify-center overflow-auto bg-surface-canvas p-5">
+            <AgentBrowserUnavailableCard t={t} blocked={blocked} />
+          </div>
+        )}
         {showSetup && setup && (
           <div className="flex h-full items-center justify-center overflow-auto bg-surface-canvas p-5">
             <AgentSetupCard t={t} driver={driver} setup={setup} onNotNow={() => setPaneView("user")} />

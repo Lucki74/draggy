@@ -1170,7 +1170,7 @@ async function runTurn(
     const childEnvironment: ToolEnvironment = {
       ...environment,
       subagentDepth: 1,
-      browserNotSetUp: false,
+      browserAbsence: undefined,
       // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
       readOnlyTools: child.allowEdits && mode !== "plan" ? environment.readOnlyTools : true,
       allowedGroups: childGroups,

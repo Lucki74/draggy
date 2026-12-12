@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::chrome_pin::{self, PinnedArtifact};
+use super::chrome_sandbox::{self, Blocked};
 
 const BROWSER_DIR: &str = "browser";
 const INSTALL_DIR: &str = "chrome-for-testing";
@@ -41,9 +42,17 @@ pub enum DriverStatus {
     },
     Missing(Setup),
     Installing(Setup),
-    Unavailable {
-        reason: &'static str,
-    },
+    Unavailable(Unavailable),
+}
+
+/// Why the agent cannot browse on this computer, so the app offers no download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "reason", rename_all = "lowercase")]
+pub enum Unavailable {
+    /// No Chrome for Testing build for this computer, such as an Intel Mac.
+    Arch,
+    /// Chrome's sandbox cannot start here. `installed`: a copy from before is there for the user to remove.
+    Sandbox { cause: Blocked, installed: bool },
 }
 
 /// What setting up Chrome for Testing costs and where it goes, as the setup card states it.
@@ -172,6 +181,15 @@ fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct ChromeInstaller {
     in_flight: Mutex<Option<CancelToken>>,
+    sandbox: Mutex<Option<SandboxCheck>>,
+    checking: tokio::sync::Mutex<()>,
+}
+
+/// What this run found about Chrome's sandbox, and whether Chrome was installed when it looked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SandboxCheck {
+    installed: bool,
+    blocked: Option<Blocked>,
 }
 
 /// Clears the in-flight slot however the install ends.
@@ -192,11 +210,20 @@ impl ChromeInstaller {
             };
         }
         let Some(pin) = current_pin() else {
-            return DriverStatus::Unavailable { reason: "arch" };
+            return DriverStatus::Unavailable(Unavailable::Arch);
         };
         let root = install_root(data_dir);
         let installing = self.installing();
-        if !installing && installed_for(&root, &pin).is_some() {
+        let installed = !installing && installed_for(&root, &pin).is_some();
+        let check = *lock(&self.sandbox);
+        if let Some(SandboxCheck {
+            blocked: Some(cause),
+            ..
+        }) = check.filter(|check| !installing && check.installed == installed)
+        {
+            return DriverStatus::Unavailable(Unavailable::Sandbox { cause, installed });
+        }
+        if installed {
             return DriverStatus::Ready {
                 engine: "chrome-for-testing",
                 version: Some(pin.version),
@@ -219,6 +246,26 @@ impl ChromeInstaller {
 
     pub fn installing(&self) -> bool {
         lock(&self.in_flight).is_some()
+    }
+
+    /// Settles whether Chrome's sandbox can start, once per run and again after an install or a removal.
+    pub async fn check_sandbox(&self, data_dir: &Path) {
+        let _one = self.checking.lock().await;
+        let chrome = installed_binary(data_dir);
+        let installed = chrome.is_some();
+        if lock(&self.sandbox).is_some_and(|check| check.installed == installed) {
+            return;
+        }
+        let blocked = chrome_sandbox::check(data_dir, chrome.as_deref()).await;
+        *lock(&self.sandbox) = Some(SandboxCheck { installed, blocked });
+    }
+
+    /// The installed Chrome just quit because its sandbox could not start, whatever the check said before.
+    pub fn sandbox_failed_at_launch(&self) {
+        *lock(&self.sandbox) = Some(SandboxCheck {
+            installed: true,
+            blocked: Some(chrome_sandbox::Settings::read().cause()),
+        });
     }
 
     /// Stops the running install. False when none runs.
@@ -958,7 +1005,7 @@ mod tests {
                 }
             );
         } else if chrome_pin::current_platform_key().is_none() {
-            assert_eq!(status, DriverStatus::Unavailable { reason: "arch" });
+            assert_eq!(status, DriverStatus::Unavailable(Unavailable::Arch));
         } else {
             let DriverStatus::Missing(setup) = status else {
                 panic!("{status:?}");
@@ -977,6 +1024,65 @@ mod tests {
         }
     }
 
+    /// Puts the pinned build for this computer in place, as an install leaves it.
+    fn fake_install(data_dir: &Path, pin: &PinnedArtifact) {
+        let folder = install_root(data_dir).join(&pin.version);
+        let binary = folder.join(&pin.binary);
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(&binary, b"").unwrap();
+        let marker = Marker {
+            version: pin.version.clone(),
+            platform: pin.platform.clone(),
+            sha256: pin.sha256.clone(),
+        };
+        fs::write(folder.join(MARKER), serde_json::to_vec(&marker).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_blocked_sandbox_offers_no_download_and_names_a_copy_to_remove() {
+        let Some(pin) = current_pin().filter(|_| !cfg!(windows)) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let installer = ChromeInstaller::default();
+        let found = |installed, blocked| {
+            *lock(&installer.sandbox) = Some(SandboxCheck { installed, blocked })
+        };
+        let blocked = |installed| {
+            DriverStatus::Unavailable(Unavailable::Sandbox {
+                cause: Blocked::AppArmor,
+                installed,
+            })
+        };
+
+        found(false, Some(Blocked::AppArmor));
+        assert_eq!(installer.status(dir.path()), blocked(false));
+        assert!(!installer.status(dir.path()).awaits_setup());
+
+        // A copy from before this check: the probe spoke for no Chrome, so Chrome's own answer is still owed.
+        fake_install(dir.path(), &pin);
+        assert!(matches!(
+            installer.status(dir.path()),
+            DriverStatus::Ready { .. }
+        ));
+        found(true, Some(Blocked::AppArmor));
+        assert_eq!(installer.status(dir.path()), blocked(true));
+        found(true, None);
+        assert!(matches!(
+            installer.status(dir.path()),
+            DriverStatus::Ready { .. }
+        ));
+
+        installer.sandbox_failed_at_launch();
+        assert!(matches!(
+            installer.status(dir.path()),
+            DriverStatus::Unavailable(Unavailable::Sandbox {
+                installed: true,
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn a_ready_or_unavailable_browser_awaits_no_setup() {
         let ready = DriverStatus::Ready {
@@ -984,7 +1090,7 @@ mod tests {
             version: None,
         };
         assert!(!ready.awaits_setup());
-        assert!(!DriverStatus::Unavailable { reason: "arch" }.awaits_setup());
+        assert!(!DriverStatus::Unavailable(Unavailable::Arch).awaits_setup());
     }
 
     #[test]
@@ -998,8 +1104,16 @@ mod tests {
             serde_json::json!({ "state": "ready", "engine": "chrome-for-testing", "version": "1" })
         );
         assert_eq!(
-            serde_json::to_value(DriverStatus::Unavailable { reason: "arch" }).unwrap(),
+            serde_json::to_value(DriverStatus::Unavailable(Unavailable::Arch)).unwrap(),
             serde_json::json!({ "state": "unavailable", "reason": "arch" })
+        );
+        let sandbox = DriverStatus::Unavailable(Unavailable::Sandbox {
+            cause: Blocked::UsernsOff,
+            installed: true,
+        });
+        assert_eq!(
+            serde_json::to_value(sandbox).unwrap(),
+            serde_json::json!({ "state": "unavailable", "reason": "sandbox", "cause": "usernsOff", "installed": true })
         );
         let setup = Setup {
             version: "1".to_owned(),

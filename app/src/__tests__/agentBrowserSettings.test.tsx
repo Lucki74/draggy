@@ -88,6 +88,35 @@ describe("the agent browser row in Settings", () => {
     expect(driver.install).toHaveBeenCalledTimes(1);
   });
 
+  it("where Chrome's sandbox cannot start, says why in the row and the Agent setup tab and offers no download", async () => {
+    status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: false };
+    await renderRow(true);
+    expect(screen.getByText(`${english("agentBrowserNoSandboxTitle")}. ${english("agentBrowserNoSandboxAppArmor")}`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
+    expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: english("browserSetupTab") })));
+    expect(screen.getByRole("heading", { name: english("agentBrowserNoSandboxTitle") })).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxAppArmor"))).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxDetail"))).toBeTruthy();
+    expect(screen.queryByText(english("browserSetupTitle"))).toBeNull();
+    expect(driver.install).not.toHaveBeenCalled();
+  });
+
+  it("lets the user remove a copy installed before the check found no sandbox", async () => {
+    status = { state: "unavailable", reason: "sandbox", cause: "other", installed: true };
+    driver.remove = vi.fn(async () => {
+      status = { ...status, installed: false };
+      return { success: true };
+    });
+    await renderRow();
+    fireEvent.click(screen.getByRole("button", { name: english("remove") }));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: english("remove") })));
+    expect(driver.remove).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(`${english("agentBrowserNoSandboxTitle")}. ${english("agentBrowserNoSandboxOther")}`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
+    expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
+  });
+
   it("after Remove offers the setup again, in the row and as the pane's Agent setup tab", async () => {
     status = READY;
     await renderRow(true);

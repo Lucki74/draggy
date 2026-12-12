@@ -90,6 +90,18 @@ describe("the browser driver store", () => {
     ]);
   });
 
+  it("offers neither tools nor setup where Chrome's sandbox cannot start, and tells the model only then", async () => {
+    const { store } = await mount();
+    const installing: BrowserDriverStatus = { state: "installing", ...SETUP };
+    const arch: BrowserDriverStatus = { state: "unavailable", reason: "arch" };
+    const blocked: BrowserDriverStatus = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true };
+    const all = [MISSING, installing, READY, arch, blocked];
+    expect(all.map(store.browserDriverReady)).toEqual([false, false, true, false, false]);
+    expect(all.map((status) => store.browserDriverSetup(status))).toEqual([MISSING, installing, null, null, null]);
+    expect(all.map(store.browserSandboxBlocked)).toEqual([null, null, null, null, blocked]);
+    expect(all.map(store.browserAbsence)).toEqual(["notSetUp", "notSetUp", undefined, undefined, "unavailable"]);
+  });
+
   it("publishes progress while installing, then reads the status again", async () => {
     const { store, hook } = await mount();
     const finish = await startInstall(store);

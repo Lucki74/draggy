@@ -32,10 +32,10 @@ use draggy_agent::permissions::{
     refusal_for, target_from_args,
 };
 use draggy_agent::prompts::{
-    CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice, ProjectMemory,
-    PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill, PromptTool,
-    SystemPromptInput, WebMode, build_project_prompt, build_system_prompt, build_voice_prompt,
-    current_time_note, prompt_profile_for, voice_search_query,
+    BrowserAbsence, CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice,
+    ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
+    PromptTool, SystemPromptInput, WebMode, build_project_prompt, build_system_prompt,
+    build_voice_prompt, current_time_note, prompt_profile_for, voice_search_query,
 };
 use draggy_agent::repetition::detect_repetition;
 use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
@@ -584,7 +584,11 @@ fn prompts(input: &Value) -> Value {
                 },
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
                 sandbox_tools: string_list(&input["environment"]["sandboxTools"]),
-                browser_not_set_up: flag(&input["environment"]["browserNotSetUp"]),
+                browser_absence: match optional(&input["environment"]["browserAbsence"]) {
+                    Some("notSetUp") => Some(BrowserAbsence::NotSetUp),
+                    Some("unavailable") => Some(BrowserAbsence::Unavailable),
+                    _ => None,
+                },
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {
