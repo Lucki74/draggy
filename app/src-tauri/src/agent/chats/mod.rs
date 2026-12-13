@@ -938,6 +938,7 @@ impl ChatTurns {
                     .and_then(|session| session.plan.clone())
                     .and_then(|plan| serde_json::from_value(plan).ok()),
                 steering: self.steering(&turn),
+                resume_research_run_id: turn.options.resume_research_run_id.clone(),
             }
         };
         let (request, build) = match self.launch.prepare(setup, start) {

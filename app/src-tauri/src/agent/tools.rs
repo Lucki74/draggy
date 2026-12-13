@@ -21,7 +21,7 @@ use draggy_agent_tools::{
     EditorFiles, TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
 use draggy_research::ports::SystemClock;
-use draggy_research::store::SqliteResearchStore;
+use draggy_research::store::{OwnedSqliteResearchStore, SqliteResearchStore};
 use draggy_research::types::{Depth, ResearchPlan};
 use draggy_tools::fs_guard::Guard;
 use draggy_web::page::PageCache;
@@ -33,6 +33,9 @@ use super::host::AppText;
 use super::prompts::{QuestionItem, UserQuestion, UserReply};
 use super::{RunContext, media};
 use crate::AppState;
+use crate::ipc::research::LiveSlot;
+
+type AppResearch = ResearchGroup<OwnedSqliteResearchStore, SystemClock>;
 
 /// What decides a turn's tools and where they work.
 #[derive(Debug, Clone, Default)]
@@ -79,14 +82,16 @@ fn page_cache() -> Arc<Mutex<PageCache>> {
     Arc::clone(CACHE.get_or_init(|| Arc::new(Mutex::new(PageCache::new()))))
 }
 
-/// The registry of one turn in the app.
+/// The registry of one turn in the app. `research` is the turn's research run, which the app's research channels
+/// share; a registry built only to list the tools leaves it out.
 pub fn app_registry(
     app: &AppHandle,
     setup: &ToolSetup,
     run: &RunContext,
     text: AppText,
+    research: Option<LiveSlot>,
 ) -> ToolRegistry {
-    let registry = registry_for(app, setup, run, text, true);
+    let registry = registry_for(app, setup, run, text, true, research);
     match &setup.allowed_groups {
         Some(groups) => registry.with_allowed_groups(groups.clone()),
         None => registry,
@@ -101,7 +106,7 @@ pub fn app_registry_for_child(
     run: &RunContext,
     text: AppText,
 ) -> ToolRegistry {
-    registry_for(app, setup, run, text, false)
+    registry_for(app, setup, run, text, false, None)
 }
 
 /// The app's groups. A child's leaves out every group a subagent may not have, with `run_subagent` among them.
@@ -111,6 +116,7 @@ fn registry_for(
     run: &RunContext,
     text: AppText,
     parent: bool,
+    research_slot: Option<LiveSlot>,
 ) -> ToolRegistry {
     let state = app.state::<AppState>();
     let runtime = tauri::async_runtime::handle().inner().clone();
@@ -154,6 +160,9 @@ fn registry_for(
                     .with_prior_search(storage);
             if let Some(depth) = setup.research_max_depth {
                 research = research.with_max_depth(depth);
+            }
+            if let Some(slot) = research_slot {
+                research = shared_research(app, research, slot);
             }
             if let Some(source) = crate::ipc::web::page_source() {
                 let mut web =
@@ -259,6 +268,21 @@ fn registry_for(
     .with_text(text)
 }
 
+/// Puts the turn's run in `slot`, which the research channels find by the run's id once it shows, so the card's Stop
+/// and the library act on the session the turn holds. Every change to the run reaches the windows.
+fn shared_research(app: &AppHandle, research: AppResearch, slot: LiveSlot) -> AppResearch {
+    let app = app.clone();
+    let listened = Arc::clone(&slot);
+    research
+        .with_session(slot)
+        .with_on_update(Box::new(move |step| {
+            if let Some(run_id) = step.id.as_deref() {
+                crate::ipc::research::SESSIONS.adopt(run_id, &listened);
+            }
+            crate::ipc::research::push_run(&app, &listened);
+        }))
+}
+
 /// What run `run_id` of `chat_id` offers the model: native definitions, the text-mode prompt's tools and their groups.
 /// Read from a registry built before the run's own; it waits on the MCP host, so never on the async runtime.
 pub fn offered(
@@ -281,7 +305,7 @@ pub fn offered(
         windows: Arc::default(),
         browser_used: Arc::default(),
     };
-    let registry = app_registry(app, setup, &detached, text);
+    let registry = app_registry(app, setup, &detached, text, None);
     let (definitions, prompt_tools) = listed(&registry);
     let mut groups: Vec<String> = Vec::new();
     for tool in &prompt_tools {

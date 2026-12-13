@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use draggy_agent_tools::research::{ResearchGroup, SharedSession};
 use draggy_research::ResearchError;
 use draggy_research::machine::NoteInput;
 use draggy_research::normalize::read_plan;
@@ -33,36 +34,51 @@ const MIGRATED_KEY: &str = "research_library_migrated_v1";
 /// Pushed to the window after every change to a live run.
 const RUN_UPDATED: &str = "research:run-updated";
 
-type LiveSession = ResearchSession<OwnedSqliteResearchStore, SystemClock>;
+pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, SystemClock>;
+/// One live run, held by these channels and by the turn whose research group works on it. Empty once the run was
+/// let go, which counts as not live.
+pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, SystemClock>;
+
+fn holds_run(slot: &LiveSlot) -> bool {
+    slot.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
 
 /// The runs in progress, by id. Quitting drops the handles but settles nothing, so a run stays resumable.
 #[derive(Default)]
 pub(crate) struct Sessions {
-    live: Mutex<HashMap<String, Arc<tokio::sync::Mutex<LiveSession>>>>,
+    live: Mutex<HashMap<String, LiveSlot>>,
 }
 
 impl Sessions {
-    fn map(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<LiveSession>>>> {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, LiveSlot>> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn insert(&self, session: LiveSession) -> Arc<tokio::sync::Mutex<LiveSession>> {
+    fn insert(&self, session: LiveSession) -> LiveSlot {
         let id = session.run().id.clone();
-        let shared = Arc::new(tokio::sync::Mutex::new(session));
+        let shared = Arc::new(Mutex::new(Some(session)));
         self.map().insert(id, Arc::clone(&shared));
         shared
     }
 
+    /// Lists a turn's run under its id, so these channels work on the turn's own session.
+    pub(crate) fn adopt(&self, run_id: &str, slot: &LiveSlot) {
+        let mut map = self.map();
+        if !map.get(run_id).is_some_and(holds_run) {
+            map.insert(run_id.to_owned(), Arc::clone(slot));
+        }
+    }
+
     /// The live run, rebuilt from its ledger under one map lock so two callers never split one run.
-    fn get_or_resume(
+    pub(crate) fn get_or_resume(
         &self,
         storage: &Arc<Storage>,
         run_id: &str,
-    ) -> Result<Arc<tokio::sync::Mutex<LiveSession>>, ResearchError> {
+    ) -> Result<LiveSlot, ResearchError> {
         let mut map = self.map();
-        if let Some(found) = map.get(run_id) {
+        if let Some(found) = map.get(run_id).filter(|slot| holds_run(slot)) {
             return Ok(Arc::clone(found));
         }
         let session = ResearchSession::resume(
@@ -70,25 +86,63 @@ impl Sessions {
             SystemClock,
             run_id,
         )?;
-        let shared = Arc::new(tokio::sync::Mutex::new(session));
+        let shared = Arc::new(Mutex::new(Some(session)));
         map.insert(run_id.to_owned(), Arc::clone(&shared));
         Ok(shared)
     }
 
     fn contains(&self, run_id: &str) -> bool {
-        self.map().contains_key(run_id)
+        self.map().get(run_id).is_some_and(holds_run)
     }
 
     fn live_ids(&self) -> HashSet<String> {
-        self.map().keys().cloned().collect()
+        self.map()
+            .iter()
+            .filter(|(_, slot)| holds_run(slot))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
-    fn remove(&self, run_id: &str) {
+    pub(crate) fn remove(&self, run_id: &str) {
         self.map().remove(run_id);
     }
 
     pub(crate) fn detach_all(&self) {
         self.map().clear();
+    }
+}
+
+/// The run a turn carries on after a restart, with what its model is told to do next. None when the run cannot
+/// carry on, such as a settled one or one still planning: it is let go, as the window's resume does.
+pub(crate) fn resumed(
+    sessions: &Sessions,
+    storage: &Arc<Storage>,
+    run_id: &str,
+) -> Option<(LiveSlot, String)> {
+    let slot = sessions
+        .get_or_resume(storage, run_id)
+        .inspect_err(|error| tracing::warn!(target: SCOPE, %error, "research run not resumed"))
+        .ok()?;
+    let group = ResearchGroup::new(SqliteResearchStore::new(Arc::clone(storage)), SystemClock)
+        .with_session(Arc::clone(&slot));
+    match group.resume_prompt() {
+        Some(prompt) => Some((slot, prompt)),
+        None => {
+            sessions.remove(run_id);
+            None
+        }
+    }
+}
+
+/// Tells the windows how a live run stands, as every change these channels make does.
+pub(crate) fn push_run(app: &AppHandle, slot: &LiveSlot) {
+    let state = slot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|session| json!({ "runId": session.run().id, "status": session.run().status, "run": session.run_view() }));
+    if let Some(state) = state {
+        super::emit(app, RUN_UPDATED, state);
     }
 }
 
@@ -735,7 +789,13 @@ fn session_call(
         return Ok((json!({ "success": true }), false));
     }
     let shared = sessions.get_or_resume(storage, &run_id)?;
-    let mut session = shared.blocking_lock();
+    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    // The turn that held it let it go between the lookup and here.
+    let Some(session) = guard.as_mut() else {
+        return Err(ResearchError::Model(format!(
+            "research run '{run_id}' is not live"
+        )));
+    };
     let (extra, changed) = match op {
         Op::Start | Op::Detach => (Value::Null, false),
         Op::Resume => (Value::Null, false),
@@ -827,9 +887,9 @@ fn session_call(
             )
         }
     };
-    let state = run_state(&session);
+    let state = run_state(session);
     if session.run().status.is_settled() {
-        drop(session);
+        drop(guard);
         sessions.remove(&run_id);
     }
     Ok((merged(state, extra), changed))
@@ -1209,6 +1269,105 @@ mod tests {
             assert!(channels.contains(&channel), "{channel}");
         }
         assert!(channels.contains(&"research:resumable"));
+    }
+
+    /// A run a turn started and approved, in a slot the turn holds, as the research group keeps it.
+    fn turn_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
+        let plan =
+            read_plan(&json!({ "question": "Q?", "subQuestions": "A | a?", "depth": "quick" }))
+                .expect("plan");
+        let mut session = ResearchSession::start(
+            SqliteResearchStore::new(Arc::clone(storage)),
+            SystemClock,
+            id,
+            plan,
+            None,
+            Some("chat-1".to_owned()),
+        )
+        .expect("started");
+        session.approve_plan(None).expect("approved");
+        Arc::new(Mutex::new(Some(session)))
+    }
+
+    fn status(slot: &LiveSlot) -> Option<draggy_research::types::RunStatus> {
+        slot.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|session| session.run().status)
+    }
+
+    #[test]
+    fn the_cards_stop_acts_on_the_run_a_turn_holds() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        let sessions = Sessions::default();
+        let slot = turn_run(&storage, "run-core");
+        sessions.adopt("run-core", &slot);
+        assert_eq!(
+            call(&sessions, &storage, Op::Stop, json!(["run-core"]))["stopped"],
+            json!(true)
+        );
+        // One session: the turn's own copy changed, and the channels did not rebuild a second from the ledger.
+        assert_eq!(
+            status(&slot),
+            Some(draggy_research::types::RunStatus::Writing)
+        );
+        let found = sessions.get_or_resume(&storage, "run-core").expect("live");
+        assert!(Arc::ptr_eq(&found, &slot));
+    }
+
+    #[test]
+    fn a_turns_live_run_is_not_offered_for_resuming_until_the_turn_lets_it_go() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        let sessions = Sessions::default();
+        let slot = turn_run(&storage, "run-core");
+        sessions.adopt("run-core", &slot);
+        let listed = || {
+            resumable_runs(&sessions, &storage, None)
+                .expect("resumable")
+                .len()
+        };
+        assert_eq!(listed(), 0);
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        assert_eq!(listed(), 1);
+    }
+
+    #[test]
+    fn a_resumed_turn_carries_on_only_a_run_that_can_go_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        let sessions = Sessions::default();
+        // The app quit during these runs: only their ledgers are left.
+        drop(turn_run(&storage, "run-open"));
+        let settled = turn_run(&storage, "run-done");
+        settled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .expect("run")
+            .cancel()
+            .expect("cancelled");
+        drop(settled);
+        let plan = json!({ "question": "Q?", "subQuestions": "A | a?", "depth": "quick" });
+        call(
+            &sessions,
+            &storage,
+            Op::Start,
+            json!([{ "id": "run-planning", "plan": plan }]),
+        );
+        sessions.detach_all();
+
+        let (slot, prompt) = resumed(&sessions, &storage, "run-open").expect("carried on");
+        assert!(prompt.contains("Search and read"), "{prompt}");
+        assert!(Arc::ptr_eq(
+            &sessions.get_or_resume(&storage, "run-open").expect("live"),
+            &slot
+        ));
+        for run_id in ["run-done", "run-planning", "run-unknown"] {
+            assert!(resumed(&sessions, &storage, run_id).is_none(), "{run_id}");
+            assert!(!sessions.contains(run_id), "{run_id}");
+        }
     }
 
     #[test]

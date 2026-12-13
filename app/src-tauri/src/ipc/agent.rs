@@ -435,6 +435,7 @@ impl TurnSetup {
                 tier_profiles,
                 steering: None,
                 hooks,
+                research: None,
             },
         })
     }

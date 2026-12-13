@@ -77,7 +77,7 @@ pub struct TurnParts {
 pub type BuildParts = Box<dyn FnOnce(&RunContext) -> TurnParts + Send>;
 
 /// What the window sends beside the turn's request.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct HostOptions {
     pub tools: ToolSetup,
     /// The words of the user's language, by key.
@@ -94,6 +94,9 @@ pub struct HostOptions {
     pub steering: Option<Steering>,
     /// The turn's hooks, which only a top-level turn runs.
     pub hooks: Option<hooks::HookSetup>,
+    /// The research run the turn carries on, shared with the research channels. Without one a run it starts gets a
+    /// slot of its own.
+    pub research: Option<crate::ipc::research::LiveSlot>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -133,6 +136,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 &options.tools,
                 run,
                 options.text.clone(),
+                Some(options.research.clone().unwrap_or_default()),
             )),
             host: Box::new(AppTurnHost {
                 inbox: Some(task_inbox(&app, &run.chat_id)),
