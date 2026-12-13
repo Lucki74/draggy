@@ -255,16 +255,12 @@ impl Harness {
         };
         let gateway = Gateway::new(answers);
         let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
-        let turns = Self::open_with(
-            &storage,
-            &runs,
-            &kept,
-            port,
-            &gateway,
-            folder.path(),
-            &clock,
+        let launch = TestLaunch {
+            gateway: gateway.clone(),
+            root: folder.path().to_path_buf(),
             commands,
-        );
+        };
+        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
             clock,
             turns,
@@ -288,7 +284,12 @@ impl Harness {
         root: &std::path::Path,
     ) -> Arc<ChatTurns> {
         let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
-        Self::open_with(storage, runs, kept, port, gateway, root, &clock, None)
+        let launch = TestLaunch {
+            gateway: gateway.clone(),
+            root: root.to_path_buf(),
+            commands: None,
+        };
+        Self::open_with(storage, runs, kept, port, launch, &clock)
     }
 
     fn open_with(
@@ -296,21 +297,15 @@ impl Harness {
         runs: &Arc<Runs>,
         kept: &Arc<Kept>,
         port: Arc<dyn TurnWindow>,
-        gateway: &Gateway,
-        root: &std::path::Path,
+        launch: TestLaunch,
         clock: &Arc<HandClock>,
-        commands: Option<Arc<AtomicUsize>>,
     ) -> Arc<ChatTurns> {
         ChatTurns::new(
             Some(Arc::clone(storage)),
             Arc::clone(runs),
             Arc::clone(kept) as Arc<dyn Outbox>,
             port,
-            Arc::new(TestLaunch {
-                gateway: gateway.clone(),
-                root: root.to_path_buf(),
-                commands,
-            }),
+            Arc::new(launch),
             // A replaced run always gets long enough to let go, however slow the machine.
             Timing {
                 unwind: WAIT,
