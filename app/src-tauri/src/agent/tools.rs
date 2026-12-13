@@ -1,7 +1,7 @@
 //! The tools a turn in the app may call: the shared groups of `draggy-agent-tools`, over the app's own services where
 //! the window uses them too, and the groups only the app has, which reach the user or the app's panes.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
@@ -18,7 +18,7 @@ use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
 use draggy_agent_tools::video::{ChatVideo, VideoGroup};
 use draggy_agent_tools::web::{KeylessSearch, WebGroup};
 use draggy_agent_tools::{
-    EditorFiles, TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
+    TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
 use draggy_research::ports::SystemClock;
 use draggy_research::store::SqliteResearchStore;
@@ -33,6 +33,7 @@ use super::host::AppText;
 use super::prompts::{QuestionItem, UserQuestion, UserReply};
 use super::{RunContext, media};
 use crate::AppState;
+use crate::ipc::files::ChatFiles;
 
 /// What decides a turn's tools and where they work.
 #[derive(Debug, Clone, Default)]
@@ -174,13 +175,11 @@ fn registry_for(
     }
     if let Some(root) = &setup.project_root {
         let workspace = WorkspaceContext::new(root.clone(), runtime);
-        let files = AppFiles {
-            app: app.clone(),
-            workspace_id: setup.workspace_id.clone(),
-            chat_id: run.chat_id.clone(),
-        };
+        let files = files_group(workspace.clone(), setup, run, |workspace, chat| {
+            ChatFiles::new(app, workspace, chat)
+        });
         registry = registry
-            .with_group(FilesGroup::new(workspace.clone()).with_editor(Some(Box::new(files))))
+            .with_group(files)
             .with_group(GitGroup::new(workspace));
     }
     let output = media::Output::of(
@@ -336,44 +335,14 @@ pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource 
     FsSkillSource::new(roots, switches)
 }
 
-/// Writes through `fs:write`, so an agent's edit gets the undo checkpoint and the change notice a window edit gets.
-struct AppFiles {
-    app: AppHandle,
-    workspace_id: String,
-    chat_id: String,
-}
-
-impl EditorFiles for AppFiles {
-    fn can_read(&self) -> bool {
-        true
-    }
-
-    fn can_write(&self) -> bool {
-        true
-    }
-
-    fn read(&self, path: &Path) -> Result<String, String> {
-        std::fs::read_to_string(path).map_err(|error| error.to_string())
-    }
-
-    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
-        let args = vec![
-            json!(self.workspace_id),
-            json!(path.to_string_lossy()),
-            json!(text),
-            json!(self.chat_id),
-        ];
-        let written =
-            tauri::async_runtime::block_on(crate::ipc::files::fs_write(self.app.clone(), args))
-                .map_err(|error| error.to_string())?;
-        if written["success"] == json!(true) {
-            return Ok(());
-        }
-        Err(written["error"]
-            .as_str()
-            .unwrap_or("The file could not be written.")
-            .to_owned())
-    }
+/// A turn's file tools, acting through the app's file channels for the turn's workspace and chat.
+pub(super) fn files_group(
+    workspace: WorkspaceContext,
+    setup: &ToolSetup,
+    run: &RunContext,
+    files: impl FnOnce(&str, &str) -> ChatFiles,
+) -> FilesGroup {
+    FilesGroup::new(workspace).with_channels(Box::new(files(&setup.workspace_id, &run.chat_id)))
 }
 
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.
