@@ -1816,7 +1816,16 @@ fn a_chat_with_its_own_context_says_so_in_its_setup_request() {
 fn a_finished_turn_s_figures_name_the_run_its_children_name() {
     let harness = Harness::new(vec![text_reply("Hi there.")]);
     harness.send("Hello");
-    harness.ended(1);
+    // The run's own last word comes after the owner hears the end, so the test waits for both.
+    harness.until("the run said it is done", |harness| {
+        harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event.body, EventBody::Done { .. }))
+    });
     let ran = harness
         .kept
         .agent
