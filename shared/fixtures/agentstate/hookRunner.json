@@ -1508,6 +1508,66 @@
           }
         ]
       }
+    },
+    {
+      "name": "an unreadable file's error is shown as written, even with $& in it",
+      "input": {
+        "chatId": "chat-20",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./stop.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": "Unexpected token $& near $1 in JSON",
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the project's hooks file .draggy/hooks.json cannot be read: Unexpected token $& near $1 in JSON. Tell the user; it stays blocked until they fix or remove the file."
+            },
+            "ran": [],
+            "notices": [
+              "The project's hooks file .draggy/hooks.json cannot be read: Unexpected token $& near $1 in JSON. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+            ]
+          }
+        ]
+      }
     }
   ]
 }
