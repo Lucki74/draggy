@@ -574,7 +574,7 @@ fn a_turn_the_pass_cap_stops_runs_no_stop_hook() {
 #[test]
 fn a_turn_a_stop_hook_sends_back_is_priced_and_saved_once() {
     let answers = (1..=4)
-        .map(|n| text_reply(&format!("Answer {n}.")))
+        .map(|number| text_reply(&format!("Answer {number}.")))
         .collect();
     let harness = hooked_with(answers, vec![every(HookEvent::Stop, "exit 2")], |_| None);
     harness.cap(1_000_000.0);
