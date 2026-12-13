@@ -52,11 +52,17 @@ describe("start_research", () => {
     expect(ctx.pushStep).toHaveBeenCalledWith(expect.objectContaining({ type: "research_plan" }));
   });
 
-  it("cancels the run when the user does not approve, so another plan may follow", async () => {
+  it("writes no run when the user does not approve, so another plan may follow", async () => {
     const ctx = context({ askUser: vi.fn(async () => ({ choices: ["Cancel"], text: "" })) });
     expect(await tool("start_research").run(PLAN, ctx)).toMatch(/did not approve/);
-    expect([...research.runs.values()].map((run) => run.status)).toEqual(["cancelled"]);
+    expect(research.runs.size).toBe(0);
     expect(liveRun(ctx)).toBeNull();
+  });
+
+  it("writes no run when the user cancels the plan", async () => {
+    const ctx = context({ approveResearch: vi.fn(async () => null) });
+    expect(await tool("start_research").run(PLAN, ctx)).toMatch(/cancelled the research/);
+    expect(research.runs.size).toBe(0);
   });
 
   it("uses the plan from the approval card and holds it to the depth allowed", async () => {
