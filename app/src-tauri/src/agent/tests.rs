@@ -1146,7 +1146,7 @@ const RECORDING: &str = "../../shared/fixtures/agentevents/subagent.json";
 fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
     let sent: Vec<Value> = events
         .iter()
-        .map(|event| serde_json::to_value(event).expect("json"))
+        .map(|event| untimed(serde_json::to_value(event).expect("json")))
         .collect();
     let done = sent
         .iter()
@@ -1180,6 +1180,20 @@ fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
         kept.push(sent);
     }
     kept
+}
+
+/// `value` without the steps' start times and durations, which the clock decides.
+fn untimed(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(key, _)| key != "startedAt" && key != "tookMs")
+                .map(|(key, item)| (key, untimed(item)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(untimed).collect()),
+        other => other,
+    }
 }
 
 fn subagent_cards(steps: &Value) -> Vec<Value> {

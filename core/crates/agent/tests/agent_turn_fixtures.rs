@@ -1089,6 +1089,33 @@ fn count(value: f64) -> Value {
     }
 }
 
+/// With time standing still the loop holds a pass's last events back, so a `timings` case keeps the tools' own.
+fn timed_events(events: &[Value], timings: bool) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|event| {
+            !timings
+                || ["tool", "toolDone", "steps"].contains(&event["type"].as_str().unwrap_or(""))
+        })
+        .cloned()
+        .collect()
+}
+
+/// A step's shape, with when it started and how long it took for a case that sets `timings`.
+fn timed_shape(step: &SearchStep, timings: bool) -> Value {
+    let mut shape = step_shape(step);
+    if timings {
+        for key in ["startedAt", "tookMs"] {
+            shape[key] = step
+                .extra
+                .get(key)
+                .and_then(Value::as_f64)
+                .map_or(Value::Null, count);
+        }
+    }
+    shape
+}
+
 /// A step without the ids and timings that change from run to run.
 fn step_shape(step: &SearchStep) -> Value {
     let full = serde_json::to_value(step).expect("a step serializes");
@@ -1307,7 +1334,7 @@ fn turn_request(input: &Value) -> TurnRequest {
     }
 }
 
-fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> Value {
+fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {
     let mut shape = json!({
         "content": result.content,
         "textContent": result.text_content,
@@ -1316,12 +1343,12 @@ fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> V
         "aborted": result.aborted,
         "outOfContext": result.out_of_context,
         "toolCalls": result.tool_calls,
-        "steps": result.steps.iter().map(step_shape).collect::<Vec<_>>(),
+        "steps": result.steps.iter().map(|step| timed_shape(step, flag(input, "timings"))).collect::<Vec<_>>(),
         "toolRuns": log.tool_runs,
         "approvals": log.approvals,
         "grants": log.grants,
     });
-    if window_details {
+    if flag(input, "windowDetails") {
         shape["toolResults"] = json!(result.tool_results);
         shape["outOfContextInfo"] = json!(result.out_of_context_info);
     }
@@ -1476,8 +1503,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             json!({
                 "outcome": "ok",
                 "requests": requests,
-                "result": result_shape(&result, &log, flag(input, "windowDetails")),
-                "events": log.events,
+                "result": result_shape(&result, &log, input),
+                "events": timed_events(&log.events, flag(input, "timings")),
             }),
             None,
         ),

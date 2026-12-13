@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, CommandPlaces, Engine, GenerationMetrics,
@@ -505,7 +505,7 @@ impl ChildTurns for AppChildTurns {
         let mut request = self.request.clone();
         request.messages = turn.conversation.to_vec();
         let mut observer = ChildObserver { on_steps };
-        let clock = AppClock(Instant::now());
+        let clock = AppClock::start();
         let ports = Ports {
             model: self.model.as_mut(),
             engine: self.engine.as_mut(),

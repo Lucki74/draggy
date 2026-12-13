@@ -234,6 +234,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const served = () => {
     if (streamMs !== undefined) clock += streamMs;
   };
+  // A case that compares `timings` reads the steps' wall clock from the same time.
+  if (input.timings) vi.spyOn(Date, "now").mockImplementation(() => clock);
 
   const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
   vi.stubGlobal("window", {
@@ -431,13 +433,17 @@ export async function driveTurn(input: Json): Promise<Json> {
         aborted: result.aborted,
         outOfContext: result.outOfContext,
         toolCalls: result.toolCalls,
-        steps: result.steps.map(stepShape),
+        steps: result.steps.map((step) => ({
+          ...stepShape(step),
+          ...(input.timings ? { startedAt: step.startedAt ?? null, tookMs: step.tookMs ?? null } : {}),
+        })),
         toolRuns,
         approvals,
         grants,
         ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
       }),
-      events,
+      // With time standing still the Rust loop holds a pass's last events back, so a `timings` case keeps the tools' own.
+      events: input.timings ? events.filter((event) => ["tool", "toolDone", "steps"].includes(String(event.type))) : events,
       ...shownShape(),
     };
   } catch (error) {

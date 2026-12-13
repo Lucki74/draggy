@@ -686,7 +686,7 @@ async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use draggy_agent::task_manager::CancelSignal;
 
@@ -1077,7 +1077,7 @@ mod tests {
         let place = |id: &'static str| {
             move |broker: &PromptBroker, cancel: &CancelSignal, show: &dyn Fn()| {
                 let deadline = Deadline {
-                    clock: &AppClock(Instant::now()),
+                    clock: &AppClock::start(),
                     limit: Duration::from_secs(5),
                 };
                 broker.sandbox("run", id, cancel, deadline, show)

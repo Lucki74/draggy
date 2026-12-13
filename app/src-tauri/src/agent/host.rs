@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
@@ -85,7 +85,7 @@ impl WindowPlaces {
             run_id: run.run_id.clone(),
             prefix: prefix.to_owned(),
             cancel,
-            clock: Box::new(AppClock(Instant::now())),
+            clock: Box::new(AppClock::start()),
             asked: 0,
         }
     }
@@ -215,12 +215,27 @@ impl MessageRefs for AppMessageRefs {
     }
 }
 
-/// Milliseconds since the run started.
-pub struct AppClock(pub Instant);
+/// Milliseconds since 1970, as the window's `Date.now()` reads them for a step's start, moving on with a steady clock.
+pub struct AppClock {
+    started: Instant,
+    wall_ms: f64,
+}
+
+impl AppClock {
+    pub fn start() -> Self {
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        Self {
+            started: Instant::now(),
+            wall_ms: wall.as_secs_f64() * 1000.0,
+        }
+    }
+}
 
 impl Clock for AppClock {
     fn now_ms(&self) -> f64 {
-        self.0.elapsed().as_secs_f64() * 1000.0
+        self.wall_ms + self.started.elapsed().as_secs_f64() * 1000.0
     }
 }
 
@@ -252,6 +267,23 @@ mod tests {
             self.0.set(self.0.get() + 3_600_000.0);
             self.0.get()
         }
+    }
+
+    /// The window counts a running step's seconds and a retry's wait from `Date.now()`, so the turn's clock reads the same.
+    #[test]
+    fn the_turn_s_clock_reads_as_the_window_s() {
+        let window = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs_f64()
+            * 1000.0;
+        let clock = AppClock::start();
+        assert!(
+            (clock.now_ms() - window).abs() < 1_000.0,
+            "{}",
+            clock.now_ms()
+        );
+        assert!(clock.now_ms() <= clock.now_ms());
     }
 
     #[test]
