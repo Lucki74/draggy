@@ -1383,15 +1383,12 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
         "one three"
     );
 
-    let file = folder.join("notes.txt").display().to_string();
-    let changed = json!({"workspaceId": "chat:chat-7", "path": file});
-    let events = heard.events.lock().unwrap().clone();
+    let events = json!(*heard.events.lock().unwrap());
+    let changed =
+        json!(["file-changed", {"workspaceId": "chat:chat-7", "path": "{root}/notes.txt"}]);
     assert_eq!(
-        events,
-        vec![
-            ("file-changed".to_owned(), changed.clone()),
-            ("file-changed".to_owned(), changed)
-        ]
+        rooted(&events, std::slice::from_ref(&folder)),
+        json!([changed.clone(), changed])
     );
     assert_eq!(*heard.logged.lock().unwrap(), ["write", "edit"]);
     let storage = draggy_storage::Storage::open(data.path()).expect("storage");

@@ -729,13 +729,19 @@ impl FileNews for Quiet {
 }
 
 /// `value` with every path under one of `roots` written from {root}, with `/` between its parts. A root counts only
-/// where a separator follows it or it is the whole string, so a longer folder name is left alone.
+/// where a separator follows it or it is the whole string, so a longer folder name is left alone. On Windows the
+/// app answers in the verbatim form (`\\?\C:\...`), which counts as the root too.
 #[cfg(test)]
 pub(crate) fn rooted(value: &Value, roots: &[PathBuf]) -> Value {
     match value {
         Value::String(text) => {
             let mut shown = text.clone();
-            for root in roots.iter().map(|root| root.display().to_string()) {
+            let plain = roots.iter().map(|root| root.display().to_string());
+            let forms = plain.flat_map(|root| {
+                let verbatim = cfg!(windows).then(|| format!(r"\\?\{root}"));
+                verbatim.into_iter().chain([root])
+            });
+            for root in forms {
                 for separator in ['/', '\\'] {
                     shown = shown.replace(&format!("{root}{separator}"), "{root}/");
                 }
