@@ -275,6 +275,25 @@ describe("createCoreTaskManager", () => {
     ]);
   });
 
+  it("leaves a failed turn's quiet retry to Rust: the window sends nothing again and runs no turn of its own", async () => {
+    const { manager } = await started();
+    manager.send("chat-1", "hi");
+    await vi.waitFor(() => expect(commands("send")).toHaveLength(1));
+    const sent = tasks().length;
+    const turns = web.turns;
+    vi.useFakeTimers();
+    try {
+      // Rust retries an engine failure quietly itself; a retry here as well would send the turn again.
+      act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "failed", message: "fetch failed" } as CoreAgentEvent));
+      act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, idle: true }));
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(tasks()).toHaveLength(sent);
+    expect(web.turns).toBe(turns);
+  });
+
   it("prices a finished turn with its children, records it, and has Rust show the price on the reply", async () => {
     const priced = { providerId: "p", kind: "billed" as const, costMicros: 10 };
     const recordMetrics = vi.fn();
