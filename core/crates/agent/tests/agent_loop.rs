@@ -869,7 +869,10 @@ fn a_note_taken_mid_turn_shows_after_the_rows_before_it_and_at_once() {
     // A clock that never moves holds every event after the first until something flushes them.
     harness.clock = StepClock::new(0.0);
     harness.host.steering = VecDeque::from([Vec::new(), vec!["Also check Lyon.".to_string()]]);
-    run_ok(&mut h, &native_request(vec![user("capital of France?")]));
+    run_ok(
+        &mut harness,
+        &native_request(vec![user("capital of France?")]),
+    );
 
     let lists = harness.observer.step_lists();
     let steered = |steps: &Vec<SearchStep>| steps.iter().any(|step| step.kind == "steer");
