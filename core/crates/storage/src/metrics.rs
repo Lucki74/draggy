@@ -42,9 +42,6 @@ const SELECT: &str =
 
 /// Turns summed per local time bucket and model, so a long range never loads every row into the window.
 /// A stopped turn counts in the tokens and the cost but not in the speed sums, which start at `timed`.
-const PERIOD_STARTS: &str =
-    "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime', 'start of day', 'utc') AS REAL),
-    CAST(strftime('%s', ?1, 'unixepoch', 'localtime', 'start of month', 'utc') AS REAL)";
 const GROUPS: &str = "SELECT strftime(?3, recorded_at / 1000, 'unixepoch', 'localtime') AS bucket,
         model, provider_id, kind, COUNT(*),
         SUM(prompt_tokens), SUM(response_tokens),
@@ -362,20 +359,17 @@ impl Storage {
         Ok(rows)
     }
 
-    /// Where the local day and month holding `now` (milliseconds) begin, as `(day, month)`: midnight in the system's
-    /// zone, DST included, read as the statistics buckets read local time.
-    pub fn local_period_starts(&self, now: f64) -> Result<(f64, f64), StorageError> {
+    /// Local time minus UTC, in milliseconds, at the instant `at` (milliseconds), in the system's zone as the statistics
+    /// buckets read it.
+    pub fn local_offset(&self, at: f64) -> Result<f64, StorageError> {
+        let seconds = (measure(at) / 1000.0).floor();
         let conn = self.lock()?;
-        let starts = conn.prepare_cached(PERIOD_STARTS)?.query_row(
-            params![measure(now).floor() / 1000.0],
-            |row| {
-                Ok((
-                    row.get::<_, f64>(0)? * 1000.0,
-                    row.get::<_, f64>(1)? * 1000.0,
-                ))
-            },
-        )?;
-        Ok(starts)
+        let offset: f64 = conn
+            .prepare_cached(
+                "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime') AS REAL) - ?1",
+            )?
+            .query_row(params![seconds], |row| row.get(0))?;
+        Ok(offset * 1000.0)
     }
 
     /// Turns in `[since, until)` summed per model and local time bucket; the bucket size follows how much data

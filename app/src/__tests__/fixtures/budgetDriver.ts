@@ -33,6 +33,17 @@ async function inZone<T>(offsetMinutes: number, run: () => Promise<T> | T): Prom
   }
 }
 
+function inNamedZone<T>(zone: string, run: () => T): T {
+  const previous = process.env.TZ;
+  process.env.TZ = zone;
+  try {
+    return run();
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+}
+
 /** Runs `run` as on a system whose locale is `locale`: an `Intl` formatter given no locale takes it, as the webview's do.
  * Node fixes its default locale at start, so the default is swapped for the case. */
 async function inSystemLocale<T>(locale: string | undefined, run: () => Promise<T>): Promise<T> {
@@ -62,6 +73,10 @@ export async function budgetCase(input: Json): Promise<unknown> {
   const budgets = (input.budgets ?? undefined) as BudgetSettings | undefined;
   const now = input.now as number;
   const locale = (input.systemLocale ?? undefined) as string | undefined;
+  // A named zone runs in that zone itself, clock changes included; Rust models the case's one change.
+  if (input.op === "localPeriodStarts") {
+    return inNamedZone(input.zone as string, () => ({ daily: periodStart(input.now as number, "daily"), monthly: periodStart(input.now as number, "monthly") }));
+  }
   return inZone((input.utcOffsetMinutes ?? 0) as number, () => inSystemLocale(locale, async () => {
     switch (input.op) {
       case "constants":

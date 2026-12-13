@@ -17,11 +17,21 @@ use draggy_providers::types::TokenUsage;
 use draggy_storage::{MetricInput, Storage};
 use serde_json::{Value, json};
 
-/// Where prices and providers come from. Both are read on every use, as the window's pricer reads them: a provider
-/// added or a table refreshed during a turn counts from that moment.
+/// Where a turn's money reads prices, providers, the clock and the system's zone. Prices and providers are read on
+/// every use, as the window's pricer reads them: a provider added or a table refreshed mid-turn counts from then.
 pub trait Prices: Send + Sync {
     fn table(&self) -> Option<Arc<PriceTable>>;
     fn instances(&self) -> Vec<ProviderInstance>;
+    fn now(&self) -> f64;
+    /// Local time minus UTC at the instant `at`, in milliseconds; None when the zone cannot be read.
+    fn local_offset(&self, at: f64) -> Option<f64>;
+}
+
+/// The system clock, in epoch milliseconds.
+pub fn system_now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
 /// What a turn's money starts from, read when the turn starts.
@@ -67,23 +77,30 @@ impl TurnSpend {
     /// `budgetStop`: why a send through `model` must stop, with `running` spent and not saved yet. A store that
     /// cannot be read lets the send go, as a failed lookup does in the window.
     pub fn check(&self, model: &str, running: &[RunningSpend]) -> Option<String> {
+        self.check_with(model, running, &self.prices.instances())
+    }
+
+    fn check_with(
+        &self,
+        model: &str,
+        running: &[RunningSpend],
+        instances: &[ProviderInstance],
+    ) -> Option<String> {
         let budgets = self
             .start
             .budgets
             .as_ref()
             .filter(|budgets| budgets.enabled)?;
-        let instances = self.prices.instances();
-        draggy_agent::budget::billed_instance(model, &instances)?;
+        draggy_agent::budget::billed_instance(model, instances)?;
         let storage = self.storage.as_ref()?;
-        let now = now_ms();
-        let read = storage
-            .local_period_starts(now)
-            .and_then(|(daily, monthly)| {
-                let rows = storage.list_metrics(monthly)?;
-                Ok((PeriodStarts { daily, monthly }, rows))
-            });
-        let (starts, rows) = match read {
-            Ok(read) => read,
+        let now = self.prices.now();
+        let starts = PeriodStarts::local(now, &mut |at| self.prices.local_offset(at));
+        let Some(starts) = starts else {
+            tracing::warn!(target: "agent.budget", "an unreadable zone never blocks a send");
+            return None;
+        };
+        let rows = match storage.list_metrics(starts.monthly) {
+            Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(target: "agent.budget", %error, "an unreadable budget never blocks a send");
                 return None;
@@ -100,7 +117,7 @@ impl TurnSpend {
             .collect();
         let sources = BudgetSources {
             rows: &rows,
-            instances: &instances,
+            instances,
             now,
             starts,
         };
@@ -115,7 +132,7 @@ impl TurnSpend {
         let instances = self.prices.instances();
         let table = self.prices.table();
         let running = running_spend(&self.start.model, spent, &instances, table.as_deref());
-        self.check(sending, &running)
+        self.check_with(sending, &running, &instances)
     }
 
     /// A child turn on another model than the parent's ended: it gets its own row now, and its cost joins the
@@ -129,7 +146,7 @@ impl TurnSpend {
         );
         self.record(
             json!({
-                "recordedAt": now_ms(),
+                "recordedAt": self.prices.now(),
                 "workspaceId": self.start.workspace_id,
                 "chatId": self.start.chat_id,
                 "model": metrics.model,
@@ -205,10 +222,4 @@ impl TurnSpend {
             tracing::warn!(target: "agent.budget", %error, "a turn's row was not saved");
         }
     }
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }

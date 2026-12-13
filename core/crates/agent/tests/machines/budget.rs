@@ -40,6 +40,19 @@ pub fn drive(input: &Value) -> Value {
             Some(BudgetPeriod::Daily) => json!(starts.daily),
             _ => json!(starts.monthly),
         },
+        // The system's zone around one clock change, as the case's zone has it: its offset before and after.
+        "localPeriodStarts" => {
+            let change = &input["change"];
+            let at = change["at"].as_f64().unwrap_or_default();
+            let minutes = |key: &str| change[key].as_f64().unwrap_or_default() * 60_000.0;
+            let (before, after) = (
+                minutes("offsetBeforeMinutes"),
+                minutes("offsetAfterMinutes"),
+            );
+            let mut offset_at = |instant: f64| Some(if instant < at { before } else { after });
+            let starts = PeriodStarts::local(now, &mut offset_at).expect("starts");
+            json!({ "daily": starts.daily, "monthly": starts.monthly })
+        }
         "spendSince" => {
             let provider: Option<String> = field(input, "providerId");
             let since = input["since"].as_f64().unwrap_or(0.0);

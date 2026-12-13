@@ -131,12 +131,42 @@ impl PeriodStarts {
         }
     }
 
+    /// The starts in the system's zone, as `new Date(y, m, d)` gives them there. `offset_at` is local time minus UTC,
+    /// in milliseconds, at an instant; None when it cannot be read.
+    pub fn local(now: f64, offset_at: &mut dyn FnMut(f64) -> Option<f64>) -> Option<Self> {
+        let day = ((now + offset_at(now)?) / DAY_MS).floor();
+        let (year, month, _) = civil_from_days(day as i64);
+        let month_day = days_from_civil(year, month, 1) as f64;
+        Some(Self {
+            daily: local_instant(day * DAY_MS, offset_at)?,
+            monthly: local_instant(month_day * DAY_MS, offset_at)?,
+        })
+    }
+
     fn of(&self, period: BudgetPeriod) -> f64 {
         match period {
             BudgetPeriod::Daily => self.daily,
             BudgetPeriod::Monthly => self.monthly,
         }
     }
+}
+
+/// The instant a local wall-clock reading names, by JavaScript's rule: of two (clocks set back) the earlier, and one
+/// skipped (clocks set forward) reads with the offset before the jump, so it lands the gap later.
+fn local_instant(wall: f64, offset_at: &mut dyn FnMut(f64) -> Option<f64>) -> Option<f64> {
+    // A clock change near the reading lies within this of it, on either side.
+    const SPAN: f64 = 3.0 * 60.0 * MINUTE_MS;
+    let guess = offset_at(wall)?;
+    let before = offset_at(wall - guess - SPAN)?;
+    let after = offset_at(wall - guess + SPAN)?;
+    let mut first: Option<f64> = None;
+    for offset in [before, after] {
+        let at = wall - offset;
+        if offset_at(at)? == offset {
+            first = Some(first.map_or(at, |earlier| earlier.min(at)));
+        }
+    }
+    Some(first.unwrap_or(wall - before))
 }
 
 /// Year, month and day of a count of days since 1970-01-01, in the proleptic Gregorian calendar.
@@ -270,7 +300,8 @@ pub fn budget_message(
 }
 
 /// Micro-dollars as en-US writes US dollars, whatever the system locale: "$1,234.50". The shortest decimal of the amount
-/// rounds half up to cents, as `Intl.NumberFormat("en-US")` does in `app/src/stats/budget.ts`.
+/// rounds half up to cents, as `Intl.NumberFormat("en-US")` does in `app/src/stats/budget.ts`. The two part only past
+/// about $72 trillion, where two equally short decimals can tie.
 pub fn dollars(micros: f64) -> String {
     let amount = micros / 1e6;
     if !(amount > 0.0 && amount.is_finite()) {

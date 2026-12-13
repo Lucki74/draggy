@@ -2708,6 +2708,618 @@
         ]
       },
       "expected": null
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-30T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711834200000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711749600000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-30T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711837800000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711836000000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-31T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711879200000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711836000000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-04-01T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711944000000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711918800000,
+        "monthly": 1711918800000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-25T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714080600000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1713996000000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-25T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714084200000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714082400000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-26T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714125600000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714082400000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-27T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714190400000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714165200000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-23T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603488600000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-23T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603492200000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-24T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603533600000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-25T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603598400000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603576800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T03:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662867000000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662782400000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662870600000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662868800000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T16:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662912000000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662868800000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-12T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662976800000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662951600000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710045000000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1709960400000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710048600000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710046800000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T17:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710090000000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710046800000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-11T11:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710154800000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710129600000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730608200000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730611800000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T17:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730653200000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-04T11:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730718000000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730696400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730611800000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T06:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730615400000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T18:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730656800000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-04T12:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730721600000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730696400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T00:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711845000000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T01:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711848600000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T13:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711890000000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-04-01T07:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711954800000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711926000000,
+        "monthly": 1711926000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-06T14:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712413800000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-06T15:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712417400000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-07T03:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712458800000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-07T21:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712523600000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712496600000,
+        "monthly": 1711890000000
+      }
     }
   ]
 }

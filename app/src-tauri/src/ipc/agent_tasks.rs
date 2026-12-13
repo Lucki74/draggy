@@ -166,6 +166,20 @@ impl Prices for AppPrices {
     fn instances(&self) -> Vec<ProviderInstance> {
         super::providers::provider_instances(&self.0)
     }
+
+    fn now(&self) -> f64 {
+        crate::agent::spend::system_now()
+    }
+
+    fn local_offset(&self, at: f64) -> Option<f64> {
+        let storage = self.0.state::<AppState>().storage.handle()?;
+        storage
+            .local_offset(at)
+            .map_err(
+                |error| tracing::warn!(target: "agent.budget", %error, "the zone was not read"),
+            )
+            .ok()
+    }
 }
 
 async fn task(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
