@@ -1194,6 +1194,10 @@ fn settled_cards(steps: &Value, lasting: &[Value]) -> Vec<Value> {
     for card in &mut cards {
         if let Some(nested) = card["subagent"]["steps"].as_array_mut() {
             nested.retain(|step| step["isComplete"] == true && lasting.contains(&step["id"]));
+            // A read's path is the test's temp folder, different on every run.
+            for step in nested.iter_mut().filter_map(Value::as_object_mut) {
+                step.remove("filepath");
+            }
         }
     }
     cards

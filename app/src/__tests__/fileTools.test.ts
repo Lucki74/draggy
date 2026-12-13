@@ -8,6 +8,7 @@ import {
 } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
+import fileSteps from "../../../shared/fixtures/tools/file-steps.json";
 
 /** File tools as the model meets them: calls carry the workspace, refusals come back readable, and
  * every change is offered back with an undo. */
@@ -317,5 +318,48 @@ describe("writing, moving and deleting", () => {
     );
 
     expect(result).toMatch(/not available/);
+  });
+});
+
+const ROOT = "/project";
+
+/** A file tool's step as `shared/fixtures/tools/file-steps.json` pins it; core/crates/agent-tools/tests/file_steps.rs
+ * runs the same cases through the Rust file tools. Each call answers as the main process does for that file. */
+export async function driveFileStep(input: { tool: string; args: { path: string; content?: string; find?: string; replace?: string }; file: string | null }) {
+  const path = `${ROOT}/${input.args.path}`;
+  const has = input.file !== null && (input.tool !== "edit_file" || input.file.includes(input.args.find ?? ""));
+  const refused = { success: false, error: "refused" };
+  stubFiles({
+    read: has ? { success: true, path, text: input.file } : refused,
+    write: input.args.path.startsWith("..") ? refused : { success: true, path, checkpointId: 7, created: input.file === null },
+    edit: has
+      ? { success: true, path, checkpointId: 7, replaced: 1, before: input.file, after: input.file!.replace(input.args.find ?? "", input.args.replace ?? "") }
+      : refused,
+  });
+  const { context, steps } = harness();
+  await runTool(input.tool, input.args, context, WITH_FOLDER);
+  return steps.map((step) =>
+    Object.fromEntries(
+      Object.entries({
+        type: step.type,
+        content: step.content,
+        isComplete: step.isComplete,
+        filename: step.filename,
+        filepath: step.filepath?.replace(ROOT, "{root}"),
+        lines: step.lines,
+        fileContent: step.fileContent,
+        change: step.change,
+        checkpointId: step.checkpointId,
+        before: step.before,
+        after: step.after,
+        reason: step.reason ? true : undefined,
+      }).filter(([, value]) => value !== undefined),
+    ),
+  );
+}
+
+describe("file steps shared with the Rust tools", () => {
+  it.each(fileSteps.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
+    expect({ steps: await driveFileStep(entry.input) }).toEqual(entry.expected);
   });
 });

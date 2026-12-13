@@ -1,0 +1,170 @@
+{
+  "area": "tools",
+  "description": "The step each file tool shows in the chat, as files.ts writes it. Input: tool, args, and file, the text at args.path before the call (null when there is none); a write or edit records checkpoint 7. Steps keep type, content, isComplete, filename, filepath under {root}, lines, fileContent, change, checkpointId, before and after; reason is true when the step says why it failed.",
+  "cases": [
+    {
+      "name": "a read names the file and counts its lines",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "src/notes.txt"
+        },
+        "file": "one\ntwo\n"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "filepath": "{root}/src/notes.txt",
+            "lines": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "a read that fails is an error with its reason",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "src/missing.txt"
+        },
+        "file": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **missing.txt**",
+            "isComplete": true,
+            "filename": "missing.txt",
+            "reason": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a new file is one created row with its checkpoint",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "new.txt",
+          "content": "hello"
+        },
+        "file": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "createdFile **new.txt**",
+            "isComplete": true,
+            "filename": "new.txt",
+            "filepath": "{root}/new.txt",
+            "fileContent": "hello",
+            "change": "created",
+            "checkpointId": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "a rewrite of a file says it wrote it",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "notes.txt",
+          "content": "hello"
+        },
+        "file": "old"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "filepath": "{root}/notes.txt",
+            "fileContent": "hello",
+            "checkpointId": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "a write outside the folder is an error with its reason",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "../outside.txt",
+          "content": "hello"
+        },
+        "file": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **outside.txt**...",
+            "isComplete": true,
+            "filename": "outside.txt",
+            "fileContent": "hello",
+            "reason": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "an edit keeps the text on either side for its diff",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "two",
+          "replace": "three"
+        },
+        "file": "one two"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "filepath": "{root}/notes.txt",
+            "checkpointId": 7,
+            "before": "one two",
+            "after": "one three"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an edit that finds nothing is an error with its reason",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "zzz",
+          "replace": "three"
+        },
+        "file": "one two"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "reason": true
+          }
+        ]
+      }
+    }
+  ]
+}

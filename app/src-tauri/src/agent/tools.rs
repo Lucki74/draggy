@@ -356,7 +356,7 @@ impl EditorFiles for AppFiles {
         std::fs::read_to_string(path).map_err(|error| error.to_string())
     }
 
-    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
+    fn write(&self, path: &Path, text: &str) -> Result<Option<i64>, String> {
         let args = vec![
             json!(self.workspace_id),
             json!(path.to_string_lossy()),
@@ -367,7 +367,7 @@ impl EditorFiles for AppFiles {
             tauri::async_runtime::block_on(crate::ipc::files::fs_write(self.app.clone(), args))
                 .map_err(|error| error.to_string())?;
         if written["success"] == json!(true) {
-            return Ok(());
+            return Ok(written["checkpointId"].as_i64());
         }
         Err(written["error"]
             .as_str()

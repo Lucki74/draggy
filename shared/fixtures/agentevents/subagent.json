@@ -99,6 +99,15 @@
                 "steps": [
                   {
                     "id": "run-1-sub-run-1-3-4",
+                    "type": "reading",
+                    "content": "readFile **notes.txt**",
+                    "isComplete": true,
+                    "filename": "notes.txt",
+                    "lines": 1,
+                    "tool": "read_file"
+                  },
+                  {
+                    "id": "run-1-sub-run-1-3-5",
                     "type": "steer",
                     "content": "Also check the host.",
                     "isComplete": true
@@ -142,6 +151,15 @@
                 "steps": [
                   {
                     "id": "run-1-sub-run-1-3-4",
+                    "type": "reading",
+                    "content": "readFile **notes.txt**",
+                    "isComplete": true,
+                    "filename": "notes.txt",
+                    "lines": 1,
+                    "tool": "read_file"
+                  },
+                  {
+                    "id": "run-1-sub-run-1-3-5",
                     "type": "steer",
                     "content": "Also check the host.",
                     "isComplete": true
@@ -175,6 +193,15 @@
                   "steps": [
                     {
                       "id": "run-1-sub-run-1-3-4",
+                      "type": "reading",
+                      "content": "readFile **notes.txt**",
+                      "isComplete": true,
+                      "filename": "notes.txt",
+                      "lines": 1,
+                      "tool": "read_file"
+                    },
+                    {
+                      "id": "run-1-sub-run-1-3-5",
                       "type": "steer",
                       "content": "Also check the host.",
                       "isComplete": true

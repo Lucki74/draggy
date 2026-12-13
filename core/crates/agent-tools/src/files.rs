@@ -7,10 +7,12 @@ use std::sync::{Mutex, PoisonError};
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::project_memory::{find_memory, render_folder_rules};
+use draggy_agent::resume::SearchStep;
 use draggy_tools::files::{ContentKind, FileOps, apply_edit};
 use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES};
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::patch_step;
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, strip_verbatim, text};
@@ -24,7 +26,8 @@ pub trait EditorFiles: Send + Sync {
     fn can_read(&self) -> bool;
     fn can_write(&self) -> bool;
     fn read(&self, path: &Path) -> Result<String, String>;
-    fn write(&self, path: &Path, text: &str) -> Result<(), String>;
+    /// Returns the checkpoint that undoes the write, when the editor keeps one.
+    fn write(&self, path: &Path, text: &str) -> Result<Option<i64>, String>;
 }
 
 /// The folders a workspace id may reach: always the one project folder.
@@ -97,76 +100,183 @@ impl FilesGroup {
         self.editor.as_deref().filter(|editor| needs(*editor))
     }
 
-    fn read_file(&self, args: &Value) -> Result<String, String> {
-        if let Some(editor) = self.editor(|editor| editor.can_read()) {
-            let read = self
-                .workspace
-                .resolve(text(args, "path"), true, "read")
-                .and_then(|path| Ok((editor_text(editor, &path)?, path)));
-            return match read {
-                Ok((contents, path)) => Ok(format!(
+    fn read_file(
+        &self,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        lookup: &dyn TextLookup,
+    ) -> Result<String, String> {
+        let target = text(args, "path");
+        let name = name_of(target);
+        let id = ctx.new_id();
+        ctx.steps.push(SearchStep {
+            id: Some(id.clone()),
+            kind: "reading".to_owned(),
+            content: Some(format!("{} **{name}**", lookup.text("readingFile"))),
+            is_complete: Some(false),
+            filename: Some(name.to_owned()),
+            ..SearchStep::default()
+        });
+        match self.read_text(target) {
+            Ok((path, contents)) => {
+                patch_step(ctx.steps, &id, |step| {
+                    step.is_complete = Some(true);
+                    step.filepath = Some(path.display().to_string());
+                    step.content = Some(format!("{} **{name}**", lookup.text("readFile")));
+                    step.extra
+                        .insert("lines".to_owned(), json!(contents.split('\n').count()));
+                });
+                Ok(format!(
                     "TOOL RESULT (read_file) {}:\n{contents}{}",
                     path.display(),
                     self.folder_rules(&path)
-                )),
-                Err(error) => Err(format!("TOOL RESULT (read_file): {error}")),
-            };
-        }
-        match self.files.read(WORKSPACE, text(args, "path")) {
-            Ok(opened) if opened.kind == ContentKind::Text => Ok(format!(
-                "TOOL RESULT (read_file) {}:\n{}{}",
-                opened.path.display(),
-                opened.text,
-                self.folder_rules(&opened.path)
-            )),
-            Ok(opened) => Err(format!(
-                "TOOL RESULT (read_file): {} is not a text file.",
-                opened.path.display()
-            )),
-            Err(error) => Err(format!("TOOL RESULT (read_file): {error}")),
+                ))
+            }
+            Err(error) => {
+                failed_step(ctx.steps, &id, &error, None);
+                Err(format!("TOOL RESULT (read_file): {error}"))
+            }
         }
     }
 
-    fn write_file(&self, args: &Value) -> Result<String, String> {
-        let contents = text(args, "content");
-        if let Some(editor) = self.editor(|editor| editor.can_write()) {
-            let written = self
-                .workspace
-                .resolve(text(args, "path"), false, "write")
-                .and_then(|path| {
-                    let created = !path.exists();
-                    editor.write(&path, contents)?;
-                    Ok((created, path))
-                });
-            return match written {
-                Ok((created, path)) => Ok(format!(
-                    "TOOL RESULT (write_file): {} {}.{}",
-                    if created { "Created" } else { "Replaced" },
-                    path.display(),
-                    self.folder_rules(&path)
-                )),
-                Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
-            };
+    fn read_text(&self, target: &str) -> Result<(PathBuf, String), String> {
+        if let Some(editor) = self.editor(|editor| editor.can_read()) {
+            let path = self.workspace.resolve(target, true, "read")?;
+            return Ok((path.clone(), editor_text(editor, &path)?));
         }
-        match self
+        let opened = self
             .files
-            .write(WORKSPACE, text(args, "path"), contents, None)
-        {
-            Ok(written) => Ok(format!(
-                "TOOL RESULT (write_file): {} {}.{}",
-                if written.created {
-                    "Created"
+            .read(WORKSPACE, target)
+            .map_err(|error| error.to_string())?;
+        if opened.kind != ContentKind::Text {
+            return Err(format!("{} is not a text file.", opened.path.display()));
+        }
+        Ok((opened.path, opened.text))
+    }
+
+    fn write_file(
+        &self,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        lookup: &dyn TextLookup,
+    ) -> Result<String, String> {
+        let target = text(args, "path");
+        let contents = text(args, "content");
+        let name = name_of(target);
+        let id = ctx.new_id();
+        ctx.steps.push(SearchStep {
+            id: Some(id.clone()),
+            kind: "edit_file".to_owned(),
+            content: Some(format!("{} **{name}**...", lookup.text("savingFile"))),
+            is_complete: Some(false),
+            filename: Some(name.to_owned()),
+            file_content: Some(contents.to_owned()),
+            ..SearchStep::default()
+        });
+        match self.write_text(target, contents) {
+            Ok(saved) => {
+                let said = if saved.created {
+                    "createdFile"
                 } else {
-                    "Replaced"
-                },
-                written.path.display(),
-                self.folder_rules(&written.path)
-            )),
-            Err(error) => Err(format!("TOOL RESULT (write_file): {error}")),
+                    "wroteFile"
+                };
+                patch_step(ctx.steps, &id, |step| {
+                    step.is_complete = Some(true);
+                    step.content = Some(format!("{} **{name}**", lookup.text(said)));
+                    step.filepath = Some(saved.path.display().to_string());
+                    if let Some(checkpoint) = saved.checkpoint {
+                        step.extra
+                            .insert("checkpointId".to_owned(), json!(checkpoint));
+                    }
+                    if saved.created {
+                        step.extra.insert("change".to_owned(), json!("created"));
+                    }
+                });
+                Ok(format!(
+                    "TOOL RESULT (write_file): {} {}.{}",
+                    if saved.created { "Created" } else { "Replaced" },
+                    saved.path.display(),
+                    self.folder_rules(&saved.path)
+                ))
+            }
+            Err(error) => {
+                failed_step(ctx.steps, &id, &error, None);
+                Err(format!("TOOL RESULT (write_file): {error}"))
+            }
         }
     }
 
-    fn edit_file(&self, args: &Value) -> Result<String, String> {
+    fn write_text(&self, target: &str, contents: &str) -> Result<Saved, String> {
+        if let Some(editor) = self.editor(|editor| editor.can_write()) {
+            let path = self.workspace.resolve(target, false, "write")?;
+            let created = !path.exists();
+            let checkpoint = editor.write(&path, contents)?;
+            return Ok(Saved {
+                path,
+                created,
+                checkpoint,
+            });
+        }
+        let written = self
+            .files
+            .write(WORKSPACE, target, contents, None)
+            .map_err(|error| error.to_string())?;
+        Ok(Saved {
+            path: written.path,
+            created: written.created,
+            checkpoint: None,
+        })
+    }
+
+    fn edit_file(
+        &self,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        lookup: &dyn TextLookup,
+    ) -> Result<String, String> {
+        let target = text(args, "path");
+        let name = name_of(target);
+        let id = ctx.new_id();
+        ctx.steps.push(SearchStep {
+            id: Some(id.clone()),
+            kind: "edit_file".to_owned(),
+            content: Some(format!("{} **{name}**...", lookup.text("savingFile"))),
+            is_complete: Some(false),
+            filename: Some(name.to_owned()),
+            ..SearchStep::default()
+        });
+        match self.edit_text(target, args) {
+            Ok(changed) => {
+                patch_step(ctx.steps, &id, |step| {
+                    step.is_complete = Some(true);
+                    step.content = Some(format!("{} **{name}**", lookup.text("wroteFile")));
+                    step.filepath = Some(changed.path.display().to_string());
+                    if let Some(checkpoint) = changed.checkpoint {
+                        step.extra
+                            .insert("checkpointId".to_owned(), json!(checkpoint));
+                    }
+                    step.extra
+                        .insert("before".to_owned(), json!(changed.before));
+                    step.extra.insert("after".to_owned(), json!(changed.after));
+                });
+                Ok(format!(
+                    "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
+                    changed.replaced,
+                    changed.path.display(),
+                    self.folder_rules(&changed.path)
+                ))
+            }
+            Err(error) => {
+                let content = format!("{} **{name}**", lookup.text("savingFile"));
+                failed_step(ctx.steps, &id, &error, Some(content));
+                Err(format!("TOOL RESULT (edit_file): {error}"))
+            }
+        }
+    }
+
+    fn edit_text(&self, target: &str, args: &Value) -> Result<Changed, String> {
+        let find = text(args, "find");
+        let replace = text(args, "replace");
         let expected = args
             .get("expected")
             .and_then(|value| {
@@ -177,48 +287,67 @@ impl FilesGroup {
             .filter(|count| *count != 0)
             .unwrap_or(1);
         if let Some(editor) = self.editor(|editor| editor.can_read() && editor.can_write()) {
-            let edited = self
-                .workspace
-                .resolve(text(args, "path"), true, "edit")
-                .and_then(|path| {
-                    let current = editor_text(editor, &path)?;
-                    let applied = apply_edit(
-                        &current,
-                        text(args, "find"),
-                        text(args, "replace"),
-                        expected,
-                    )
-                    .map_err(|error| error.to_string())?;
-                    editor.write(&path, &applied.next)?;
-                    Ok((applied.replaced, path))
-                });
-            return match edited {
-                Ok((replaced, path)) => Ok(format!(
-                    "TOOL RESULT (edit_file): Replaced {replaced} occurrence(s) in {}.{}",
-                    path.display(),
-                    self.folder_rules(&path)
-                )),
-                Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
-            };
+            let path = self.workspace.resolve(target, true, "edit")?;
+            let before = editor_text(editor, &path)?;
+            let applied =
+                apply_edit(&before, find, replace, expected).map_err(|error| error.to_string())?;
+            let checkpoint = editor.write(&path, &applied.next)?;
+            return Ok(Changed {
+                path,
+                checkpoint,
+                replaced: applied.replaced,
+                before,
+                after: applied.next,
+            });
         }
-        let edited = self.files.edit(
-            WORKSPACE,
-            text(args, "path"),
-            text(args, "find"),
-            text(args, "replace"),
-            expected,
-            None,
-        );
-        match edited {
-            Ok(edited) => Ok(format!(
-                "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
-                edited.replaced,
-                edited.path.display(),
-                self.folder_rules(&edited.path)
-            )),
-            Err(error) => Err(format!("TOOL RESULT (edit_file): {error}")),
-        }
+        let edited = self
+            .files
+            .edit(WORKSPACE, target, find, replace, expected, None)
+            .map_err(|error| error.to_string())?;
+        Ok(Changed {
+            path: edited.path,
+            checkpoint: None,
+            replaced: edited.replaced,
+            before: edited.before,
+            after: edited.after,
+        })
     }
+}
+
+/// Where a write landed, and the checkpoint that undoes it when the editor keeps one.
+struct Saved {
+    path: PathBuf,
+    created: bool,
+    checkpoint: Option<i64>,
+}
+
+/// An edit that landed, with the text on either side for its diff.
+struct Changed {
+    path: PathBuf,
+    checkpoint: Option<i64>,
+    replaced: usize,
+    before: String,
+    after: String,
+}
+
+/// What the chat shows for a file: its name, not the whole path, as `nameOf` in `files.ts`.
+fn name_of(target: &str) -> &str {
+    target
+        .split(['/', '\\'])
+        .rfind(|part| !part.is_empty())
+        .unwrap_or(target)
+}
+
+/// A file step whose call failed, with the reason under it as `files.ts` shows it.
+fn failed_step(steps: &mut [SearchStep], id: &str, reason: &str, content: Option<String>) {
+    patch_step(steps, id, |step| {
+        step.kind = "error".to_owned();
+        step.is_complete = Some(true);
+        step.extra.insert("reason".to_owned(), json!(reason));
+        if let Some(content) = content {
+            step.content = Some(content);
+        }
+    });
 }
 
 /// An editor's copy of a file, held to the size and text checks a read from disk gets.
@@ -260,13 +389,13 @@ impl ToolGroup for FilesGroup {
         &mut self,
         name: &str,
         args: &Value,
-        _ctx: &mut ToolContext<'_>,
-        _text: &dyn TextLookup,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
     ) -> ToolOutcome {
         match name {
-            "read_file" => self.read_file(args),
-            "write_file" => self.write_file(args),
-            _ => self.edit_file(args),
+            "read_file" => self.read_file(args, ctx, text),
+            "write_file" => self.write_file(args, ctx, text),
+            _ => self.edit_file(args, ctx, text),
         }
         .into()
     }
@@ -285,9 +414,9 @@ impl ConcurrentGroup for FilesGroup {
         &self,
         _name: &str,
         args: &Value,
-        _ctx: &mut ToolContext<'_>,
-        _text: &dyn TextLookup,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
     ) -> ToolOutcome {
-        self.read_file(args).into()
+        self.read_file(args, ctx, text).into()
     }
 }

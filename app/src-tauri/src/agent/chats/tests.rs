@@ -497,6 +497,35 @@ fn a_send_runs_its_turn_and_stores_the_reply() {
 }
 
 #[test]
+fn a_file_the_model_reads_shows_its_step_as_it_runs_and_keeps_it_in_the_saved_reply() {
+    let harness = Harness::new(vec![
+        call_reply("c1", "read_file", &json!({"path": "notes.txt"})),
+        text_reply("It says hello."),
+    ]);
+    std::fs::write(harness.folder.path().join("notes.txt"), "hello\n").expect("a file");
+    harness.send("What is in notes.txt?");
+    harness.ended(1);
+
+    let read = |steps: &[SearchStep]| {
+        steps.iter().any(|step| {
+            step.kind == "reading"
+                && step.filename.as_deref() == Some("notes.txt")
+                && step.is_complete == Some(true)
+        })
+    };
+    let heard = harness.kept.agent.lock().unwrap().iter().any(|event| {
+        event.revision.is_some()
+            && match &event.body {
+                EventBody::Steps { steps } | EventBody::Patch { steps, .. } => read(steps),
+                _ => false,
+            }
+    });
+    assert!(heard, "the window never heard the read");
+    let saved = steps_of(&harness.reply());
+    assert!(read(&saved), "{saved:?}");
+}
+
+#[test]
 fn a_rename_during_a_turn_survives_its_save() {
     let go = Arc::new(AtomicBool::new(false));
     let harness = Harness::new(vec![Answer::After(
