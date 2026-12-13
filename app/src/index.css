@@ -1106,16 +1106,19 @@ kbd {
 .rail-item {
   --rail-x: 7.5px;
   --rail-y: 12px;
+  --rail-open: 0.45s;
   position: relative;
   display: grid;
   grid-template-rows: 1fr;
   grid-template-columns: minmax(0, 1fr);
-  transition: grid-template-rows 0.45s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.35s;
+  transition: grid-template-rows var(--rail-open) cubic-bezier(0.23, 1, 0.32, 1), opacity 0.35s;
 }
-/* No min-height: 0 here: WebKitGTK then keeps a row's old height when the chat narrows and its text rewraps.
- * A hidden step's overflow: hidden already lets its row fold to nothing. */
+/* No min-height: 0 (WebKit bug 326939 keeps a stale row height after a rewrap); drop this once that fix ships.
+ * Overflow stays hidden while a shown row opens, so it slides instead of jumping to full height. */
 .rail-item > .rail-body {
   min-width: 0;
+  transition: overflow 0s var(--rail-open);
+  transition-behavior: allow-discrete;
 }
 .rail-pad {
   padding-inline-start: 24px;
@@ -1180,6 +1183,7 @@ kbd {
 }
 .rail-item.rail-gone > .rail-body {
   overflow: hidden;
+  transition: none;
 }
 .rail-item.k-card {
   --rail-y: 17px;
@@ -1304,6 +1308,7 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
   .rail-item,
+  .rail-item > .rail-body,
   .rail-node,
   .rail-item.is-live .rail-node,
   .live-sweep {
