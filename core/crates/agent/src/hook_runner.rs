@@ -3,8 +3,11 @@
 //! host runs each hook's process.
 
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::hooks::{HookDecision, HookEntry, HookEvent, UnansweredCause, hook_matches_tool};
+use crate::hooks::{
+    HookDecision, HookEntry, HookEvent, UnansweredCause, decide_from_exit, hook_matches_tool,
+};
 use crate::js::trim_js;
 
 /// Where a project's hooks live, named in the chat when the file cannot be read.
@@ -130,10 +133,18 @@ impl HookRunner {
                     HookDecision::Unanswered { cause, message } => {
                         let what = match cause {
                             UnansweredCause::CannotStart => format!("could not start: {message}"),
-                            UnansweredCause::TimedOut => format!("timed out after {} s", entry.timeout),
+                            UnansweredCause::TimedOut => {
+                                format!("timed out after {} s", entry.timeout)
+                            }
                             UnansweredCause::Killed => "was stopped before it finished".to_owned(),
                         };
-                        let key = [event.name(), &entry.matcher, &entry.command, cause_name(cause)].join("\n");
+                        let key = [
+                            event.name(),
+                            &entry.matcher,
+                            &entry.command,
+                            cause_name(cause),
+                        ]
+                        .join("\n");
                         notices.push(Noticed {
                             once_key: Some(key),
                             notice: HookNotice::Unanswered {
@@ -178,6 +189,24 @@ impl HookRunner {
     }
 }
 
+/// What one `hooks:run` reply decides, as `runOne` reads it: a hook that could not start, else its exit.
+pub fn decide_from_run(event: HookEvent, reply: &Value) -> HookDecision {
+    let error = reply.get("error").and_then(Value::as_str);
+    if let Some(error) = error.filter(|error| !error.is_empty()) {
+        return HookDecision::Unanswered {
+            cause: UnansweredCause::CannotStart,
+            message: error.to_owned(),
+        };
+    }
+    let exit = reply
+        .get("exitCode")
+        .and_then(Value::as_i64)
+        .and_then(|code| i32::try_from(code).ok());
+    let text = |field: &str| reply.get(field).and_then(Value::as_str).unwrap_or_default();
+    let timed_out = reply.get("timedOut").and_then(Value::as_bool) == Some(true);
+    decide_from_exit(event, exit, text("stdout"), text("stderr"), timed_out)
+}
+
 fn every_time(notice: HookNotice) -> Noticed {
     Noticed {
         once_key: None,
@@ -200,7 +229,9 @@ pub fn hook_notice_text(notice: &HookNotice, text: &dyn Fn(&str) -> String) -> S
         HookNotice::Error { event, message } => {
             format!("{} {}: {message}", text("hookFailedNotice"), event.name())
         }
-        HookNotice::Unreadable { message } => text("hooksFileUnreadable").replacen("{error}", message, 1),
+        HookNotice::Unreadable { message } => {
+            text("hooksFileUnreadable").replacen("{error}", message, 1)
+        }
         HookNotice::Unanswered {
             command,
             cause,

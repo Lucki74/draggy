@@ -1,22 +1,9 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
-use draggy_agent::hook_runner::{HookRunner, HookSet, hook_notice_text};
-use draggy_agent::hooks::{HookDecision, HookEvent, UnansweredCause, decide_from_exit};
+use draggy_agent::hook_runner::{HookRunner, HookSet, decide_from_run, hook_notice_text};
+use draggy_agent::hooks::HookEvent;
 use serde_json::{Value, json};
-
-/// What the app's runner makes of one `hooks:run` reply, as `runOne` in `hookRunner.ts` does.
-fn decision_of(event: HookEvent, reply: &Value) -> HookDecision {
-    if let Some(error) = reply["error"].as_str() {
-        return HookDecision::Unanswered {
-            cause: UnansweredCause::CannotStart,
-            message: error.to_owned(),
-        };
-    }
-    let exit = reply["exitCode"].as_i64().map(|code| code as i32);
-    let text = |field: &str| reply[field].as_str().unwrap_or_default().to_owned();
-    decide_from_exit(event, exit, &text("stdout"), &text("stderr"), reply["timedOut"] == true)
-}
 
 /// One turn's hook calls, with each hook's reply scripted by its command. A once-per-chat line shows the first time.
 pub fn drive(input: &Value) -> Value {
@@ -40,8 +27,10 @@ pub fn drive(input: &Value) -> Value {
             let reply = replies
                 .get_mut(&entry.command)
                 .and_then(VecDeque::pop_front)
-                .unwrap_or_else(|| json!({ "success": true, "exitCode": 0, "stdout": "", "stderr": "" }));
-            decision_of(event, &reply)
+                .unwrap_or_else(
+                    || json!({ "success": true, "exitCode": 0, "stdout": "", "stderr": "" }),
+                );
+            decide_from_run(event, &reply)
         });
         let notices: Vec<String> = round
             .notices
