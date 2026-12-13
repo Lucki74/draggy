@@ -3252,6 +3252,7 @@ impl<'a> Turn<'a> {
             plan: None,
             images: Vec::with_capacity(room),
         };
+        let before = ctx.steps.len();
         let results = self
             .ports
             .tools
@@ -3259,6 +3260,7 @@ impl<'a> Turn<'a> {
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
         self.take_plan(plan);
+        self.replace_live_rows(before);
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         for ((call, _), result) in batch.iter().zip(&results) {
@@ -3681,10 +3683,12 @@ impl<'a> Turn<'a> {
             plan: None,
             images: Vec::with_capacity(room),
         };
+        let before = ctx.steps.len();
         let output = self.ports.tools.run(name, args, &mut ctx);
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
         self.take_plan(plan);
+        self.replace_live_rows(before);
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
@@ -4073,6 +4077,22 @@ impl<'a> Turn<'a> {
         }
         self.steps.push(step);
         self.sync_steps();
+    }
+
+    /// A tool pushes its steps straight into the list, so each one from `from` on replaces a live row as `push_step` does.
+    fn replace_live_rows(&mut self, from: usize) {
+        let kinds: Vec<String> = self.steps[from.min(self.steps.len())..]
+            .iter()
+            .map(|step| step.kind.clone())
+            .collect();
+        for kind in kinds {
+            if CLEARS_ALL_LIVE.contains(&kind.as_str()) {
+                self.drop_live();
+            } else if !self.live_ids.is_empty() {
+                let id = self.live_ids.remove(0);
+                self.drop_step(&id);
+            }
+        }
     }
 
     /// Removes every live call row. True when there was one.

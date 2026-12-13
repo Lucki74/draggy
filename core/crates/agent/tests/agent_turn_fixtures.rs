@@ -204,8 +204,6 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
         } else {
             "tool_calls"
         });
-    // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
-    // still arriving.
     // A stream hands calls over while they are written, then whole at the finish.
     if pass["streamCalls"] == true {
         chunks.push(Ok(ModelChunk {
@@ -221,6 +219,8 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             ..ModelChunk::default()
         }));
     }
+    // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
+    // still arriving.
     let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
         (calls, None)
     } else {
@@ -783,6 +783,10 @@ impl CommandPlaces for FakeHost {
 
 struct FakeObserver {
     log: Log,
+    /// Records each settled list of steps a sync shows, for a case that sets `recordSteps`.
+    record_steps: bool,
+    /// The kinds of the steps last shown, by a patch or a sync.
+    shown_kinds: Value,
 }
 
 impl TurnObserver for FakeObserver {
@@ -800,10 +804,18 @@ impl TurnObserver for FakeObserver {
                     if streaming {
                         continue;
                     }
+                    let kinds = json!(
+                        patch
+                            .steps
+                            .iter()
+                            .map(|step| step.kind.clone())
+                            .collect::<Vec<_>>()
+                    );
+                    self.shown_kinds = kinds.clone();
                     let shape = json!({
                         "type": "patch",
                         "textContent": patch.text_content,
-                        "stepTypes": patch.steps.iter().map(|step| step.kind.clone()).collect::<Vec<_>>(),
+                        "stepTypes": kinds,
                     });
                     if log.events.last() != Some(&shape) {
                         log.events.push(shape);
@@ -820,6 +832,21 @@ impl TurnObserver for FakeObserver {
                 })),
                 TurnEvent::Steps(steps) => {
                     log.shown.steps = steps.clone();
+                    let streaming = steps.iter().any(|step| {
+                        (step.kind == "thinking" || step.kind == "text")
+                            && step.is_complete != Some(true)
+                    });
+                    let kinds = json!(
+                        steps
+                            .iter()
+                            .map(|step| step.kind.clone())
+                            .collect::<Vec<_>>()
+                    );
+                    if self.record_steps && !streaming && kinds != self.shown_kinds {
+                        self.shown_kinds = kinds.clone();
+                        log.events
+                            .push(json!({"type": "steps", "stepTypes": kinds}));
+                    }
                     for (id, state) in steps
                         .iter()
                         .filter_map(|step| Some((step.id.clone()?, step.subagent()?)))
@@ -1374,7 +1401,11 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     };
     // A case runs children only when it sets them up; `hosted: false` leaves the host out.
     let hosted = input["subagent"].is_object() && input["subagent"]["hosted"] != false;
-    let mut observer = FakeObserver { log: log.clone() };
+    let mut observer = FakeObserver {
+        log: log.clone(),
+        record_steps: flag(input, "recordSteps"),
+        shown_kinds: Value::Null,
+    };
     if flag(input, "abortBeforeStart") {
         cancel.abort();
     }

@@ -1625,7 +1625,7 @@
       }
     },
     {
-      "name": "a streamed write_file is one row, its live row gives way to the tool's own",
+      "name": "a streamed write_file is one row, its live row gives way to the tool's own at once",
       "input": {
         "date": "2026-04-12",
         "now": "12:00",
@@ -1687,7 +1687,8 @@
               "Done."
             ]
           }
-        ]
+        ],
+        "recordSteps": true
       },
       "expected": {
         "outcome": "ok",
@@ -1770,6 +1771,13 @@
         },
         "events": [
           {
+            "type": "steps",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
             "type": "patch",
             "textContent": "",
             "stepTypes": [
@@ -1795,6 +1803,12 @@
               "path": "notes.txt",
               "content": "hello"
             }
+          },
+          {
+            "type": "steps",
+            "stepTypes": [
+              "edit_file"
+            ]
           },
           {
             "type": "outOfContext",
