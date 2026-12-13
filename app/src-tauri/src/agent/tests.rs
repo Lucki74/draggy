@@ -34,7 +34,7 @@ use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
-use crate::ipc::files::{ChatFiles, FileNews, rooted};
+use crate::ipc::files::{ChatFiles, FileNews, chat_dir, rooted};
 
 pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
@@ -1348,8 +1348,10 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
     let mut run = test_context();
     run.run_id = "run-7".to_owned();
     run.chat_id = "chat-7".to_owned();
+    // A chat without a project, as the window sends it: the file tools act in the chat's own folder.
     let setup = ToolSetup {
-        workspace_id: "chat:chat-7".to_owned(),
+        workspace_id: "ws".to_owned(),
+        chat_folder: true,
         ..ToolSetup::default()
     };
     let folder = data.path().join("chats").join("chat-7");
@@ -1358,9 +1360,10 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
     let heard = Arc::new(Heard::default());
     let runtime = tauri::async_runtime::handle().inner().clone();
     let mut group = files_group(
-        WorkspaceContext::new(folder.clone(), runtime),
         &setup,
-        &run,
+        &run.chat_id,
+        &runtime,
+        |chat| chat_dir(&data.path().join("chats"), chat),
         |workspace, chat| {
             ChatFiles::at(
                 data.path(),
@@ -1369,7 +1372,8 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
                 Box::new(Hears(Arc::clone(&heard))),
             )
         },
-    );
+    )
+    .expect("the chat folder's file tools");
     let mut steps = Vec::new();
     let mut ids = ToolIds(0);
     let cancel = CancelSignal::new();

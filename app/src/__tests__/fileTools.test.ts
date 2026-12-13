@@ -9,6 +9,8 @@ import {
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
 import fileSteps from "../../../shared/fixtures/tools/file-steps.json";
+import filePlaces from "../../../shared/fixtures/tools/file-tools-place.json";
+import sharedFileTools from "../../../shared/tools/files.json";
 
 /** File tools as the model meets them: calls carry the workspace, refusals come back readable, and
  * every change is offered back with an undo. */
@@ -364,5 +366,23 @@ export async function driveFileStep(input: { tool: string; args: Record<string, 
 describe("file steps shared with the Rust tools", () => {
   it.each(fileSteps.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
     expect(await driveFileStep(entry.input as never)).toEqual(entry.expected);
+  });
+});
+
+describe("where the file tools act, shared with the Rust tools", () => {
+  const shared = new Set(sharedFileTools.map((tool) => tool.function.name));
+  it.each(filePlaces.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
+    const environment = entry.input.environment as ToolEnvironment;
+    const tools = availableTools(environment)
+      .map((tool) => tool.name)
+      .filter((name) => shared.has(name))
+      .sort();
+    const calls = stubFiles({ read: { success: true, path: "p", text: "" } });
+    const { context } = harness();
+    context.workspaceId = entry.input.workspaceId;
+    context.chatId = entry.input.chatId;
+    context.environment = environment;
+    if (tools.length) await runTool("read_file", { path: "notes.txt" }, context, environment);
+    expect({ tools, workspace: calls[0]?.args[0] ?? null }).toEqual(entry.expected);
   });
 });

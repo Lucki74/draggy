@@ -11,9 +11,7 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
-use draggy_agent_tools::{
-    TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
-};
+use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
 use draggy_tools::files::FileOps;
 use draggy_tools::fs_guard::Guard;
 
@@ -180,17 +178,22 @@ impl Launch for TestLaunch {
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
             if let Some(data) = &files {
-                let folder = data.join("chats").join(&run.chat_id);
-                std::fs::create_dir_all(&folder).expect("the chat's folder");
                 let runtime = tauri::async_runtime::handle().inner().clone();
+                // A chat without a project, as the window sends it.
                 let setup = ToolSetup {
-                    workspace_id: format!("chat:{}", run.chat_id),
+                    workspace_id: "ws".to_owned(),
+                    chat_folder: true,
                     ..ToolSetup::default()
                 };
-                let workspace = WorkspaceContext::new(folder, runtime);
-                let files = files_group(workspace, &setup, run, |workspace, chat| {
-                    ChatFiles::at(data, workspace, chat, Box::new(Quiet))
-                });
+                let chats = data.join("chats");
+                let files = files_group(
+                    &setup,
+                    &run.chat_id,
+                    &runtime,
+                    |chat| chat_dir(&chats, chat),
+                    |workspace, chat| ChatFiles::at(data, workspace, chat, Box::new(Quiet)),
+                )
+                .expect("the chat folder's file tools");
                 parts.tools = Box::new(ToolRegistry::new().with_group(files));
             }
             if let Some(ran) = commands {
@@ -558,6 +561,89 @@ fn a_file_the_model_reads_shows_its_step_as_it_runs_and_keeps_it_in_the_saved_re
     assert!(heard, "the window never heard the read");
     let saved = steps_of(&harness.reply());
     assert!(read(&saved), "{saved:?}");
+}
+
+/// A chat without a project reaches its own folder through the app's file channels, and nothing else in Draggy's data
+/// folder: not the folder its folder sits in, not another chat's, not the app's own files.
+#[test]
+fn a_chat_folder_s_file_tools_reach_that_folder_only() {
+    let harness = Harness::with_files(vec![
+        call_reply(
+            "c1",
+            "write_file",
+            &json!({"path": "docs/notes.txt", "content": "one two"}),
+        ),
+        call_reply("c2", "read_file", &json!({"path": "docs/notes.txt"})),
+        call_reply(
+            "c3",
+            "edit_file",
+            &json!({"path": "docs/notes.txt", "find": "two", "replace": "three"}),
+        ),
+        call_reply(
+            "c4",
+            "write_file",
+            &json!({"path": "../outside.txt", "content": "x"}),
+        ),
+        call_reply("c5", "read_file", &json!({"path": "../chat-2/secret.txt"})),
+        call_reply(
+            "c6",
+            "write_file",
+            &json!({"path": "../chat-2/secret.txt", "content": "x"}),
+        ),
+        call_reply("c7", "read_file", &json!({"path": "../../settings.json"})),
+        call_reply(
+            "c8",
+            "edit_file",
+            &json!({"path": "../../settings.json", "find": "light", "replace": "dark"}),
+        ),
+        text_reply("Done."),
+    ]);
+    let data = harness.folder.path().join("data");
+    let other = data.join("chats").join("chat-2").join("secret.txt");
+    std::fs::create_dir_all(other.parent().expect("a folder")).expect("the other chat's folder");
+    std::fs::write(&other, "secret").expect("the other chat's file");
+    std::fs::write(data.join("settings.json"), "light").expect("the app's file");
+    // Folder rules come with a project's files only, as in the web loop.
+    let docs = data.join("chats").join(CHAT).join("docs");
+    std::fs::create_dir_all(&docs).expect("a folder");
+    std::fs::write(docs.join("AGENTS.md"), "Use tabs.").expect("rules");
+    harness.send("Work on notes.txt");
+    harness.ended(1);
+
+    let mine = docs.join("notes.txt");
+    assert_eq!(std::fs::read_to_string(mine).expect("mine"), "one three");
+    assert!(!data.join("chats").join("outside.txt").exists());
+    assert_eq!(std::fs::read_to_string(&other).expect("theirs"), "secret");
+    let settings = std::fs::read_to_string(data.join("settings.json")).expect("the app's");
+    assert_eq!(settings, "light");
+
+    let bodies = harness.gateway.bodies.lock().unwrap();
+    let results: Vec<String> = bodies.last().expect("a request")["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(results.len(), 8, "{results:?}");
+    assert!(results[1].contains("one two"), "{results:?}");
+    assert!(
+        results.iter().all(|result| !result.contains("Use tabs")),
+        "{results:?}"
+    );
+    for refused in &results[3..] {
+        assert!(
+            !refused.contains("secret") && !refused.contains("light"),
+            "{refused}"
+        );
+    }
+    let kinds: Vec<String> = steps_of(&harness.reply())
+        .iter()
+        .map(|step| step.kind.clone())
+        .collect();
+    let mut wanted = vec!["edit_file", "reading", "edit_file"];
+    wanted.extend(["error"; 5]);
+    assert_eq!(kinds, wanted, "{results:?}");
 }
 
 #[test]

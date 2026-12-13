@@ -51,6 +51,8 @@ pub struct FilesGroup {
     channels: Option<Box<dyn FileChannels>>,
     /// Folders whose rules were given, lowercased. A registry is built per turn, so this is once per turn.
     ruled: Mutex<HashSet<String>>,
+    /// Whether a folder's rules come with the files in it; a chat's own folder has none.
+    rules: bool,
 }
 
 impl FilesGroup {
@@ -68,6 +70,7 @@ impl FilesGroup {
             editor: None,
             channels: None,
             ruled: Mutex::default(),
+            rules: true,
         }
     }
 
@@ -81,9 +84,18 @@ impl FilesGroup {
         self
     }
 
+    /// `folderRules` gives none without a project root.
+    pub fn without_folder_rules(mut self) -> Self {
+        self.rules = false;
+        self
+    }
+
     /// `folderRules` in `files.ts`: the closest `AGENTS.md` or `DRAGGY.md` below the root, the first time a file in its
     /// folder is touched. The root file is already in the prompt, so it is never given here.
     fn folder_rules(&self, path: &Path) -> String {
+        if !self.rules {
+            return String::new();
+        }
         let path = strip_verbatim(path.to_path_buf());
         let folder = path
             .parent()

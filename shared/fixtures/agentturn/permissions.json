@@ -1793,6 +1793,962 @@
           }
         ]
       }
+    },
+    {
+      "name": "a write in a chat's own folder under plan mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "plan",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Not allowed. This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "write_file",
+                "target": "notes.txt",
+                "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a write in a chat's own folder under ask mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "write_file",
+                "target": "notes.txt",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_file",
+              "target": "notes.txt",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_file",
+            "target": "notes.txt",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a write in a chat's own folder under acceptEdits mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "acceptEdits",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a write in a chat's own folder under turbo mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a write in a chat's own folder under auto mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
     }
   ]
 }
