@@ -14,11 +14,15 @@ use draggy_agent::agent_loop::{
     Retry, StreamingCall, ToolCall, ToolCallDelta, TurnError, WireMessage, is_remote,
 };
 use draggy_agent::context_fit::read_overflow;
+use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent_tools::TextLookup;
 use draggy_providers::gateway::{GatewayRequest, ReplySink};
 use draggy_providers::http::TransportError;
 use draggy_providers::types::TokenUsage;
 use serde_json::{Map, Value, json};
+
+use super::host::AppText;
 
 use crate::chat_gateway::{EnginePort, Serve};
 
@@ -45,6 +49,14 @@ pub struct GatewayModelClient {
     pub cancel: CancelSignal,
     /// Sampling settings sent in `options` beside the window, such as `temperature`.
     pub sampling: Map<String, Value>,
+    pub errors: ErrorText,
+}
+
+/// How a failure in the stream is told: in the user's words, linking to the docs' error page in their language.
+#[derive(Debug, Clone, Default)]
+pub struct ErrorText {
+    pub text: AppText,
+    pub page: String,
 }
 
 impl ModelClient for GatewayModelClient {
@@ -63,7 +75,10 @@ impl ModelClient for GatewayModelClient {
         Ok(Box::new(Chunks {
             reply,
             utf8: Utf8Stream::default(),
-            decoder: SseDecoder::default(),
+            decoder: SseDecoder {
+                errors: self.errors.clone(),
+                ..SseDecoder::default()
+            },
             ready: VecDeque::new(),
             finished: false,
             cancel: self.cancel.clone(),
@@ -531,6 +546,7 @@ pub struct SseDecoder {
     said_metrics: bool,
     /// `[DONE]` arrived; nothing after it is read.
     pub finished: bool,
+    pub errors: ErrorText,
 }
 
 impl SseDecoder {
@@ -578,7 +594,7 @@ impl SseDecoder {
             .iter()
             .any(|key| payload.get(*key).is_some_and(|value| !value.is_null()));
         if gateway {
-            return vec![gateway_chunk(&payload)];
+            return vec![gateway_chunk(&payload, &self.errors)];
         }
         vec![self.delta(&payload)]
     }
@@ -715,7 +731,8 @@ fn normalize_line_ends(text: &str) -> String {
     format!("{}{tail}", body.replace('\r', "\n"))
 }
 
-fn gateway_chunk(payload: &Value) -> ModelChunk {
+/// A gateway event. Its error reads as the window's loop shows it, which is also the text the quiet retry sorts.
+fn gateway_chunk(payload: &Value, errors: &ErrorText) -> ModelChunk {
     let retry = &payload["draggy_retry"];
     ModelChunk {
         retry: retry.is_object().then(|| Retry {
@@ -723,7 +740,11 @@ fn gateway_chunk(payload: &Value) -> ModelChunk {
             of: retry["of"].as_u64().unwrap_or(1) as u32,
             retry_after_ms: retry["retryAfterMs"].as_f64().unwrap_or(0.0),
         }),
-        error: error_words(&payload["error"]),
+        error: gateway_failure(
+            &payload["error"],
+            &|key| errors.text.text(key),
+            &errors.page,
+        ),
         provider_state: serde_json::from_value::<ProviderState>(payload["provider_state"].clone())
             .ok(),
         ..ModelChunk::default()
@@ -774,6 +795,7 @@ mod tests {
             port: no_port(),
             cancel: CancelSignal::new(),
             sampling: Map::new(),
+            errors: ErrorText::default(),
         }
     }
 
@@ -923,7 +945,24 @@ mod tests {
 
     #[test]
     fn gateway_events_carry_retries_state_and_failures() {
-        let mut decoder = SseDecoder::default();
+        let words = [
+            ("providerRateLimited", "{provider} is limiting requests."),
+            ("providerFallbackName", "The provider"),
+            ("engineUnknownProblem", "The engine reported: {text}"),
+            ("engineErrorLink", "More"),
+        ];
+        let mut decoder = SseDecoder {
+            errors: ErrorText {
+                text: AppText(Arc::new(
+                    words
+                        .iter()
+                        .map(|(key, said)| ((*key).to_owned(), (*said).to_owned()))
+                        .collect(),
+                )),
+                page: "https://docs.draggy.org/fr/error".to_owned(),
+            },
+            ..SseDecoder::default()
+        };
         let chunks = decoder.push(
             &[
                 frame(&json!({"draggy_retry": {"attempt": 1, "of": 3, "retryAfterMs": 2000}})),
@@ -948,11 +987,19 @@ mod tests {
                 state: json!({"id": "r1"})
             })
         );
+        // As the window's loop tells them: the user's words and the docs' entry, in the user's language.
         assert_eq!(
             chunks[2].error.as_deref(),
-            Some("Slow down (provider-rate-limited)")
+            Some(
+                "The provider is limiting requests. [More](https://docs.draggy.org/fr/error#provider-rate-limited)"
+            )
         );
-        assert_eq!(chunks[3].error.as_deref(), Some("plain words"));
+        assert_eq!(
+            chunks[3].error.as_deref(),
+            Some(
+                "The engine reported: plain words [More](https://docs.draggy.org/fr/error#unknown-engine-error)"
+            )
+        );
     }
 
     #[test]

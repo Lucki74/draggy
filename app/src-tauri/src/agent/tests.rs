@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::engine::{AppEngine, LocalEngine, Served};
 use super::events::{AgentEvent, EventBody, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost};
-use super::model::GatewayModelClient;
+use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
 use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup};
@@ -340,6 +340,7 @@ fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
             port: no_port(),
             cancel: run.cancel.clone(),
             sampling: serde_json::Map::new(),
+            errors: ErrorText::default(),
         }),
         engine: Box::new(AppEngine {
             windows: Arc::clone(&run.windows),
@@ -361,6 +362,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             port: no_port(),
             cancel: run.cancel.clone(),
             sampling: serde_json::Map::new(),
+            errors: ErrorText::default(),
         }),
         engine: Box::new(AppEngine {
             windows: Arc::clone(&run.windows),
