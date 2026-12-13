@@ -165,7 +165,15 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     (before: ChatSession | undefined, after: ChatSession) => {
       const api = window.draggy;
       if (!before) {
-        void inChatOrder(after.id, () => api!.agent!.task({ type: "create", session: after })).catch(swallowed("storage", "the main process already logged this call"));
+        void inChatOrder(after.id, () => api!.agent!.task({ type: "create", session: after }))
+          .then((answer) => {
+            if (!answer.notRead) return;
+            // A fork of a chat Rust cannot read is never stored, so it would vanish at relaunch.
+            sessionsRef.current = sessionsRef.current.filter((session) => session.id !== after.id);
+            setSessions(sessionsRef.current);
+            noteNotRead(answer.error ?? "");
+          })
+          .catch(swallowed("storage", "the main process already logged this call"));
         return;
       }
       const written = TRANSCRIPT_FIELDS.filter((field) => before[field] !== after[field]);
@@ -180,7 +188,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
         })
         .catch(swallowed("storage", "the main process already logged this call"));
     },
-    [noteSaveFailed],
+    [noteNotRead, noteSaveFailed],
   );
 
   useEffect(() => {

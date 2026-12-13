@@ -485,6 +485,18 @@ describe("useSessions on core", () => {
     created();
     await vi.waitFor(() => expect(order).toEqual(["create", "delete"]));
   });
+
+  it("takes back a fork Rust could not read and says so, so no chat shows that would vanish at relaunch", async () => {
+    const { hook } = storeWith([]);
+    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    const api = window.draggy as unknown as { agent: { task: unknown } };
+    api.agent.task = async () => ({ success: false, error: "Invalid request: unknown role", notRead: true });
+    act(() => hook.result.current.addSession(session("fork-1")));
+    expect(hook.result.current.getSession("fork-1")).toBeDefined();
+    await vi.waitFor(() => expect(hook.result.current.getSession("fork-1")).toBeUndefined());
+    expect(hook.result.current.sessions).toEqual([]);
+    expect(hook.result.current.chatStorageProblem).toEqual({ key: "chatNotRead", values: { reason: "Invalid request: unknown role" } });
+  });
 });
 
 describe("the queue card under core", () => {

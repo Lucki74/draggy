@@ -148,14 +148,15 @@ impl Launch for AppLaunch {
 }
 
 async fn task(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let command = match payload::<TaskCommand>(args) {
-        Ok(command) => command,
-        Err(error) => return Ok(refused(error)),
+    let answered = match payload::<TaskCommand>(args) {
+        Ok(command) => {
+            tauri::async_runtime::spawn_blocking(move || core_chats(&app).turns.command(command))
+                .await
+                .map_err(|error| IpcError::Failed(error.to_string()))?
+        }
+        // A chat the strict types refuse, such as a fork of one, cannot be read, and nothing was done.
+        Err(error) => Err(Refused::NotRead(error)),
     };
-    let answered =
-        tauri::async_runtime::spawn_blocking(move || core_chats(&app).turns.command(command))
-            .await
-            .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(match answered {
         Ok(value) => json!({ "success": true, "value": value }),
         Err(Refused::Quitting) => refused("The app is quitting.".to_owned()),
