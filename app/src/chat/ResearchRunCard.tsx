@@ -194,16 +194,14 @@ function Coverage({ run }: { run: ResearchRunView }) {
 /** The run as the newest push for it says, until the step itself changes. The Rust runtime's turn writes the step only
  * between calls, so a push, such as one after Stop, would otherwise wait for the next call to show. */
 function usePushedRun(run: ResearchRunView | undefined, open: boolean): ResearchRunView | undefined {
-  const [pushed, setPushed] = useState<ResearchRunView>();
-  useEffect(() => setPushed(undefined), [run]);
-  const id = run?.id;
+  const [pushed, setPushed] = useState<{ over: ResearchRunView; run: ResearchRunView }>();
   useEffect(() => {
-    if (!open || !id) return;
+    if (!open || !run) return;
     return window.draggy?.research?.onRunUpdated?.((update) => {
-      if (update.runId === id) setPushed(update.run);
+      if (update.runId === run.id) setPushed({ over: run, run: update.run });
     });
-  }, [open, id]);
-  return pushed ?? run;
+  }, [open, run]);
+  return pushed && pushed.over === run ? pushed.run : run;
 }
 
 /** A research run as one rail row: how far it got on the line, coverage under it, its questions and sources inside. */
