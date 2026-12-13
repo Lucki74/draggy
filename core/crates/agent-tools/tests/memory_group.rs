@@ -7,11 +7,12 @@ use std::thread;
 use std::time::Duration;
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
-use draggy_agent::auto_memory::{Memory, parse_stored};
+use draggy_agent::auto_memory::{Memory, MemoryChange, MemoryScope, parse_stored};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::memory::{
-    ChatSearch, MemoryGroup, MemoryStore, SaveMemory, StorageMemoryStore,
+    ChatSearch, MemoryGroup, MemoryStore, MemoryWrite, MemoryWritten, SaveMemory,
+    StorageMemoryStore, write_memories,
 };
 use draggy_agent_tools::{EnglishText, TextLookup, ToolRegistry};
 use draggy_storage::{SearchHit, Storage};
@@ -265,7 +266,7 @@ fn save_memory_is_offered_only_with_a_store() {
 struct SlowStore(StorageMemoryStore);
 
 impl MemoryStore for SlowStore {
-    fn load(&self, key: &str) -> Option<Vec<Memory>> {
+    fn load(&self, key: &str) -> Result<Option<Vec<Memory>>, String> {
         let memories = self.0.load(key);
         thread::sleep(Duration::from_millis(20));
         memories
@@ -304,4 +305,95 @@ fn concurrent_saves_to_one_scope_keep_every_page() {
     let mut ids: Vec<&str> = pages.iter().map(|page| page.id.as_str()).collect();
     ids.sort_unstable();
     assert_eq!(ids, ["m1", "m2", "m3", "m4", "m5", "m6"]);
+}
+
+#[test]
+fn the_memory_tab_and_a_turn_writing_one_scope_keep_both_edits() {
+    let (_data, storage) = temp_storage();
+    let tab_storage = Arc::clone(&storage);
+    let tab = thread::spawn(move || {
+        let store = SlowStore(StorageMemoryStore(tab_storage));
+        let change = MemoryWrite::Change(MemoryChange::Add {
+            title: "From the tab".to_owned(),
+            body: "x".to_owned(),
+            topic: None,
+        });
+        write_memories(&store, "memory.user", MemoryScope::User, &change, 1)
+    });
+    let mut registry = registry_with(setup(SlowStore(StorageMemoryStore(Arc::clone(&storage)))));
+    let said = Turn::default().call(
+        &mut registry,
+        json!({ "scope": "user", "action": "add", "title": "From the turn", "text": "y" }),
+    );
+    assert!(
+        said.starts_with("TOOL RESULT (save_memory): Saved"),
+        "{said}"
+    );
+    assert!(matches!(tab.join().expect("tab"), MemoryWritten::Saved(_)));
+    let mut titles: Vec<String> = stored(&storage, "memory.user")
+        .into_iter()
+        .map(|page| page.title)
+        .collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["From the tab", "From the turn"]);
+}
+
+fn page(id: &str, title: &str) -> Memory {
+    Memory {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        body: title.to_owned(),
+        updated: 0,
+        topic: None,
+    }
+}
+
+#[test]
+fn a_seed_writes_only_a_scope_that_has_no_row() {
+    let (_data, storage) = temp_storage();
+    let store = StorageMemoryStore(Arc::clone(&storage));
+    let seed = MemoryWrite::Seed(vec![page("m1", "Old note")]);
+    let first = write_memories(&store, "memory.user", MemoryScope::User, &seed, 1);
+    assert_eq!(first, MemoryWritten::Saved(vec![page("m1", "Old note")]));
+    let remove = MemoryWrite::Change(MemoryChange::Remove {
+        id: "m1".to_owned(),
+    });
+    write_memories(&store, "memory.user", MemoryScope::User, &remove, 2);
+    // The person removed every page: the old notes must not come back.
+    let again = write_memories(&store, "memory.user", MemoryScope::User, &seed, 3);
+    assert_eq!(again, MemoryWritten::Unchanged(Vec::new()));
+    assert!(stored(&storage, "memory.user").is_empty());
+}
+
+/// A database that cannot be read.
+struct Unreadable;
+
+impl MemoryStore for Unreadable {
+    fn load(&self, _key: &str) -> Result<Option<Vec<Memory>>, String> {
+        Err("database is locked".to_owned())
+    }
+
+    fn save(&self, _key: &str, _memories: &[Memory]) -> bool {
+        panic!("an unreadable list was overwritten")
+    }
+}
+
+#[test]
+fn a_list_that_cannot_be_read_is_never_overwritten() {
+    let change = MemoryWrite::Change(MemoryChange::Add {
+        title: "New".to_owned(),
+        body: "x".to_owned(),
+        topic: None,
+    });
+    let written = write_memories(&Unreadable, "memory.user", MemoryScope::User, &change, 1);
+    assert_eq!(written, MemoryWritten::Failed);
+    let mut registry = registry_with(setup(Unreadable));
+    let said = Turn::default().call(
+        &mut registry,
+        json!({ "scope": "user", "action": "add", "title": "New", "text": "x" }),
+    );
+    assert_eq!(
+        said,
+        "TOOL RESULT (save_memory): The memory could not be saved. Tell the user."
+    );
 }
