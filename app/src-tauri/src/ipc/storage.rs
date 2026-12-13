@@ -12,10 +12,12 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use super::agent_tasks::{chat_owner, deleting, unless_held};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
 use crate::storage::onboarding;
+use draggy_agent::task_manager::ChatSession;
 
 const CLOSED: &str = "The chat database is not open.";
 const SETTINGS_KEY: &str = "draggy_settings";
@@ -278,8 +280,20 @@ async fn db_import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         _ => Vec::new(),
     };
     let shut = json!({ "success": false, "error": CLOSED, "imported": 0 });
+    let owner = chat_owner(&app);
     with_storage(&app, "db", shut, move |storage| {
-        Ok(json!({ "success": true, "imported": storage.import_sessions(&sessions) }))
+        let import = |held: &dyn Fn(&str) -> bool| {
+            let free: Vec<Value> = sessions
+                .into_iter()
+                .filter(|session| !held(&js_string(session.get("id"))))
+                .collect();
+            storage.import_sessions(&free)
+        };
+        let imported = match owner {
+            Some(owner) => owner.with_unheld(import),
+            None => import(&|_| false),
+        };
+        Ok(json!({ "success": true, "imported": imported }))
     })
     .await
 }
@@ -315,9 +329,16 @@ async fn db_save_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         Ok(chat) => chat,
         Err(error) => return Ok(refused(&error.to_string())),
     };
+    let owner = chat_owner(&app);
     with_storage(&app, "db", closed(), move |storage| {
-        storage.save_chat(&chat)?;
-        Ok(json!({ "success": true }))
+        let save = || {
+            storage.save_chat(&chat)?;
+            Ok(json!({ "success": true }))
+        };
+        match chat.id.as_deref() {
+            Some(id) => unless_held(owner.as_deref(), id, save),
+            None => save(),
+        }
     })
     .await
 }
@@ -334,8 +355,13 @@ async fn db_search_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
 async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     let dir = app.state::<AppState>().storage.chat_dir(&id);
+    let owner = chat_owner(&app);
     with_storage(&app, "db", closed(), move |storage| {
-        storage.delete_chat(&id)?;
+        deleting(
+            owner.as_deref(),
+            |session| session.id == id,
+            || storage.delete_chat(&id),
+        )?;
         if let Some(dir) = dir {
             // A folder that will not go costs disk space, not the deletion the user asked for.
             let _ = std::fs::remove_dir_all(dir);
@@ -347,8 +373,9 @@ async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let root = app.state::<AppState>().storage.chats_root();
+    let owner = chat_owner(&app);
     with_storage(&app, "db", closed(), move |storage| {
-        storage.clear_chats()?;
+        deleting(owner.as_deref(), |_| true, || storage.clear_chats())?;
         let _ = std::fs::remove_dir_all(root);
         Ok(json!({ "success": true }))
     })
@@ -614,8 +641,14 @@ async fn workspace_save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
+    let owner = chat_owner(&app);
     with_storage(&app, "workspace", closed(), move |storage| {
-        Ok(json!({ "success": true, "deleted": storage.delete_workspace(&id)? }))
+        let in_project =
+            |session: &ChatSession| session.workspace_id.as_deref() == Some(id.as_str());
+        let deleted = deleting(owner.as_deref(), in_project, || {
+            storage.delete_workspace(&id)
+        })?;
+        Ok(json!({ "success": true, "deleted": deleted }))
     })
     .await
 }

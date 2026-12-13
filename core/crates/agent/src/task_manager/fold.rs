@@ -1,8 +1,7 @@
 //! The bookkeeping of folds: whether one may start, the signal that stops it, and the marker under the reply.
 
-use std::sync::Arc;
-
 use super::{CancelSignal, CompactGate, FoldMarker, FoldRun, TaskManager, mark_fold};
+use crate::compaction::CompactionState;
 
 impl TaskManager {
     /// Whether a fold may start for a chat now, and what the caller should do instead when it may not.
@@ -45,7 +44,7 @@ impl TaskManager {
         let current = self
             .folds
             .get(chat_id)
-            .is_some_and(|fold| Arc::ptr_eq(&fold.signal.0, &signal.0));
+            .is_some_and(|fold| fold.signal.is(signal));
         if current {
             self.folds.remove(chat_id);
         }
@@ -58,6 +57,15 @@ impl TaskManager {
         }
         if let Some(session) = self.sessions.get_mut(chat_id) {
             mark_fold(&mut session.messages, message_id, fold);
+        }
+    }
+
+    /// Keeps a fold's notes, unless the conversation went back past what they cover while the fold ran.
+    pub fn write_fold(&mut self, chat_id: &str, compaction: CompactionState) {
+        if let Some(session) = self.sessions.get_mut(chat_id)
+            && session.messages.len() >= compaction.through_index
+        {
+            session.compaction = Some(compaction);
         }
     }
 }

@@ -1,0 +1,2191 @@
+//! The owner of core-runtime chats end to end: commands, the window's setup, turns on their threads, a temp database.
+//! Tests meet the turns at explicit points: a scripted answer waits for a flag, and every wait is for a state.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use draggy_agent::agent_loop::{ToolContext, TurnRequest};
+use draggy_agent::auto_continue::OutOfContextInfo;
+use draggy_agent::compaction::CompactionState;
+use draggy_agent::permissions::PermissionMode;
+use draggy_agent::resume::SearchStep;
+use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
+use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
+
+use super::super::host::{AppText, AppTurnHost, WindowPlaces};
+use super::super::tests::{
+    Answer, Gateway, MODEL, build, call_reply, text_delta, text_reply, turn_request,
+};
+use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
+use super::*;
+
+const WAIT: Duration = Duration::from_secs(10);
+const CHAT: &str = "chat-1";
+
+struct NoBrowser;
+
+impl BrowserHooks for NoBrowser {
+    fn stop(&self) {}
+    fn release(&self) {}
+}
+
+/// Everything the window would hear.
+#[derive(Default)]
+struct Kept {
+    states: Mutex<Vec<ChatStateEvent>>,
+    tasks: Mutex<Vec<TasksEvent>>,
+    agent: Mutex<Vec<AgentEvent>>,
+}
+
+impl Outbox for Kept {
+    fn chat_state(&self, event: &ChatStateEvent) {
+        self.states.lock().unwrap().push(event.clone());
+    }
+    fn tasks(&self, event: &TasksEvent) {
+        self.tasks.lock().unwrap().push(event.clone());
+    }
+    fn agent(&self, event: &AgentEvent) {
+        self.agent.lock().unwrap().push(event.clone());
+    }
+}
+
+/// A window that answers each setup from a script, empty by default, and folds as told.
+#[derive(Default)]
+struct Scripted {
+    setups: Mutex<VecDeque<Result<Value, WindowError>>>,
+    asked: Mutex<Vec<SetupRequest>>,
+    fold: Mutex<Option<FoldDone>>,
+    /// Holds the summary until the test sets it.
+    fold_gate: Mutex<Option<Arc<AtomicBool>>>,
+    /// Holds each setup until the test sets it, or the turn is stopped.
+    setup_gate: Mutex<Option<Arc<AtomicBool>>>,
+    /// Holds each fold's answer, in turn, until the test sets its flag, even past a stop.
+    fold_ends: Mutex<VecDeque<Arc<AtomicBool>>>,
+    folds_asked: AtomicUsize,
+}
+
+/// Waits for `gate`, or for `cancel`; false when stopped.
+fn wait_for(gate: Option<&AtomicBool>, cancel: &CancelSignal) -> bool {
+    let started = Instant::now();
+    while gate.is_some_and(|gate| !gate.load(Ordering::SeqCst)) {
+        if cancel.is_aborted() {
+            return false;
+        }
+        assert!(started.elapsed() < WAIT, "the gate was never opened");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+impl TurnWindow for Scripted {
+    fn setup(&self, request: &SetupRequest, cancel: &CancelSignal) -> Result<Value, WindowError> {
+        self.asked.lock().unwrap().push(request.clone());
+        let gate = self.setup_gate.lock().unwrap().clone();
+        if !wait_for(gate.as_deref(), cancel) {
+            return Err(WindowError::Stopped);
+        }
+        self.setups
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(json!({})))
+    }
+    fn next_window(&self, _model: &str, _cut: &OutOfContextInfo) -> Option<i64> {
+        None
+    }
+    fn fold(
+        &self,
+        _request: &FoldAsk,
+        cancel: &CancelSignal,
+    ) -> Result<Option<FoldDone>, WindowError> {
+        let end = {
+            let mut ends = self.fold_ends.lock().unwrap();
+            self.folds_asked.fetch_add(1, Ordering::SeqCst);
+            ends.pop_front()
+        };
+        let gate = self.fold_gate.lock().unwrap().clone();
+        if !wait_for(gate.as_deref(), cancel) {
+            return Err(WindowError::Stopped);
+        }
+        wait_for(end.as_deref(), &CancelSignal::new());
+        if cancel.is_aborted() {
+            return Err(WindowError::Stopped);
+        }
+        Ok(self.fold.lock().unwrap().clone())
+    }
+}
+
+/// The save timer's clock, moved only by the test, so no test depends on how fast the machine runs.
+struct HandClock(Mutex<Instant>);
+
+impl Clock for HandClock {
+    fn now(&self) -> Instant {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// Runs each turn over the scripted gateway, with the owner's steering in its host.
+struct TestLaunch {
+    gateway: Gateway,
+    root: PathBuf,
+    /// Gives the turn a `run_command` that only counts its runs.
+    commands: Option<Arc<AtomicUsize>>,
+}
+
+/// A `run_command` that never runs anything, so a test sees whether a command started.
+struct CountedCommands {
+    specs: Vec<ToolSpec>,
+    ran: Arc<AtomicUsize>,
+}
+
+impl ToolGroup for CountedCommands {
+    fn group(&self) -> &'static str {
+        "shell"
+    }
+
+    fn specs(&self) -> &[ToolSpec] {
+        &self.specs
+    }
+
+    fn run(&mut self, _: &str, _: &Value, _: &mut ToolContext<'_>, _: &dyn TextLookup) -> String {
+        self.ran.fetch_add(1, Ordering::SeqCst);
+        "TOOL RESULT (run_command): ran".to_owned()
+    }
+}
+
+impl Launch for TestLaunch {
+    fn prepare(
+        &self,
+        _setup: Value,
+        start: TurnStart,
+    ) -> Result<(TurnRequest, BuildParts), String> {
+        let mut request = turn_request(&self.root, PermissionMode::Auto);
+        request.messages = start.messages;
+        request.is_continuation = start.is_continuation;
+        request.seed = start.seed;
+        let inner = build(&self.gateway, &self.root, false);
+        let steering = start.steering;
+        let commands = self.commands.clone();
+        let parts: BuildParts = Box::new(move |run| {
+            let mut parts = inner(run);
+            if let Some(ran) = commands {
+                let specs = parse_specs(
+                    &json!([{"type": "function", "function": {"name": "run_command", "description": "Runs a command.",
+                        "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}},
+                        "annotations": {"readOnly": false, "destructive": true, "idempotent": false, "openWorld": true, "sandboxed": false, "executes": true}}])
+                    .to_string(),
+                );
+                parts.tools =
+                    Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
+            }
+            parts.host = Box::new(AppTurnHost {
+                text: AppText::default(),
+                unattended: false,
+                prompts: Arc::clone(&run.prompts),
+                events: run.events.clone(),
+                cancel: run.cancel.clone(),
+                plan: None,
+                steering: Some(steering),
+                places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+            });
+            parts
+        });
+        Ok((request, parts))
+    }
+}
+
+struct Harness {
+    clock: Arc<HandClock>,
+    turns: Arc<ChatTurns>,
+    runs: Arc<Runs>,
+    storage: Arc<Storage>,
+    kept: Arc<Kept>,
+    window: Arc<Scripted>,
+    gateway: Gateway,
+    folder: tempfile::TempDir,
+}
+
+fn strings() -> BTreeMap<String, String> {
+    [
+        ("windowDidNotAnswer", "The window did not answer."),
+        (
+            "agentNeedsWebRuntime",
+            "Agents run in the web runtime for now.",
+        ),
+        ("errorFallback", "Something went wrong."),
+    ]
+    .into_iter()
+    .map(|(key, text)| (key.to_owned(), text.to_owned()))
+    .collect()
+}
+
+impl Harness {
+    fn new(answers: Vec<Answer>) -> Self {
+        Self::with_window(answers, None)
+    }
+
+    /// `ask` replaces the scripted window with the one that asks through the outbox.
+    fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
+        Self::assemble(answers, ask, None)
+    }
+
+    /// A harness whose turns have a `run_command` that counts its runs, and that count.
+    fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
+        let ran = Arc::new(AtomicUsize::new(0));
+        (Self::assemble(answers, None, Some(Arc::clone(&ran))), ran)
+    }
+
+    fn assemble(
+        answers: Vec<Answer>,
+        ask: Option<Duration>,
+        commands: Option<Arc<AtomicUsize>>,
+    ) -> Self {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
+        let kept = Arc::new(Kept::default());
+        let window = Arc::new(Scripted::default());
+        let runs = Arc::new(Runs::new(
+            Arc::new(KeptEvents::default()),
+            Box::new(NoBrowser),
+        ));
+        let port: Arc<dyn TurnWindow> = match ask {
+            Some(within) => Arc::new(AskWindow::new(Arc::clone(&kept) as Arc<dyn Outbox>, within)),
+            None => Arc::clone(&window) as Arc<dyn TurnWindow>,
+        };
+        let gateway = Gateway::new(answers);
+        let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
+        let launch = TestLaunch {
+            gateway: gateway.clone(),
+            root: folder.path().to_path_buf(),
+            commands,
+        };
+        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
+        let harness = Self {
+            clock,
+            turns,
+            runs,
+            storage,
+            kept,
+            window,
+            gateway,
+            folder,
+        };
+        harness.configure();
+        harness
+    }
+
+    fn open(
+        storage: &Arc<Storage>,
+        runs: &Arc<Runs>,
+        kept: &Arc<Kept>,
+        port: Arc<dyn TurnWindow>,
+        gateway: &Gateway,
+        root: &std::path::Path,
+    ) -> Arc<ChatTurns> {
+        let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
+        let launch = TestLaunch {
+            gateway: gateway.clone(),
+            root: root.to_path_buf(),
+            commands: None,
+        };
+        Self::open_with(storage, runs, kept, port, launch, &clock)
+    }
+
+    fn open_with(
+        storage: &Arc<Storage>,
+        runs: &Arc<Runs>,
+        kept: &Arc<Kept>,
+        port: Arc<dyn TurnWindow>,
+        launch: TestLaunch,
+        clock: &Arc<HandClock>,
+    ) -> Arc<ChatTurns> {
+        ChatTurns::new(
+            Some(Arc::clone(storage)),
+            Arc::clone(runs),
+            Arc::clone(kept) as Arc<dyn Outbox>,
+            port,
+            Arc::new(launch),
+            // A replaced run always gets long enough to let go, however slow the machine.
+            Timing {
+                unwind: WAIT,
+                save: SAVE_DELAY,
+                clock: Arc::clone(clock) as Arc<dyn Clock>,
+            },
+        )
+    }
+
+    /// Moves the save timer's clock on, under the owner's lock, so the timer sees it at its next look.
+    fn advance(&self, by: Duration) {
+        let _state = self.turns.lock();
+        *self.clock.0.lock().unwrap() += by;
+        self.turns.changed.notify_all();
+    }
+
+    /// How the last fold went, once one has ended.
+    fn folded(&self) -> CompactOutcome {
+        self.until("a fold ended", |harness| {
+            harness
+                .tasks()
+                .iter()
+                .any(|event| matches!(event, TasksEvent::Folded { .. }))
+        });
+        let tasks = self.tasks();
+        let outcome = tasks.iter().rev().find_map(|event| match event {
+            TasksEvent::Folded { outcome, .. } => Some(*outcome),
+            _ => None,
+        });
+        outcome.expect("a fold ended")
+    }
+
+    fn configure(&self) {
+        let view = HostView {
+            model: Some(MODEL.to_owned()),
+            workspace_id: "ws".to_owned(),
+            cloud_models: [MODEL.to_owned()].into(),
+            strings: strings(),
+            ..HostView::default()
+        };
+        self.turns
+            .command(TaskCommand::Configure { view })
+            .expect("configure");
+    }
+
+    fn run(&self, command: TaskCommand) -> Value {
+        self.turns.command(command).expect("command")
+    }
+
+    fn send(&self, content: &str) {
+        self.run(TaskCommand::Send {
+            chat_id: CHAT.to_owned(),
+            content: content.to_owned(),
+            attachments: None,
+            typed_text: None,
+            agent: None,
+            title: "First chat".to_owned(),
+        });
+    }
+
+    fn stored(&self) -> Option<ChatSession> {
+        let chat = self.storage.load_chat(CHAT).expect("read")?;
+        Some(session_of(&chat).expect("session"))
+    }
+
+    fn tasks(&self) -> Vec<TasksEvent> {
+        self.kept.tasks.lock().unwrap().clone()
+    }
+
+    /// Waits for `holds`, which must come true within the test's limit.
+    fn until(&self, what: &str, holds: impl Fn(&Self) -> bool) {
+        let started = Instant::now();
+        while !holds(self) {
+            assert!(
+                started.elapsed() < WAIT,
+                "never: {what}; tasks {:?}; agent {:?}; running {}",
+                self.tasks(),
+                self.kept
+                    .agent
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|event| format!("{} {:?}", event.run_id, event.body))
+                    .collect::<Vec<_>>(),
+                self.runs.is_running(CHAT)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn ended(&self, count: usize) {
+        self.until("the turn ended", |harness| {
+            harness
+                .tasks()
+                .iter()
+                .filter(|event| matches!(event, TasksEvent::Ended { .. }))
+                .count()
+                >= count
+        });
+    }
+
+    fn running(&self) {
+        self.until("the turn runs", |harness| harness.runs.is_running(CHAT));
+    }
+
+    /// The model was asked and the reply shows its first step.
+    fn streaming(&self) {
+        self.until("the model was asked", |harness| {
+            !harness.gateway.bodies().is_empty()
+        });
+        self.until("the reply shows a step", |harness| {
+            harness.kept.agent.lock().unwrap().iter().any(|event| {
+                matches!(event.body, EventBody::Steps { .. }) && event.revision.is_some()
+            })
+        });
+    }
+
+    /// The run thread is gone, so nothing it does can land later.
+    fn settled(&self) {
+        self.until("the run let go", |harness| !harness.runs.is_running(CHAT));
+    }
+
+    fn reply(&self) -> Message {
+        let stored = self.stored().expect("stored chat");
+        stored.messages.last().cloned().expect("a reply")
+    }
+}
+
+fn steps_of(message: &Message) -> Vec<SearchStep> {
+    message.steps.clone().unwrap_or_default()
+}
+
+#[test]
+fn a_send_runs_its_turn_and_stores_the_reply() {
+    let harness = Harness::new(vec![text_reply("Hi there.")]);
+    harness.send("Hello");
+    harness.ended(1);
+
+    let stored = harness.stored().expect("the new chat is stored");
+    assert_eq!(stored.title, "First chat");
+    assert_eq!(stored.messages.len(), 2);
+    assert_eq!(stored.messages[0].content, "Hello");
+    assert_eq!(
+        stored.messages[1].text_content.as_deref(),
+        Some("Hi there.")
+    );
+    assert!(!stored.is_generating);
+
+    let asked = harness.window.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].chat_id.as_str(), asked[0].model.as_str()),
+        (CHAT, MODEL)
+    );
+
+    // Every write raises the chat's revision, and the window hears the patches with the reply they wrote into.
+    let reply_id = stored.messages[1].id.clone();
+    let patches: Vec<AgentEvent> = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.revision.is_some())
+        .cloned()
+        .collect();
+    assert!(!patches.is_empty());
+    assert!(
+        patches
+            .iter()
+            .all(|event| event.message_id.as_deref() == Some(&reply_id))
+    );
+    let states = harness.kept.states.lock().unwrap().clone();
+    let last_state = states.last().expect("a chat state").revision;
+    let last_patch = patches
+        .last()
+        .and_then(|event| event.revision)
+        .unwrap_or_default();
+    assert!(last_state > last_patch, "{last_state} after {last_patch}");
+    let mut revisions: Vec<u64> = states.iter().map(|state| state.revision).collect();
+    revisions.extend(patches.iter().filter_map(|event| event.revision));
+    revisions.sort_unstable();
+    revisions.dedup();
+    assert_eq!(
+        revisions.len(),
+        states.len() + patches.len(),
+        "no revision is used twice"
+    );
+}
+
+#[test]
+fn a_rename_during_a_turn_survives_its_save() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let patch = ChatMetaPatch {
+        title: Some("Renamed".to_owned()),
+        pinned: Some(true),
+        ..ChatMetaPatch::default()
+    };
+    assert!(harness.turns.patch_meta(CHAT, &patch).expect("patched"));
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.title, "Renamed");
+    assert_eq!(stored.extra.get("pinned"), Some(&json!(true)));
+    assert_eq!(stored.messages[1].text_content.as_deref(), Some("Done."));
+    // The window is sent the chat as Rust holds it, which must not put the old title back.
+    let states = harness.kept.states.lock().unwrap().clone();
+    let shown = states
+        .iter()
+        .rev()
+        .find_map(|state| state.session.clone())
+        .expect("a chat state");
+    assert_eq!(
+        (shown.title.as_str(), shown.extra.get("pinned")),
+        ("Renamed", Some(&json!(true)))
+    );
+}
+
+#[test]
+fn a_queue_survives_a_reopen() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![
+        Answer::After(Arc::clone(&go), Box::new(text_reply("Done."))),
+        text_reply("Later done."),
+    ]);
+    harness.send("Hello");
+    harness.running();
+    harness.run(TaskCommand::Enqueue {
+        chat_id: CHAT.to_owned(),
+        content: "Later".to_owned(),
+        attachments: None,
+        title: String::new(),
+    });
+    let reopened = Harness::open(
+        &harness.storage,
+        &harness.runs,
+        &harness.kept,
+        Arc::clone(&harness.window) as Arc<dyn TurnWindow>,
+        &Gateway::default(),
+        harness.folder.path(),
+    );
+    let queued = reopened.snapshot().queues;
+    assert_eq!(
+        queued[CHAT]
+            .iter()
+            .map(|item| item.content.as_str())
+            .collect::<Vec<_>>(),
+        ["Later"]
+    );
+    go.store(true, Ordering::SeqCst);
+    harness.ended(2);
+    harness.settled();
+}
+
+#[test]
+fn a_chat_deleted_during_its_turn_stays_deleted() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    assert!(harness.stored().is_some());
+    harness.run(TaskCommand::Forget {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.storage.delete_chat(CHAT).expect("deleted");
+    go.store(true, Ordering::SeqCst);
+    harness.settled();
+    harness.turns.flush();
+    assert!(harness.stored().is_none());
+}
+
+#[test]
+fn a_send_after_a_forget_whose_delete_never_came_reads_the_chat_again() {
+    let harness = Harness::new(vec![text_reply("First."), text_reply("Second.")]);
+    harness.send("Hello");
+    harness.ended(1);
+    harness.run(TaskCommand::Forget {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.send("Again");
+    harness.ended(2);
+    harness.turns.flush();
+    assert_eq!(
+        harness.gateway.bodies_for("Hello").len(),
+        2,
+        "the second turn saw the history"
+    );
+    assert!(
+        !harness
+            .tasks()
+            .iter()
+            .any(|event| matches!(event, TasksEvent::SaveFailed { .. }))
+    );
+    assert_eq!(harness.stored().expect("stored").messages.len(), 4);
+}
+
+#[test]
+fn a_quit_mid_turn_keeps_the_reply_to_be_read_as_interrupted() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half an ans")])]);
+    harness.send("Hello");
+    harness.streaming();
+    harness.turns.flush();
+    let saved = harness.reply();
+    assert_eq!(saved.role, "assistant");
+    assert_eq!(saved.stopped, None, "a quit is not a stop");
+    assert!(!steps_of(&saved).is_empty());
+    harness.settled();
+    // Nothing the stopped run says after the flush is written.
+    assert_eq!(harness.reply(), saved);
+    let reopened = settle_session(harness.stored().expect("stored"));
+    assert_eq!(
+        reopened.messages.last().and_then(|reply| reply.interrupted),
+        Some(true)
+    );
+    assert!(
+        harness.turns.command(TaskCommand::Attach).is_err(),
+        "nothing runs after the flush"
+    );
+}
+
+#[test]
+fn a_window_that_does_not_answer_fails_the_turn_with_a_message() {
+    let harness = Harness::with_window(Vec::new(), Some(Duration::ZERO));
+    harness.send("Hello");
+    harness.ended(1);
+    let reply = harness.reply();
+    assert_eq!(reply.failed, Some(true));
+    assert_eq!(reply.error.as_deref(), Some("The window did not answer."));
+    let tasks = harness.tasks();
+    let asked = tasks.iter().find_map(|event| match event {
+        TasksEvent::SetupRequest { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    });
+    let asked = asked.expect("the setup was asked for");
+    assert!(tasks.contains(&TasksEvent::Cancel { request_id: asked }));
+}
+
+#[test]
+fn a_refused_setup_fails_the_turn_with_the_budget_words() {
+    let harness = Harness::new(Vec::new());
+    harness
+        .window
+        .setups
+        .lock()
+        .unwrap()
+        .push_back(Ok(json!({ "refused": "The monthly budget is spent." })));
+    harness.send("Hello");
+    harness.ended(1);
+    let reply = harness.reply();
+    assert_eq!(reply.failed, Some(true));
+    assert_eq!(reply.error.as_deref(), Some("The monthly budget is spent."));
+}
+
+#[test]
+fn an_agent_send_is_refused_with_a_notice() {
+    let harness = Harness::new(Vec::new());
+    harness.run(TaskCommand::Send {
+        chat_id: CHAT.to_owned(),
+        content: "Review this".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: Some(json!({ "name": "reviewer" })),
+        title: "Review".to_owned(),
+    });
+    harness.ended(1);
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.messages[0].content, "Review this");
+    let reply = harness.reply();
+    assert_eq!(reply.failed, Some(true));
+    assert_eq!(
+        reply.error.as_deref(),
+        Some("Agents run in the web runtime for now.")
+    );
+    assert!(harness.window.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_note_sent_mid_turn_is_read_at_the_next_pass() {
+    let go = Arc::new(AtomicBool::new(false));
+    let plan = json!({"steps": "[>] Check the port"});
+    let harness = Harness::new(vec![
+        Answer::After(
+            Arc::clone(&go),
+            Box::new(call_reply("c1", "update_plan", &plan)),
+        ),
+        text_reply("Using 9090."),
+    ]);
+    harness.send("Pick a port");
+    harness.running();
+    harness.until("the reply exists", |harness| {
+        harness
+            .stored()
+            .is_some_and(|chat| chat.messages.len() == 2)
+    });
+    harness.run(TaskCommand::Steer {
+        chat_id: CHAT.to_owned(),
+        content: "Use 9090".to_owned(),
+        title: String::new(),
+    });
+    assert_eq!(harness.turns.snapshot().steers[CHAT], ["Use 9090"]);
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    let steps = steps_of(&harness.reply());
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.kind == "steer" && step.content.as_deref() == Some("Use 9090")),
+        "{steps:?}"
+    );
+    assert!(harness.turns.snapshot().steers.is_empty());
+}
+
+#[test]
+fn send_now_stops_the_turn_and_runs_the_new_message() {
+    let harness = Harness::new(vec![
+        Answer::Hang(vec![text_delta("Half")]),
+        text_reply("Fresh."),
+    ]);
+    harness.send("First");
+    harness.streaming();
+    harness.run(TaskCommand::SendNow {
+        chat_id: CHAT.to_owned(),
+        content: "Second".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: None,
+        title: String::new(),
+    });
+    harness.ended(2);
+    harness.until("the new reply is stored", |harness| {
+        harness.stored().is_some_and(|chat| {
+            chat.messages
+                .last()
+                .and_then(|reply| reply.text_content.clone())
+                .as_deref()
+                == Some("Fresh.")
+        })
+    });
+    let stored = harness.stored().expect("stored");
+    let contents: Vec<&str> = stored
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(contents[0], "First");
+    assert_eq!(stored.messages[1].stopped, Some(true));
+    assert_eq!(contents[2], "Second");
+}
+
+#[test]
+fn a_fold_keeps_its_notes_and_its_marker() {
+    let harness = Harness::new(Vec::new());
+    let messages: Vec<Message> = (0..4)
+        .map(|index| Message {
+            id: format!("m{index}"),
+            role: if index % 2 == 0 { "user" } else { "assistant" }.to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            title: "Long chat".to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let notes = CompactionState {
+        through_index: 2,
+        summary: "Earlier, they said hello.".to_owned(),
+        updated_at: 1.0,
+    };
+    *harness.window.fold.lock().unwrap() = Some(FoldDone {
+        compaction: notes.clone(),
+        tokens: 40,
+    });
+    let outcome = harness.run(TaskCommand::Compact {
+        chat_id: CHAT.to_owned(),
+    });
+    assert_eq!(outcome, json!("folding"));
+    assert_eq!(harness.folded(), CompactOutcome::Done);
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.compaction, Some(notes));
+    let marker = stored.messages[3]
+        .fold
+        .expect("marker under the last reply");
+    assert_eq!((marker.status, marker.tokens), (FoldStatus::Done, 40));
+}
+
+#[test]
+fn the_window_answer_reaches_the_waiting_setup_and_a_new_window_ends_the_wait() {
+    let kept = Arc::new(Kept::default());
+    let ask = Arc::new(AskWindow::new(Arc::clone(&kept) as Arc<dyn Outbox>, WAIT));
+    let request = SetupRequest {
+        chat_id: CHAT.to_owned(),
+        model: MODEL.to_owned(),
+        is_retry: false,
+        is_continuation: false,
+        resume_research_run_id: None,
+        over_budget: false,
+        has_context: false,
+        grow_from: None,
+        measured_key: String::new(),
+    };
+    let started = Instant::now();
+    let asked_id = |kept: &Kept, nth: usize| loop {
+        assert!(started.elapsed() < WAIT, "the setup was never asked for");
+        let found = kept
+            .tasks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                TasksEvent::SetupRequest { request_id, .. } => Some(request_id.clone()),
+                _ => None,
+            })
+            .nth(nth);
+        if let Some(found) = found {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    let waiting = {
+        let (ask, request) = (Arc::clone(&ask), request.clone());
+        std::thread::spawn(move || ask.setup(&request, &CancelSignal::new()))
+    };
+    let first = asked_id(&kept, 0);
+    assert!(ask.answer(&first, Ok(json!({ "profile": "probed" }))));
+    assert_eq!(
+        waiting.join().expect("joined"),
+        Ok(json!({ "profile": "probed" }))
+    );
+    assert!(!ask.answer(&first, Ok(Value::Null)), "an answer lands once");
+
+    let waiting = {
+        let (ask, request) = (Arc::clone(&ask), request);
+        std::thread::spawn(move || ask.setup(&request, &CancelSignal::new()))
+    };
+    asked_id(&kept, 1);
+    ask.attached();
+    assert_eq!(waiting.join().expect("joined"), Err(WindowError::Silent));
+}
+
+#[test]
+fn a_save_waits_for_its_first_change_and_later_ones_do_not_push_it_back() {
+    let mut due = SaveDue::default();
+    let start = Instant::now();
+    due.mark(CHAT, start + SAVE_DELAY);
+    due.mark(CHAT, start + Duration::from_millis(500) + SAVE_DELAY);
+    assert!(due.take_due(start + Duration::from_millis(699)).is_empty());
+    assert_eq!(
+        due.next_in(start + Duration::from_millis(600)),
+        Some(Duration::from_millis(100))
+    );
+    assert_eq!(due.take_due(start + SAVE_DELAY), [CHAT]);
+    assert_eq!(due.next_in(start + SAVE_DELAY), None);
+}
+
+#[test]
+fn a_new_turn_waits_for_the_run_it_replaced_to_let_go() {
+    let folder = tempfile::tempdir().expect("folder");
+    let gateway = Gateway::new(vec![Answer::Hang(vec![text_delta("Half")])]);
+    let runs = Arc::new(Runs::new(
+        Arc::new(KeptEvents::default()),
+        Box::new(NoBrowser),
+    ));
+    runs.start(
+        "run-1",
+        CHAT,
+        turn_request(folder.path(), PermissionMode::Auto),
+        build(&gateway, folder.path(), false),
+    )
+    .expect("started");
+    let waiting = CancelSignal::new();
+    assert!(
+        !runs.wait_released(CHAT, Duration::ZERO, &waiting),
+        "the run still holds the chat"
+    );
+    assert!(runs.abort(CHAT));
+    assert!(runs.wait_released(CHAT, WAIT, &waiting));
+}
+
+#[test]
+fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![
+        Answer::After(Arc::clone(&go), Box::new(text_reply("Column answer."))),
+        text_reply("Window answer."),
+    ]);
+    harness.run(TaskCommand::ChatContext {
+        chat_id: CHAT.to_owned(),
+        context: Some(ChatContext {
+            workspace_id: Some("ws".to_owned()),
+            model: Some("@column/model".to_owned()),
+            permission_mode: Some(PermissionMode::Plan),
+            unattended: true,
+            ends_with_turn: true,
+        }),
+    });
+    harness.send("Compare this");
+    harness.running();
+    harness.run(TaskCommand::Enqueue {
+        chat_id: CHAT.to_owned(),
+        content: "And this".to_owned(),
+        attachments: None,
+        title: String::new(),
+    });
+    go.store(true, Ordering::SeqCst);
+    harness.ended(2);
+    let models: Vec<String> = harness
+        .window
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|asked| asked.model.clone())
+        .collect();
+    assert_eq!(
+        models,
+        ["@column/model", MODEL],
+        "the follow-up runs on the window's model"
+    );
+}
+
+#[test]
+fn no_path_runs_a_file_defined_agent_on_this_runtime() {
+    let agent = json!({ "id": "reviewer", "permissions": "ask" });
+    let harness = Harness::new(vec![text_reply("Plain answer.")]);
+    let refused = |harness: &Harness, count: usize| {
+        harness.ended(count);
+        let reply = harness.reply();
+        assert_eq!(reply.failed, Some(true));
+        assert_eq!(
+            reply.error.as_deref(),
+            Some("Agents run in the web runtime for now.")
+        );
+    };
+    harness.run(TaskCommand::Send {
+        chat_id: CHAT.to_owned(),
+        content: "Review".to_owned(),
+        attachments: None,
+        typed_text: Some("/reviewer Review".to_owned()),
+        agent: Some(agent.clone()),
+        title: String::new(),
+    });
+    refused(&harness, 1);
+    // Retry and an edit carry the chat's agent on.
+    harness.run(TaskCommand::Regenerate {
+        chat_id: CHAT.to_owned(),
+        index: None,
+    });
+    refused(&harness, 2);
+    assert_eq!(
+        harness.run(TaskCommand::EditMessage {
+            chat_id: CHAT.to_owned(),
+            index: 0,
+            content: "Review again".to_owned(),
+        }),
+        json!(true)
+    );
+    refused(&harness, 3);
+    harness.run(TaskCommand::SendNow {
+        chat_id: CHAT.to_owned(),
+        content: "Now".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: Some(agent),
+        title: String::new(),
+    });
+    refused(&harness, 4);
+    assert!(
+        harness.window.asked.lock().unwrap().is_empty(),
+        "no agent turn reached its setup"
+    );
+    // A plain send in the same chat runs as before.
+    harness.send("Plain");
+    harness.ended(5);
+    assert_eq!(
+        harness.reply().text_content.as_deref(),
+        Some("Plain answer.")
+    );
+}
+
+#[test]
+fn a_parked_agent_message_is_refused_when_its_turn_comes() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("First.")),
+    )]);
+    let view = HostView {
+        model: Some(MODEL.to_owned()),
+        workspace_id: "ws".to_owned(),
+        one_turn_at_a_time: true,
+        strings: strings(),
+        ..HostView::default()
+    };
+    harness.run(TaskCommand::Configure { view });
+    harness.send("Local work");
+    harness.running();
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Review".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: Some(json!({ "id": "reviewer", "permissions": "ask" })),
+        title: String::new(),
+    });
+    assert!(
+        !harness
+            .turns
+            .snapshot()
+            .running
+            .contains(&"chat-2".to_owned())
+            && harness.turns.lock().manager.engine_line_waits(),
+        "the second local chat waits in line"
+    );
+    // A follow-up behind the waiting message is queued with its agent.
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Review again".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: Some(json!({ "id": "reviewer", "permissions": "ask" })),
+        title: String::new(),
+    });
+    let queued = harness.turns.snapshot().queues["chat-2"][0].clone();
+    assert!(queued.agent.is_some());
+    go.store(true, Ordering::SeqCst);
+    harness.ended(2);
+    let refusal = |harness: &Harness| {
+        let chat = harness
+            .storage
+            .load_chat("chat-2")
+            .expect("read")
+            .expect("stored");
+        let chat = session_of(&chat).expect("session");
+        chat.messages.last().and_then(|reply| reply.error.clone())
+    };
+    assert_eq!(
+        refusal(&harness).as_deref(),
+        Some("Agents run in the web runtime for now.")
+    );
+    // The queue waits after a failed reply; sending the item now runs it as queued, agent included.
+    harness.run(TaskCommand::SendQueuedNow {
+        chat_id: "chat-2".to_owned(),
+        id: queued.id,
+    });
+    harness.ended(3);
+    assert_eq!(
+        refusal(&harness).as_deref(),
+        Some("Agents run in the web runtime for now.")
+    );
+    let asked: Vec<String> = harness
+        .window
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|asked| asked.chat_id.clone())
+        .collect();
+    assert_eq!(asked, [CHAT]);
+}
+
+#[test]
+fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let replaced = Turn {
+        chat_id: CHAT.to_owned(),
+        generation: 0,
+        model: MODEL.to_owned(),
+        context: Vec::new(),
+        seed: None,
+        started_at: 0.0,
+        options: draggy_agent::task_manager::TurnOptions::default(),
+        signal: CancelSignal::new(),
+        fold_wait: None,
+        message_id: None,
+    };
+    harness.turns.lock().live.insert(
+        "run-replaced".to_owned(),
+        Live {
+            turn: replaced,
+            children: Vec::new(),
+            stopping: false,
+        },
+    );
+    harness.turns.run_event(&AgentEvent {
+        run_id: "run-replaced".to_owned(),
+        chat_id: CHAT.to_owned(),
+        body: EventBody::Patch {
+            content: "Stale words".to_owned(),
+            text_content: "Stale words".to_owned(),
+            steps: Vec::new(),
+        },
+        revision: None,
+        message_id: None,
+    });
+    let heard = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| event.run_id == "run-replaced");
+    assert!(!heard, "the window never hears a replaced turn's writes");
+    harness.turns.lock().live.remove("run-replaced");
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    assert_eq!(harness.reply().text_content.as_deref(), Some("Done."));
+}
+
+#[test]
+fn a_child_on_a_local_model_holds_the_engine_until_it_gives_its_slot_back() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![
+        Answer::After(Arc::clone(&go), Box::new(text_reply("Parent done."))),
+        text_reply("Waited."),
+    ]);
+    let view = HostView {
+        model: Some(MODEL.to_owned()),
+        workspace_id: "ws".to_owned(),
+        cloud_models: [MODEL.to_owned()].into(),
+        one_turn_at_a_time: true,
+        strings: strings(),
+        ..HostView::default()
+    };
+    harness.run(TaskCommand::Configure { view });
+    harness.send("Spawn a child");
+    harness.running();
+    let run_id = harness
+        .turns
+        .lock()
+        .live
+        .keys()
+        .next()
+        .cloned()
+        .expect("a live run");
+    let child = |active: bool| AgentEvent {
+        run_id: run_id.clone(),
+        chat_id: CHAT.to_owned(),
+        body: EventBody::ChildRun {
+            model: "@local/child".to_owned(),
+            active,
+        },
+        revision: None,
+        message_id: None,
+    };
+    harness.turns.run_event(&child(true));
+    // The parent runs on a cloud model, so only its child keeps a local send waiting.
+    harness.run(TaskCommand::ChatContext {
+        chat_id: "chat-2".to_owned(),
+        context: Some(ChatContext {
+            model: Some("@local/other".to_owned()),
+            ..ChatContext::default()
+        }),
+    });
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Local".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: None,
+        title: String::new(),
+    });
+    let started = |harness: &Harness| {
+        harness
+            .turns
+            .snapshot()
+            .running
+            .contains(&"chat-2".to_owned())
+    };
+    assert!(!started(&harness), "the child holds the engine");
+    harness.turns.run_event(&child(false));
+    assert!(
+        started(&harness),
+        "the waiting chat starts once the child gives its slot back"
+    );
+    go.store(true, Ordering::SeqCst);
+    harness.ended(2);
+}
+
+#[test]
+fn a_price_and_a_dismissed_notice_land_on_the_chat() {
+    let harness = Harness::new(Vec::new());
+    let mut notice = Message {
+        id: "n1".to_owned(),
+        role: "user".to_owned(),
+        ..Message::default()
+    };
+    notice
+        .extra
+        .insert("notice".to_owned(), json!("skill_draft"));
+    let reply = Message {
+        id: "r1".to_owned(),
+        role: "assistant".to_owned(),
+        metrics: Some(json!({ "model": MODEL })),
+        ..Message::default()
+    };
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            messages: vec![reply, notice],
+            ..ChatSession::default()
+        }),
+    });
+    harness.run(TaskCommand::ReplyCost {
+        chat_id: CHAT.to_owned(),
+        message_id: "r1".to_owned(),
+        cost: json!({ "costMicros": 12 }),
+    });
+    harness.run(TaskCommand::DismissNotice {
+        chat_id: CHAT.to_owned(),
+        message_id: "n1".to_owned(),
+    });
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.messages.len(), 1);
+    assert_eq!(
+        stored.messages[0].metrics,
+        Some(json!({ "model": MODEL, "cost": { "costMicros": 12 } }))
+    );
+}
+
+#[test]
+fn a_send_waits_for_the_fold_and_says_so_once_the_summary_runs() {
+    let harness = Harness::new(vec![text_reply("After the fold.")]);
+    let messages: Vec<Message> = ["user", "assistant"]
+        .iter()
+        .enumerate()
+        .map(|(index, role)| Message {
+            id: format!("m{index}"),
+            role: (*role).to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let gate = Arc::new(AtomicBool::new(false));
+    *harness.window.fold_gate.lock().unwrap() = Some(Arc::clone(&gate));
+    *harness.window.fold.lock().unwrap() = Some(FoldDone {
+        compaction: CompactionState {
+            through_index: 1,
+            summary: "They said hello.".to_owned(),
+            updated_at: 1.0,
+        },
+        tokens: 10,
+    });
+    let folding = harness.run(TaskCommand::Compact {
+        chat_id: CHAT.to_owned(),
+    });
+    assert_eq!(folding, json!("folding"));
+    harness.send("Next");
+    let loading = |harness: &Harness| {
+        let state = harness.turns.lock();
+        let reply = state
+            .manager
+            .session(CHAT)
+            .and_then(|chat| chat.messages.last().cloned());
+        reply.is_some_and(|reply| {
+            steps_of(&reply).iter().any(|step| {
+                step.kind == "loading" && step.content.as_deref() == Some("compactingConversation")
+            })
+        })
+    };
+    assert!(
+        !loading(&harness),
+        "nothing says it folds before the summary runs"
+    );
+    harness.run(TaskCommand::FoldStarted {
+        chat_id: CHAT.to_owned(),
+        tokens: 10,
+    });
+    harness.until("the waiting reply says the chat is folding", loading);
+    assert!(
+        harness.window.asked.lock().unwrap().is_empty(),
+        "the turn waits for the fold"
+    );
+    gate.store(true, Ordering::SeqCst);
+    assert_eq!(harness.folded(), CompactOutcome::Done);
+    harness.ended(1);
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.compaction.map(|notes| notes.through_index), Some(1));
+    assert_eq!(
+        stored
+            .messages
+            .last()
+            .and_then(|reply| reply.text_content.clone())
+            .as_deref(),
+        Some("After the fold.")
+    );
+    assert!(!loading(&harness));
+}
+
+/// A chat as an earlier build stored it, written straight into storage.
+fn store_raw(storage: &Storage, chat: Value) {
+    let chat: draggy_storage::Chat = serde_json::from_value(chat).expect("a storable chat");
+    storage.save_chat(&chat).expect("stored");
+}
+
+fn stored_json(storage: &Storage, chat_id: &str) -> Option<Value> {
+    let chat = storage.load_chat(chat_id).expect("read")?;
+    Some(serde_json::to_value(chat).expect("json"))
+}
+
+#[test]
+fn a_quit_as_a_turn_ends_keeps_the_queued_message_exactly_once() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    harness.run(TaskCommand::Enqueue {
+        chat_id: CHAT.to_owned(),
+        content: "Later".to_owned(),
+        attachments: None,
+        title: String::new(),
+    });
+    // The window holds the chat as it was before the queued message was taken in, and its quit flush writes it.
+    let window_copy = harness
+        .storage
+        .load_chat(CHAT)
+        .expect("read")
+        .expect("stored");
+    // The next turn waits for its setup, which the quitting window never sends.
+    let hold = Arc::new(AtomicBool::new(false));
+    *harness.window.setup_gate.lock().unwrap() = Some(Arc::clone(&hold));
+    go.store(true, Ordering::SeqCst);
+    harness.until("the queued message's turn asks for its setup", |harness| {
+        harness.window.asked.lock().unwrap().len() == 2
+    });
+    let refused = crate::ipc::agent_tasks::unless_held(Some(&harness.turns), CHAT, || {
+        harness.storage.save_chat(&window_copy)?;
+        Ok(json!({ "success": true }))
+    })
+    .expect("answered");
+    assert_eq!(refused["success"], json!(false));
+    harness.turns.flush();
+    hold.store(true, Ordering::SeqCst);
+    harness.settled();
+
+    let reopened = Storage::open(&harness.folder.path().join("data")).expect("reopened");
+    let chat = session_of(&reopened.load_chat(CHAT).expect("read").expect("stored")).expect("chat");
+    let in_transcript = chat
+        .messages
+        .iter()
+        .filter(|message| message.content == "Later")
+        .count();
+    let in_queue = reopened
+        .load_queues()
+        .expect("queues")
+        .get(CHAT)
+        .map_or(0, |queue| {
+            queue.iter().filter(|item| item.content == "Later").count()
+        });
+    assert_eq!(in_transcript + in_queue, 1, "{:?}", chat.messages);
+}
+
+#[test]
+fn a_chat_that_cannot_be_read_refuses_the_send_and_keeps_its_history() {
+    let harness = Harness::new(vec![text_reply("Unused.")]);
+    store_raw(
+        &harness.storage,
+        json!({
+            "id": CHAT, "title": "Old", "updatedAt": 1000, "workspaceId": "ws",
+            "messages": [
+                {"id": "m1", "role": 5, "content": "an odd role"},
+                {"id": "m2", "role": "assistant", "content": "the history"}
+            ]
+        }),
+    );
+    let before = stored_json(&harness.storage, CHAT);
+    let send = TaskCommand::Send {
+        chat_id: CHAT.to_owned(),
+        content: "Next".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: None,
+        title: "Next".to_owned(),
+    };
+    assert!(harness.turns.command(send.clone()).is_err());
+    assert!(
+        harness.turns.command(send).is_err(),
+        "and again, never going on"
+    );
+    harness.turns.flush();
+    assert_eq!(stored_json(&harness.storage, CHAT), before);
+    assert!(harness.window.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_row_the_owner_did_not_read_is_never_written_over() {
+    let harness = Harness::new(Vec::new());
+    // The owner looks the chat up and finds nothing; then a row appears behind its back.
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    store_raw(
+        &harness.storage,
+        json!({
+            "id": CHAT, "title": "Old", "updatedAt": 1000, "workspaceId": "ws",
+            "messages": [{"id": "m1", "role": "user", "content": "the history"}]
+        }),
+    );
+    let before = stored_json(&harness.storage, CHAT);
+    harness
+        .window
+        .setups
+        .lock()
+        .unwrap()
+        .push_back(Err(WindowError::Silent));
+    harness.send("Next");
+    harness.ended(1);
+    harness.turns.flush();
+    assert_eq!(stored_json(&harness.storage, CHAT), before);
+    assert!(
+        harness.tasks().iter().any(
+            |event| matches!(event, TasksEvent::SaveFailed { chat_id, .. } if chat_id == CHAT)
+        )
+    );
+}
+
+/// Every chat the storage fixtures hold, as storage reads it back after a save: the shapes earlier builds wrote.
+fn fixture_chats() -> Vec<(String, Value)> {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/fixtures/storage");
+    fn walk(name: &str, value: &Value, out: &mut Vec<(String, Value)>) {
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("messages") && map.get("id").is_some_and(Value::is_string) {
+                    out.push((name.to_owned(), value.clone()));
+                }
+                map.values().for_each(|item| walk(name, item, out));
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(name, item, out)),
+            _ => {}
+        }
+    }
+    let mut chats = Vec::new();
+    let mut entries: Vec<_> = std::fs::read_dir(&root)
+        .expect("fixtures")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("json") => {
+                let text = std::fs::read_to_string(&path).expect("fixture");
+                walk(
+                    &name,
+                    &serde_json::from_str(&text).expect("json"),
+                    &mut chats,
+                );
+            }
+            Some("db") => {
+                let dir = tempfile::tempdir().expect("dir");
+                std::fs::copy(&path, dir.path().join("draggy.db")).expect("copy");
+                let storage = Storage::open(dir.path()).expect("open");
+                for chat in storage.load_chats().expect("chats") {
+                    chats.push((name.clone(), serde_json::to_value(chat).expect("json")));
+                }
+            }
+            _ => {}
+        }
+    }
+    chats
+}
+
+/// The same JSON with every number as a float, since a stored 9 reads back as 9.0 once Rust has written it.
+/// A chat as JSON to compare: every number a float, since a stored 9 reads back as 9.0 once Rust has written it,
+/// and an empty message id as the position id storage gives it on any save.
+fn comparable(chat: &Value) -> Value {
+    let mut chat = numbers_as_floats(chat);
+    if let Some(Value::Array(messages)) = chat.get_mut("messages") {
+        for (index, message) in messages.iter_mut().enumerate() {
+            if message.get("id") == Some(&json!("")) {
+                message["id"] = json!(format!("message-{index}"));
+            }
+        }
+    }
+    chat
+}
+
+fn numbers_as_floats(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(items) => Value::Array(items.iter().map(numbers_as_floats).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), numbers_as_floats(item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn every_stored_shape_either_keeps_every_field_through_a_send_or_is_refused_untouched() {
+    let app_written = [
+        "electron-2.0.db",
+        "legacy-messages.db",
+        "v127-written.db",
+        "rust-written.db",
+    ];
+    let (mut kept, mut refused) = (0, Vec::new());
+    for (file, value) in fixture_chats() {
+        let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
+            continue;
+        };
+        let harness = Harness::new(vec![text_reply("Answer.")]);
+        let Some(id) = chat.id.clone() else {
+            continue;
+        };
+        if harness.storage.save_chat(&chat).is_err() {
+            continue;
+        }
+        let chat = harness
+            .storage
+            .load_chat(&id)
+            .expect("read")
+            .expect("stored");
+        let before = serde_json::to_value(&chat).expect("json");
+        // Reading a chat into the owner's types and back loses nothing.
+        if let Ok(session) = session_of(&chat) {
+            let back = serde_json::to_value(chat_of(&session).expect("back")).expect("json");
+            assert_eq!(comparable(&back), comparable(&before), "{file} {id}");
+        }
+        let sent = harness.turns.command(TaskCommand::Send {
+            chat_id: id.clone(),
+            content: "Next".to_owned(),
+            attachments: None,
+            typed_text: None,
+            agent: None,
+            title: String::new(),
+        });
+        if sent.is_err() {
+            assert!(
+                !app_written.contains(&file.as_str()),
+                "{file} {id}: {sent:?}"
+            );
+            harness.turns.flush();
+            assert_eq!(stored_json(&harness.storage, &id).as_ref(), Some(&before));
+            refused.push(format!("{file} {id}"));
+            continue;
+        }
+        harness.ended(1);
+        harness.turns.flush();
+        let after = stored_json(&harness.storage, &id).expect("stored");
+        // What the person sees of the earlier messages is the chat as loaded and settled, as the window settles it.
+        let settled = session_of(&chat)
+            .map(settle_session)
+            .and_then(|session| chat_of(&session));
+        let settled = comparable(&serde_json::to_value(settled.expect("settled")).expect("json"));
+        let earlier = settled["messages"].as_array().cloned().unwrap_or_default();
+        let now = comparable(&after)["messages"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(now.len(), earlier.len() + 2, "{file} {id}");
+        for (old, new) in earlier.iter().zip(&now) {
+            assert_eq!(old, new, "{file} {id}");
+        }
+        for key in [
+            "title",
+            "workspaceId",
+            "plan",
+            "pinned",
+            "view",
+            "generation",
+        ] {
+            assert_eq!(before.get(key), after.get(key), "{file} {id} {key}");
+        }
+        assert_eq!(
+            numbers_as_floats(&before["compaction"]),
+            numbers_as_floats(&after["compaction"]),
+            "{file} {id}"
+        );
+        kept += 1;
+    }
+    assert!(kept > 100, "only {kept} chats kept");
+    println!("{kept} chats kept every field; refused untouched: {refused:?}");
+}
+
+#[test]
+fn a_whole_chat_write_waits_its_turn_behind_the_owner_and_never_lands_on_a_held_chat() {
+    let harness = Harness::new(vec![text_reply("Hi.")]);
+    let write = |chat_id: &str| {
+        let chat: draggy_storage::Chat = serde_json::from_value(json!({
+            "id": chat_id, "title": "From the window", "messages": []
+        }))
+        .expect("chat");
+        crate::ipc::agent_tasks::unless_held(Some(&harness.turns), chat_id, || {
+            harness.storage.save_chat(&chat)?;
+            Ok(json!({ "success": true }))
+        })
+        .expect("answered")
+    };
+    assert_eq!(
+        write("chat-2")["success"],
+        json!(true),
+        "a chat the owner does not hold"
+    );
+    harness.send("Hello");
+    harness.ended(1);
+    assert_eq!(write(CHAT)["success"], json!(false));
+    assert_eq!(harness.stored().expect("stored").messages.len(), 2);
+}
+
+#[test]
+fn a_stop_or_a_delete_while_the_turn_waits_to_hear_where_commands_run_ends_the_wait_and_runs_nothing()
+ {
+    for delete in [false, true] {
+        let (harness, ran) = Harness::with_commands(vec![
+            call_reply("c1", "run_command", &json!({"command": "make"})),
+            text_reply("Done."),
+        ]);
+        harness.send("Build it");
+        // Nobody answers, so the turn would wait out the window's limit without the stop.
+        harness.until("the turn asks where commands run", |harness| {
+            harness
+                .kept
+                .agent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event.body, EventBody::Sandbox { .. }))
+        });
+        let asked = Instant::now();
+        if delete {
+            crate::ipc::agent_tasks::deleting(
+                Some(&harness.turns),
+                |session| session.id == CHAT,
+                || harness.storage.delete_chat(CHAT),
+            )
+            .expect("deleted");
+        } else {
+            harness.run(TaskCommand::Stop {
+                chat_id: CHAT.to_owned(),
+            });
+        }
+        harness.settled();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "the wait ran on after the stop"
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "delete {delete}");
+        assert_eq!(
+            harness.gateway.bodies().len(),
+            1,
+            "the model was asked again"
+        );
+        assert!(harness.runs.prompts().is_empty());
+        assert!(harness.turns.snapshot().running.is_empty());
+    }
+}
+
+#[test]
+fn a_chat_deleted_mid_turn_through_the_owner_stays_deleted() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half")])]);
+    harness.send("Hello");
+    harness.streaming();
+    crate::ipc::agent_tasks::deleting(
+        Some(&harness.turns),
+        |session| session.id == CHAT,
+        || harness.storage.delete_chat(CHAT),
+    )
+    .expect("deleted");
+    harness.advance(SAVE_DELAY);
+    harness.turns.flush();
+    harness.settled();
+    assert!(harness.stored().is_none());
+    assert!(harness.turns.snapshot().running.is_empty());
+}
+
+#[test]
+fn a_rename_of_a_chat_the_owner_does_not_hold_does_not_load_it() {
+    let harness = Harness::new(Vec::new());
+    store_raw(
+        &harness.storage,
+        json!({"id": CHAT, "title": "Old", "messages": [{"id": "m1", "role": "user", "content": "hi"}]}),
+    );
+    let patch = ChatMetaPatch {
+        title: Some("Renamed".to_owned()),
+        ..ChatMetaPatch::default()
+    };
+    assert!(harness.turns.patch_meta(CHAT, &patch).expect("patched"));
+    assert_eq!(harness.stored().expect("stored").title, "Renamed");
+    assert!(harness.turns.lock().manager.session(CHAT).is_none());
+}
+
+#[test]
+fn a_failed_save_stays_due_and_lands_at_the_quit() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let db = rusqlite::Connection::open(harness.folder.path().join("data").join("draggy.db"))
+        .expect("raw open");
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON chats BEGIN SELECT RAISE(ABORT, 'disk busy'); END;",
+    )
+    .expect("trigger");
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    assert!(
+        harness
+            .tasks()
+            .iter()
+            .any(|event| matches!(event, TasksEvent::SaveFailed { .. }))
+    );
+    assert_eq!(
+        harness.stored().expect("stored").messages[1].text_content,
+        None
+    );
+    db.execute_batch("DROP TRIGGER refuse;").expect("dropped");
+    harness.turns.flush();
+    assert_eq!(
+        harness.stored().expect("stored").messages[1]
+            .text_content
+            .as_deref(),
+        Some("Done.")
+    );
+}
+
+#[test]
+fn a_failed_save_is_tried_again_by_the_clock_not_at_every_command() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let db = rusqlite::Connection::open(harness.folder.path().join("data").join("draggy.db"))
+        .expect("raw open");
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON chats BEGIN SELECT RAISE(ABORT, 'disk busy'); END;",
+    )
+    .expect("trigger");
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    for _ in 0..3 {
+        harness.run(TaskCommand::Stop {
+            chat_id: CHAT.to_owned(),
+        });
+    }
+    let notices = |harness: &Harness| {
+        harness
+            .tasks()
+            .iter()
+            .filter(|event| matches!(event, TasksEvent::SaveFailed { .. }))
+            .count()
+    };
+    assert_eq!(notices(&harness), 1, "said once for the run of failures");
+    db.execute_batch("DROP TRIGGER refuse;").expect("dropped");
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    let reply = |harness: &Harness| {
+        harness.stored().expect("stored").messages[1]
+            .text_content
+            .clone()
+    };
+    assert_eq!(
+        reply(&harness),
+        None,
+        "a command does not try again before its time"
+    );
+    harness.advance(SAVE_RETRY);
+    harness.until("the save is tried again", |harness| {
+        reply(harness).as_deref() == Some("Done.")
+    });
+    assert_eq!(notices(&harness), 1);
+    harness.turns.flush();
+}
+
+#[test]
+fn a_streaming_reply_is_saved_once_its_first_change_has_waited() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half an ans")])]);
+    harness.send("Hello");
+    harness.streaming();
+    let saved_text = |harness: &Harness| {
+        harness
+            .stored()
+            .and_then(|chat| chat.messages.last().cloned())
+            .map(|reply| reply.steps.unwrap_or_default().len())
+            .unwrap_or_default()
+    };
+    assert_eq!(saved_text(&harness), 0, "not before the delay");
+    harness.advance(SAVE_DELAY - Duration::from_millis(1));
+    // The timer looked at the moved clock and found nothing due; one more look must not save either.
+    harness.advance(Duration::ZERO);
+    assert_eq!(saved_text(&harness), 0);
+    harness.advance(Duration::from_millis(1));
+    harness.until("the streaming reply is saved", |harness| {
+        saved_text(harness) > 0
+    });
+    harness.turns.flush();
+    harness.settled();
+}
+
+#[test]
+fn queues_imported_after_the_owner_started_are_held_and_kept() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    store_raw(
+        &harness.storage,
+        json!({"id": CHAT, "title": "Old", "messages": [{"id": "m1", "role": "user", "content": "hi"}]}),
+    );
+    // The owner has read the chat, and the stored queues, before the window's import lands.
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    let item = StoredQueueItem {
+        id: "q1".to_owned(),
+        content: "From the web runtime".to_owned(),
+        typed_text: None,
+        agent: None,
+    };
+    let imported = harness
+        .turns
+        .import_queues(&[(CHAT.to_owned(), vec![item])].into())
+        .expect("imported");
+    assert_eq!(imported, 1);
+    harness.send("Hello");
+    harness.running();
+    harness.run(TaskCommand::Enqueue {
+        chat_id: CHAT.to_owned(),
+        content: "Typed here".to_owned(),
+        attachments: None,
+        title: String::new(),
+    });
+    let stored: Vec<String> = harness.storage.load_queues().expect("queues")[CHAT]
+        .iter()
+        .map(|item| item.content.clone())
+        .collect();
+    assert_eq!(stored, ["From the web runtime", "Typed here"]);
+    harness.turns.flush();
+    go.store(true, Ordering::SeqCst);
+    harness.settled();
+}
+
+#[test]
+fn a_fold_never_holds_up_the_chat_and_stop_ends_it() {
+    let harness = Harness::new(Vec::new());
+    let messages: Vec<Message> = (0..4)
+        .map(|index| Message {
+            id: format!("m{index}"),
+            role: if index % 2 == 0 { "user" } else { "assistant" }.to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let gate = Arc::new(AtomicBool::new(false));
+    *harness.window.fold_gate.lock().unwrap() = Some(gate);
+    let (sender, answers) = std::sync::mpsc::channel();
+    let turns = Arc::clone(&harness.turns);
+    std::thread::spawn(move || {
+        let _ = sender.send(turns.command(TaskCommand::Compact {
+            chat_id: CHAT.to_owned(),
+        }));
+    });
+    let answer = answers.recv_timeout(WAIT).expect("compact answers at once");
+    assert_eq!(answer, Ok(json!("folding")));
+    harness.run(TaskCommand::FoldStarted {
+        chat_id: CHAT.to_owned(),
+        tokens: 30,
+    });
+    let marker = |harness: &Harness| {
+        harness.stored().expect("stored").messages[3]
+            .fold
+            .map(|fold| fold.status)
+    };
+    assert_eq!(marker(&harness), Some(FoldStatus::Running));
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    assert_eq!(harness.folded(), CompactOutcome::Failed);
+    assert_eq!(marker(&harness), None);
+    assert!(harness.stored().expect("stored").compaction.is_none());
+}
+
+#[test]
+fn a_stopped_fold_that_ends_after_the_next_compact_leaves_the_new_one_alone() {
+    let harness = Harness::new(Vec::new());
+    let messages: Vec<Message> = (0..4)
+        .map(|index| Message {
+            id: format!("m{index}"),
+            role: if index % 2 == 0 { "user" } else { "assistant" }.to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let notes = CompactionState {
+        through_index: 2,
+        summary: "Earlier, they said hello.".to_owned(),
+        updated_at: 1.0,
+    };
+    *harness.window.fold.lock().unwrap() = Some(FoldDone {
+        compaction: notes.clone(),
+        tokens: 40,
+    });
+    let (first, second) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness
+        .window
+        .fold_ends
+        .lock()
+        .unwrap()
+        .extend([Arc::clone(&first), Arc::clone(&second)]);
+    let asked = |count: usize| {
+        harness.until("the window was asked to fold", |harness| {
+            harness.window.folds_asked.load(Ordering::SeqCst) == count
+        });
+    };
+    // Each fold's thread holds the owner until its end is written; the count says when the first is done.
+    let held = Arc::strong_count(&harness.turns);
+    let compact = || {
+        harness.run(TaskCommand::Compact {
+            chat_id: CHAT.to_owned(),
+        })
+    };
+    let fold_started = |tokens: i64| {
+        harness.run(TaskCommand::FoldStarted {
+            chat_id: CHAT.to_owned(),
+            tokens,
+        });
+    };
+    assert_eq!(compact(), json!("folding"));
+    asked(1);
+    fold_started(30);
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    assert_eq!(compact(), json!("folding"));
+    asked(2);
+    let marker = |harness: &Harness| {
+        harness.stored().expect("stored").messages[3]
+            .fold
+            .map(|fold| fold.status)
+    };
+    assert_eq!(
+        marker(&harness),
+        None,
+        "the stopped fold's marker went with it"
+    );
+    first.store(true, Ordering::SeqCst);
+    harness.until("the stopped fold ended", |harness| {
+        Arc::strong_count(&harness.turns) == held + 1
+    });
+    fold_started(40);
+    second.store(true, Ordering::SeqCst);
+    assert_eq!(harness.folded(), CompactOutcome::Done);
+    let folded: Vec<CompactOutcome> = harness
+        .tasks()
+        .iter()
+        .filter_map(|event| match event {
+            TasksEvent::Folded { outcome, .. } => Some(*outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        folded,
+        [CompactOutcome::Done],
+        "the window heard only the fold it waits on"
+    );
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.compaction, Some(notes));
+    let marker = stored.messages[3]
+        .fold
+        .expect("marker under the last reply");
+    assert_eq!((marker.status, marker.tokens), (FoldStatus::Done, 40));
+}
+
+#[test]
+fn a_note_is_taken_back_by_its_words() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    for note in ["first", "second"] {
+        harness.run(TaskCommand::Steer {
+            chat_id: CHAT.to_owned(),
+            content: note.to_owned(),
+            title: String::new(),
+        });
+    }
+    let unsteer = |note: &str| {
+        harness.run(TaskCommand::Unsteer {
+            chat_id: CHAT.to_owned(),
+            note: note.to_owned(),
+        })
+    };
+    assert_eq!(unsteer("second"), json!(true));
+    assert_eq!(unsteer("gone"), json!(false));
+    assert_eq!(harness.turns.snapshot().steers[CHAT], ["first"]);
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+}
+
+#[test]
+fn a_chat_with_its_own_context_says_so_in_its_setup_request() {
+    let harness = Harness::new(vec![text_reply("Column."), text_reply("Plain.")]);
+    harness.run(TaskCommand::ChatContext {
+        chat_id: CHAT.to_owned(),
+        context: Some(ChatContext {
+            permission_mode: Some(PermissionMode::Plan),
+            ..ChatContext::default()
+        }),
+    });
+    harness.send("Compare");
+    harness.ended(1);
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Plain".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: None,
+        title: String::new(),
+    });
+    harness.ended(2);
+    let asked: Vec<(String, bool)> = harness
+        .window
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|asked| (asked.chat_id.clone(), asked.has_context))
+        .collect();
+    assert_eq!(
+        asked,
+        [(CHAT.to_owned(), true), ("chat-2".to_owned(), false)]
+    );
+}
+
+#[test]
+fn a_finished_turn_s_figures_name_the_run_its_children_name() {
+    let harness = Harness::new(vec![text_reply("Hi there.")]);
+    harness.send("Hello");
+    // The run's own last word comes after the owner hears the end, so the test waits for both.
+    harness.until("the run said it is done", |harness| {
+        harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event.body, EventBody::Done { .. }))
+    });
+    let ran = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|event| matches!(event.body, EventBody::Done { .. }))
+        .map(|event| event.run_id.clone());
+    harness.until("the figures went out", |harness| {
+        harness
+            .tasks()
+            .iter()
+            .any(|event| matches!(event, TasksEvent::Metrics { .. }))
+    });
+    let named = harness.tasks().iter().find_map(|event| match event {
+        TasksEvent::Metrics { run_id, .. } => Some(run_id.clone()),
+        _ => None,
+    });
+    assert_eq!(named.flatten(), ran);
+}
+
+#[test]
+fn a_steering_read_after_the_quit_takes_and_writes_nothing() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half")])]);
+    harness.send("Hello");
+    harness.streaming();
+    harness.run(TaskCommand::Steer {
+        chat_id: CHAT.to_owned(),
+        content: "Late note".to_owned(),
+        title: String::new(),
+    });
+    let turn = harness
+        .turns
+        .lock()
+        .live
+        .values()
+        .next()
+        .map(|live| live.turn.clone())
+        .expect("a live turn");
+    harness.turns.flush();
+    let stored = harness.stored();
+    let read = harness.turns.steering(&turn);
+    assert!((read.0)().is_empty());
+    assert_eq!(harness.turns.snapshot().steers[CHAT], ["Late note"]);
+    assert_eq!(harness.stored(), stored);
+    harness.settled();
+}
+
+#[test]
+fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
+    let folder = tempfile::tempdir().expect("folder");
+    let gateway = Gateway::new(vec![text_reply("Done.")]);
+    let heard = Arc::new(KeptEvents::default());
+    let runs = Arc::new(Runs::new(
+        Arc::new(KeptEvents::default()),
+        Box::new(NoBrowser),
+    ));
+    let hooks = RunHooks {
+        sink: Arc::clone(&heard) as Arc<dyn EventSink>,
+        cancel: CancelSignal::new(),
+        on_end: Box::new(|_| panic!("bookkeeping failed")),
+    };
+    let run = runs
+        .start_with(
+            "run-1",
+            CHAT,
+            turn_request(folder.path(), PermissionMode::Auto),
+            build(&gateway, folder.path(), false),
+            Some(hooks),
+        )
+        .expect("started");
+    assert!(run.join().is_ok(), "the run thread ended normally");
+    let ended = heard.taken();
+    assert!(
+        ended
+            .iter()
+            .any(|event| matches!(event.body, EventBody::Done { .. }))
+    );
+}

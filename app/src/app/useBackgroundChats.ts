@@ -98,6 +98,7 @@ export function useBackgroundChats(input: Input) {
         // A chat has no project folder, so its routines are capped at turbo.
         permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace) },
         unattended: true,
+        endsWithTurn: true,
         onEnded: (endedChat, outcome) => {
           running.current.delete(id);
           runs.setChatContext(endedChat, null);

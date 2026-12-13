@@ -479,3 +479,42 @@ describe("closing the Browser pane", () => {
     expect(closes()).toBe(0);
   });
 });
+
+/** The runtime is picked once, in AppShell, from the hidden setting: a wrong test there would ship "core" to everyone. */
+describe("the agent runtime the window loads with", () => {
+  let api: FakeApi;
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+    vi.mocked(runAgentTurn).mockClear();
+  });
+
+  async function sendFromTheComposer(settings: Record<string, unknown>) {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", ...settings }));
+    api = installFakeDraggyApi();
+    vi.mocked(runAgentTurn).mockImplementation(() => new Promise(() => {}));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Hello there" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+  }
+
+  const coreCalls = () => api.agentCalls.filter((call) => call.channel === "task" || call.channel === "hostReply");
+
+  it("sends through the web manager by default, and no core channel is called", async () => {
+    await sendFromTheComposer({});
+    await vi.waitFor(() => expect(runAgentTurn).toHaveBeenCalled());
+    expect(coreCalls()).toEqual([]);
+  });
+
+  it("sends through Rust's task manager on core, and the web loop never runs", async () => {
+    await sendFromTheComposer({ agentRuntime: "core" });
+    await vi.waitFor(() => expect(api.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+    expect(api.agentCalls.find((call) => call.payload.type === "send")?.payload).toMatchObject({ content: "Hello there" });
+    expect(runAgentTurn).not.toHaveBeenCalled();
+  });
+});
