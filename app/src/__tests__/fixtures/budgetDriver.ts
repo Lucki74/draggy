@@ -1,5 +1,6 @@
 // Budget fixtures: the spend cap's rules, driven through src/stats/budget.ts and budgetGuard.ts. A case runs in a
 // fixed-offset zone so local midnight is the same on every machine; core/crates/agent/src/budget.rs takes that offset.
+import { vi } from "vitest";
 import { budgetMessage, checkBudget, dollars, periodStart, spendSince, BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO } from "../../stats/budget";
 import type { BudgetPeriod, BudgetStatus } from "../../stats/budget";
 import { budgetStop, runningSpend } from "../../stats/budgetGuard";
@@ -47,6 +48,11 @@ async function inSystemLocale<T>(locale: string | undefined, run: () => Promise<
   }
 }
 
+async function freshGuard(): Promise<typeof import("../../stats/budgetGuard")> {
+  vi.resetModules();
+  return import("../../stats/budgetGuard");
+}
+
 function sources(input: Json, rows: MetricRow[], now: number) {
   return { rows: async () => rows, instances: async () => (input.instances ?? []) as ProviderInstance[], now: () => now };
 }
@@ -70,8 +76,11 @@ export async function budgetCase(input: Json): Promise<unknown> {
         return budgetMessage(input.status as BudgetStatus, fixtureMoney, (input.providerLabel ?? undefined) as string | undefined);
       case "dollars":
         return dollars(input.micros as number);
-      case "budgetStop":
-        return budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], sources(input, rows, now));
+      case "budgetStop": {
+        // A case on its own system loads the guard afresh, so no formatter an earlier case cached can stand in.
+        const guard = locale ? await freshGuard() : { budgetStop };
+        return guard.budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], sources(input, rows, now));
+      }
       case "passStop": {
         // The per-pass check as the task manager composes it: the turn pricer, then the budget with that counted.
         const pricer = createTurnPricer({
