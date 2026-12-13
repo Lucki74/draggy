@@ -338,6 +338,7 @@ impl RunTurnPayload {
                 library_ready: environment.library_ready,
                 has_skills: environment.has_skills,
                 command_sandbox: sandbox,
+                no_sandbox: cfg!(target_os = "macos"),
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
                 browser_absence: browser_absence.filter(|_| web),

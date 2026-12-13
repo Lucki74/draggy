@@ -266,6 +266,9 @@ pub struct PromptEnvironment {
     pub has_skills: bool,
     /// Where commands run, as the app's `commandSandbox` says. `None` while unknown, when the app offers no commands.
     pub command_sandbox: Option<CommandSandbox>,
+    /// `NO_SANDBOX` of the app: this computer has no sandbox VM at all, as on a Mac, so a command with no place yet
+    /// cannot run. The app sets it, so a test can take either side on any computer.
+    pub no_sandbox: bool,
     /// Whether the VM gets the network through the proxy.
     pub sandbox_network: bool,
     /// The Debian packages the VM's image comes with, its tier's, once the VM is ready.

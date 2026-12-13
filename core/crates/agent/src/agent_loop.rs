@@ -1734,6 +1734,7 @@ struct Turn<'a> {
     host_commands: bool,
     /// Where commands run as the turn started, which `TurnHost::command_places` updates before each command.
     command_sandbox: Option<CommandSandbox>,
+    no_sandbox: bool,
     /// The project folder; an edit that names a path outside it is asked about even in Turbo.
     project_root: Option<PathBuf>,
     wire: Vec<WireMessage>,
@@ -1953,6 +1954,7 @@ impl<'a> Turn<'a> {
             rules,
             host_commands,
             command_sandbox: request.environment.command_sandbox,
+            no_sandbox: request.environment.no_sandbox,
             project_root: request
                 .environment
                 .project_root
@@ -3339,7 +3341,7 @@ impl<'a> Turn<'a> {
             );
         }
         let place = read.unwrap_or(self.command_sandbox);
-        if command && place.is_none() && cfg!(target_os = "macos") {
+        if command && place.is_none() && self.no_sandbox {
             return "TOOL RESULT (run_command): Commands cannot run here.".to_string();
         }
         let no_sandbox = command

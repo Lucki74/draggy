@@ -588,6 +588,7 @@ fn prompts(input: &Value) -> Value {
                     Some("mac") => Some(CommandSandbox::Mac),
                     _ => None,
                 },
+                no_sandbox: false,
                 sandbox_network: flag(&input["environment"]["sandboxNetwork"]),
                 sandbox_tools: string_list(&input["environment"]["sandboxTools"]),
                 browser_absence: match &input["environment"]["browserAbsence"] {

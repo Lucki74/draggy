@@ -286,6 +286,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             library_ready: false,
             has_skills: false,
             command_sandbox: None,
+            no_sandbox: false,
             sandbox_network: false,
             sandbox_tools: Vec::new(),
             browser_absence: None,

@@ -177,6 +177,8 @@ function capabilitiesOf(profile: Json): string[] | null {
 /** Runs one case through the TypeScript loop on a fresh module graph, so no cache carries over from the last case. */
 export async function driveTurn(input: Json): Promise<Json> {
   vi.resetModules();
+  // `NO_SANDBOX` is read from the browser when the app loads, so a case on a Mac says so before anything is imported.
+  if (input.mac) vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh)" });
   const { runAgentTurn } = await import("../../agent/agentLoop");
   const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
