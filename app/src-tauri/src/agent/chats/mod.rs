@@ -525,6 +525,8 @@ impl ChatTurns {
             state.manager.drop_session(chat_id);
             state.due.clear(chat_id);
             state.unsaved.remove(chat_id);
+            // A chat whose delete never comes back from the window is read from storage again.
+            state.missing.remove(chat_id);
         }
     }
 

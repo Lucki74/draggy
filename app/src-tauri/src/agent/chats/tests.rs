@@ -528,6 +528,31 @@ fn a_chat_deleted_during_its_turn_stays_deleted() {
 }
 
 #[test]
+fn a_send_after_a_forget_whose_delete_never_came_reads_the_chat_again() {
+    let harness = Harness::new(vec![text_reply("First."), text_reply("Second.")]);
+    harness.send("Hello");
+    harness.ended(1);
+    harness.run(TaskCommand::Forget {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.send("Again");
+    harness.ended(2);
+    harness.turns.flush();
+    assert_eq!(
+        harness.gateway.bodies_for("Hello").len(),
+        2,
+        "the second turn saw the history"
+    );
+    assert!(
+        !harness
+            .tasks()
+            .iter()
+            .any(|event| matches!(event, TasksEvent::SaveFailed { .. }))
+    );
+    assert_eq!(harness.stored().expect("stored").messages.len(), 4);
+}
+
+#[test]
 fn a_quit_mid_turn_keeps_the_reply_to_be_read_as_interrupted() {
     let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half an ans")])]);
     harness.send("Hello");
