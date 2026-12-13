@@ -44,6 +44,9 @@ const PAGE = {
   adblock: true,
 };
 
+/** What main sends for a tab with no page, from `bar_state` in `ipc/browser.rs`. */
+const EMPTY_STATE = { url: "", title: "", loading: false, error: null, canGoBack: false, canGoForward: false, adblock: true };
+
 beforeEach(() => {
   calls = [];
   tabCalls = [];
@@ -255,6 +258,53 @@ describe("BrowserPane", () => {
       fireEvent.click(screen.getByRole("button", { name: `${t("browserCloseTab")} SQLite` }));
     });
     expect(tabCalls.slice(1)).toEqual([["new"], ["close", { index: 0 }]]);
+  });
+
+  it("leaves the address bar empty after the last tab closes, with nothing to go back, forward or reload to", async () => {
+    const page = { index: 0, title: "SQLite", url: "https://en.wikipedia.org/wiki/SQLite", active: true };
+    const empty = { index: 1, title: "", url: "", active: true };
+    // As main's pane_tab answers each action: the front tab's bar state, then the tab list, then the reply.
+    const pane = (window as unknown as { draggy: { browserPane: { tabs: unknown } } }).draggy.browserPane;
+    pane.tabs = async (action: string) => {
+      if (action === "new") {
+        pushState({ ...EMPTY_STATE });
+        pushTabs([{ ...page, active: false }, empty]);
+      }
+      if (action === "close") {
+        pushState({ ...EMPTY_STATE });
+        pushTabs([{ ...empty, index: 0 }]);
+      }
+      return { success: true, tabs: [page] };
+    };
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    act(() => pushState({ ...PAGE, url: page.url, canGoBack: true }));
+    const address = screen.getByRole("textbox", { name: t("browserAddress") }) as HTMLInputElement;
+    expect(address.value).toBe(page.url);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: `${t("browserCloseTab")} SQLite` }));
+    });
+    expect(address.value).toBe("");
+    expect(address.placeholder).toBe(t("browserAddress"));
+    expect(screen.getByText(t("browserEmpty"))).toBeTruthy();
+    for (const name of ["browserBack", "browserForward", "browserReload"]) {
+      expect((screen.getByRole("button", { name: t(name) }) as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+
+  it("keeps a typed address in the bar from Enter until the page reports back", async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    act(() => pushState({ ...EMPTY_STATE }));
+    const address = screen.getByRole("textbox", { name: t("browserAddress") }) as HTMLInputElement;
+    act(() => address.focus());
+    fireEvent.change(address, { target: { value: "example.com" } });
+    // Main answers only after the load has started, so nothing arrives between Enter and that answer.
+    fireEvent.submit(address.closest("form") as HTMLFormElement);
+    expect(window.draggy?.browserBar.action).toHaveBeenCalledWith("navigate", "example.com");
+    expect(address.value).toBe("example.com");
+    act(() => pushState({ ...PAGE, loading: true }));
+    expect(address.value).toBe(PAGE.url);
   });
 
   it("brings the agent's tab forward as it starts, drawing its picture instead of the native page", async () => {
