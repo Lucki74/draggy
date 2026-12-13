@@ -3800,11 +3800,18 @@ impl<'a> Turn<'a> {
 
     /// A note typed mid-turn reaches the model at the next request, not after the whole task.
     fn take_steering(&mut self) {
-        for note in self.ports.host.take_steering() {
+        // Rows the batch interval holds show before a note is taken, and the note shows at once, as on the web loop.
+        self.flush_events();
+        let notes = self.ports.host.take_steering();
+        if notes.is_empty() {
+            return;
+        }
+        for note in notes {
             let id = self.next_id();
             self.push_step(step(&id, "steer", &note, true));
             self.wire.push(WireMessage::text("user", note));
         }
+        self.flush_events();
     }
 
     /// Hands the observer whatever is queued now, for a card that must be on screen before the turn waits.
