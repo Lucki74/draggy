@@ -23,6 +23,8 @@ interface FixtureTool {
   annotations?: ToolAnnotations;
   outputs?: string[];
   abortOnCall?: boolean;
+  /** Offered and run only where the app's own `request_outside_sandbox` is. */
+  hiddenWithoutSandbox?: boolean;
 }
 
 interface FixtureCall {
@@ -176,7 +178,7 @@ function capabilitiesOf(profile: Json): string[] | null {
 export async function driveTurn(input: Json): Promise<Json> {
   vi.resetModules();
   const { runAgentTurn } = await import("../../agent/agentLoop");
-  const { registerTool } = await import("../../tools/registry");
+  const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
 
   const profile = (input.profile ?? {}) as Json;
@@ -259,6 +261,13 @@ export async function driveTurn(input: Json): Promise<Json> {
     return new Response(passBody(pass, () => controller.abort()), { status: 200 });
   });
 
+  // The app's own rule for when a request to leave the sandbox is there, read from its spec; its tools leave again.
+  const before = new Set(allTools().map((spec) => spec.name));
+  const { registerCommandTools } = await import("../../tools/commands");
+  registerCommandTools();
+  const outsideAvailable = allTools().find((spec) => spec.name === "request_outside_sandbox")?.available;
+  for (const spec of allTools()) if (!before.has(spec.name)) unregisterTool(spec.name);
+
   for (const tool of (input.tools ?? []) as FixtureTool[]) {
     const outputs = [...(tool.outputs ?? [])];
     const spec: ToolSpec = {
@@ -269,6 +278,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       required: tool.required ?? [],
       usage: tool.usage,
       annotations: tool.annotations ?? {},
+      ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
       run: async (args) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });

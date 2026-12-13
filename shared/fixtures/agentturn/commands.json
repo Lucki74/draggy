@@ -71,7 +71,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -275,7 +276,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -510,7 +512,8 @@
             },
             "outputs": [
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -681,6 +684,257 @@
       }
     },
     {
+      "name": "a request to leave the sandbox that became ready mid turn asks and runs on this computer",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "workspace"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "request_outside_sandbox",
+                "arguments": {
+                  "command": "npm install",
+                  "reason": "needs the network"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "vm"
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "request_outside_sandbox",
+                    "arguments": {
+                      "command": "npm install",
+                      "reason": "needs the network"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "request_outside_sandbox"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "workspace",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm install",
+                "reason": "This runs a command on the user's computer, so the user is asked first.",
+                "allows": [
+                  "npm install"
+                ]
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm install",
+                "reason": "needs the network"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm install",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm install"
+            }
+          ]
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm install",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "grant",
+            "tool": "request_outside_sandbox",
+            "target": "npm install"
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm install",
+              "reason": "needs the network"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
       "name": "a chat without a project and no sandbox set up asks to run once on this computer",
       "input": {
         "date": "2026-04-12",
@@ -749,7 +1003,8 @@
             },
             "outputs": [
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -785,8 +1040,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -799,8 +1053,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -987,7 +1240,8 @@
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -1055,8 +1309,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1069,8 +1322,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1102,8 +1354,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1154,8 +1405,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1484,7 +1734,8 @@
             "outputs": [
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -1528,8 +1779,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1542,8 +1792,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1781,7 +2030,8 @@
             },
             "outputs": [
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -1817,8 +2067,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -1831,8 +2080,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2015,7 +2263,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -2051,8 +2300,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2065,8 +2313,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2233,7 +2480,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -2267,8 +2515,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2281,8 +2528,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2437,7 +2683,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -2473,8 +2720,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2487,8 +2733,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2671,7 +2916,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -2705,8 +2951,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2719,8 +2964,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2788,6 +3032,199 @@
             "args": {
               "command": "npm test"
             }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "YOLO answers that a request to leave the sandbox is not enabled without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "request_outside_sandbox",
+                "arguments": {
+                  "command": "npm install",
+                  "reason": "needs the network"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "request_outside_sandbox",
+                    "arguments": {
+                      "command": "npm install",
+                      "reason": "needs the network"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): This tool is not enabled right now.",
+                "toolCallId": "call_0",
+                "toolName": "request_outside_sandbox"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
           },
           {
             "type": "outOfContext",
@@ -2875,7 +3312,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -2913,8 +3351,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -2927,8 +3364,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3094,7 +3530,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -3134,8 +3571,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3148,8 +3584,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3335,7 +3770,8 @@
             },
             "outputs": [
               "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
-            ]
+            ],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -3378,8 +3814,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3392,8 +3827,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3606,7 +4040,8 @@
               "openWorld": true,
               "outsideSandbox": true
             },
-            "outputs": []
+            "outputs": [],
+            "hiddenWithoutSandbox": true
           }
         ],
         "permission": {
@@ -3646,8 +4081,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3660,8 +4094,7 @@
           {
             "hasSystem": true,
             "tools": [
-              "run_command",
-              "request_outside_sandbox"
+              "run_command"
             ],
             "think": null,
             "messages": [
@@ -3766,6 +4199,211 @@
             "stepTypes": [
               "approval"
             ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a place not read yet runs a command as in the sandbox off the Mac",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "mac": false
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
           },
           {
             "type": "metrics",

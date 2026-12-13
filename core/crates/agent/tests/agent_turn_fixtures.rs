@@ -1129,10 +1129,15 @@ fn turn_request(input: &Value) -> TurnRequest {
             command_sandbox: place(&environment["commandSandbox"]),
             ..PromptEnvironment::default()
         },
-        // A `hidden` tool runs but is not offered, as the app's command tools keep a request to leave the sandbox.
+        // A `hidden` tool runs but is not offered. `hiddenWithoutSandbox` is offered as the app offers a request to
+        // leave the sandbox: only while the sandbox is ready or its state is not read yet.
         tools: tools
             .iter()
             .filter(|tool| !flag(tool, "hidden"))
+            .filter(|tool| {
+                !flag(tool, "hiddenWithoutSandbox")
+                    || matches!(environment["commandSandbox"].as_str(), Some("vm") | None)
+            })
             .map(|tool| ToolDefinition {
                 kind: "function".to_string(),
                 function: FunctionDefinition {
@@ -1330,6 +1335,13 @@ fn whole_turns_match_the_typescript_loop() {
     let mut count = 0;
     for file in &files {
         for case in draggy_testkit::cases(AREA, file) {
+            // A case for one side of the Mac line: the loop reads the platform when it is built.
+            if case["input"]["mac"]
+                .as_bool()
+                .is_some_and(|mac| mac != cfg!(target_os = "macos"))
+            {
+                continue;
+            }
             count += 1;
             let name = format!("{file} / {}", case["name"].as_str().unwrap_or("?"));
             let mut expected = case["expected"].clone();

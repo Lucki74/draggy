@@ -3624,19 +3624,21 @@ impl<'a> Turn<'a> {
         self.run_placed(call)
     }
 
-    /// `available` in commands.ts: a request to leave the sandbox or to run as administrator that this turn did not
-    /// offer runs only as the one command the user was asked about.
+    /// `available` in commands.ts, checked where `runTool` checks it: a request to leave the sandbox is there while the
+    /// sandbox this call found is ready or not read yet, and run_as_admin when the turn offers it. The one command a
+    /// card asked about without a sandbox runs either way.
     fn run_placed(&mut self, call: &PlacedCall<'_>) -> String {
-        let offered = || {
-            self.prepared
-                .definitions
-                .iter()
-                .any(|definition| definition.function.name == call.name)
-        };
-        if matches!(call.name, REQUEST_OUTSIDE_SANDBOX | RUN_AS_ADMIN)
-            && !call.host_fallback
-            && !offered()
-        {
+        let enabled = call.host_fallback
+            || match call.name {
+                REQUEST_OUTSIDE_SANDBOX => matches!(call.place, Some(CommandSandbox::Vm) | None),
+                RUN_AS_ADMIN => self
+                    .prepared
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.function.name == RUN_AS_ADMIN),
+                _ => true,
+            };
+        if !enabled {
             return format!(
                 "TOOL RESULT ({}): This tool is not enabled right now.",
                 call.name
