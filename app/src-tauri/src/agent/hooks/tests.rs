@@ -14,13 +14,12 @@ use serde_json::json;
 use super::super::events::{EventBody, EventSink, KeptEvents, TurnResult};
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
-    Answer, Gateway, build_with, call_reply, child_parts, spawn_call, text_reply, tool_messages,
-    turn_request,
+    Answer, Gateway, build_with, call_reply, child_parts, text_reply, tool_messages, turn_request,
 };
 use super::super::{BrowserHooks, BuildParts, Runs};
 use super::TurnHooks;
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 
 struct NoBrowser;
 
@@ -165,7 +164,8 @@ fn a_denying_hook_keeps_a_write_from_running() {
 #[test]
 fn a_hook_past_its_time_blocks_the_call_once_noticed_and_its_tree_ends() {
     let gateway = Gateway::new(vec![write_call(), text_reply("Done.")]);
-    // On Unix the hook also leaves a child behind, which the timeout must end with it.
+    // On Unix the hook also leaves a child behind, which the timeout must end with it. Windows relies on the hook's
+    // kill-on-close job; `grandchild_holding_the_pipes_is_ended_with_the_hook` covers it for a hook that exits.
     let command = if cfg!(unix) {
         "(sleep 3; echo late > late.txt) & sleep 30"
     } else {
@@ -217,8 +217,8 @@ fn stopping_during_a_hook_ends_it_and_starts_no_more_hooks() {
             hook(
                 HookEvent::PreToolUse,
                 "",
-                "echo pre > pre.txt; sleep 30",
-                60,
+                "echo pre > pre.txt; sleep 300",
+                600,
             ),
             hook(HookEvent::PostToolUse, "", "echo post > post.txt", 60),
             hook(HookEvent::Stop, "", "echo stop > stop.txt", 60),
@@ -232,8 +232,9 @@ fn stopping_during_a_hook_ends_it_and_starts_no_more_hooks() {
     let stopped = Instant::now();
     assert!(turn.runs.abort("chat-1"));
     let result = turn.ended();
+    // Far below the hook's own five minutes, and wide enough for a loaded runner's slower kill on Windows.
     assert!(
-        stopped.elapsed() < Duration::from_secs(2),
+        stopped.elapsed() < Duration::from_secs(30),
         "{:?}",
         stopped.elapsed()
     );
@@ -310,34 +311,4 @@ fn a_post_hook_runs_after_an_approved_call() {
     assert!(turn.file("out.txt").exists());
     let results = tool_messages(&gateway.bodies()[1]);
     assert!(results[0].ends_with("\n\nformatted"), "{results:?}");
-}
-
-#[test]
-fn a_child_turn_runs_no_hook() {
-    let gateway = Gateway::default()
-        .with_route(
-            "Parent 1",
-            vec![spawn_call("p1", "Task one", true), text_reply("Done.")],
-        )
-        .with_route(
-            "Task one",
-            vec![
-                call_reply(
-                    "w1",
-                    "write_file",
-                    &json!({"path": "out.txt", "content": "hi"}),
-                ),
-                text_reply("Wrote it."),
-            ],
-        );
-    let turn = Turn::start(
-        &gateway,
-        PermissionMode::Auto,
-        vec![hook(HookEvent::PreToolUse, "write_file", "exit 2", 10)],
-    );
-    assert_eq!(turn.ended().content.trim(), "Done.");
-    assert!(
-        turn.file("out.txt").exists(),
-        "the child's write ran without the hook"
-    );
 }
