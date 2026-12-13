@@ -669,10 +669,16 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
                 .as_str()
                 .unwrap_or("default")
                 .to_string(),
-            strings: BTreeMap::from([(
-                "messageQueued".to_string(),
-                "queued {position} of {total}".to_string(),
-            )]),
+            strings: BTreeMap::from([
+                (
+                    "messageQueued".to_string(),
+                    "queued {position} of {total}".to_string(),
+                ),
+                (
+                    "errorFallback".to_string(),
+                    "An unexpected error occurred.".to_string(),
+                ),
+            ]),
             ..HostView::default()
         },
         budget: None,
@@ -735,7 +741,8 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             }
             "fail" => {
                 let turn = out.take_unfinished(chat);
-                manager.finish_turn(&turn, outcome_of(op), &|_, _| None, now, &mut ids);
+                let next = op["nextWindow"].as_i64();
+                manager.finish_turn(&turn, outcome_of(op), &|_, _| next, now, &mut ids);
             }
             "patch" => {
                 let turn = turn_of(&out.started, op).clone();
@@ -878,7 +885,19 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
         let started: Vec<Value> = out
             .started
             .iter()
-            .map(|item| json!({"chatId": item.turn.chat_id, "model": item.turn.model}))
+            .map(|item| {
+                let grow = item
+                    .turn
+                    .options
+                    .grow_from
+                    .map(|cut| json!({"modelMax": cut.model_max, "loaded": cut.loaded}));
+                json!({
+                    "chatId": item.turn.chat_id,
+                    "model": item.turn.model,
+                    "agent": item.turn.options.agent,
+                    "growFrom": grow,
+                })
+            })
             .collect();
         state["started"] = json!(started);
         state["finished"] = json!(out.finished);

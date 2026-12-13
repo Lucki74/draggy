@@ -960,6 +960,330 @@
           }
         ]
       }
+    },
+    {
+      "name": "a message's own conversation behind it is settled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go",
+              "tail": [
+                {
+                  "id": "u9",
+                  "role": "user",
+                  "content": "later"
+                },
+                {
+                  "id": "r9",
+                  "role": "assistant",
+                  "content": "x",
+                  "fold": {
+                    "status": "running",
+                    "tokens": 1,
+                    "at": 1
+                  }
+                }
+              ]
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "done",
+              "textContent": "done",
+              "steps": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go",
+            "tail": [
+              {
+                "id": "u9",
+                "role": "user",
+                "content": "later"
+              },
+              {
+                "id": "r9",
+                "role": "assistant",
+                "content": "x"
+              }
+            ]
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "done",
+            "textContent": "done",
+            "steps": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "only the last reply is marked interrupted",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "",
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": false
+                }
+              ]
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "again"
+            },
+            {
+              "id": "r2",
+              "role": "assistant",
+              "content": "",
+              "steps": [
+                {
+                  "id": "s2",
+                  "type": "search",
+                  "content": "y",
+                  "isComplete": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": false
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "id": "r2",
+            "role": "assistant",
+            "content": "",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "search",
+                "content": "y",
+                "isComplete": true
+              }
+            ],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stopped last reply keeps its spinning steps",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "half",
+              "stopped": true,
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "half",
+            "stopped": true,
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a queued subagent card is settled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "delegating",
+              "textContent": "delegating",
+              "steps": [
+                {
+                  "id": "c1",
+                  "type": "subagent",
+                  "content": "child",
+                  "isComplete": true,
+                  "subagent": {
+                    "status": "queued",
+                    "steps": [
+                      {
+                        "id": "c1a",
+                        "type": "search",
+                        "content": "x",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "delegating",
+            "textContent": "delegating",
+            "steps": [
+              {
+                "id": "c1",
+                "type": "subagent",
+                "content": "child",
+                "isComplete": true,
+                "subagent": {
+                  "status": "stopped",
+                  "steps": [
+                    {
+                      "id": "c1a",
+                      "type": "search",
+                      "content": "x",
+                      "isComplete": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

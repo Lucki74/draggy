@@ -42,7 +42,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -267,11 +269,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -503,7 +509,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -724,15 +732,21 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -952,11 +966,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -1118,7 +1136,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -1287,15 +1307,21 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "c",
-            "model": "@cloud/b"
+            "model": "@cloud/b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -1513,11 +1539,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -1691,11 +1721,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -1912,11 +1946,20 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "@cloud/agent"
+            "model": "@cloud/agent",
+            "agent": {
+              "id": "reviewer",
+              "model": "@cloud/agent",
+              "permissions": "auto",
+              "errors": []
+            },
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -2091,11 +2134,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -2265,7 +2312,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -2436,11 +2485,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -2619,15 +2672,21 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "@cloud/b"
+            "model": "@cloud/b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "@cloud/b"
+            "model": "@cloud/b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -2899,15 +2958,21 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "@cloud/b"
+            "model": "@cloud/b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "c",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -3144,15 +3209,26 @@
         "started": [
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "agent-model"
+            "model": "agent-model",
+            "agent": {
+              "id": "reviewer",
+              "model": "agent-model",
+              "permissions": "auto",
+              "errors": []
+            },
+            "growFrom": null
           }
         ],
         "finished": [
@@ -3352,11 +3428,10 @@
           {
             "op": "send",
             "chatId": "a",
-            "content": "agent only",
+            "content": "agent only, no model of its own",
             "agent": {
               "id": "reviewer",
-              "model": "agent-model",
-              "permissions": "auto",
+              "permissions": "ask",
               "errors": []
             }
           },
@@ -3420,23 +3495,42 @@
         "started": [
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "agent-model"
+            "model": "qwen3:8b",
+            "agent": {
+              "id": "reviewer",
+              "permissions": "ask",
+              "errors": []
+            },
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "agent-model-2"
+            "model": "agent-model-2",
+            "agent": {
+              "id": "writer",
+              "model": "agent-model-2",
+              "permissions": "auto",
+              "errors": []
+            },
+            "growFrom": null
           }
         ],
         "finished": [
@@ -3538,7 +3632,7 @@
               },
               {
                 "role": "user",
-                "content": "agent only",
+                "content": "agent only, no model of its own",
                 "failed": false,
                 "textContent": null,
                 "steps": null,
@@ -3745,11 +3839,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -3932,7 +4030,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4057,7 +4157,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4235,11 +4337,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4421,11 +4527,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4598,11 +4708,15 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "b",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4794,11 +4908,15 @@
         "started": [
           {
             "chatId": "col-1",
-            "model": "local-a"
+            "model": "local-a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "col-2",
-            "model": "local-b"
+            "model": "local-b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -4970,11 +5088,15 @@
         "started": [
           {
             "chatId": "col-1",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "z",
-            "model": "plan-model"
+            "model": "plan-model",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [],
@@ -5153,11 +5275,15 @@
         "started": [
           {
             "chatId": "col-1",
-            "model": "@cloud/a"
+            "model": "@cloud/a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "col-1",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -5350,11 +5476,15 @@
         "started": [
           {
             "chatId": "col-1",
-            "model": "local-a"
+            "model": "local-a",
+            "agent": null,
+            "growFrom": null
           },
           {
             "chatId": "col-2",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -5583,7 +5713,9 @@
         "started": [
           {
             "chatId": "a",
-            "model": "qwen3:8b"
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
           }
         ],
         "finished": [
@@ -5676,6 +5808,1195 @@
           }
         ],
         "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a parked message keeps its typed text and agent",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "configure",
+            "oneTurnAtATime": true,
+            "cloud": [
+              "@cloud/a",
+              "@cloud/b",
+              "@cloud/agent",
+              "@cloud/child"
+            ]
+          },
+          {
+            "op": "send",
+            "chatId": "b",
+            "content": "busy"
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "Review the diff",
+            "typedText": "/review the diff",
+            "agent": {
+              "id": "reviewer",
+              "permissions": "ask",
+              "errors": []
+            }
+          },
+          {
+            "op": "finish",
+            "chatId": "b",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "b",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": {
+              "id": "reviewer",
+              "permissions": "ask",
+              "errors": []
+            },
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "b"
+        ],
+        "folds": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Review the diff",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": "/review the diff",
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "busy",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a compare column's follow-up runs on the window's model once its turn ends",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "context",
+            "chatId": "col-1",
+            "context": {
+              "model": "local-a",
+              "permissionMode": "plan",
+              "unattended": true,
+              "endsWithTurn": true
+            }
+          },
+          {
+            "op": "context",
+            "chatId": "col-2",
+            "context": {
+              "model": "local-b",
+              "permissionMode": "plan",
+              "unattended": true,
+              "endsWithTurn": true
+            }
+          },
+          {
+            "op": "context",
+            "chatId": "telegram",
+            "context": {
+              "model": "local-c",
+              "permissionMode": "ask"
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "col-1",
+            "content": "same prompt"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "col-1",
+            "content": "and then"
+          },
+          {
+            "op": "send",
+            "chatId": "col-2",
+            "content": "same prompt"
+          },
+          {
+            "op": "send",
+            "chatId": "telegram",
+            "content": "hello"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "telegram",
+            "content": "still there?"
+          },
+          {
+            "op": "finish",
+            "chatId": "col-1",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "stop",
+            "chatId": "col-2"
+          },
+          {
+            "op": "fail",
+            "chatId": "col-2",
+            "abort": true
+          },
+          {
+            "op": "send",
+            "chatId": "col-2",
+            "content": "and now"
+          },
+          {
+            "op": "finish",
+            "chatId": "telegram",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "col-1",
+            "model": "local-a",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "col-2",
+            "model": "local-b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "telegram",
+            "model": "local-c",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "col-1",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "col-2",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "telegram",
+            "model": "local-c",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "col-1",
+          "telegram"
+        ],
+        "folds": [],
+        "sessions": [
+          {
+            "id": "col-1",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "same prompt",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "and then",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          },
+          {
+            "id": "col-2",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "same prompt",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": true,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "and now",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          },
+          {
+            "id": "telegram",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "still there?",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "col-1",
+          "col-2",
+          "telegram"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "editing or rewinding a chat that waits in line is refused",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "sessions": [
+          {
+            "id": "a",
+            "title": "t",
+            "workspaceId": "default",
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "hi"
+              },
+              {
+                "id": "r1",
+                "role": "assistant",
+                "content": "hello",
+                "textContent": "hello",
+                "steps": []
+              }
+            ],
+            "updatedAt": 1,
+            "isGenerating": false
+          }
+        ],
+        "ops": [
+          {
+            "op": "configure",
+            "oneTurnAtATime": true,
+            "cloud": [
+              "@cloud/a",
+              "@cloud/b",
+              "@cloud/agent",
+              "@cloud/child"
+            ]
+          },
+          {
+            "op": "send",
+            "chatId": "b",
+            "content": "busy"
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "more"
+          },
+          {
+            "op": "editMessage",
+            "chatId": "a",
+            "index": 0,
+            "content": "hey"
+          },
+          {
+            "op": "rewindTo",
+            "chatId": "a",
+            "index": 0
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [
+          false
+        ],
+        "started": [
+          {
+            "chatId": "b",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [],
+        "folds": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hi",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "hello",
+                "failed": false,
+                "textContent": "hello",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "more",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [
+                  "loading"
+                ],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 1,
+                "label": "queued 1 of 1"
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "busy",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "b"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "stopping a chat held for its project lets it go",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "configure",
+            "workspaceId": "project-a"
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "follow-up"
+          },
+          {
+            "op": "configure",
+            "workspaceId": "project-b"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "stop",
+            "chatId": "a"
+          },
+          {
+            "op": "configure",
+            "workspaceId": "project-a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "follow-up"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "a"
+        ],
+        "folds": [
+          {
+            "chatId": "a",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "project-a",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a held chat goes back into line when its project returns while the engine is busy",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "configure",
+            "oneTurnAtATime": true,
+            "cloud": [
+              "@cloud/a",
+              "@cloud/b",
+              "@cloud/agent",
+              "@cloud/child"
+            ]
+          },
+          {
+            "op": "configure",
+            "workspaceId": "project-a"
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "follow-up"
+          },
+          {
+            "op": "configure",
+            "workspaceId": "project-b"
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "done",
+              "steps": []
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "b",
+            "content": "busy"
+          },
+          {
+            "op": "configure",
+            "workspaceId": "project-a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "follow-up"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "b",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "a"
+        ],
+        "folds": [
+          {
+            "chatId": "a",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "project-a",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "done",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "workspaceId": "project-b",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "busy",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "b"
+        ],
         "granted": [],
         "answers": {},
         "recorded": [],
