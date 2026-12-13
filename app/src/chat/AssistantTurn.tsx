@@ -450,11 +450,16 @@ export function AssistantTurn({
                 {friendlyError ? (
                   <>
                     <p className="mb-1">{friendlyError}</p>
-                    {/* The detail carries the help link as markdown, so it is rendered, not printed. */}
+                    {/* The detail carries the help link as markdown, so it is rendered, not printed. A budget stop's has no
+                        link, and its dollar amounts would read as math. */}
                     <div className="text-[0.75rem] text-text-tertiary wrap-anywhere">
-                      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-                        {errorMessage}
-                      </ReactMarkdown>
+                      {displayMsg.errorKind === "budget" ? (
+                        <p>{errorMessage}</p>
+                      ) : (
+                        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+                          {errorMessage}
+                        </ReactMarkdown>
+                      )}
                     </div>
                   </>
                 ) : (

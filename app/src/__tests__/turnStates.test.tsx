@@ -6,6 +6,8 @@ import { defaultSettings } from "../app/settings";
 import { shownMessage, switchAt } from "../agent/turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { translations } from "../translations";
+import { translate } from "../i18n";
+import budgetGuard from "../../../shared/fixtures/agentstate/budgetGuard.json";
 import type { Message, SearchStep } from "../types";
 
 afterEach(cleanup);
@@ -47,6 +49,26 @@ function renderTurn(
   render(<AssistantTurn {...props} />);
   return props;
 }
+
+/** The failed reply's two lines both runtimes write for a budget stop, in each language. */
+const budgetFailures = (budgetGuard.cases as { input: Record<string, unknown>; expected: { headline: string; sentence: string } }[]).filter(
+  (fixture) => fixture.input.op === "budgetFailure",
+);
+
+describe("a reply the budget stopped", () => {
+  it.each(budgetFailures.map((fixture) => [fixture.input.language as string, fixture.expected] as const))(
+    "shows its two lines in %s as written, amounts and all",
+    (language, lines) => {
+      renderTurn(baseMessage({ failed: true, errorKind: "budget", error: lines.sentence, content: "" }), {
+        t: (key) => translate(language, key),
+      });
+      expect(screen.getByText(lines.headline)).toBeTruthy();
+      const detail = screen.getByText(lines.headline).nextElementSibling;
+      expect(detail?.textContent).toBe(lines.sentence);
+      expect(screen.getByRole("button", { name: translate(language, "budgetContinue") })).toBeTruthy();
+    },
+  );
+});
 
 describe("failed replies", () => {
   it("shows a friendly line per error kind with the raw error muted", () => {
