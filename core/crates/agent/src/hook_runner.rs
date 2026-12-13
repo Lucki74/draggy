@@ -1,6 +1,5 @@
-//! One turn's hooks: the user's, then a trusted project file's, run in order with the first deny winning, and the chat
-//! lines each failure gives. Port of `createHookRunner` and `hookNoticeText` in `src/agent/hookRunner.ts`. Pure; the
-//! host runs each hook's process.
+//! One turn's hooks in order, the first deny winning, and the chat line each failure gives. Port of `createHookRunner`
+//! and `hookNoticeText` in `src/agent/hookRunner.ts`; the host runs each hook's process.
 
 use serde::Deserialize;
 use serde_json::Value;

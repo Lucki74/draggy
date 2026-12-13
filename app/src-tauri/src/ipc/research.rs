@@ -36,13 +36,14 @@ const RUN_UPDATED: &str = "research:run-updated";
 
 pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, SystemClock>;
 /// One live run, held by these channels and by the turn whose research group works on it. Empty once the run was
-/// let go, which counts as not live.
+/// let go; empty or settled counts as not live.
 pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, SystemClock>;
 
 fn holds_run(slot: &LiveSlot) -> bool {
     slot.lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .is_some()
+        .as_ref()
+        .is_some_and(|session| !session.run().status.is_settled())
 }
 
 /// The runs in progress, by id. Quitting drops the handles but settles nothing, so a run stays resumable.
