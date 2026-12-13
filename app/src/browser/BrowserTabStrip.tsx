@@ -73,20 +73,18 @@ export default function BrowserTabStrip({
             >
               <Icon name="globe-simple" size={12} className="flex-shrink-0 text-text-tertiary" />
               <span className="truncate">{name}</span>
-              {tabs.length > 1 && (
-                <button
-                  type="button"
-                  tabIndex={selected ? 0 : -1}
-                  aria-label={`${t("browserCloseTab")} ${name}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onClose(tab.index);
-                  }}
-                  className={`flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary focus:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
-                >
-                  <Icon name="x" size={10} />
-                </button>
-              )}
+              <button
+                type="button"
+                tabIndex={selected ? 0 : -1}
+                aria-label={`${t("browserCloseTab")} ${name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose(tab.index);
+                }}
+                className={`flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary focus:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
+              >
+                <Icon name="x" size={10} />
+              </button>
             </div>
           );
         })}
