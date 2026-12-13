@@ -845,7 +845,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             signal: controller.signal,
             wroteAnything,
             showSteps: (steps) => patch({ steps }),
-            text: host.t,
+            text: (key) => host.t(key),
             wait: (ms) => abortableDelay(ms, controller.signal),
             onRetry: (kind, attempt) => logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId),
           });
