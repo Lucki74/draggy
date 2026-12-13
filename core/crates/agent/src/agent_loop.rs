@@ -962,10 +962,14 @@ pub trait TurnHost {
     }
 }
 
+/// The window did not say where commands run: no answer in time, an answer that could not be read, or a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unanswered;
+
 /// `commandPlace`, `sandboxSettled` and `setUpSandbox` of the web loop's host. Each returns once the turn's stop fires.
 pub trait CommandPlaces {
-    /// Where commands run now. `None` while the sandbox's state is not known yet.
-    fn place(&mut self) -> Option<CommandSandbox>;
+    /// Where commands run now. `Ok(None)` while the sandbox's state is not known yet.
+    fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered>;
     /// Returns once a sandbox setup that is running has ended.
     fn settled(&mut self);
     /// Sets the sandbox up, as the user chose on an approval card, and returns once that has ended.
@@ -3285,10 +3289,10 @@ impl<'a> Turn<'a> {
     }
 
     /// Where commands run now: the host's answer before each command, else the place the turn started with.
-    fn command_place(&mut self) -> Option<CommandSandbox> {
+    fn command_place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
         match self.ports.host.command_places() {
             Some(places) => places.place(),
-            None => self.command_sandbox,
+            None => Ok(self.command_sandbox),
         }
     }
 
@@ -3296,13 +3300,13 @@ impl<'a> Turn<'a> {
     /// a command runs on this computer only after the user approves that one command.
     fn run_checked(&mut self, asked_name: &str, asked_args: &Value) -> String {
         let command = asked_name == RUN_COMMAND || asked_name == REQUEST_OUTSIDE_SANDBOX;
-        let mut place = if command {
+        let mut read = if command {
             self.command_place()
         } else {
-            self.command_sandbox
+            Ok(self.command_sandbox)
         };
         if command
-            && place == Some(CommandSandbox::SettingUp)
+            && read == Ok(Some(CommandSandbox::SettingUp))
             && self.ports.host.command_places().is_some()
         {
             let id = self.next_id();
@@ -3321,8 +3325,20 @@ impl<'a> Turn<'a> {
             if self.ports.cancel.is_aborted() {
                 return CANCELLED_RESULT.to_string();
             }
-            place = self.command_place();
+            read = self.command_place();
         }
+        if command && self.ports.cancel.is_aborted() {
+            return CANCELLED_RESULT.to_string();
+        }
+        // Without an answer a command never runs on this computer on a guess: only a turn that began with the
+        // sandbox keeps it, and any other is asked about one command at a time, or refused with nobody to ask.
+        let guessed = read.is_err() && self.command_sandbox != Some(CommandSandbox::Vm);
+        if guessed && !self.ports.host.can_ask() {
+            return format!(
+                "TOOL RESULT ({asked_name}): The app did not say where commands run, so the command was not run."
+            );
+        }
+        let place = read.unwrap_or(self.command_sandbox);
         if command && place.is_none() && cfg!(target_os = "macos") {
             return "TOOL RESULT (run_command): Commands cannot run here.".to_string();
         }
@@ -3341,7 +3357,8 @@ impl<'a> Turn<'a> {
             None
         };
         // A direct request to leave a sandbox that is not ready gets the same per-command card.
-        let host_fallback = host_place.is_some()
+        let host_fallback = guessed
+            || host_place.is_some()
             || (self.mode != PermissionMode::Auto
                 && asked_name == REQUEST_OUTSIDE_SANDBOX
                 && place != Some(CommandSandbox::Vm));
@@ -3574,9 +3591,9 @@ impl<'a> Turn<'a> {
             }
             let ready = match self.ports.host.command_places() {
                 Some(places) => places.place(),
-                None => call.place,
+                None => Ok(call.place),
             };
-            if ready != Some(CommandSandbox::Vm) {
+            if ready != Ok(Some(CommandSandbox::Vm)) {
                 return self.run_checked(call.asked_name, call.asked_args);
             }
             return self.execute(RUN_COMMAND, call.asked_args);
@@ -3598,9 +3615,9 @@ impl<'a> Turn<'a> {
             let now = if call.asked_name == RUN_COMMAND {
                 self.command_place()
             } else {
-                call.place
+                Ok(call.place)
             };
-            if now == Some(CommandSandbox::Vm) {
+            if now == Ok(Some(CommandSandbox::Vm)) {
                 return self.execute(RUN_COMMAND, call.asked_args);
             }
         }

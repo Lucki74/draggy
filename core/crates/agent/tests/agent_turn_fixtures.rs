@@ -11,7 +11,7 @@ use draggy_agent::agent_loop::{
     DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics,
     IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports,
     RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime,
-    TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
+    TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest, Unanswered, WireMessage, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
@@ -594,6 +594,10 @@ struct HostState {
     /// Where commands run, one answer per read, then the turn's own place. `None` when the case sets no host for it.
     places: Option<VecDeque<CommandSandbox>>,
     turn_place: Option<CommandSandbox>,
+    /// The window never answers where commands run. Rust-only: the web loop reads the place itself.
+    unanswered: bool,
+    /// The user stops the turn while the window reads where commands run.
+    stop_at_place: Option<CancelSignal>,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
 }
@@ -674,10 +678,16 @@ impl TurnHost for FakeHost {
 }
 
 impl CommandPlaces for FakeHost {
-    fn place(&mut self) -> Option<CommandSandbox> {
+    fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
         let mut state = self.state.borrow_mut();
+        if let Some(stop) = &state.stop_at_place {
+            stop.abort();
+        }
+        if state.unanswered {
+            return Err(Unanswered);
+        }
         let turn = state.turn_place;
-        state.places.as_mut().and_then(VecDeque::pop_front).or(turn)
+        Ok(state.places.as_mut().and_then(VecDeque::pop_front).or(turn))
     }
 
     fn settled(&mut self) {
@@ -1254,6 +1264,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                     .collect()
             }),
             turn_place: place(&input["environment"]["commandSandbox"]),
+            unanswered: flag(input, "placesUnanswered"),
+            stop_at_place: flag(input, "stopAtPlace").then(|| cancel.clone()),
         })),
         log: log.clone(),
     };
@@ -1371,6 +1383,55 @@ fn tool_answers(actual: &Value) -> Vec<String> {
 }
 
 #[test]
+fn a_command_never_runs_on_this_computer_on_a_guess_when_the_window_does_not_answer() {
+    let unanswered = |mut input: Value| {
+        input["placesUnanswered"] = json!(true);
+        input["commandPlaces"] = json!([]);
+        drive(&input).0
+    };
+
+    // A turn that began with the sandbox keeps it.
+    let sandboxed = unanswered(command_case(
+        "a ready sandbox runs a command in Turbo without asking",
+    ));
+    assert_eq!(sandboxed["result"]["approvals"], json!([]));
+    assert_eq!(
+        sandboxed["result"]["toolRuns"],
+        json!([{"name": "run_command", "args": {"command": "npm test"}}])
+    );
+
+    // A turn on this computer asks about the command first.
+    let mut yolo = command_case("YOLO runs a command on this computer without asking");
+    yolo["approvals"] = json!(["once"]);
+    let asked = unanswered(yolo.clone());
+    assert_eq!(
+        asked["result"]["approvals"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(asked["result"]["grants"], json!([]));
+    assert_eq!(
+        asked["result"]["toolRuns"],
+        json!([{"name": "run_command", "args": {"command": "npm test"}}])
+    );
+
+    // With nobody to ask, a turn on this computer or in a place not known yet refuses it.
+    let mut unknown = command_case("a ready sandbox runs a command in Turbo without asking");
+    unknown["environment"]["commandSandbox"] = Value::Null;
+    yolo["permission"]["canAsk"] = json!(false);
+    unknown["permission"]["canAsk"] = json!(false);
+    for input in [yolo, unknown] {
+        let refused = unanswered(input);
+        assert_eq!(refused["result"]["toolRuns"], json!([]));
+        assert_eq!(
+            tool_answers(&refused),
+            vec![
+                "TOOL RESULT (run_command): The app did not say where commands run, so the command was not run."
+            ]
+        );
+    }
+}
+
+#[test]
 fn typing_into_a_task_keeps_the_earlier_behaviour() {
     let typed = |sandbox: &str, mode: &str| {
         let mut input =
@@ -1436,4 +1497,14 @@ fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
             )]
         );
     }
+}
+
+#[test]
+fn a_stop_while_the_place_is_read_starts_no_command() {
+    let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
+    input["commandPlaces"] = json!([]);
+    input["stopAtPlace"] = json!(true);
+    let actual = drive(&input).0;
+    assert_eq!(actual["result"]["toolRuns"], json!([]));
+    assert_eq!(actual["result"]["aborted"], json!(true));
 }

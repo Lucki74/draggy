@@ -378,13 +378,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             events: run.events.clone(),
             cancel: run.cancel.clone(),
             plan: None,
-            places: WindowPlaces {
-                prompts: Arc::clone(&run.prompts),
-                events: run.events.clone(),
-                run_id: run.run_id.clone(),
-                cancel: run.cancel.clone(),
-                asked: 0,
-            },
+            places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
         }),
         refs: Box::new(AppMessageRefs),
         children: Some(Children {

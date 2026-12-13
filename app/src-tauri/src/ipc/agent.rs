@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
-    TurnRequest,
+    TurnRequest, Unanswered,
 };
 use draggy_agent::commands::runs_on_host;
 use draggy_agent::compaction::CompactionState;
@@ -674,15 +674,30 @@ struct SandboxPayload {
 }
 
 async fn sandbox(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let resolved = match payload::<SandboxPayload>(args) {
-        Ok(answer) => app
-            .state::<AppState>()
-            .agent
-            .prompts()
-            .resolve_sandbox(&answer.request_id, answer.place),
-        Err(error) => return Ok(refused(error)),
-    };
-    Ok(json!({ "success": true, "resolved": resolved }))
+    Ok(resolve_sandbox(
+        app.state::<AppState>().agent.prompts(),
+        args,
+    ))
+}
+
+/// Hands the window's answer to the waiting turn. An answer that cannot be read still ends the wait, as no answer.
+fn resolve_sandbox(prompts: &PromptBroker, args: Vec<Value>) -> Value {
+    let id = args
+        .first()
+        .and_then(|answer| answer["requestId"].as_str())
+        .map(str::to_owned);
+    match payload::<SandboxPayload>(args) {
+        Ok(answer) => {
+            let resolved = prompts.resolve_sandbox(&answer.request_id, Ok(answer.place));
+            json!({ "success": true, "resolved": resolved })
+        }
+        Err(error) => {
+            if let Some(id) = id {
+                prompts.resolve_sandbox(&id, Err(Unanswered));
+            }
+            refused(error)
+        }
+    }
 }
 
 async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -695,9 +710,13 @@ async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use draggy_agent::task_manager::CancelSignal;
 
     use super::*;
+    use crate::agent::host::AppClock;
+    use crate::agent::prompts::Deadline;
     use crate::browser::chrome_install::Setup;
     use crate::browser::chrome_sandbox::Blocked;
 
@@ -1039,20 +1058,35 @@ mod tests {
 
     #[test]
     fn where_commands_run_and_the_cards_setup_reach_the_waiting_turn() {
-        let (resolved, got) = waited(
-            |broker, cancel, show| broker.sandbox("run", "x1", cancel, show),
-            |broker| {
-                let answer = payload::<SandboxPayload>(vec![
-                    json!({"requestId": "x1", "place": "notSetUp"}),
-                ])
-                .expect("a place");
-                broker.resolve_sandbox(&answer.request_id, answer.place)
-            },
-        );
+        let place = |id: &'static str| {
+            move |broker: &PromptBroker, cancel: &CancelSignal, show: &dyn Fn()| {
+                let deadline = Deadline {
+                    clock: &AppClock(Instant::now()),
+                    limit: Duration::from_secs(5),
+                };
+                broker.sandbox("run", id, cancel, deadline, show)
+            }
+        };
+        let (resolved, got) = waited(place("x1"), |broker| {
+            resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x1", "place": "notSetUp"})],
+            ) == json!({"success": true, "resolved": true})
+        });
         assert!(resolved);
-        assert_eq!(got, Some(Some(CommandSandbox::NotSetUp)));
+        assert_eq!(got, Ok(Some(CommandSandbox::NotSetUp)));
         let unread = payload::<SandboxPayload>(vec![json!({"requestId": "x2", "place": null})]);
         assert_eq!(unread.expect("no place yet").place, None);
+        // An answer the app cannot read ends the wait at once, as no answer.
+        let (ended, got) = waited(place("x3"), |broker| {
+            let refused = resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x3", "place": "elsewhere"})],
+            );
+            refused["success"] == false && broker.is_empty()
+        });
+        assert!(ended);
+        assert_eq!(got, Err(Unanswered));
 
         let (resolved, got) = waited(
             |broker, cancel, show| broker.approval("run", "a1", cancel, show),

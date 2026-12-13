@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use draggy_agent::agent_loop::ApprovalAnswer;
+use draggy_agent::agent_loop::{ApprovalAnswer, Clock, Unanswered};
 use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_research::types::ResearchPlan;
@@ -52,7 +52,13 @@ enum Answer {
     Approval(ApprovalAnswer),
     Reply(Option<UserReply>),
     Plan(Option<ResearchPlan>),
-    Place(Option<CommandSandbox>),
+    Place(Result<Option<CommandSandbox>, Unanswered>),
+}
+
+/// When a wait gives up, as `clock` reads time.
+pub struct Deadline<'a> {
+    pub clock: &'a dyn Clock,
+    pub limit: Duration,
 }
 
 struct Waiting {
@@ -78,6 +84,7 @@ impl PromptBroker {
         run_id: &str,
         id: &str,
         cancel: &CancelSignal,
+        deadline: Option<Deadline<'_>>,
         show: impl FnOnce(),
     ) -> Option<Answer> {
         let (answer, answers) = mpsc::sync_channel(1);
@@ -89,7 +96,7 @@ impl PromptBroker {
             },
         );
         show();
-        let answered = wait(&answers, cancel);
+        let answered = wait(&answers, cancel, deadline);
         self.waiting().remove(id);
         answered
     }
@@ -109,7 +116,7 @@ impl PromptBroker {
         cancel: &CancelSignal,
         show: impl FnOnce(),
     ) -> Option<ApprovalAnswer> {
-        match self.ask(run_id, id, cancel, show)? {
+        match self.ask(run_id, id, cancel, None, show)? {
             Answer::Approval(answer) => Some(answer),
             _ => None,
         }
@@ -123,7 +130,7 @@ impl PromptBroker {
         cancel: &CancelSignal,
         show: impl FnOnce(),
     ) -> Option<UserReply> {
-        match self.ask(run_id, id, cancel, show)? {
+        match self.ask(run_id, id, cancel, None, show)? {
             Answer::Reply(reply) => reply,
             _ => None,
         }
@@ -137,28 +144,33 @@ impl PromptBroker {
         cancel: &CancelSignal,
         show: impl FnOnce(),
     ) -> Option<ResearchPlan> {
-        match self.ask(run_id, id, cancel, show)? {
+        match self.ask(run_id, id, cancel, None, show)? {
             Answer::Plan(plan) => plan,
             _ => None,
         }
     }
 
-    /// Waits for the window to say where commands run, once it has done what `show` asked of the sandbox. `None`
-    /// when the run was stopped.
+    /// Waits for the window to say where commands run, once it has done what `show` asked of the sandbox, until the
+    /// deadline. Unanswered when the run was stopped, the deadline passed or the answer could not be read.
     pub fn sandbox(
         &self,
         run_id: &str,
         id: &str,
         cancel: &CancelSignal,
+        deadline: Deadline<'_>,
         show: impl FnOnce(),
-    ) -> Option<Option<CommandSandbox>> {
-        match self.ask(run_id, id, cancel, show)? {
-            Answer::Place(place) => Some(place),
-            _ => None,
+    ) -> Result<Option<CommandSandbox>, Unanswered> {
+        match self.ask(run_id, id, cancel, Some(deadline), show) {
+            Some(Answer::Place(place)) => place,
+            _ => Err(Unanswered),
         }
     }
 
-    pub fn resolve_sandbox(&self, id: &str, place: Option<CommandSandbox>) -> bool {
+    pub fn resolve_sandbox(
+        &self,
+        id: &str,
+        place: Result<Option<CommandSandbox>, Unanswered>,
+    ) -> bool {
         self.resolve(id, Answer::Place(place))
     }
 
@@ -185,8 +197,18 @@ impl PromptBroker {
     }
 }
 
-fn wait(answers: &Receiver<Answer>, cancel: &CancelSignal) -> Option<Answer> {
+fn wait(
+    answers: &Receiver<Answer>,
+    cancel: &CancelSignal,
+    deadline: Option<Deadline<'_>>,
+) -> Option<Answer> {
+    let start = deadline.as_ref().map(|deadline| deadline.clock.now_ms());
     while !cancel.is_aborted() {
+        if let (Some(deadline), Some(start)) = (&deadline, start)
+            && deadline.clock.now_ms() - start >= deadline.limit.as_secs_f64() * 1000.0
+        {
+            return None;
+        }
         match answers.recv_timeout(PROMPT_POLL) {
             Ok(answer) => return Some(answer),
             Err(RecvTimeoutError::Timeout) => {}
@@ -315,6 +337,35 @@ mod tests {
         );
         assert_eq!(stopped, None);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Each read is an hour after the last.
+    struct Hours(std::cell::Cell<f64>);
+
+    impl Clock for Hours {
+        fn now_ms(&self) -> f64 {
+            self.0.set(self.0.get() + 3_600_000.0);
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn a_place_the_window_never_sends_ends_the_wait_at_its_limit() {
+        let broker = Arc::new(PromptBroker::default());
+        let (done, finished) = mpsc::sync_channel(1);
+        let waiting = Arc::clone(&broker);
+        std::thread::spawn(move || {
+            let deadline = Deadline {
+                clock: &Hours(std::cell::Cell::new(0.0)),
+                limit: Duration::from_secs(60),
+            };
+            let place = waiting.sandbox("run", "x1", &CancelSignal::new(), deadline, || {});
+            done.send(place).expect("finished");
+        });
+        // A guard so a wait that never ends fails here instead of hanging the suite.
+        let place = finished.recv_timeout(Duration::from_secs(10));
+        assert_eq!(place, Ok(Err(Unanswered)));
+        assert!(broker.is_empty());
     }
 
     #[test]

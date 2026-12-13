@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
-    MessageRefs, PlanItem, TurnHost,
+    MessageRefs, PlanItem, TurnHost, Unanswered,
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::CommandSandbox;
@@ -17,8 +17,9 @@ use draggy_agent_tools::skills::FsSkillSource;
 use draggy_agent_tools::{EnglishText, TextLookup};
 use sha2::{Digest, Sha256};
 
+use super::RunContext;
 use super::events::{EventBody, EventEmitter, SandboxAsk};
-use super::prompts::PromptBroker;
+use super::prompts::{Deadline, PromptBroker};
 
 /// The user's language: the words the window sent, English for the rest.
 #[derive(Debug, Clone, Default)]
@@ -46,43 +47,72 @@ pub struct AppTurnHost {
     pub places: WindowPlaces,
 }
 
+/// How long the window has to say where commands run: it reads that from what it already holds.
+const PLACE_LIMIT: Duration = Duration::from_secs(10);
+/// How long a sandbox setup the turn waits on or starts may take before the turn reads the place again.
+const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 /// The window's `commandPlace`, `sandboxSettled` and `setUpSandbox`, which own the sandbox's state and its setup.
 pub struct WindowPlaces {
-    pub prompts: Arc<PromptBroker>,
-    pub events: EventEmitter,
+    prompts: Arc<PromptBroker>,
+    events: EventEmitter,
     /// The run whose stop ends a wait.
-    pub run_id: String,
-    pub cancel: CancelSignal,
-    pub asked: u64,
+    run_id: String,
+    /// Starts every request id, so a child's never matches its parent's.
+    prefix: String,
+    cancel: CancelSignal,
+    clock: Box<dyn Clock + Send>,
+    asked: u64,
 }
 
 impl WindowPlaces {
-    fn ask(&mut self, ask: SandboxAsk) -> Option<CommandSandbox> {
+    /// The places for a turn of `run` whose step ids start with `prefix`, stopped by `cancel`.
+    pub fn new(run: &RunContext, prefix: &str, cancel: CancelSignal) -> Self {
+        Self {
+            prompts: Arc::clone(&run.prompts),
+            events: run.events.clone(),
+            run_id: run.run_id.clone(),
+            prefix: prefix.to_owned(),
+            cancel,
+            clock: Box::new(AppClock(Instant::now())),
+            asked: 0,
+        }
+    }
+
+    fn ask(&mut self, ask: SandboxAsk) -> Result<Option<CommandSandbox>, Unanswered> {
         self.asked += 1;
-        let id = format!("{}-sandbox-{}", self.events.run_id, self.asked);
+        let id = format!("{}-sandbox-{}", self.prefix, self.asked);
+        let limit = match ask {
+            SandboxAsk::Place => PLACE_LIMIT,
+            SandboxAsk::Settled | SandboxAsk::SetUp => SETUP_LIMIT,
+        };
+        let deadline = Deadline {
+            clock: self.clock.as_ref(),
+            limit,
+        };
         let events = &self.events;
         self.prompts
-            .sandbox(&self.run_id, &id, &self.cancel, || {
+            .sandbox(&self.run_id, &id, &self.cancel, deadline, || {
                 events.emit(EventBody::Sandbox {
                     id: id.clone(),
                     ask,
                 });
             })
-            .flatten()
     }
 }
 
 impl CommandPlaces for WindowPlaces {
-    fn place(&mut self) -> Option<CommandSandbox> {
+    fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
         self.ask(SandboxAsk::Place)
     }
 
+    // The loop reads the place again afterwards, so an unanswered wait needs nothing more here.
     fn settled(&mut self) {
-        self.ask(SandboxAsk::Settled);
+        let _ = self.ask(SandboxAsk::Settled);
     }
 
     fn set_up(&mut self) {
-        self.ask(SandboxAsk::SetUp);
+        let _ = self.ask(SandboxAsk::SetUp);
     }
 }
 
@@ -194,7 +224,53 @@ impl IdSource for AppIdSource {
 mod tests {
     use draggy_agent::task_manager::Attachment;
 
+    use super::super::events::{AgentEvent, KeptEvents};
     use super::*;
+
+    /// Each read is an hour after the last, so every wait ends at once.
+    struct Hours(std::cell::Cell<f64>);
+
+    impl Clock for Hours {
+        fn now_ms(&self) -> f64 {
+            self.0.set(self.0.get() + 3_600_000.0);
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn a_child_asks_where_commands_run_under_ids_its_parent_never_uses() {
+        let sink = Arc::new(KeptEvents::default());
+        let run = RunContext {
+            run_id: "run-1".to_owned(),
+            chat_id: "chat-1".to_owned(),
+            cancel: CancelSignal::new(),
+            prompts: Arc::default(),
+            events: EventEmitter {
+                run_id: "run-1".to_owned(),
+                chat_id: "chat-1".to_owned(),
+                sink: Arc::clone(&sink) as Arc<dyn super::super::events::EventSink>,
+            },
+            windows: Arc::default(),
+            browser_used: Arc::default(),
+        };
+        let places = |prefix: &str| {
+            let mut places = WindowPlaces::new(&run, prefix, run.cancel.clone());
+            places.clock = Box::new(Hours(std::cell::Cell::new(0.0)));
+            places
+        };
+        let (mut parent, mut child) = (places("run-1"), places("run-1-sub-s3"));
+        assert_eq!(parent.place(), Err(Unanswered));
+        assert_eq!(child.place(), Err(Unanswered));
+        let ids: Vec<String> = sink
+            .taken()
+            .into_iter()
+            .map(|event: AgentEvent| match event.body {
+                EventBody::Sandbox { id, .. } => id,
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(ids, ["run-1-sandbox-1", "run-1-sub-s3-sandbox-1"]);
+    }
 
     #[test]
     fn a_reference_hashes_as_the_renderer_does() {

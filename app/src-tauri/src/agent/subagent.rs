@@ -433,13 +433,7 @@ impl ChildThread {
                 cancel: spec.cancel.clone(),
                 subagents: Arc::clone(&self.subagents),
                 step_id: spec.step_id.clone(),
-                places: WindowPlaces {
-                    prompts: Arc::clone(&self.run.prompts),
-                    events: self.run.events.clone(),
-                    run_id: self.run.run_id.clone(),
-                    cancel: spec.cancel.clone(),
-                    asked: 0,
-                },
+                places: WindowPlaces::new(&self.run, &self.id_prefix, spec.cancel.clone()),
             },
             ids: AppIdSource {
                 prefix: self.id_prefix.clone(),
