@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use draggy_storage::onboarding::{self, PlanInput, Reading, Readings, Record};
 use draggy_storage::{
     Chat, ChatMetaPatch, CheckpointInput, MetricInput, Storage, StorageError, StoredQueueItem,
-    Workspace,
+    TurnStateSave, Workspace,
 };
 use draggy_testkit::{cases, files, fixtures_root};
 use rusqlite::{Connection, OpenFlags};
@@ -444,6 +444,27 @@ fn storage_call(storage: &Storage, call: &str, args: &[Value]) -> Result<Value, 
             storage
                 .patch_chat_meta(&string_arg(args, 0), &patch)
                 .map(|updated| json!({"success": true, "updated": updated}))
+        }
+        "saveTurnState" => {
+            // The chat's id, time, flags, notes and messages read as a chat; a missing plan keeps the stored one.
+            let Ok(chat) = arg::<Chat>(args, 0) else {
+                return Ok(threw());
+            };
+            let plan = args
+                .first()
+                .and_then(|state| state.get("plan"))
+                .map(|plan| (!plan.is_null()).then(|| plan.clone()));
+            let update = TurnStateSave {
+                chat_id: chat.id.unwrap_or_default(),
+                updated_at: chat.updated_at,
+                is_out_of_context: chat.is_out_of_context,
+                compaction: chat.compaction,
+                plan,
+                messages: chat.messages.unwrap_or_default(),
+            };
+            storage
+                .save_turn_state(&update)
+                .map(|saved| json!({"success": true, "saved": saved}))
         }
         "saveQueue" => {
             let items: Vec<StoredQueueItem> = arg(args, 1)?;
