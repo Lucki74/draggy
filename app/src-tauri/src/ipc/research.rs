@@ -625,8 +625,12 @@ fn record_from_json(run: &Value) -> RunSave {
     }
 }
 
+/// The project a list is limited to. A window that names none sends null, which limits nothing.
 fn workspace_arg(args: &[Value]) -> Option<String> {
-    Some(js_string(args.first())).filter(|workspace| !workspace.is_empty())
+    args.first()
+        .and_then(Value::as_str)
+        .filter(|workspace| !workspace.is_empty())
+        .map(str::to_owned)
 }
 
 async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1320,6 +1324,27 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(|session| session.run().status)
+    }
+
+    #[test]
+    fn a_window_that_names_no_project_is_offered_every_interrupted_run() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        drop(turn_run(&storage, "run-left"));
+        // After a restart nothing is live; the banner and the library call with no project, which arrives as null.
+        let sessions = Sessions::default();
+        for args in [vec![Value::Null], Vec::new()] {
+            let workspace = workspace_arg(&args);
+            let offered =
+                resumable_runs(&sessions, &storage, workspace.as_deref()).expect("resumable");
+            assert_eq!(offered.len(), 1, "{args:?}");
+            assert_eq!(offered[0]["id"], "run-left");
+            let listed = storage
+                .list_research_runs(workspace.as_deref(), LIST_LIMIT)
+                .expect("list");
+            assert_eq!(listed.len(), 1, "{args:?}");
+        }
+        assert_eq!(workspace_arg(&[json!("ws-1")]).as_deref(), Some("ws-1"));
     }
 
     #[test]
