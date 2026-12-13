@@ -32,8 +32,8 @@ use crate::permissions::{
     add_grant, decide, denied_by_user, grants_for, paths_from_args, refusal_for, target_from_args,
 };
 use crate::prompts::{
-    ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
-    PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
+    CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
+    PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
     describe_skills, describe_tools_for_prompt, render_memory,
 };
 use crate::repetition::detect_repetition;
@@ -94,6 +94,8 @@ pub enum ApprovalAnswer {
     Task,
     Workspace,
     No,
+    /// The card's setup button: set the sandbox up and run the command in it.
+    Sandbox,
 }
 
 impl ApprovalAnswer {
@@ -103,6 +105,7 @@ impl ApprovalAnswer {
             Self::Task => "task",
             Self::Workspace => "workspace",
             Self::No => "no",
+            Self::Sandbox => "sandbox",
         }
     }
 }
@@ -952,6 +955,20 @@ pub trait TurnHost {
     fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
         Vec::new()
     }
+    /// The sandbox as the app sees it, read before each command. Without it a turn keeps the place it started with.
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        None
+    }
+}
+
+/// `commandPlace`, `sandboxSettled` and `setUpSandbox` of the web loop's host. Each returns once the turn's stop fires.
+pub trait CommandPlaces {
+    /// Where commands run now. `None` while the sandbox's state is not known yet.
+    fn place(&mut self) -> Option<CommandSandbox>;
+    /// Returns once a sandbox setup that is running has ended.
+    fn settled(&mut self);
+    /// Sets the sandbox up, as the user chose on an approval card, and returns once that has ended.
+    fn set_up(&mut self);
 }
 
 /// A call waiting for an answer.

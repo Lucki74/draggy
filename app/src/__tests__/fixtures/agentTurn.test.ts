@@ -142,7 +142,17 @@ function stepShape(step: SearchStep): Json {
     content: step.content,
     isComplete: step.isComplete,
     ...(step.answer ? { answer: step.answer } : {}),
-    ...(step.approval ? { approval: { tool: step.approval.tool, target: step.approval.target, reason: step.approval.reason } } : {}),
+    ...(step.approval
+      ? {
+          approval: {
+            tool: step.approval.tool,
+            target: step.approval.target,
+            reason: step.approval.reason,
+            ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
+            ...(step.approval.rerouted ? { rerouted: true } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -180,6 +190,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const passes = (input.passes ?? []) as FixturePass[];
   const repairs = [...((input.repairs ?? []) as string[])];
   const answers = [...((input.approvals ?? []) as string[])];
+  // Where commands run, read before each command: one answer each, then the turn's own place.
+  const places = input.commandPlaces ? [...(input.commandPlaces as string[])] : undefined;
   const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
   const controller = new AbortController();
 
@@ -289,6 +301,13 @@ export async function driveTurn(input: Json): Promise<Json> {
       grants.push(shape);
       events.push({ type: "grant", ...shape });
     },
+    ...(places
+      ? {
+          commandPlace: async () => (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never,
+          sandboxSettled: async () => void events.push({ type: "sandboxSettled" }),
+          setUpSandbox: async () => void events.push({ type: "sandboxSetUp" }),
+        }
+      : {}),
     ...(permission?.canAsk === false
       ? {}
       : {

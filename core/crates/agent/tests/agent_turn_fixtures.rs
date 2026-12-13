@@ -7,16 +7,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
-    AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
-    Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics, IdSource,
-    MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports, RepairRequest,
-    StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent,
-    TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
+    AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, CommandPlaces,
+    DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics,
+    IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports,
+    RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime,
+    TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
 use draggy_agent::prompts::{
-    PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
+    CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
@@ -591,6 +591,9 @@ impl FakeTools {
 struct HostState {
     can_ask: bool,
     answers: VecDeque<ApprovalAnswer>,
+    /// Where commands run, one answer per read, then the turn's own place. `None` when the case sets no host for it.
+    places: Option<VecDeque<CommandSandbox>>,
+    turn_place: Option<CommandSandbox>,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
 }
@@ -660,6 +663,36 @@ impl TurnHost for FakeHost {
     }
 
     fn on_plan(&mut self, _items: &[PlanItem]) {}
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        if self.state.borrow().places.is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+impl CommandPlaces for FakeHost {
+    fn place(&mut self) -> Option<CommandSandbox> {
+        let mut state = self.state.borrow_mut();
+        let turn = state.turn_place;
+        state.places.as_mut().and_then(VecDeque::pop_front).or(turn)
+    }
+
+    fn settled(&mut self) {
+        self.log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "sandboxSettled"}));
+    }
+
+    fn set_up(&mut self) {
+        self.log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "sandboxSetUp"}));
+    }
 }
 
 struct FakeObserver {
@@ -753,6 +786,10 @@ impl TurnHost for ChildHost {
 
     fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
         self.parent.pass_budget(model, spent)
+    }
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        self.parent.command_places()
     }
 }
 
@@ -932,6 +969,11 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
+        for field in ["sandbox", "rerouted"] {
+            if !approval[field].is_null() {
+                shape["approval"][field] = approval[field].clone();
+            }
+        }
     }
     if let Some(state) = step.subagent() {
         let mut card = json!({
@@ -964,6 +1006,10 @@ fn annotations_of(value: &Value) -> ToolAnnotations {
         outside_sandbox: flag(value, "outsideSandbox"),
         server_hints: flag(value, "serverHints"),
     }
+}
+
+fn place(value: &Value) -> Option<CommandSandbox> {
+    serde_json::from_value(value.clone()).ok()
 }
 
 fn web_mode(name: &str) -> WebMode {
@@ -1063,6 +1109,7 @@ fn turn_request(input: &Value) -> TurnRequest {
             code_execution: flag(environment, "codeExecution"),
             library_ready: flag(environment, "libraryReady"),
             has_skills: flag(environment, "hasSkills"),
+            command_sandbox: place(&environment["commandSandbox"]),
             ..PromptEnvironment::default()
         },
         tools: tools
@@ -1191,6 +1238,13 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                 .collect(),
             check_budget: budget("checkBudget"),
             pass_budget: budget("passBudget"),
+            places: input["commandPlaces"].as_array().map(|places| {
+                places
+                    .iter()
+                    .map(|value| place(value).expect("a place"))
+                    .collect()
+            }),
+            turn_place: place(&input["environment"]["commandSandbox"]),
         })),
         log: log.clone(),
     };

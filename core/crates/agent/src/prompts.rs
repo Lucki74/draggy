@@ -284,7 +284,8 @@ pub enum BrowserAbsence {
 
 /// `CommandSandbox`: the sandbox VM; a setup the commands wait for; this computer after a yes for each command because
 /// the sandbox is not set up, failed or cannot start; this computer without asking; or a Mac, which has no sandbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum CommandSandbox {
     Vm,
     SettingUp,

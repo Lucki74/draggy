@@ -1,0 +1,3525 @@
+{
+  "area": "agentturn",
+  "description": "Where a command runs and what it asks, for each state of the sandbox and each permission mode",
+  "cases": [
+    {
+      "name": "a ready sandbox runs a command in Turbo without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a ready sandbox asks in Ask mode and offers Always for the command",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "run_command",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "run_command",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "run_command",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a ready sandbox lets a direct request to leave it ask with grants",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "request_outside_sandbox",
+                "arguments": {
+                  "command": "npm install",
+                  "reason": "needs the network"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "request_outside_sandbox",
+                    "arguments": {
+                      "command": "npm install",
+                      "reason": "needs the network"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "request_outside_sandbox"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm install",
+                "reason": "This runs a command on the user's computer, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm install",
+                "reason": "needs the network"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm install",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm install",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm install",
+              "reason": "needs the network"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a chat without a project and no sandbox set up asks to run once on this computer",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": false,
+          "canRunCommands": false,
+          "chatFolder": true,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "echo approved-ok"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "echo approved-ok"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "echo approved-ok",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "echo approved-ok",
+                "reason": "The sandbox VM is not available on this computer."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "echo approved-ok",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "echo approved-ok",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "echo approved-ok",
+              "reason": "The sandbox VM is not available on this computer."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a project whose sandbox failed asks before every command even in Turbo",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "failed"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once",
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              },
+              {
+                "id": "call_1",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  },
+                  {
+                    "id": "call_1",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_1",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "failed",
+                "rerouted": true
+              }
+            },
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "failed",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm test",
+                "reason": "The sandbox VM is not available on this computer."
+              }
+            },
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm test",
+                "reason": "The sandbox VM is not available on this computer."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            },
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm test",
+              "reason": "The sandbox VM is not available on this computer."
+            }
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm test",
+              "reason": "The sandbox VM is not available on this computer."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval",
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unavailable sandbox asks even for a read-only command",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "unavailable"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "acceptEdits",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "ls"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "ls"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "ls",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "unavailable",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "ls",
+                "reason": "The sandbox VM is not available on this computer."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "ls",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "ls",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "ls",
+              "reason": "The sandbox VM is not available on this computer."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a no to a command without a sandbox is fed back",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "plan mode refuses a command without a sandbox",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "unavailable"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "plan",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Not allowed. This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "an Intel Mac asks for each command and runs it on this computer",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "mac"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "run_command",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "mac",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "run_command",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "run_command",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "YOLO runs a command on this computer without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a command waits for a sandbox being set up then runs in it",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "settingUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "settingUp",
+          "vm"
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_command": 1
+          },
+          "steps": [
+            {
+              "type": "command",
+              "content": "sandboxWaiting `npm test`",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "sandboxSettled"
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "command"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "the card's setup button runs the command in the sandbox once it is ready",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "sandbox"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "notSetUp",
+          "vm"
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "sandbox",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "sandboxSetUp"
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a setup that leaves no sandbox asks again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "sandbox",
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "notSetUp",
+          "failed",
+          "failed",
+          "failed"
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "sandbox",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            },
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "failed",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm test",
+                "reason": "The sandbox VM is not available on this computer."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            },
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "sandboxSetUp"
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm test",
+              "reason": "The sandbox VM is not available on this computer."
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval",
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sandbox that became ready while the card waited takes the command",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "notSetUp",
+          "vm"
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a y typed into a task needs no answer and other text is asked about",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "task_input",
+            "description": "Type into a background task.",
+            "usage": "{\"task_id\": \"t2\", \"text\": \"y\"} -> answers the prompt",
+            "parameters": {
+              "task_id": {
+                "type": "string",
+                "description": "The task."
+              },
+              "text": {
+                "type": "string",
+                "description": "What to type."
+              }
+            },
+            "required": [
+              "task_id"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (task_input): Sent.",
+              "TOOL RESULT (task_input): Sent."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "task_input",
+                "arguments": {
+                  "task_id": "t1",
+                  "text": "y"
+                }
+              },
+              {
+                "id": "call_1",
+                "name": "task_input",
+                "arguments": {
+                  "task_id": "t1",
+                  "text": "rm -rf build"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "task_input"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "task_input"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "task_input",
+                    "arguments": {
+                      "task_id": "t1",
+                      "text": "y"
+                    }
+                  },
+                  {
+                    "id": "call_1",
+                    "name": "task_input",
+                    "arguments": {
+                      "task_id": "t1",
+                      "text": "rm -rf build"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (task_input): Sent.",
+                "toolCallId": "call_0",
+                "toolName": "task_input"
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (task_input): Sent.",
+                "toolCallId": "call_1",
+                "toolName": "task_input"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "task_input": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "task_input",
+                "target": "rm -rf build",
+                "reason": "This runs a command on the user's computer, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "task_input",
+              "args": {
+                "task_id": "t1",
+                "text": "y"
+              }
+            },
+            {
+              "name": "task_input",
+              "args": {
+                "task_id": "t1",
+                "text": "rm -rf build"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "task_input",
+              "target": "rm -rf build",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "task_input",
+            "args": {
+              "task_id": "t1",
+              "text": "y"
+            }
+          },
+          {
+            "type": "approval",
+            "tool": "task_input",
+            "target": "rm -rf build",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "task_input",
+            "args": {
+              "task_id": "t1",
+              "text": "rm -rf build"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    }
+  ]
+}
