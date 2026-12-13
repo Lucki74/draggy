@@ -1667,3 +1667,66 @@ fn a_turn_that_cannot_run_commands_never_runs_a_request_to_leave_the_sandbox() {
         }
     }
 }
+
+/// A child's command without a sandbox is asked about on the card the child shows, runs on this computer after a yes,
+/// and leaves no grant, whatever the answer, as the web loop's child does.
+#[test]
+fn a_childs_command_without_a_sandbox_runs_here_after_a_yes_and_leaves_no_grant() {
+    let mut input = draggy_testkit::cases(AREA, "subagent.json")
+        .into_iter()
+        .find(|case| {
+            case["name"] == "a grant given inside a child stays there and the parent asks again"
+        })
+        .expect("the child grant case")["input"]
+        .clone();
+    let commands = command_case(
+        "a chat without a project and no sandbox set up asks to run once on this computer",
+    );
+    let mut tools: Vec<Value> = commands["tools"].as_array().cloned().unwrap_or_default();
+    for tool in &mut tools {
+        tool["group"] = json!("shell");
+    }
+    tools.push(
+        input["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|tool| tool["name"] == "run_subagent"))
+            .cloned()
+            .expect("run_subagent"),
+    );
+    input["tools"] = json!(tools);
+    input["environment"] = json!({"hasFolder": true, "canRunCommands": true, "chatFolder": false, "commandSandbox": "notSetUp"});
+    input["commandPlaces"] = json!([]);
+    input["passes"] = json!([
+        {"toolCalls": [{"id": "call_0", "name": "run_subagent", "arguments": {"task": "Run the check", "tools": "shell", "allow_edits": true}}]},
+        {"toolCalls": [{"id": "c_0", "name": "run_command", "arguments": {"command": "echo approved-ok"}}]},
+        {"content": ["Ran it."]},
+        {"content": ["Done."]}
+    ]);
+    input["subagent"] = json!({"openGroups": ["files", "shell"]});
+    input["approvals"] = json!(["once", "workspace"]);
+    let actual = drive(&input).0;
+    let result = &actual["result"];
+    // The command ran in the child: the parent shows the child's card and no command of its own.
+    let kinds: Vec<&str> = result["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .filter_map(|step| step["type"].as_str())
+        .collect();
+    assert_eq!(kinds, ["approval", "subagent"]);
+    let asked: Vec<Value> = result["approvals"]
+        .as_array()
+        .expect("approvals")
+        .iter()
+        .map(|approval| approval["tool"].clone())
+        .collect();
+    assert_eq!(
+        asked,
+        [json!("run_subagent"), json!("request_outside_sandbox")]
+    );
+    assert_eq!(
+        result["toolRuns"],
+        json!([{"name": "request_outside_sandbox", "args": {"command": "echo approved-ok", "reason": "The sandbox VM is not available on this computer."}}])
+    );
+    assert_eq!(result["grants"], json!([]));
+}
