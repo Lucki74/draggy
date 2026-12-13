@@ -138,6 +138,7 @@ struct TestLaunch {
     root: PathBuf,
     /// Gives the turn a `run_command` that only counts its runs.
     commands: Option<Arc<AtomicUsize>>,
+    money: Arc<budget::TestMoney>,
     /// Gives the turn the app's file tools over this data folder, in the chat's own folder.
     files: Option<PathBuf>,
 }
@@ -170,11 +171,13 @@ impl Launch for TestLaunch {
         start: TurnStart,
     ) -> Result<(TurnRequest, BuildParts), String> {
         let mut request = turn_request(&self.root, PermissionMode::Auto);
+        request.subagent.settings.tier_models.weak = self.money.weak.clone();
         request.messages = start.messages;
         request.is_continuation = start.is_continuation;
         request.seed = start.seed;
         let inner = build(&self.gateway, &self.root, false);
         let steering = start.steering;
+        let spend = start.spend;
         let commands = self.commands.clone();
         let files = self.files.clone();
         let parts: BuildParts = Box::new(move |run| {
@@ -212,10 +215,18 @@ impl Launch for TestLaunch {
                 plan: None,
                 steering: Some(steering),
                 places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+                spend: Some(Arc::clone(&spend)),
             });
+            if let Some(children) = parts.children.as_mut() {
+                children.spend = Some(Arc::clone(&spend));
+            }
             parts
         });
         Ok((request, parts))
+    }
+
+    fn prices(&self) -> Arc<dyn super::super::spend::Prices> {
+        Arc::clone(&self.money) as _
     }
 }
 
@@ -274,6 +285,16 @@ impl Harness {
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
     ) -> Self {
+        Self::assemble_with(answers, ask, commands, files, Arc::default())
+    }
+
+    fn assemble_with(
+        answers: Vec<Answer>,
+        ask: Option<Duration>,
+        commands: Option<Arc<AtomicUsize>>,
+        files: bool,
+        money: Arc<budget::TestMoney>,
+    ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
         let kept = Arc::new(Kept::default());
@@ -292,6 +313,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: folder.path().to_path_buf(),
             commands,
+            money,
             files: files.then(|| folder.path().join("data")),
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
@@ -322,6 +344,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: root.to_path_buf(),
             commands: None,
+            money: Arc::default(),
             files: None,
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
@@ -770,22 +793,6 @@ fn a_window_that_does_not_answer_fails_the_turn_with_a_message() {
 }
 
 #[test]
-fn a_refused_setup_fails_the_turn_with_the_budget_words() {
-    let harness = Harness::new(Vec::new());
-    harness
-        .window
-        .setups
-        .lock()
-        .unwrap()
-        .push_back(Ok(json!({ "refused": "The monthly budget is spent." })));
-    harness.send("Hello");
-    harness.ended(1);
-    let reply = harness.reply();
-    assert_eq!(reply.failed, Some(true));
-    assert_eq!(reply.error.as_deref(), Some("The monthly budget is spent."));
-}
-
-#[test]
 fn an_agent_send_is_refused_with_a_notice() {
     let harness = Harness::new(Vec::new());
     harness.run(TaskCommand::Send {
@@ -933,7 +940,6 @@ fn the_window_answer_reaches_the_waiting_setup_and_a_new_window_ends_the_wait() 
         is_retry: false,
         is_continuation: false,
         resume_research_run_id: None,
-        over_budget: false,
         has_context: false,
         grow_from: None,
         measured_key: String::new(),
@@ -1226,6 +1232,17 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
             turn: replaced,
             children: Vec::new(),
             stopping: false,
+            spend: Arc::new(TurnSpend::new(
+                SpendStart {
+                    chat_id: CHAT.to_owned(),
+                    workspace_id: "ws".to_owned(),
+                    model: MODEL.to_owned(),
+                    budgets: None,
+                    overridden: false,
+                },
+                None,
+                Arc::new(budget::TestMoney::default()),
+            )),
         },
     );
     harness.turns.run_event(&AgentEvent {
@@ -1324,7 +1341,7 @@ fn a_child_on_a_local_model_holds_the_engine_until_it_gives_its_slot_back() {
 }
 
 #[test]
-fn a_price_and_a_dismissed_notice_land_on_the_chat() {
+fn a_dismissed_notice_leaves_the_chat() {
     let harness = Harness::new(Vec::new());
     let mut notice = Message {
         id: "n1".to_owned(),
@@ -1347,21 +1364,13 @@ fn a_price_and_a_dismissed_notice_land_on_the_chat() {
             ..ChatSession::default()
         }),
     });
-    harness.run(TaskCommand::ReplyCost {
-        chat_id: CHAT.to_owned(),
-        message_id: "r1".to_owned(),
-        cost: json!({ "costMicros": 12 }),
-    });
     harness.run(TaskCommand::DismissNotice {
         chat_id: CHAT.to_owned(),
         message_id: "n1".to_owned(),
     });
     let stored = harness.stored().expect("stored");
     assert_eq!(stored.messages.len(), 1);
-    assert_eq!(
-        stored.messages[0].metrics,
-        Some(json!({ "model": MODEL, "cost": { "costMicros": 12 } }))
-    );
+    assert_eq!(stored.messages[0].metrics, Some(json!({ "model": MODEL })));
 }
 
 #[test]
@@ -2213,41 +2222,6 @@ fn a_chat_with_its_own_context_says_so_in_its_setup_request() {
 }
 
 #[test]
-fn a_finished_turn_s_figures_name_the_run_its_children_name() {
-    let harness = Harness::new(vec![text_reply("Hi there.")]);
-    harness.send("Hello");
-    // The run's own last word comes after the owner hears the end, so the test waits for both.
-    harness.until("the run said it is done", |harness| {
-        harness
-            .kept
-            .agent
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|event| matches!(event.body, EventBody::Done { .. }))
-    });
-    let ran = harness
-        .kept
-        .agent
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|event| matches!(event.body, EventBody::Done { .. }))
-        .map(|event| event.run_id.clone());
-    harness.until("the figures went out", |harness| {
-        harness
-            .tasks()
-            .iter()
-            .any(|event| matches!(event, TasksEvent::Metrics { .. }))
-    });
-    let named = harness.tasks().iter().find_map(|event| match event {
-        TasksEvent::Metrics { run_id, .. } => Some(run_id.clone()),
-        _ => None,
-    });
-    assert_eq!(named.flatten(), ran);
-}
-
-#[test]
 fn a_steering_read_after_the_quit_takes_and_writes_nothing() {
     let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half")])]);
     harness.send("Hello");
@@ -2305,3 +2279,5 @@ fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
             .any(|event| matches!(event.body, EventBody::Done { .. }))
     );
 }
+
+mod budget;

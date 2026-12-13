@@ -9,6 +9,7 @@ use super::{
     AgentTurn, Attachment, ChatSession, Ended, Message, QueuedMessage, SearchStep, TaskManager,
     Turn, TurnOptions,
 };
+use crate::budget::BudgetSettings;
 use crate::permissions::PermissionMode;
 
 /// The workspace a session belongs to; one saved without any is the default one.
@@ -35,6 +36,9 @@ pub struct HostView {
     /// The window's text for the keys the manager writes into a chat. A missing key reads as itself.
     #[serde(default)]
     pub strings: BTreeMap<String, String>,
+    /// The spending limits, which the host checks; the manager never reads them.
+    #[serde(default)]
+    pub budgets: Option<BudgetSettings>,
 }
 
 impl Default for HostView {
@@ -48,6 +52,7 @@ impl Default for HostView {
             one_turn_at_a_time: false,
             fixed_context: false,
             strings: BTreeMap::new(),
+            budgets: None,
         }
     }
 }
