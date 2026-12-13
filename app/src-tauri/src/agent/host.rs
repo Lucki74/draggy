@@ -9,16 +9,19 @@ use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
     MessageRefs, PlanItem, TurnHost, Unanswered,
 };
+use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::skills::FsSkillSource;
 use draggy_agent_tools::{EnglishText, TextLookup};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::RunContext;
 use super::events::{EventBody, EventEmitter, SandboxAsk};
+use super::hooks::TurnHooks;
 use super::prompts::{Deadline, PromptBroker};
 
 /// The user's language: the words the window sent, English for the rest.
@@ -56,6 +59,8 @@ pub struct AppTurnHost {
     pub plan: Option<Vec<PlanItem>>,
     pub steering: Option<Steering>,
     pub places: WindowPlaces,
+    /// The user's and the trusted project's hooks; None runs none.
+    pub hooks: Option<TurnHooks>,
 }
 
 /// How long the window has to say where commands run: it reads that from what it already holds.
@@ -173,6 +178,26 @@ impl TurnHost for AppTurnHost {
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         Some(&mut self.places)
+    }
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        match &mut self.hooks {
+            Some(hooks) => hooks.run(event, Some(tool), Some(input), response, None),
+            None => HookDecision::Continue { context: None },
+        }
+    }
+
+    fn run_lifecycle_hook(&mut self, event: HookEvent, stop_hook_active: bool) -> HookDecision {
+        match &mut self.hooks {
+            Some(hooks) => hooks.run(event, None, None, None, Some(stop_hook_active)),
+            None => HookDecision::Continue { context: None },
+        }
     }
 }
 

@@ -12,6 +12,7 @@ use draggy_agent::agent_loop::{
 use draggy_agent::commands::runs_on_host;
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
+use draggy_agent::hook_runner::HookSet;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
@@ -29,6 +30,7 @@ use tauri::{AppHandle, Manager};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::agent::commands::{CommandPlace, Commands};
+use crate::agent::hooks::HookSetup;
 use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
@@ -74,6 +76,8 @@ pub(crate) struct TurnSetup {
     /// The probe of each subagent tier model other than `model`, by name.
     #[serde(default)]
     subagent_profiles: HashMap<String, ProfilePayload>,
+    /// The user's hooks and the trusted project's, as the window read them.
+    hooks: Option<HookSet>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -176,6 +180,19 @@ enum Mode {
     AcceptEdits,
     Turbo,
     Auto,
+}
+
+impl Mode {
+    /// The mode as a hook reads it in `permission_mode`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Turbo => "turbo",
+            Self::Auto => "auto",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -316,6 +333,12 @@ impl TurnSetup {
                 },
             },
         };
+        let hooks = self.hooks.map(|set| HookSetup {
+            set,
+            workspace_id: self.workspace_id.clone(),
+            cwd: environment.project_root.clone().unwrap_or_default(),
+            permission_mode: mode.unwrap_or(Mode::Auto).name().to_owned(),
+        });
         let request = TurnRequest {
             auto_memory: None,
             resume_research_prompt: None,
@@ -391,6 +414,7 @@ impl TurnSetup {
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,
+                hooks,
             },
         })
     }

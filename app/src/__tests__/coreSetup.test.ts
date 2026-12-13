@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { TaskHost } from "../agent/taskManager";
 import { defaultSettings } from "../app/settings";
+import type { AppSettings } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 
 /** The setup the window sends a Rust turn carries what Rust words a failure with: the person's strings and the docs'
@@ -21,12 +22,13 @@ beforeEach(() => {
 });
 afterEach(() => clearFakeDraggyApi());
 
-it("sends a Rust turn the person's strings and the error page in their language", async () => {
+/** The setup the window answers Rust's first setup request with, for a host with these settings. */
+async function setupFor(settings: Partial<AppSettings>, workspaceId = "default"): Promise<Record<string, unknown>> {
   const host: TaskHost = {
     getModel: () => "qwen3:8b",
-    getSettings: () => ({ ...defaultSettings, language: "fr" }),
+    getSettings: () => ({ ...defaultSettings, ...settings }),
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
-    getWorkspaceId: () => "default",
+    getWorkspaceId: () => workspaceId,
     getPermission: () => ({ mode: "ask" as const, grants: [] }),
     onGrant: vi.fn(),
     getSession: () => undefined,
@@ -44,8 +46,21 @@ it("sends a Rust turn the person's strings and the error page in their language"
   fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" });
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
   await vi.waitFor(() => expect(replies()).toHaveLength(1));
-  const setup = replies()[0].value as { strings: Record<string, string>; errorPage: string };
+  stop?.();
+  return replies()[0].value as Record<string, unknown>;
+}
+
+it("sends a Rust turn the person's strings and the error page in their language", async () => {
+  const setup = (await setupFor({ language: "fr" })) as { strings: Record<string, string>; errorPage: string };
   expect(setup.strings.engineErrorLink).toBe("fr:engineErrorLink");
   expect(setup.errorPage).toBe("https://docs.draggy.org/fr/error");
-  stop?.();
+});
+
+it("sends a Rust turn the user's hooks, and an untrusted project's as skipped", async () => {
+  const user = { event: "PreToolUse", matcher: "write_file", command: "./check.sh", timeout: 30, enabled: true };
+  const projectFile = { hooks: { Stop: [{ command: "./project.sh" }] } };
+  (window.draggy!.files as unknown as Record<string, unknown>).read = async (workspaceId: string, path: string) =>
+    workspaceId === "ws-1" && path === ".draggy/hooks.json" ? { success: true, text: JSON.stringify(projectFile) } : { success: false };
+  const setup = await setupFor({ hooks: [user, { ...user, command: " " }] as never, hookTrust: {} }, "ws-1");
+  expect(setup.hooks).toEqual({ user: [user], project: [], untrusted: true, unreadable: null, loadError: null });
 });

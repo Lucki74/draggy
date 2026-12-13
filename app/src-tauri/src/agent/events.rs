@@ -106,6 +106,12 @@ pub enum EventBody {
         active: bool,
         pending: Vec<String>,
     },
+    /// A quiet line for the chat, such as a hook that failed. `once_key` names a line the chat shows only once.
+    Notice {
+        notice: String,
+        content: String,
+        once_key: Option<String>,
+    },
     /// What a child on another model than the turn's spent, so it is priced and capped as that model.
     ChildMetrics {
         metrics: GenerationMetrics,

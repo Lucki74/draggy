@@ -322,7 +322,12 @@ pub(super) fn build(gateway: &Gateway, root: &Path, browser: bool) -> BuildParts
     build_with(gateway, root, browser, child_parts(gateway, root))
 }
 
-fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChild) -> BuildParts {
+pub(super) fn build_with(
+    gateway: &Gateway,
+    root: &Path,
+    browser: bool,
+    children: BuildChild,
+) -> BuildParts {
     let serve = gateway.serve();
     let root = root.to_path_buf();
     Box::new(move |run: &RunContext| {
@@ -332,7 +337,7 @@ fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChil
 }
 
 /// A child's real parts over the same gateway: plan, `ask_user` and the subagent tool too, which the host must hide.
-fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
+pub(super) fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
     let serve = gateway.serve();
     let root = root.to_path_buf();
     Arc::new(move |run: &RunContext| ChildParts {
@@ -375,6 +380,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
         skills: Box::new(NoSkills),
         tools: Box::new(registry(Some(run), root)),
         host: Box::new(AppTurnHost {
+            hooks: None,
             text: AppText::default(),
             unattended: false,
             prompts: Arc::clone(&run.prompts),
@@ -523,7 +529,7 @@ impl Harness {
 }
 
 /// The tool results the model was sent back, in order.
-fn tool_messages(body: &Value) -> Vec<String> {
+pub(super) fn tool_messages(body: &Value) -> Vec<String> {
     body["messages"]
         .as_array()
         .into_iter()
@@ -746,7 +752,7 @@ fn a_turn_that_panics_still_ends() {
 }
 
 /// A reply that starts a child on `task`, which may edit when `edits` is set.
-fn spawn_call(id: &str, task: &str, edits: bool) -> Answer {
+pub(super) fn spawn_call(id: &str, task: &str, edits: bool) -> Answer {
     call_reply(
         id,
         "run_subagent",

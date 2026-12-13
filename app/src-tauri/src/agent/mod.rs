@@ -6,6 +6,7 @@ pub mod chats;
 pub mod commands;
 pub mod engine;
 pub mod events;
+pub mod hooks;
 pub mod host;
 pub mod media;
 pub mod model;
@@ -24,6 +25,7 @@ use draggy_agent::agent_loop::{
     AgentResult, Engine, MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes,
     ToolRuntime, TurnError, TurnHost, TurnRequest,
 };
+use draggy_agent::hook_runner::HookRunner;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::SkillReader;
 use draggy_agent::subagent::SubagentHost;
@@ -33,6 +35,7 @@ use tauri::AppHandle;
 
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
+use hooks::TurnHooks;
 use host::{
     AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering,
     WindowPlaces,
@@ -89,6 +92,8 @@ pub struct HostOptions {
     pub tier_profiles: HashMap<String, ModelProfile>,
     /// Where the notes the user adds while the turn runs are read from.
     pub steering: Option<Steering>,
+    /// The turn's hooks, which only a top-level turn runs.
+    pub hooks: Option<hooks::HookSetup>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -130,6 +135,9 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 options.text.clone(),
             )),
             host: Box::new(AppTurnHost {
+                hooks: options
+                    .hooks
+                    .map(|setup| turn_hooks(&app, setup, run, options.text.clone())),
                 text: options.text,
                 unattended: options.tools.unattended,
                 prompts: Arc::clone(&run.prompts),
@@ -143,6 +151,33 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             children: Some(children),
         }
     })
+}
+
+/// The hooks of run `run`, each run in the project's folder or the chat's own.
+fn turn_hooks(
+    app: &AppHandle,
+    setup: hooks::HookSetup,
+    run: &RunContext,
+    text: AppText,
+) -> TurnHooks {
+    let app = app.clone();
+    let workspace_id = setup.workspace_id;
+    let chat_id = run.chat_id.clone();
+    let root = move || {
+        let root =
+            crate::ipc::hooks::hook_root(&app, &workspace_id, &chat_id, workspace_id.is_empty());
+        tauri::async_runtime::block_on(root)
+    };
+    TurnHooks {
+        runner: HookRunner::new(setup.set),
+        root: Box::new(root),
+        chat_id: run.chat_id.clone(),
+        cwd: setup.cwd,
+        permission_mode: setup.permission_mode,
+        cancel: run.cancel.clone(),
+        text,
+        events: run.events.clone(),
+    }
 }
 
 /// A child's parts in the app: its own gateway client, engine and tools, which stop with the child.

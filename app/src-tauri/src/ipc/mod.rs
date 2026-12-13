@@ -38,7 +38,7 @@ pub(crate) mod files;
 pub(crate) mod gguf;
 mod git;
 mod hardware;
-mod hooks;
+pub(crate) mod hooks;
 mod images;
 mod import;
 pub(crate) mod library;

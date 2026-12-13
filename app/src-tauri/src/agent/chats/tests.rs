@@ -180,6 +180,7 @@ impl Launch for TestLaunch {
                     Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
             }
             parts.host = Box::new(AppTurnHost {
+                hooks: None,
                 text: AppText::default(),
                 unattended: false,
                 prompts: Arc::clone(&run.prompts),
@@ -2188,4 +2189,64 @@ fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
             .iter()
             .any(|event| matches!(event.body, EventBody::Done { .. }))
     );
+}
+
+#[test]
+fn a_turns_hook_notices_are_stored_and_a_once_a_chat_line_shows_once() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Working")])]);
+    harness.send("Hello");
+    harness.streaming();
+    let run_id = harness.kept.agent.lock().unwrap()[0].run_id.clone();
+    let notice = |content: &str, once_key: Option<&str>| AgentEvent {
+        run_id: run_id.clone(),
+        chat_id: CHAT.to_owned(),
+        body: EventBody::Notice {
+            notice: "hook_note".to_owned(),
+            content: content.to_owned(),
+            once_key: once_key.map(str::to_owned),
+        },
+        revision: None,
+        message_id: None,
+    };
+    for _ in 0..2 {
+        harness.turns.run_event(&notice(
+            "The hook timed out.",
+            Some("PreToolUse\n\n./slow.sh\ntimedOut"),
+        ));
+        harness.turns.run_event(&notice("A hook failed.", None));
+    }
+    let notes: Vec<(String, Value)> = harness
+        .stored()
+        .expect("stored")
+        .messages
+        .iter()
+        .filter_map(|message| {
+            Some((
+                message.content.clone(),
+                message.extra.get("notice")?.clone(),
+            ))
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("The hook timed out.".to_owned(), json!("hook_note")),
+            ("A hook failed.".to_owned(), json!("hook_note")),
+            ("A hook failed.".to_owned(), json!("hook_note")),
+        ]
+    );
+    assert!(
+        !harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event.body, EventBody::Notice { .. })),
+        "the chat's state carries the notice, not a live event"
+    );
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.settled();
 }

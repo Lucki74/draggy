@@ -40,6 +40,20 @@ export async function loadProjectHooks(workspaceId: string, trustedDigest: strin
   return { digest, entries: hooks, errors, trusted: isProjectHooksTrusted(trustedDigest, digest), unreadable };
 }
 
+/** The project hooks a turn may run: the entries only when the file is the one the user trusted, and whether the chat
+ * should hear that a file with entries was skipped. */
+export async function turnProjectHooks(
+  workspaceId: string,
+  trustedDigest: string | undefined,
+): Promise<{ entries: HookEntry[]; untrusted: boolean; unreadable: string | null }> {
+  const project = await loadProjectHooks(workspaceId, trustedDigest);
+  return {
+    entries: project.trusted ? project.entries : [],
+    untrusted: !project.trusted && project.entries.length > 0,
+    unreadable: project.unreadable,
+  };
+}
+
 function parseJson(text: string): { value: unknown; error?: string } {
   try {
     return { value: JSON.parse(text) };

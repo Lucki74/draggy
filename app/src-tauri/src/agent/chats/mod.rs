@@ -128,6 +128,8 @@ struct State {
     finished: BTreeMap<String, Finished>,
     /// Set by the quit flush: nothing is written or started after it.
     closing: bool,
+    /// The notices each chat shows once, by chat and key, for as long as the app runs.
+    shown_once: BTreeSet<(String, String)>,
 }
 
 impl State {
@@ -220,6 +222,7 @@ impl ChatTurns {
                 folds: BTreeMap::new(),
                 finished: BTreeMap::new(),
                 closing: false,
+                shown_once: BTreeSet::new(),
             }),
             changed: Condvar::new(),
             storage,
@@ -1082,6 +1085,14 @@ impl ChatTurns {
         };
         let turn = live.turn.clone();
         let current = state.manager.is_latest(&turn);
+        if let EventBody::Notice {
+            notice,
+            content,
+            once_key,
+        } = &event.body
+        {
+            return self.notice(&mut state, &turn, notice, content, once_key.as_deref());
+        }
         let patch = match &event.body {
             EventBody::Patch {
                 content,
@@ -1121,6 +1132,34 @@ impl ChatTurns {
             self.changed.notify_all();
         }
         self.outbox.agent(&sent);
+    }
+
+    /// Writes a running turn's notice into its chat, which sees it whole. A line shown once per chat is marked only
+    /// once it was written, and a turn that is no longer the newest writes nothing.
+    fn notice(
+        &self,
+        state: &mut State,
+        turn: &Turn,
+        notice: &str,
+        content: &str,
+        once_key: Option<&str>,
+    ) {
+        let once = once_key.map(|key| (turn.chat_id.clone(), key.to_owned()));
+        if !state.manager.is_latest(turn)
+            || once
+                .as_ref()
+                .is_some_and(|once| state.shown_once.contains(once))
+        {
+            return;
+        }
+        let patch = TurnPatch::Notice {
+            id: crate::ipc::api_server::new_id(),
+            notice: notice.to_owned(),
+            content: content.to_owned(),
+        };
+        state.manager.patch_turn(turn, patch, now_ms());
+        state.shown_once.extend(once);
+        self.commit(state);
     }
 
     /// A child of a running turn took or gave back its slot, which can hold or free the local engine.
