@@ -575,20 +575,16 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    // The updater's hand-over skips the quit's flush, so the chats Rust drives are saved here too.
-    if let Some(core) = state.chats.get() {
-        core.turns.flush();
-    }
-    // A turn still running stops before the gateway and engines it uses go away.
-    state.agent.abort_all();
+    // The updater's hand-over skips the quit's flush, so the chats Rust drives are saved here too. A turn still
+    // running stops before the gateway and engines it uses go away; live research runs stay open to resume.
+    let core = state.chats.get().map(|core| core.turns.as_ref());
+    agent::stop_for_quit(core, &state.agent, &ipc::research::SESSIONS);
     // No engine child or open port may outlive the window.
     if let Some(gateway) = app.try_state::<chat_gateway::ChatGateway>() {
         gateway.stop();
     }
     ipc::telegram::stop();
     ipc::api_server::stop_all();
-    // Live research runs are left open in the ledger, so the next launch can resume them.
-    ipc::research::SESSIONS.detach_all();
     tauri::async_runtime::block_on(state.engines.shutdown());
     terminals::stop_all();
     tauri::async_runtime::block_on(terminals::vm::stop_all());

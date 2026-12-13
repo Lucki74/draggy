@@ -144,7 +144,7 @@ impl Launch for AppLaunch {
                 super::research::resumed(&super::research::SESSIONS, &storage, &run_id)
             });
         if let Some((slot, prompt)) = resumed {
-            turn.options.research = Some(slot);
+            turn.options.research = Some(super::research::ResumedRun::new(slot));
             turn.request.resume_research_prompt = Some(prompt);
         }
         offer_tools(

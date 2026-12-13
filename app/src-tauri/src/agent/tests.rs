@@ -224,7 +224,7 @@ impl LocalEngine for NoLocal {
 }
 
 /// The tools a test turn gets: the plan, `ask_user`, and the file tools over `root`.
-fn registry(run: Option<&RunContext>, root: &Path) -> ToolRegistry {
+pub(super) fn registry(run: Option<&RunContext>, root: &Path) -> ToolRegistry {
     let runtime = tauri::async_runtime::handle().inner().clone();
     let ask_run = run.cloned().unwrap_or_else(test_context);
     ToolRegistry::new()

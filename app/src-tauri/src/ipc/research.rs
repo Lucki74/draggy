@@ -108,8 +108,33 @@ impl Sessions {
         self.map().remove(run_id);
     }
 
+    /// Lets every live run go as it stands. Their turns find no run to settle as they stop, so a quit cancels none.
     pub(crate) fn detach_all(&self) {
-        self.map().clear();
+        for (_, slot) in self.map().drain() {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+}
+
+/// A resumed run waiting for its turn to start. A turn that never starts lets it go, so it is offered again.
+pub struct ResumedRun(Option<LiveSlot>);
+
+impl ResumedRun {
+    pub(crate) fn new(slot: LiveSlot) -> Self {
+        Self(Some(slot))
+    }
+
+    /// The run, for the turn that starts with it.
+    pub(crate) fn claim(mut self) -> LiveSlot {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for ResumedRun {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 }
 

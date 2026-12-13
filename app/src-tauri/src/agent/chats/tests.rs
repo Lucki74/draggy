@@ -15,10 +15,17 @@ use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_sp
 
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
-    Answer, Gateway, MODEL, build, call_reply, text_delta, text_reply, turn_request,
+    Answer, Gateway, MODEL, build, call_reply, registry, text_delta, text_reply, turn_request,
 };
 use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
 use super::*;
+use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
+use draggy_agent_tools::research::ResearchGroup;
+use draggy_research::normalize::read_plan;
+use draggy_research::ports::SystemClock;
+use draggy_research::session::ResearchSession;
+use draggy_research::store::SqliteResearchStore;
+use draggy_research::types::RunStatus;
 
 const WAIT: Duration = Duration::from_secs(10);
 const CHAT: &str = "chat-1";
@@ -131,6 +138,18 @@ struct TestLaunch {
     root: PathBuf,
     /// Gives the turn a `run_command` that only counts its runs.
     commands: Option<Arc<AtomicUsize>>,
+    research: Option<TurnResearch>,
+}
+
+/// A research run the turn holds, as the app's registry gives it one.
+#[derive(Clone)]
+struct TurnResearch {
+    storage: Arc<Storage>,
+    slot: LiveSlot,
+    /// The run is a resumed one, which a turn that never starts lets go.
+    resumed: bool,
+    /// Holds the launch until set, as a slow tool listing does, once it has said so in `waiting`.
+    hold: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
 }
 
 /// A `run_command` that never runs anything, so a test sees whether a command started.
@@ -167,8 +186,28 @@ impl Launch for TestLaunch {
         let inner = build(&self.gateway, &self.root, false);
         let steering = start.steering;
         let commands = self.commands.clone();
+        let research = self.research.clone();
+        if let Some((waiting, gate)) = research.as_ref().and_then(|research| research.hold.clone())
+        {
+            waiting.store(true, Ordering::SeqCst);
+            while !gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let resumed = research
+            .as_ref()
+            .filter(|research| research.resumed)
+            .map(|research| ResumedRun::new(Arc::clone(&research.slot)));
+        let root = self.root.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
+            if let Some(research) = research {
+                let slot = resumed.map_or(research.slot, ResumedRun::claim);
+                let group =
+                    ResearchGroup::new(SqliteResearchStore::new(research.storage), SystemClock)
+                        .with_session(slot);
+                parts.tools = Box::new(registry(Some(run), &root).with_group(group));
+            }
             if let Some(ran) = commands {
                 let specs = parse_specs(
                     &json!([{"type": "function", "function": {"name": "run_command", "description": "Runs a command.",
@@ -229,22 +268,35 @@ impl Harness {
 
     /// `ask` replaces the scripted window with the one that asks through the outbox.
     fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
-        Self::assemble(answers, ask, None)
+        Self::assemble(answers, ask, None, |_| None)
     }
 
     /// A harness whose turns have a `run_command` that counts its runs, and that count.
     fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
         let ran = Arc::new(AtomicUsize::new(0));
-        (Self::assemble(answers, None, Some(Arc::clone(&ran))), ran)
+        (
+            Self::assemble(answers, None, Some(Arc::clone(&ran)), |_| None),
+            ran,
+        )
+    }
+
+    /// A harness whose turns hold the research run `research` makes over the harness's own database.
+    fn with_research(
+        answers: Vec<Answer>,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+    ) -> Self {
+        Self::assemble(answers, None, None, research)
     }
 
     fn assemble(
         answers: Vec<Answer>,
         ask: Option<Duration>,
         commands: Option<Arc<AtomicUsize>>,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
     ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
+        let research = research(&storage);
         let kept = Arc::new(Kept::default());
         let window = Arc::new(Scripted::default());
         let runs = Arc::new(Runs::new(
@@ -261,6 +313,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: folder.path().to_path_buf(),
             commands,
+            research,
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
@@ -290,6 +343,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: root.to_path_buf(),
             commands: None,
+            research: None,
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
     }
@@ -2250,4 +2304,163 @@ fn a_turns_hook_notices_are_stored_and_a_once_a_chat_line_shows_once() {
         chat_id: CHAT.to_owned(),
     });
     harness.settled();
+}
+
+/// An approved run of this chat, gathering, held in a slot as a turn's research group holds it.
+fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
+    let plan = read_plan(&json!({ "question": "Q?", "subQuestions": "A | a?", "depth": "quick" }))
+        .expect("plan");
+    let mut session = ResearchSession::start(
+        SqliteResearchStore::new(Arc::clone(storage)),
+        SystemClock,
+        id,
+        plan,
+        None,
+        Some(CHAT.to_owned()),
+    )
+    .expect("started");
+    session.approve_plan(None).expect("approved");
+    Arc::new(Mutex::new(Some(session)))
+}
+
+/// How the run stands in its ledger, as the next launch reads it.
+fn ledger_status(storage: &Arc<Storage>, id: &str) -> RunStatus {
+    ResearchSession::resume(
+        SqliteResearchStore::new(Arc::clone(storage)),
+        SystemClock,
+        id,
+    )
+    .expect("ledger")
+    .run()
+    .status
+}
+
+fn slot_is_empty(slot: &LiveSlot) -> bool {
+    slot.lock().unwrap().is_none()
+}
+
+#[test]
+fn quitting_mid_run_leaves_the_research_run_to_resume_and_a_stop_cancels_it() {
+    for quit in [true, false] {
+        let sessions = Sessions::default();
+        let held = Mutex::new(None);
+        let harness =
+            Harness::with_research(vec![Answer::Hang(vec![text_delta("Reading")])], |storage| {
+                let slot = gathering_run(storage, "run-q");
+                sessions.adopt("run-q", &slot);
+                *held.lock().unwrap() = Some(slot.clone());
+                Some(TurnResearch {
+                    storage: Arc::clone(storage),
+                    slot,
+                    resumed: false,
+                    hold: None,
+                })
+            });
+        harness.send("Research it");
+        harness.streaming();
+        if quit {
+            super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+        } else {
+            harness.run(TaskCommand::Stop {
+                chat_id: CHAT.to_owned(),
+            });
+        }
+        harness.settled();
+        let status = ledger_status(&harness.storage, "run-q");
+        if quit {
+            assert_eq!(status, RunStatus::Gathering, "a quit leaves the run open");
+            let again = Sessions::default();
+            let (_, prompt) = crate::ipc::research::resumed(&again, &harness.storage, "run-q")
+                .expect("carries on");
+            assert!(prompt.contains("Search and read"), "{prompt}");
+        } else {
+            assert_eq!(
+                status,
+                RunStatus::Cancelled,
+                "the person's Stop cancels the run"
+            );
+            assert!(!slot_is_empty(held.lock().unwrap().as_ref().expect("slot")));
+        }
+    }
+}
+
+#[test]
+fn a_resumed_run_whose_turn_is_stopped_before_it_starts_is_let_go() {
+    let waiting = Arc::new(AtomicBool::new(false));
+    let gate = Arc::new(AtomicBool::new(false));
+    let held = Mutex::new(None);
+    let harness = Harness::with_research(vec![text_reply("Never.")], |storage| {
+        let slot = gathering_run(storage, "run-r");
+        *held.lock().unwrap() = Some(slot.clone());
+        Some(TurnResearch {
+            storage: Arc::clone(storage),
+            slot,
+            resumed: true,
+            hold: Some((Arc::clone(&waiting), Arc::clone(&gate))),
+        })
+    });
+    harness.send("Resume the research");
+    harness.until("the tools are being listed", |_| {
+        waiting.load(Ordering::SeqCst)
+    });
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    gate.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    // The launch's unused build lets the run go as the launch returns, just after the turn ended.
+    harness.until("the run was let go", |_| {
+        slot_is_empty(held.lock().unwrap().as_ref().expect("slot"))
+    });
+    assert_eq!(
+        ledger_status(&harness.storage, "run-r"),
+        RunStatus::Gathering
+    );
+    assert!(harness.gateway.bodies().is_empty());
+}
+
+#[test]
+fn a_resumed_run_whose_turn_fails_to_start_is_let_go() {
+    let held = Mutex::new(None);
+    let harness = Harness::with_research(vec![Answer::Hang(vec![text_delta("Busy")])], |storage| {
+        let slot = gathering_run(storage, "run-f");
+        *held.lock().unwrap() = Some(slot.clone());
+        Some(TurnResearch {
+            storage: Arc::clone(storage),
+            slot,
+            resumed: true,
+            hold: None,
+        })
+    });
+    // Another run holds the chat and never lets go, so the turn cannot start.
+    let request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    let other = build(&harness.gateway, harness.folder.path(), false);
+    harness
+        .runs
+        .start("other", CHAT, request, other)
+        .expect("started");
+    harness.send("Resume the research");
+    // The turn waits its full unwind time for the chat before it gives up.
+    let started = Instant::now();
+    while !harness
+        .tasks()
+        .iter()
+        .any(|event| matches!(event, TasksEvent::Ended { failed: true, .. }))
+    {
+        assert!(
+            started.elapsed() < WAIT * 3,
+            "the turn never gave up: {:?}",
+            harness.tasks()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The launch's unused build lets the run go as the launch returns, just after the turn ended.
+    harness.until("the run was let go", |_| {
+        slot_is_empty(held.lock().unwrap().as_ref().expect("slot"))
+    });
+    assert_eq!(
+        ledger_status(&harness.storage, "run-f"),
+        RunStatus::Gathering
+    );
+    harness.runs.abort("other");
 }

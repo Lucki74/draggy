@@ -36,6 +36,8 @@ use tauri::AppHandle;
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
 use hooks::TurnHooks;
+
+use crate::ipc::research::{ResumedRun, Sessions};
 use host::{
     AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering,
     WindowPlaces,
@@ -77,7 +79,7 @@ pub struct TurnParts {
 pub type BuildParts = Box<dyn FnOnce(&RunContext) -> TurnParts + Send>;
 
 /// What the window sends beside the turn's request.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct HostOptions {
     pub tools: ToolSetup,
     /// The words of the user's language, by key.
@@ -96,7 +98,7 @@ pub struct HostOptions {
     pub hooks: Option<hooks::HookSetup>,
     /// The research run the turn carries on, shared with the research channels. Without one a run it starts gets a
     /// slot of its own.
-    pub research: Option<crate::ipc::research::LiveSlot>,
+    pub research: Option<crate::ipc::research::ResumedRun>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -136,7 +138,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 &options.tools,
                 run,
                 options.text.clone(),
-                Some(options.research.clone().unwrap_or_default()),
+                Some(options.research.map(ResumedRun::claim).unwrap_or_default()),
             )),
             host: Box::new(AppTurnHost {
                 inbox: Some(task_inbox(&app, &run.chat_id)),
@@ -556,6 +558,16 @@ impl Runs {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// The quit's first step: lets live research runs go, then saves the chats Rust drives and stops every turn. A turn
+/// stopped with its run still held would cancel it, and the next launch could not resume it.
+pub(crate) fn stop_for_quit(chats: Option<&chats::ChatTurns>, runs: &Runs, research: &Sessions) {
+    research.detach_all();
+    if let Some(chats) = chats {
+        chats.flush();
+    }
+    runs.abort_all();
 }
 
 /// Restores a chat's tail notes even if a turn unwinds on a panic, so the local KV prefix is kept.
