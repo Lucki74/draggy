@@ -37,11 +37,43 @@ fn is_rate(value: Option<&Value>) -> bool {
     }
 }
 
+/// Tiers are absent, or a list of objects each with a size and rates as the refresher writes them: numbers of zero or
+/// more, a rate also null or absent. Anything else is refused here, so no runtime has to read it.
+fn are_tiers(tiers: Option<&Value>) -> bool {
+    let Some(tiers) = tiers else {
+        return true;
+    };
+    tiers.as_array().is_some_and(|tiers| {
+        tiers.iter().all(|tier| {
+            let rates = [
+                "inputPerM",
+                "outputPerM",
+                "cacheReadPerM",
+                "cacheWritePerM",
+                "reasoningPerM",
+            ];
+            let size = tier.get("aboveInputTokens");
+            tier.is_object()
+                && size.is_some()
+                && is_rate(size)
+                && rates.iter().all(|key| {
+                    matches!(tier.get(*key), Some(Value::Null)) || is_rate(tier.get(*key))
+                })
+        })
+    })
+}
+
 /// True for a table whose shape and numbers can be priced from.
 pub fn is_usable(table: &Value) -> bool {
     let Some(providers) = table.get("providers").and_then(Value::as_object) else {
         return false;
     };
+    if table
+        .get("generatedAt")
+        .is_some_and(|date| !date.is_string())
+    {
+        return false;
+    }
     let mut count = 0;
     for models in providers.values() {
         let Some(models) = models.as_object() else {
@@ -62,7 +94,7 @@ pub fn is_usable(table: &Value) -> bool {
                 "cacheWritePerM",
                 "reasoningPerM",
             ];
-            if !rates.iter().all(|key| is_rate(price.get(*key))) {
+            if !rates.iter().all(|key| is_rate(price.get(*key))) || !are_tiers(price.get("tiers")) {
                 return false;
             }
             count += 1;
@@ -194,6 +226,8 @@ impl PriceTable {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use serde_json::json;
 
@@ -252,6 +286,61 @@ mod tests {
             .expect("object")
             .remove("outputPerM");
         assert!(!is_usable(&missing));
+    }
+
+    #[test]
+    fn rejects_tiers_and_dates_the_refresher_never_writes() {
+        let bad = [
+            json!(null),
+            json!({}),
+            json!("tiers"),
+            json!([[]]),
+            json!([{ "inputPerM": 2 }]),
+            json!([{ "aboveInputTokens": "200000" }]),
+            json!([{ "aboveInputTokens": "0x10" }]),
+            json!([{ "aboveInputTokens": [5] }]),
+            json!([{ "aboveInputTokens": -1 }]),
+            json!([{ "aboveInputTokens": 200000, "inputPerM": "2" }]),
+            json!([{ "aboveInputTokens": 200000, "outputPerM": -2 }]),
+            json!([{ "aboveInputTokens": 200000, "cacheReadPerM": {} }]),
+        ];
+        for tiers in bad {
+            let table = table_of(MIN_PRICES, json!({ "tiers": tiers }));
+            assert!(!is_usable(&table), "{tiers}");
+        }
+        let mut dated = table_of(MIN_PRICES, json!({}));
+        dated["generatedAt"] = json!(20_261_201);
+        assert!(!is_usable(&dated));
+        let written =
+            json!([{ "aboveInputTokens": 200000.0, "inputPerM": 2.5, "cacheReadPerM": null }]);
+        assert!(is_usable(&table_of(
+            MIN_PRICES,
+            json!({ "tiers": written })
+        )));
+    }
+
+    #[test]
+    fn a_refreshed_copy_with_a_bad_tier_falls_back_to_the_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bundled = dir.path().join(BUNDLED_FILE);
+        write(&bundled, &table_of(MIN_PRICES, json!({})));
+        let text_size = json!({ "tiers": [{ "aboveInputTokens": "200000", "inputPerM": 2 }] });
+        write(
+            &dir.path().join(LIVE_FILE),
+            &table_of(MIN_PRICES, text_size),
+        );
+        let loader = PriceTable::new(Some(dir.path().to_path_buf()), bundled, None);
+        assert!(loader.priced().is_some());
+        assert_eq!(loader.origin(), "bundled");
+    }
+
+    #[test]
+    fn the_snapshot_that_ships_reads_as_turns_price_from_it() {
+        let loader = PriceTable::new(None, bundled_path(None), None);
+        let priced = loader.priced().expect("the snapshot reads");
+        assert_eq!(loader.origin(), "bundled");
+        let tiered = priced.providers.values().flat_map(HashMap::values);
+        assert!(tiered.filter(|price| !price.tiers.is_empty()).count() > 0);
     }
 
     #[test]

@@ -299,9 +299,8 @@ pub fn budget_message(
     )
 }
 
-/// Micro-dollars as en-US writes US dollars, whatever the system locale: "$1,234.50". The shortest decimal of the amount
-/// rounds half up to cents, as `Intl.NumberFormat("en-US")` does in `app/src/stats/budget.ts`. The two part only past
-/// about $72 trillion, where two equally short decimals can tie.
+/// Micro-dollars as en-US dollars in every locale: "$1,234.50". The shortest decimal rounds half up to cents, as
+/// `Intl.NumberFormat("en-US")` does in `budget.ts`; the two part only past about $72 trillion.
 pub fn dollars(micros: f64) -> String {
     let amount = micros / 1e6;
     if !(amount > 0.0 && amount.is_finite()) {

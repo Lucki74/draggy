@@ -1,6 +1,5 @@
-//! One turn's money under the "core" runtime: whether the budget lets it send, what it has spent, the rows it saves
-//! and the cost its reply shows. The parent's host and its children's hosts share one per turn, as the TypeScript
-//! task manager's closures over `priceTurn`, `checkBudget` and `childCosts` do (`app/src/agent/taskManager.ts`).
+//! One turn's money under the "core" runtime: the budget checks, its rows and its reply's cost. The parent's and its
+//! children's hosts share one per turn, as `taskManager.ts`'s closures over `priceTurn` and `checkBudget` do.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
