@@ -1,6 +1,5 @@
-//! The chats the window drives under the "core" runtime. One task manager decides what each command does; this
-//! module starts the turns it asks for on the app's turn threads, saves what changed and tells the window, so Rust is
-//! the only writer of those chats' transcripts and queues.
+//! The chats the window drives under the "core" runtime: the task manager decides, this module runs its turns, saves
+//! what changed and tells the window, so Rust alone writes those chats' transcripts and queues.
 
 mod convert;
 mod fold;

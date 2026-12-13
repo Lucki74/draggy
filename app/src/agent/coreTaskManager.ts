@@ -40,9 +40,8 @@ const measuredFor = (model: string, messages: Message[]) => {
   return [model, messages.length, last?.role ?? "", last?.content ?? "", ...files].join("\n");
 };
 
-/** The task manager of the "core" runtime: each call goes to the one Rust runs, and what Rust writes reaches the
- * session store without being saved again. The window still builds each turn's setup, prices finished turns and
- * writes the fold's summary when Rust asks for them. */
+/** The "core" runtime's task manager: calls go to Rust's, and Rust's writes reach the store unsaved. The window
+ * still builds turn setups, prices turns and writes fold summaries when Rust asks. */
 export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessionWriter): TaskManager {
   let host = initialHost;
   const api = window.draggy!.agent!;
