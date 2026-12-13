@@ -25,6 +25,7 @@ pub mod prompts;
 pub mod repetition;
 pub mod resume;
 pub mod retry;
+pub mod settle;
 pub mod skill_draft;
 pub mod skills;
 pub mod subagent;
