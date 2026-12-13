@@ -491,16 +491,14 @@ impl TaskManager {
     }
 
     /// Puts what the window priced a finished reply at beside its other figures.
-    pub fn set_reply_cost(&mut self, chat_id: &str, message_id: &str, cost: Value) {
-        let Some(message) = self
+    /// Puts a priced turn's figures on its reply, its cost included, as the window writes them on "web".
+    pub fn set_reply_metrics(&mut self, chat_id: &str, message_id: &str, metrics: Value) {
+        if let Some(message) = self
             .sessions
             .get_mut(chat_id)
             .and_then(|session| reply_of(session, Some(message_id)))
-        else {
-            return;
-        };
-        if let Some(Value::Object(metrics)) = &mut message.metrics {
-            metrics.insert("cost".to_string(), cost);
+        {
+            message.metrics = Some(metrics);
         }
     }
 

@@ -59,11 +59,12 @@ struct FoldMark {
     signal: CancelSignal,
 }
 
-/// The reply a finished turn wrote and the money it spent, which its figures belong to.
+/// The reply a finished turn wrote, the money it spent and its figures as the loop reported them.
 #[derive(Clone, Default)]
 struct Finished {
     message_id: Option<String>,
     spend: Option<Arc<TurnSpend>>,
+    metrics: Option<Value>,
 }
 
 /// Chats with a save waiting, by when it is due: a turn's writes, or a save that failed.
@@ -602,10 +603,16 @@ impl ChatTurns {
                 continue;
             };
             let shown = spend.finished(row);
-            if let (Some(shown), Some(message_id)) = (shown, &finished.message_id)
+            // As on "web": a priced reply gets the turn's figures with the cost, a budget stop's included.
+            if let (Some(shown), Some(message_id), Some(Value::Object(mut metrics))) =
+                (shown, &finished.message_id, finished.metrics)
                 && let Ok(cost) = serde_json::to_value(shown)
             {
-                state.manager.set_reply_cost(&row.chat_id, message_id, cost);
+                metrics.insert("cost".to_owned(), cost);
+                let metrics = Value::Object(metrics);
+                state
+                    .manager
+                    .set_reply_metrics(&row.chat_id, message_id, metrics);
             }
         }
         for (run_id, live) in &mut state.live {
@@ -998,23 +1005,17 @@ impl ChatTurns {
 
     /// Writes how a turn ended and starts what comes next.
     fn end(&self, turn: &Turn, outcome: TurnOutcome) {
-        self.finish(turn, None, outcome, None);
+        self.finish(turn, Finished::default(), outcome, None);
     }
 
-    fn finish(
-        &self,
-        turn: &Turn,
-        spend: Option<Arc<TurnSpend>>,
-        outcome: TurnOutcome,
-        grown: Option<i64>,
-    ) {
+    fn finish(&self, turn: &Turn, finished: Finished, outcome: TurnOutcome, grown: Option<i64>) {
         let mut state = self.lock();
         if state.closing {
             return;
         }
         let finished = Finished {
             message_id: turn.message_id.clone(),
-            spend,
+            ..finished
         };
         state.finished.insert(turn.chat_id.clone(), finished);
         let mut ids = crate::ipc::api_server::new_id;
@@ -1061,12 +1062,20 @@ impl ChatTurns {
         };
         let (turn, spend, cut) = cut;
         let grown = cut.and_then(|cut| self.window.next_window(&turn.model, &cut));
+        let finished = Finished {
+            message_id: None,
+            spend: Some(spend),
+            metrics: ended
+                .as_ref()
+                .ok()
+                .and_then(|result| serde_json::to_value(result.metrics.as_ref()?).ok()),
+        };
         let outcome = match ended {
             Ok(result) => TurnOutcome::Finished(Box::new(turn_result(result))),
             Err(_) if turn.signal.is_aborted() => TurnOutcome::Aborted,
             Err(message) => TurnOutcome::Failed(message),
         };
-        self.finish(&turn, Some(spend), outcome, grown);
+        self.finish(&turn, finished, outcome, grown);
     }
 
     /// The notes the running turn reads at its next pass.
