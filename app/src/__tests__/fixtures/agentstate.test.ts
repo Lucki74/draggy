@@ -92,14 +92,19 @@ vi.mock("../../agent/agentLoop", async (importOriginal) => ({
 /** The window an automatic continuation would load, set per `finish` op. Undefined leaves the real ladder in charge. */
 const ladder = vi.hoisted(() => ({ next: undefined as number | null | undefined }));
 
+/** Windows grown before a turn, by the index the next started turn takes. */
+const grown = vi.hoisted(() => [] as { at: number; modelMax: number | null; loaded: number }[]);
+
 vi.mock("../../llama", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../llama")>();
   return {
     ...original,
     nextContextSize: (...args: Parameters<typeof original.nextContextSize>) =>
       ladder.next === undefined ? original.nextContextSize(...args) : ladder.next,
-    growContext: (...args: Parameters<typeof original.growContext>) =>
-      ladder.next === undefined ? original.growContext(...args) : ladder.next,
+    growContext: (...args: Parameters<typeof original.growContext>) => {
+      grown.push({ at: pending.length, modelMax: args[1] ?? null, loaded: args[2] ?? 0 });
+      return ladder.next === undefined ? original.growContext(...args) : ladder.next;
+    },
   };
 });
 
@@ -486,7 +491,7 @@ function createHost(view: View, sessions: ChatSession[]) {
       put({ ...session, ...sessionPatch, messages });
     },
     recordMetrics: (row) => recorded.push(row),
-    t: (key) => (key === "messageQueued" ? "queued {position} of {total}" : key),
+    t: (key) => strings[key] ?? key,
   };
   const reconfigure = () => {
     host.oneTurnAtATime = view.oneTurnAtATime;
@@ -500,6 +505,12 @@ function createHost(view: View, sessions: ChatSession[]) {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The window's text for the keys the manager writes into a chat. */
+const strings: Record<string, string> = {
+  messageQueued: "queued {position} of {total}",
+  errorFallback: "An unexpected error occurred.",
+};
 
 const stepTypes = (steps: { type: string }[] | undefined) => (steps ? steps.map((step) => step.type) : null);
 
@@ -605,6 +616,8 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             model: context.model as string | undefined,
             unattended: context.unattended as boolean | undefined,
             permission: context.permissionMode ? { mode: context.permissionMode as PermissionMode, grants: [] } : undefined,
+            // As a routine or compare column does: the context goes when its turn ends.
+            onEnded: context.endsWithTurn ? () => manager.setChatContext(op.chatId as string, null) : undefined,
           },
         );
         break;
@@ -649,9 +662,11 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         const turn = pending.find((item) => item.request.chatId === op.chatId && !item.settled);
         if (!turn) throw new Error(`nothing to fail for ${String(op.chatId)}`);
         turn.settled = true;
+        ladder.next = "nextWindow" in op ? (op.nextWindow as number | null) : undefined;
         const error = op.abort ? Object.assign(new Error("aborted"), { name: "AbortError" }) : new Error(op.message as string);
         turn.reject(error);
         await flush();
+        ladder.next = undefined;
         break;
       }
       case "patch": {
@@ -783,7 +798,15 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   const queueState = withQueue ? { queues, steers: manager.pendingSteers(), steered, returned } : {};
   const ends = detail
     ? {
-        started: pending.map((turn) => ({ chatId: turn.request.chatId, model: turn.request.model })),
+        started: pending.map((turn, index) => {
+          const grow = grown.find((item) => item.at === index);
+          return {
+            chatId: turn.request.chatId,
+            model: turn.request.model,
+            agent: turn.request.agent ?? null,
+            growFrom: grow ? { modelMax: grow.modelMax, loaded: grow.loaded } : null,
+          };
+        }),
         finished,
         folds: planned.map((fold) => ({ chatId: owners.get(fold.messages as Message[]) ?? null, manual: fold.manual })),
       }
@@ -820,6 +843,7 @@ export async function driveCase(area: string, input: Json): Promise<unknown> {
   // Each case starts from the same empty mocks, whether or not the test runner ran a hook between cases.
   pending.length = 0;
   planned.length = 0;
+  grown.length = 0;
   ladder.next = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();

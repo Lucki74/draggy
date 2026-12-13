@@ -38,7 +38,10 @@ function errorView(step: SearchStep, name: string, subject: string): StepView | 
   const result = reason ? { result: reason } : {};
   if (first >= 0 && last > first) return { name, args: [["command", step.content.slice(first + 1, last)]], ...result };
   const target = subject || step.filename;
-  return target && step.filename ? { name, args: [["file", target]], ...result } : null;
+  if (target && step.filename) return { name, args: [["file", target]], ...result };
+  // A failed browser step names its page by host, as a page that opened does, and says why it failed.
+  const page = step.url ? hostnameOf(step.url) || step.url : subject;
+  return reason ? { name, args: page ? [["url", page]] : [], result: reason } : null;
 }
 
 /** A step split into its verb, arguments and result, or null when it has no such shape and keeps its sentence. */
