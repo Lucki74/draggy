@@ -26,6 +26,17 @@ vi.mock("../agent/agentLoop", async (original) => ({
   },
 }));
 
+const ladder = vi.hoisted(() => ({ grown: [] as unknown[][] }));
+
+vi.mock("../llama", async (original) => ({
+  ...(await original<typeof import("../llama")>()),
+  nextContextSize: (model: string, max: number | null, from: number) => (model === "@local/a" && from < 16384 ? 16384 : null),
+  growContext: (...args: unknown[]) => {
+    ladder.grown.push(args);
+    return 16384;
+  },
+}));
+
 vi.mock("../agent/coreSetup", () => ({
   turnSetup: async (input: { model: string; workspaceId: string; unattended: boolean }) => ({
     model: input.model,
@@ -123,7 +134,7 @@ describe("createCoreTaskManager", () => {
       [() => manager.appendMessage?.("chat-1", { id: "m1", role: "user", content: "Spoken" }, "Spoken"), { type: "append", chatId: "chat-1", title: "Spoken" }],
       [
         () => manager.setChatContext("chat-2", { workspaceId: "w2", model: "@cloud/a", permission: { mode: "plan", grants: [] }, unattended: true, endsWithTurn: true }),
-        { type: "chatContext", chatId: "chat-2", context: { workspaceId: "w2", model: "@cloud/a", permissionMode: "plan", unattended: true }, endsWithTurn: true },
+        { type: "chatContext", chatId: "chat-2", context: { workspaceId: "w2", model: "@cloud/a", permissionMode: "plan", unattended: true, endsWithTurn: true } },
       ],
     ];
     for (const [act, expected] of calls) {
@@ -181,6 +192,30 @@ describe("createCoreTaskManager", () => {
     ask("s3", true);
     await vi.waitFor(() => expect(replies()).toHaveLength(3));
     expect(replies()[2]).toMatchObject({ requestId: "s3", value: { model: "@cloud/a" } });
+  });
+
+  it("answers how far a cut reply can grow, and grows the window before a continuation's setup", async () => {
+    await started();
+    const cut = { loaded: 8192, modelMax: 32768, used: 9000, canGrow: true };
+    act(() => fake.agentTasks.emit({ type: "windowRequest", requestId: "w1", model: "@local/a", cut }));
+    act(() => fake.agentTasks.emit({ type: "windowRequest", requestId: "w2", model: "@cloud/a", cut }));
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    expect(replies()).toEqual([
+      { requestId: "w1", value: 16384 },
+      { requestId: "w2", value: null },
+    ]);
+    act(() =>
+      fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, overBudget: false, growFrom: cut, measuredKey: "" }),
+    );
+    await vi.waitFor(() => expect(replies()).toHaveLength(3));
+    expect(ladder.grown).toEqual([["@local/a", 32768, 8192]]);
+  });
+
+  it("answers a fold request with nothing when there is no chat or model to fold", async () => {
+    await started({ getModel: () => null });
+    act(() => fake.agentTasks.emit({ type: "foldRequest", requestId: "f1", chatId: "chat-1", manual: true }));
+    await vi.waitFor(() => expect(replies()).toEqual([{ requestId: "f1", value: null }]));
+    expect(commands("foldStarted")).toEqual([]);
   });
 
   it("tells the window a turn ended: finished only when not stopped, idle when nothing runs or waits", async () => {

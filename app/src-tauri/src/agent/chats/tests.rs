@@ -743,8 +743,8 @@ fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
             model: Some("@column/model".to_owned()),
             permission_mode: Some(PermissionMode::Plan),
             unattended: true,
+            ends_with_turn: true,
         }),
-        ends_with_turn: true,
     });
     harness.send("Compare this");
     harness.running();
@@ -981,7 +981,6 @@ fn a_child_on_a_local_model_holds_the_engine_until_it_gives_its_slot_back() {
             model: Some("@local/other".to_owned()),
             ..ChatContext::default()
         }),
-        ends_with_turn: false,
     });
     harness.run(TaskCommand::Send {
         chat_id: "chat-2".to_owned(),

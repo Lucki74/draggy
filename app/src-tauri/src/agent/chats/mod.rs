@@ -105,8 +105,6 @@ struct State {
     fold_outcomes: BTreeMap<String, CompactOutcome>,
     /// The reply each chat's last finished turn wrote, for its figures.
     finished_reply: BTreeMap<String, Option<String>>,
-    /// Chats whose context ends with their turn, before the chat's next turn is decided.
-    one_turn: BTreeSet<String>,
     /// Set by the quit flush: nothing is written or started after it.
     closing: bool,
 }
@@ -176,7 +174,6 @@ impl ChatTurns {
                 folds: BTreeMap::new(),
                 fold_outcomes: BTreeMap::new(),
                 finished_reply: BTreeMap::new(),
-                one_turn: BTreeSet::new(),
                 closing: false,
             }),
             changed: Condvar::new(),
@@ -233,17 +230,8 @@ impl ChatTurns {
                 manager.configure(view, now, &mut ids);
                 Value::Null
             }
-            TaskCommand::ChatContext {
-                chat_id,
-                context,
-                ends_with_turn,
-            } => {
-                if context.is_some() && ends_with_turn {
-                    state.one_turn.insert(chat_id.clone());
-                } else {
-                    state.one_turn.remove(&chat_id);
-                }
-                state.manager.set_chat_context(&chat_id, context);
+            TaskCommand::ChatContext { chat_id, context } => {
+                manager.set_chat_context(&chat_id, context);
                 Value::Null
             }
             TaskCommand::Send {
@@ -525,7 +513,6 @@ impl ChatTurns {
         }
         let idle = state.manager.running().is_empty() && !state.manager.engine_line_waits();
         for ended in effects.ended {
-            end_context(state, &ended.chat_id);
             self.outbox.tasks(&TasksEvent::Ended {
                 chat_id: ended.chat_id,
                 aborted: ended.aborted,
@@ -798,10 +785,6 @@ impl ChatTurns {
             .finished_reply
             .insert(turn.chat_id.clone(), turn.message_id.clone());
         let mut ids = crate::ipc::api_server::new_id;
-        // The window clears a routine's or a compare column's context as its turn ends, before its queue moves on.
-        if state.manager.is_latest(turn) && state.manager.is_running(&turn.chat_id) {
-            end_context(&mut state, &turn.chat_id);
-        }
         state
             .manager
             .finish_turn(turn, outcome, &|_, _| grown, now_ms(), &mut ids);
@@ -946,13 +929,6 @@ impl ChatTurns {
             state.manager.child_ended(id, now_ms(), &mut ids);
         }
         self.commit(state);
-    }
-}
-
-/// A context set for one turn ends with it.
-fn end_context(state: &mut State, chat_id: &str) {
-    if state.one_turn.remove(chat_id) {
-        state.manager.set_chat_context(chat_id, None);
     }
 }
 

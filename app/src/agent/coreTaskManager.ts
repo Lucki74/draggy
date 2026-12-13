@@ -370,7 +370,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     setChatContext: (chatId, context) => {
       if (context) contexts.set(chatId, context);
       else contexts.delete(chatId);
-      forward({ type: "chatContext", chatId, context: context ? serialContext(context) : null, endsWithTurn: Boolean(context?.endsWithTurn) });
+      forward({ type: "chatContext", chatId, context: context ? serialContext(context) : null });
     },
     answerApproval: (approvalId, choice) =>
       void api.approve({ approvalId, kind: "tool", answer: coreAnswer(choice) }).catch(swallowed("agent", "an answer to a turn that ended is dropped")),
@@ -440,6 +440,7 @@ function serialContext(context: ChatContext): CoreChatContext {
     model: context.model,
     permissionMode: context.permission?.mode,
     unattended: Boolean(context.unattended),
+    endsWithTurn: Boolean(context.endsWithTurn),
   };
 }
 

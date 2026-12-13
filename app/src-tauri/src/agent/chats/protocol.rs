@@ -179,9 +179,6 @@ pub enum TaskCommand {
     ChatContext {
         chat_id: String,
         context: Option<ChatContext>,
-        /// The context lasts for one turn, as a routine's or a compare column's does.
-        #[serde(default)]
-        ends_with_turn: bool,
     },
     Send {
         chat_id: String,

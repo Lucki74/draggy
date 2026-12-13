@@ -21,6 +21,8 @@ export interface CoreChatContext {
   model?: string | null;
   permissionMode?: PermissionMode;
   unattended: boolean;
+  /** The context goes when the chat's turn ends, before its next turn is chosen. */
+  endsWithTurn: boolean;
 }
 
 type Chat = { chatId: string };
@@ -30,7 +32,7 @@ type Send = Chat & { content: string; attachments?: Attachment[]; typedText?: st
 export type CoreTaskCommand =
   | { type: "attach" }
   | { type: "configure"; view: CoreHostView }
-  | ({ type: "chatContext"; context: CoreChatContext | null; endsWithTurn: boolean } & Chat)
+  | ({ type: "chatContext"; context: CoreChatContext | null } & Chat)
   | ({ type: "send" } & Send)
   | ({ type: "sendNow" } & Send)
   | ({ type: "enqueue"; content: string; attachments?: Attachment[]; title: string } & Chat)
