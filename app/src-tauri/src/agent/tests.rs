@@ -1426,3 +1426,26 @@ fn a_task_that_ended_mid_turn_is_told_to_the_model_once_and_not_shown() {
                 .contains("Background tasks")
     );
 }
+
+#[test]
+fn a_file_read_under_a_folder_with_rules_brings_them_once() {
+    let harness = Harness::new();
+    let sub = harness.folder.path().join("sub");
+    std::fs::create_dir_all(&sub).expect("folder");
+    std::fs::write(sub.join("AGENTS.md"), "Use tabs in this folder.").expect("rules");
+    std::fs::write(sub.join("x.rs"), "fn main() {}").expect("file");
+    std::fs::write(sub.join("y.rs"), "fn other() {}").expect("file");
+    let gateway = Gateway::new(vec![
+        call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
+        call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
+        text_reply("Read them."),
+    ]);
+    harness.start(&gateway, PermissionMode::Auto, false);
+    assert_eq!(harness.ended().expect("done").content.trim(), "Read them.");
+    let results = tool_messages(&gateway.bodies()[2]);
+    let told: Vec<bool> = results
+        .iter()
+        .map(|result| result.contains("Use tabs in this folder."))
+        .collect();
+    assert_eq!(told, [true, false], "{results:?}");
+}

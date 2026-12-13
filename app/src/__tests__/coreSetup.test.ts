@@ -23,7 +23,11 @@ beforeEach(() => {
 afterEach(() => clearFakeDraggyApi());
 
 /** The setup the window answers Rust's first setup request with, for a host with these settings. */
-async function setupFor(settings: Partial<AppSettings>, workspaceId = "default"): Promise<Record<string, unknown>> {
+async function setupFor(
+  settings: Partial<AppSettings>,
+  workspaceId = "default",
+  context?: { workspaceId: string; unattended: boolean },
+): Promise<Record<string, unknown>> {
   const host: TaskHost = {
     getModel: () => "qwen3:8b",
     getSettings: () => ({ ...defaultSettings, ...settings }),
@@ -45,7 +49,8 @@ async function setupFor(settings: Partial<AppSettings>, workspaceId = "default")
 
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
   const before = replies().length;
-  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" });
+  if (context) manager.setChatContext("chat-1", context);
+  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: Boolean(context), measuredKey: "" });
   await vi.waitFor(() => expect(replies()).toHaveLength(before + 1));
   stop?.();
   return replies()[before].value as Record<string, unknown>;
@@ -72,4 +77,13 @@ it("sends a Rust turn both scopes' saved memories, or none with memory off", asy
     key === "memory.user" ? { success: true, value: JSON.stringify(user) } : { success: true, value: null };
   expect((await setupFor({ memoryEnabled: true, memoryProactive: false })).autoMemory).toEqual({ user, project: [], proactive: false });
   expect((await setupFor({ memoryEnabled: false })).autoMemory).toBeNull();
+});
+
+it("gives a chat with its own context, such as a routine's, the hooks of its own project", async () => {
+  const projectFile = { hooks: { Stop: [{ command: "./project.sh" }] } };
+  (window.draggy!.files as unknown as Record<string, unknown>).read = async (workspaceId: string) =>
+    workspaceId === "ws-routine" ? { success: true, text: JSON.stringify(projectFile) } : { success: false };
+  const setup = await setupFor({ hooks: [], hookTrust: {} }, "ws-screen", { workspaceId: "ws-routine", unattended: true });
+  expect(setup.hooks).toMatchObject({ project: [], untrusted: true });
+  expect(setup.unattended).toBe(true);
 });
