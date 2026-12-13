@@ -970,6 +970,55 @@ fn stopping_a_parent_stops_its_queued_and_running_children() {
 }
 
 #[test]
+fn a_childs_approval_answered_by_its_id_lets_the_child_go_on() {
+    for (answer, written) in [(ApprovalAnswer::Once, true), (ApprovalAnswer::No, false)] {
+        let harness = Harness::new();
+        let gateway = Gateway::default()
+            .with_route(
+                "Parent 1",
+                vec![
+                    spawn_call("p1", "Task one", true),
+                    text_reply("Parent done."),
+                ],
+            )
+            .with_route(
+                "Task one",
+                vec![
+                    call_reply(
+                        "w1",
+                        "write_file",
+                        &json!({"path": "out.txt", "content": "hi"}),
+                    ),
+                    text_reply("Child done."),
+                ],
+            );
+        let children = child_parts(&gateway, harness.folder.path());
+        harness.start_parent(1, &gateway, PermissionMode::Ask, children);
+        let spawn = harness.approval_for("run-1", "run_subagent");
+        assert!(
+            harness
+                .runs
+                .prompts
+                .resolve_approval(&spawn, ApprovalAnswer::Once)
+        );
+        // The window answers the child's card with the id the event carried, as for the parent's own.
+        let write = harness.approval_for("run-1", "write_file");
+        assert!(harness.runs.prompts.resolve_approval(&write, answer));
+        let result = harness.ended_run("run-1").expect("done");
+        assert_eq!(result.content.trim(), "Parent done.");
+        assert_eq!(final_card(&result).status, SubagentStatus::Done);
+        assert_eq!(
+            harness.folder.path().join("out.txt").exists(),
+            written,
+            "{answer:?}"
+        );
+        let child = tool_messages(&gateway.bodies_for("Task one")[1]);
+        assert_eq!(child[0].contains("Created"), written, "{child:?}");
+        harness.assert_settled();
+    }
+}
+
+#[test]
 fn stopping_one_child_closes_its_approval_and_the_parent_goes_on() {
     let harness = Harness::new();
     let gateway = Gateway::default()
