@@ -11,11 +11,7 @@ const SHAPES =
   /(?:\b(?:new\s+\w*)?Error\(\s*|\berror:\s*|\.(?:message|error)\s*(?:\|\||\?\?)\s*)("(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\\n]|\\.)*')/g;
 
 const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
-  {
-    file: "agent/coreBridge.ts",
-    reason: "the turn runs here only with the bridge, and agent:run names its own refusal",
-    literals: ['"The app\'s agent loop is not available."', '"The turn could not start."'],
-  },
+  { file: "agent/coreTaskManager.ts", reason: "the fold's answer to Rust, which shows only that the fold failed", literals: ['"fold failed"'] },
   { file: "agent/taskManager.ts", reason: "an AbortError, which is never shown", literals: ['"aborted"'] },
   {
     file: "api/answer.ts",
@@ -24,6 +20,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "api/useApiBridge.ts", reason: "the local API's answer", literals: ['"No model is selected in Draggy yet."'] },
   { file: "app/browserDriver.ts", reason: "a failure kind; the settings row shows its own key for it", literals: ['"failed"'] },
+  { file: "app/useSessions.ts", reason: "logged", literals: ['"not saved"'] },
   { file: "chat/ImageViewer.tsx", reason: "logged", literals: ['"no png"'] },
   {
     file: "chat/mermaid.ts",

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
@@ -18,7 +17,6 @@ use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
     PromptSettings, WebMode,
 };
-use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::{SubagentConfig, SubagentSettings, TierModels};
 use draggy_agent::task_manager::{Message, Seed};
@@ -34,11 +32,10 @@ use crate::agent::commands::{CommandPlace, Commands};
 use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
-use crate::agent::{HostOptions, app_parts, media};
+use crate::agent::{HostOptions, media};
 use crate::browser::chrome_install::{ChromeInstaller, DriverStatus, Unavailable};
 
 pub fn register_all(registry: &mut Registry) {
-    register!(registry, "agent:run" => run);
     register!(registry, "agent:abort" => abort);
     register!(registry, "agent:approve" => approve);
     register!(registry, "agent:answer" => answer);
@@ -47,27 +44,20 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:subagent-message" => subagent_message);
 }
 
-/// A turn as the window starts it: the chat, the model as the renderer probed it, and what the turn starts from.
+/// What the window still works out for a turn: the model as it probed it, the settings, the environment and the
+/// permission, the project's memory, the skills and the user's words. Rust holds the rest of the chat.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RunTurnPayload {
-    chat_id: String,
+pub(crate) struct TurnSetup {
     #[serde(default)]
     workspace_id: String,
-    run_id: Option<String>,
     correlation_id: Option<String>,
     model: String,
     profile: ProfilePayload,
-    messages: Vec<Message>,
     settings: SettingsPayload,
     environment: EnvironmentPayload,
     permission: Option<PermissionPayload>,
-    #[serde(default)]
-    is_continuation: bool,
-    seed: Option<SeedPayload>,
-    compaction: Option<CompactionState>,
     context_base: Option<ContextBasePayload>,
-    plan: Option<Vec<PlanItem>>,
     memory: Option<MemoryPayload>,
     #[serde(default)]
     skills: Vec<SkillPayload>,
@@ -194,14 +184,6 @@ struct GrantPayload {
     target: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct SeedPayload {
-    content: String,
-    text_content: String,
-    steps: Vec<SearchStep>,
-}
-
 #[derive(Debug, Deserialize)]
 struct ContextBasePayload {
     tokens: f64,
@@ -234,18 +216,33 @@ enum SkillSurface {
     Both,
 }
 
-/// What `agent:run` hands the runs: the request, the run's options and its ids.
-struct Turn {
-    run_id: String,
-    chat_id: String,
-    request: TurnRequest,
-    options: HostOptions,
+/// What a run is handed: the request, the run's options and its ids.
+pub(crate) struct Turn {
+    pub run_id: String,
+    pub chat_id: String,
+    pub request: TurnRequest,
+    pub options: HostOptions,
 }
 
-impl RunTurnPayload {
+/// What a turn starts from that Rust holds: the chat, its messages and the reply it carries on.
+pub(crate) struct TurnBasis {
+    pub run_id: String,
+    pub chat_id: String,
+    pub messages: Vec<Message>,
+    pub is_continuation: bool,
+    pub seed: Option<Seed>,
+    pub compaction: Option<CompactionState>,
+    pub plan: Option<Vec<PlanItem>>,
+}
+
+impl TurnSetup {
     /// The turn, without its tools: the registry that lists them needs the app.
-    fn into_turn(self, browser_absence: Option<BrowserAbsence>) -> Result<Turn, String> {
-        if self.chat_id.trim().is_empty() {
+    pub(crate) fn into_turn(
+        self,
+        basis: TurnBasis,
+        browser_absence: Option<BrowserAbsence>,
+    ) -> Result<Turn, String> {
+        if basis.chat_id.trim().is_empty() {
             return Err("A turn needs a chat.".to_owned());
         }
         if self.model.trim().is_empty() {
@@ -295,8 +292,8 @@ impl RunTurnPayload {
             research_max_depth,
             image_ready: environment.image_ready,
             library_ready: environment.library_ready,
-            images: media::chat_images(&self.messages),
-            videos: media::chat_videos(&self.messages),
+            images: media::chat_images(&basis.messages),
+            videos: media::chat_videos(&basis.messages),
             unattended: self.unattended,
             subagents_enabled: self.settings.subagents != Some(false)
                 && !environment.read_only_tools,
@@ -355,14 +352,10 @@ impl RunTurnPayload {
             skills: self.skills.into_iter().map(installed_skill).collect(),
             date: self.date,
             now: self.now,
-            messages: self.messages,
-            is_continuation: self.is_continuation,
-            seed: self.seed.map(|seed| Seed {
-                content: seed.content,
-                text_content: seed.text_content,
-                steps: seed.steps,
-            }),
-            compaction: self.compaction,
+            messages: basis.messages,
+            is_continuation: basis.is_continuation,
+            seed: basis.seed,
+            compaction: basis.compaction,
             permission: self.permission.map(|permission| Permission {
                 mode: permission_mode(permission.mode),
                 grants: permission
@@ -384,19 +377,20 @@ impl RunTurnPayload {
             subagent,
         };
         if let Some(correlation_id) = &self.correlation_id {
-            tracing::info!(target: "agent", chat_id = %self.chat_id, %correlation_id, "turn requested");
+            tracing::info!(target: "agent", chat_id = %basis.chat_id, %correlation_id, "turn requested");
         }
         Ok(Turn {
-            run_id: self.run_id.unwrap_or_else(new_run_id),
-            chat_id: self.chat_id,
+            run_id: basis.run_id,
+            chat_id: basis.chat_id,
             request,
             options: HostOptions {
                 tools,
                 text: AppText(Arc::new(self.strings)),
                 error_page: self.error_page,
                 sampling: Map::new(),
-                plan: self.plan,
+                plan: basis.plan,
                 tier_profiles,
+                steering: None,
             },
         })
     }
@@ -478,24 +472,32 @@ fn installed_skill(skill: SkillPayload) -> InstalledSkill {
     }
 }
 
-fn new_run_id() -> String {
-    static FALLBACK: AtomicU64 = AtomicU64::new(1);
-    let mut random = [0u8; 8];
-    if getrandom::fill(&mut random).is_err() {
-        random = FALLBACK.fetch_add(1, Ordering::Relaxed).to_be_bytes();
-    }
-    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("run-{hex}")
-}
-
 /// The first argument as `T`. A shape the channel does not take is refused, never guessed at.
-fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
+pub(super) fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
     let first = args.into_iter().next().unwrap_or(Value::Null);
     serde_json::from_value(first).map_err(|error| format!("Invalid request: {error}"))
 }
 
-fn refused(error: String) -> Value {
+pub(super) fn refused(error: String) -> Value {
     json!({ "success": false, "error": error })
+}
+
+/// Lists the turn's tools the way its model calls them.
+pub(crate) fn offer_tools(
+    app: &AppHandle,
+    request: &mut TurnRequest,
+    options: &HostOptions,
+    run_id: &str,
+    chat_id: &str,
+) {
+    let (definitions, listed, groups) =
+        tools::offered(app, &options.tools, options.text.clone(), run_id, chat_id);
+    request.subagent.open_groups = groups;
+    match request.profile.tool_access {
+        ToolAccess::Native => request.tools = definitions,
+        ToolAccess::Text => request.prompt_tools = listed,
+        ToolAccess::Unavailable => {}
+    }
 }
 
 /// What the model hears about a browser it cannot use. An Intel Mac, with no build at all, hears nothing.
@@ -508,50 +510,11 @@ fn browser_absence(status: &DriverStatus) -> Option<BrowserAbsence> {
 }
 
 /// What the model hears this turn, after probing the sandbox again so a system fixed since the last turn shows.
-async fn turn_browser_absence(
+pub(crate) async fn turn_browser_absence(
     installer: &ChromeInstaller,
     data_dir: &Path,
 ) -> Option<BrowserAbsence> {
     browser_absence(&installer.checked_status(data_dir).await)
-}
-
-async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let (installer, data_dir) = crate::ipc::browser::driver_parts(&app);
-    let absence = turn_browser_absence(&installer, &data_dir).await;
-    let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(absence)) {
-        Ok(turn) => turn,
-        Err(error) => return Ok(refused(error)),
-    };
-    let Turn {
-        run_id,
-        chat_id,
-        mut request,
-        options,
-    } = turn;
-    let started = tauri::async_runtime::spawn_blocking(move || {
-        let (definitions, listed, groups) = tools::offered(
-            &app,
-            &options.tools,
-            options.text.clone(),
-            &run_id,
-            &chat_id,
-        );
-        request.subagent.open_groups = groups;
-        match request.profile.tool_access {
-            ToolAccess::Native => request.tools = definitions,
-            ToolAccess::Text => request.prompt_tools = listed,
-            ToolAccess::Unavailable => {}
-        }
-        let runs = Arc::clone(&app.state::<AppState>().agent);
-        runs.start(&run_id, &chat_id, request, app_parts(&app, options))
-            .map(|_| run_id)
-    })
-    .await
-    .map_err(|error| IpcError::Failed(error.to_string()))?;
-    Ok(match started {
-        Ok(run_id) => json!({ "success": true, "runId": run_id }),
-        Err(error) => refused(error),
-    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -761,20 +724,33 @@ mod tests {
             "skills": [{"id": "s1", "name": "Review", "description": "Reviews", "surface": "code", "path": "/x", "source": "user"}],
             "unattended": false,
             "strings": {"approvalNeeded": "Besoin"},
+            "errorPage": "https://docs.draggy.org/fr/error",
             "date": "Saturday, December 12, 2026",
             "now": "10:00"
         })
     }
 
+    fn read_setup(value: Value, browser_absence: Option<BrowserAbsence>) -> Result<Turn, String> {
+        let basis = TurnBasis {
+            run_id: "run-7".to_owned(),
+            chat_id: value["chatId"].as_str().unwrap_or_default().to_owned(),
+            messages: serde_json::from_value(value["messages"].clone()).unwrap_or_default(),
+            is_continuation: false,
+            seed: None,
+            compaction: None,
+            plan: serde_json::from_value(value["plan"].clone()).ok(),
+        };
+        payload::<TurnSetup>(vec![value]).and_then(|setup| setup.into_turn(basis, browser_absence))
+    }
+
     fn read_turn(value: Value) -> Result<Turn, String> {
-        payload::<RunTurnPayload>(vec![value]).and_then(|turn| turn.into_turn(None))
+        read_setup(value, None)
     }
 
     #[test]
     fn a_turn_with_the_web_hears_why_the_browser_is_missing() {
         let heard = |value: Value, absence| {
-            payload::<RunTurnPayload>(vec![value])
-                .and_then(|turn| turn.into_turn(absence))
+            read_setup(value, absence)
                 .expect("turn")
                 .request
                 .environment
@@ -896,6 +872,10 @@ mod tests {
             draggy_agent_tools::TextLookup::text(&turn.options.text, "approvalNeeded"),
             "Besoin"
         );
+        // Read with a default, so a setup without it would only show as a link to nowhere.
+        assert_eq!(turn.options.error_page, "https://docs.draggy.org/fr/error");
+        // Every turn the chat owner starts is read here, so a Mac's turns hear that commands have no sandbox.
+        assert_eq!(request.environment.no_sandbox, cfg!(target_os = "macos"));
     }
 
     #[test]
@@ -932,21 +912,15 @@ mod tests {
         let mut value = turn_json();
         value["profile"]["toolAccess"] = json!("unavailable");
         value["environment"]["hasFolder"] = json!(false);
-        value["runId"] = Value::Null;
         let turn = read_turn(value).expect("turn");
         assert!(!turn.options.tools.web);
         assert_eq!(turn.options.tools.project_root, None);
         assert_eq!(turn.request.environment.project_root, None);
-        assert!(turn.run_id.starts_with("run-") && turn.run_id.len() == 20);
     }
 
     #[test]
     fn a_payload_the_channel_does_not_take_is_refused() {
-        for (field, bad) in [
-            ("chatId", json!("")),
-            ("model", json!(" ")),
-            ("messages", json!("not a list")),
-        ] {
+        for (field, bad) in [("chatId", json!("")), ("model", json!(" "))] {
             let mut value = turn_json();
             value[field] = bad;
             assert!(read_turn(value).is_err(), "{field}");

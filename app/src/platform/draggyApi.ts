@@ -80,7 +80,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     agent: {
-      run: (request) => ipc.invoke("agent:run", request),
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),
       answer: (payload) => ipc.invoke("agent:answer", payload),
@@ -88,6 +87,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       stopSubagent: (payload) => ipc.invoke("agent:subagent-stop", payload),
       messageSubagent: (payload) => ipc.invoke("agent:subagent-message", payload),
       onEvent: (callback) => subscribe("agent:event", callback),
+      task: (command) => ipc.invoke("agent:task", command),
+      hostReply: (reply) => ipc.invoke("agent:host-reply", reply),
+      onTasks: (callback) => subscribe("agent:tasks", callback),
     },
     telegram: {
       status: () => ipc.invoke("telegram:status"),

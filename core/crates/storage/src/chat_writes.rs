@@ -13,7 +13,7 @@ use crate::chats::{
     Chat, Message, compaction_text, insert_message, plan_text, replace_messages, save_in, stamp,
     unique_message_id,
 };
-use crate::queues;
+use crate::queues::{self, StoredQueueItem};
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 use crate::{Storage, StorageError};
 
@@ -47,6 +47,9 @@ pub struct TurnStateSave {
     /// None leaves the stored plan as it is.
     pub plan: Option<Option<Value>>,
     pub messages: Vec<Message>,
+    /// The chat's queue, written with the transcript so a message taken from it is never in both after a crash.
+    /// None leaves the stored queue as it is; empty deletes it.
+    pub queue: Option<Vec<StoredQueueItem>>,
 }
 
 impl Storage {
@@ -96,6 +99,9 @@ impl Storage {
                 return Ok(false);
             }
             replace_messages(&tx, &self.blob_dir, Some(&update.chat_id), &update.messages)?;
+            if let Some(queue) = &update.queue {
+                queues::write_rows(&tx, &update.chat_id, queue)?;
+            }
             tx.commit()?;
             Ok(true)
         })
@@ -312,6 +318,54 @@ mod tests {
         assert_eq!(chat.updated_at, 2000.0);
         assert_eq!(chat.messages.map(|list| list.len()), Some(2));
         assert_eq!(storage.search_chats("reply").len(), 1);
+    }
+
+    #[test]
+    fn a_turn_save_writes_the_queue_with_the_transcript_or_not_at_all() {
+        let (_dir, storage) = seeded();
+        let item = StoredQueueItem {
+            id: "q1".into(),
+            content: "later".into(),
+            typed_text: None,
+            agent: None,
+        };
+        storage
+            .save_queue("c", std::slice::from_ref(&item))
+            .unwrap();
+        let taken = TurnStateSave {
+            chat_id: "c".into(),
+            messages: serde_json::from_value(
+                json!([{"id": "q1", "role": "user", "content": "later"}]),
+            )
+            .unwrap(),
+            queue: Some(Vec::new()),
+            ..TurnStateSave::default()
+        };
+        assert!(storage.save_turn_state(&taken).unwrap());
+        assert!(storage.load_queues().unwrap().is_empty());
+
+        let kept = TurnStateSave {
+            queue: Some(vec![item.clone()]),
+            ..taken.clone()
+        };
+        assert!(storage.save_turn_state(&kept).unwrap());
+        assert_eq!(
+            storage.load_queues().unwrap()["c"],
+            std::slice::from_ref(&item)
+        );
+        assert!(
+            storage
+                .save_turn_state(&TurnStateSave {
+                    queue: None,
+                    ..taken.clone()
+                })
+                .unwrap()
+        );
+        assert_eq!(storage.load_queues().unwrap()["c"], [item]);
+
+        storage.delete_chat("c").unwrap();
+        assert!(!storage.save_turn_state(&kept).unwrap());
+        assert!(storage.load_queues().unwrap().is_empty());
     }
 
     #[test]

@@ -197,7 +197,9 @@ export default function AppShell({
     });
   }, []);
 
-  const store = useSessions();
+  // The runtime is read once, when the window loads; a change takes effect after a reload.
+  const [coreRuntime] = useState(() => settings.agentRuntime === "core" && Boolean(window.draggy?.agent));
+  const store = useSessions(coreRuntime ? "core" : "web");
   useRecheckOnline();
   const workspaces = useWorkspaces();
 
@@ -440,6 +442,9 @@ export default function AppShell({
     addSession: store.addSession,
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
+    core: coreRuntime
+      ? { applyStored: store.applyStored, applyTurnPatch: store.applyTurnPatch, onSaveFailed: store.noteSaveFailed, onNotRead: store.noteNotRead }
+      : undefined,
   });
   const runWorkspaces = useMemo(
     () => [defaultWorkspace, ...projects.filter((one) => one.id !== defaultWorkspace.id)],
@@ -869,6 +874,11 @@ export default function AppShell({
     (turn: Utterance) => {
       if (!currentChatId) return;
       const message: Message = { id: generateId(), role: turn.role, content: turn.text };
+      // Under "core" Rust keeps the chat, so the message goes through it.
+      if (runs.appendMessage) {
+        runs.appendMessage(currentChatId, message, titleFromContent(turn.text, t("newDiscussion")));
+        return;
+      }
       if (!store.getSession(currentChatId)) {
         store.addSession({
           id: currentChatId,
@@ -886,7 +896,7 @@ export default function AppShell({
         updatedAt: Date.now(),
       }));
     },
-    [active.id, currentChatId, store, t],
+    [active.id, currentChatId, runs, store, t],
   );
 
   const transcriptView = currentSession?.view ?? "normal";
@@ -1428,8 +1438,8 @@ export default function AppShell({
             t={t}
             busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
-            onRewound={(cutAt) => {
-              const cut = rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit);
+            onRewound={async (cutAt) => {
+              const cut = await (rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit));
               if (cut) setRewind(null);
               return cut;
             }}

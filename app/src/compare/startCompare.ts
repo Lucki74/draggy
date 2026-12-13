@@ -42,6 +42,7 @@ export function startCompare(input: {
       // Up to four columns run at once with nobody watching, so they only read and never wait on the user.
       permission: { mode: "plan", grants: [], rules: input.rules },
       unattended: true,
+      endsWithTurn: true,
       onEnded: () => input.runs.setChatContext(chatId, null),
     });
     input.runs.send(chatId, input.prompt);

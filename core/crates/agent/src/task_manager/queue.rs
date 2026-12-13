@@ -21,6 +21,13 @@ impl TaskManager {
         &self.steers
     }
 
+    /// The queues kept from an earlier launch, before any command runs.
+    pub fn restore_queues(&mut self, queues: BTreeMap<String, Vec<QueuedMessage>>) {
+        for (chat_id, queue) in queues {
+            self.set_queue(&chat_id, queue);
+        }
+    }
+
     pub(super) fn set_queue(&mut self, chat_id: &str, queue: Vec<QueuedMessage>) {
         if queue.is_empty() {
             self.queues.remove(chat_id);

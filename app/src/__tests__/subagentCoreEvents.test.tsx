@@ -4,8 +4,8 @@ import path from "node:path";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { AgentHost, AgentRequest, AgentResult } from "../agent/agentLoop";
 import type { CoreAgentEvent, CoreEventBody } from "../agent/coreBridge";
+import type { TaskHost } from "../agent/taskManager";
 import { isSubagentRunning } from "../agent/subagentStop";
 import WorkBlock from "../chat/WorkBlock";
 import { defaultSettings } from "../app/settings";
@@ -20,7 +20,7 @@ vi.mock("../llama", async (original) => ({
   getModelInfo: async () => ({ contextLength: 32768, capabilities: ["tools"], parameterCount: null, quantization: null }),
 }));
 
-const { runCoreAgentTurn } = await import("../agent/coreBridge");
+const { createCoreTaskManager } = await import("../agent/coreTaskManager");
 
 /** Written by `a_subagent_life_reads_as_the_window_expects` in `src-tauri/src/agent/tests.rs`. */
 const RECORDING = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/subagent.json");
@@ -36,7 +36,11 @@ beforeEach(() => {
   fake = installFakeDraggyApi();
 });
 
+let stopListening: (() => void) | undefined;
+
 afterEach(() => {
+  stopListening?.();
+  stopListening = undefined;
   cleanup();
   clearFakeDraggyApi();
 });
@@ -60,25 +64,31 @@ function stepStore() {
 
 function startTurn() {
   const store = stepStore();
-  const ended = vi.fn();
-  const host: AgentHost = {
+  const recordMetrics = vi.fn();
+  const host = {
+    getModel: () => "@scripted/model",
+    getSettings: () => defaultSettings,
+    getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
+    getWorkspaceId: () => "default",
+    getPermission: () => ({ mode: "auto" as const, grants: [] }),
+    onGrant: vi.fn(),
+    getSession: () => undefined,
+    addSession: vi.fn(),
+    updateSession: vi.fn(),
+    patchActiveMessage: vi.fn(),
+    recordMetrics,
     t: translate,
-    onPatch: (patch) => store.set(patch.steps),
-    onSteps: store.set,
-    onOutOfContext: () => undefined,
-    onChildMetrics: vi.fn(),
-    onChildRun: vi.fn(() => ended),
-  };
-  const request = {
-    model: "@scripted/model",
-    settings: defaultSettings,
-    environment: { webMode: "off", codeExecution: false, libraryReady: false },
-    messages: [{ id: "u1", role: "user", content: "Parent 1" }],
-    chatId: "chat-1",
-    signal: new AbortController().signal,
-  } as unknown as AgentRequest;
-  const turn = runCoreAgentTurn(request, host);
-  turn.catch(() => undefined);
+  } satisfies TaskHost;
+  // Rust writes the reply and sends each write with the chat's revision; the store shows its steps.
+  const manager = createCoreTaskManager(host, {
+    applyStored: vi.fn(),
+    applyTurnPatch: (event) => {
+      if (event.type === "patch" || event.type === "steps") store.set(event.steps);
+    },
+    onSaveFailed: vi.fn(),
+    onNotRead: vi.fn(),
+  });
+  stopListening = manager.start!();
 
   function Card() {
     const steps = useSyncExternalStore(store.subscribe, store.get);
@@ -86,14 +96,24 @@ function startTurn() {
     return card ? <WorkBlock step={card} t={translate} /> : null;
   }
   render(<Card />);
-  return { turn, host, ended };
+  return { recordMetrics };
 }
 
-/** The bridge's own run id, once it asked Rust to start the turn, and a sender of recorded events under it. */
+const WRITES = new Set(["patch", "steps", "metrics", "outOfContext", "plan"]);
+
+/** A sender of recorded events under run `run-1`, with a revision on each write as Rust sends it. */
 async function coreRun() {
-  await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "run")).toBe(true));
-  const runId = String(fake.agentCalls.find((call) => call.channel === "run")!.payload.runId);
-  const emit = (event: CoreAgentEvent | CoreEventBody) => act(() => fake.agentEvents.emit({ ...event, runId, chatId: "chat-1" }));
+  await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task")).toBe(true));
+  let revision = 0;
+  const emit = (event: CoreAgentEvent | CoreEventBody) =>
+    act(() =>
+      fake.agentEvents.emit({
+        ...event,
+        runId: "run-1",
+        chatId: "chat-1",
+        ...(WRITES.has(event.type) ? { revision: ++revision, messageId: "r1" } : {}),
+      } as CoreAgentEvent),
+    );
   return { emit };
 }
 
@@ -124,7 +144,7 @@ describe("a subagent of the app's Rust loop", () => {
   });
 
   it("takes a message while live, shows it waiting, then as the steer the child read", async () => {
-    const { turn, host, ended } = startTurn();
+    startTurn();
     const { emit } = await coreRun();
     let rest = play(recorded, emit, runningCard);
     fireEvent.click(screen.getByRole("button", { name: "subagentOpenChat" }));
@@ -146,8 +166,6 @@ describe("a subagent of the app's Rust loop", () => {
     expect(within(dialog).getByRole("textbox", { name: "subagentMessageLabel" })).toBeTruthy();
 
     for (const event of rest) emit(event);
-    const result: AgentResult = await turn;
-    expect(result.content.trim()).toBe("All done.");
     // Done, the child reads as a finished conversation: no message box, and the whole answer past the summary cut.
     const done = recorded.find((event) => event.type === "done");
     const card = done?.type === "done" ? done.result.steps[0].subagent : undefined;
@@ -157,26 +175,22 @@ describe("a subagent of the app's Rust loop", () => {
     expect(within(dialog).queryByRole("textbox")).toBeNull();
     expect(within(dialog).getByRole("status").textContent).toBe("subagentChatReadOnly");
     expect(dialog.textContent).toContain(lastLine);
-    expect(host.onChildRun).toHaveBeenCalledWith("@scripted/model");
-    expect(ended).toHaveBeenCalledTimes(1);
   });
 
   it.each(["failed", "done"] as const)("leaves no card interactive once the parent turn has %s", async (end) => {
-    const { turn, host, ended } = startTurn();
+    const { recordMetrics } = startTurn();
     const { emit } = await coreRun();
     play(recorded, emit, runningCard);
     const metrics = { promptTokens: 10, responseTokens: 2, totalMs: 5, model: "@cloud/other" };
     emit({ type: "childMetrics", metrics } as CoreEventBody);
-    expect(host.onChildMetrics).toHaveBeenCalledWith(metrics);
+    await vi.waitFor(() => expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/other", promptTokens: 10 })));
     expect(isSubagentRunning(STEP_ID)).toBe(true);
     expect(screen.getByRole("button", { name: "subagentStop" })).toBeTruthy();
 
     // The parent ends without the child's own last word, as when its thread fails.
     const last = recorded.find((event) => event.type === "done")!;
     emit(end === "failed" ? { type: "failed", message: "The turn stopped on an internal error." } : last);
-    await (end === "failed" ? expect(turn).rejects.toThrow("internal error") : turn);
     expect(isSubagentRunning(STEP_ID)).toBe(false);
-    expect(ended).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "subagentStop" })).toBeNull();
   });
 });

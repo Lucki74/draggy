@@ -915,6 +915,247 @@
           "queues": {}
         }
       ]
+    },
+    {
+      "name": "a chat a turn wrote keeps its rename, its reply and its queue through a restart, and a save after its deletion writes nothing",
+      "input": {
+        "ops": [
+          {
+            "call": "saveChat",
+            "args": [
+              {
+                "id": "turn",
+                "title": "Hello",
+                "updatedAt": 1700000001000,
+                "workspaceId": "default",
+                "isOutOfContext": false,
+                "messages": [
+                  {
+                    "id": "u1",
+                    "role": "user",
+                    "content": "Hello"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "saveTurnState",
+            "args": [
+              {
+                "id": "turn",
+                "updatedAt": 1700000002000,
+                "isOutOfContext": false,
+                "messages": [
+                  {
+                    "id": "u1",
+                    "role": "user",
+                    "content": "Hello"
+                  },
+                  {
+                    "id": "r1",
+                    "role": "assistant",
+                    "content": "Hi th",
+                    "steps": [
+                      {
+                        "id": "s1",
+                        "type": "thinking",
+                        "content": "",
+                        "isComplete": false
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "patchChatMeta",
+            "args": [
+              "turn",
+              {
+                "title": "Greeting",
+                "pinned": true
+              }
+            ]
+          },
+          {
+            "call": "saveTurnState",
+            "args": [
+              {
+                "id": "turn",
+                "updatedAt": 1700000003000,
+                "isOutOfContext": true,
+                "compaction": {
+                  "throughIndex": 1,
+                  "summary": "They said hello.",
+                  "updatedAt": 1700000002500
+                },
+                "plan": [
+                  {
+                    "id": "p1",
+                    "text": "Answer",
+                    "status": "done"
+                  }
+                ],
+                "messages": [
+                  {
+                    "id": "u1",
+                    "role": "user",
+                    "content": "Hello"
+                  },
+                  {
+                    "id": "r1",
+                    "role": "assistant",
+                    "content": "Hi there.",
+                    "textContent": "Hi there.",
+                    "cut": true,
+                    "toolResults": [
+                      "read notes.txt"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "saveQueue",
+            "args": [
+              "turn",
+              [
+                {
+                  "id": "q1",
+                  "content": "And then?",
+                  "typedText": "/next And then?"
+                }
+              ]
+            ]
+          },
+          {
+            "call": "reopen"
+          },
+          {
+            "call": "loadChats"
+          },
+          {
+            "call": "loadQueues"
+          },
+          {
+            "call": "deleteChat",
+            "args": [
+              "turn"
+            ]
+          },
+          {
+            "call": "saveTurnState",
+            "args": [
+              {
+                "id": "turn",
+                "updatedAt": 1700000004000,
+                "isOutOfContext": false,
+                "messages": [
+                  {
+                    "id": "u1",
+                    "role": "user",
+                    "content": "Hello"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "call": "loadChats"
+          },
+          {
+            "call": "loadQueues"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "saved": true
+        },
+        {
+          "success": true,
+          "updated": true
+        },
+        {
+          "success": true,
+          "saved": true
+        },
+        {
+          "success": true
+        },
+        null,
+        [
+          {
+            "id": "turn",
+            "title": "Greeting",
+            "updatedAt": 1700000003000,
+            "workspaceId": "default",
+            "plan": [
+              {
+                "id": "p1",
+                "text": "Answer",
+                "status": "done"
+              }
+            ],
+            "isOutOfContext": true,
+            "isGenerating": false,
+            "compaction": {
+              "throughIndex": 1,
+              "summary": "They said hello.",
+              "updatedAt": 1700000002500
+            },
+            "pinned": true,
+            "messages": [
+              {
+                "id": "u1",
+                "role": "user",
+                "content": "Hello"
+              },
+              {
+                "id": "r1",
+                "role": "assistant",
+                "content": "Hi there.",
+                "textContent": "Hi there.",
+                "cut": true,
+                "toolResults": [
+                  "read notes.txt"
+                ]
+              }
+            ]
+          }
+        ],
+        {
+          "success": true,
+          "queues": {
+            "turn": [
+              {
+                "id": "q1",
+                "content": "And then?",
+                "typedText": "/next And then?"
+              }
+            ]
+          }
+        },
+        {
+          "success": true
+        },
+        {
+          "success": true,
+          "saved": false
+        },
+        [],
+        {
+          "success": true,
+          "queues": {}
+        }
+      ]
     }
   ]
 }

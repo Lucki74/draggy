@@ -17,7 +17,7 @@ interface RewindDialogProps {
   /** Whether a turn runs in the chat now. The rewind will not start, or go on, while one does. */
   busy: () => boolean;
   /** Cuts the chat once every change is undone. False when a turn got there first and the chat stays as it was. */
-  onRewound: (cutAt: number) => boolean;
+  onRewound: (cutAt: number) => boolean | Promise<boolean>;
   onClose: () => void;
   t: (key: string) => string;
 }
@@ -108,7 +108,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
         return;
       }
       const outcome = await applyRewind(plan, async (id) => window.draggy?.files?.revert(id), turnRunning);
-      if (outcome.success && onRewound(plan.cutAt)) return;
+      if (outcome.success && (await onRewound(plan.cutAt))) return;
       setFailed(
         outcome.success
           ? { kind: "apply", error: t("rewindBusy"), restored: rewindFiles(plan).map((file) => file.path) }
