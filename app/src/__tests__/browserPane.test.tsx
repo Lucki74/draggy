@@ -292,6 +292,21 @@ describe("BrowserPane", () => {
     }
   });
 
+  it("keeps a typed address in the bar from Enter until the page reports back", async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => {});
+    act(() => pushState({ ...EMPTY_STATE }));
+    const address = screen.getByRole("textbox", { name: t("browserAddress") }) as HTMLInputElement;
+    act(() => address.focus());
+    fireEvent.change(address, { target: { value: "example.com" } });
+    // Main answers only after the load has started, so nothing arrives between Enter and that answer.
+    fireEvent.submit(address.closest("form") as HTMLFormElement);
+    expect(window.draggy?.browserBar.action).toHaveBeenCalledWith("navigate", "example.com");
+    expect(address.value).toBe("example.com");
+    act(() => pushState({ ...PAGE, loading: true }));
+    expect(address.value).toBe(PAGE.url);
+  });
+
   it("brings the agent's tab forward as it starts, drawing its picture instead of the native page", async () => {
     render(<BrowserPane t={t} />);
     act(() => pushState(PAGE));
