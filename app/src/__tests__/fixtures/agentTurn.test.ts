@@ -41,6 +41,8 @@ interface FixturePass {
   content?: string[];
   toolCalls?: FixtureCall[];
   finishReason?: string;
+  /** The calls arrive in a chunk of their own before the finish, as a stream hands them over while they are written. */
+  streamCalls?: boolean;
   counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
   /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
   error?: string | Json;
@@ -80,9 +82,10 @@ function passEvents(pass: FixturePass): unknown[] {
     events.push({ error: typeof pass.error === "string" ? { message: pass.error } : pass.error });
     return events;
   }
+  if (pass.streamCalls) events.push({ choices: [{ delta: { tool_calls: deltas }, finish_reason: null }] });
   const counts = pass.counts ?? {};
   events.push({
-    choices: [{ delta: calls.length > 0 ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
+    choices: [{ delta: calls.length > 0 && !pass.streamCalls ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
     usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
     timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
   });
@@ -313,18 +316,27 @@ export async function driveTurn(input: Json): Promise<Json> {
 
   // What the reply shows, as the task manager's message holds it, for the quiet retry's "wrote anything".
   let shown: AgentPatch = { content: "", textContent: "", steps: [] };
+  // The kinds of the steps last shown, by a patch or a sync, so a sync that changes nothing on screen is not kept.
+  let shownKinds = "";
   const host: AgentHost = {
     t: (key) => key,
     onPatch: (patch) => {
       shown = patch;
       // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
       if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
+      shownKinds = JSON.stringify(patch.steps.map((step) => step.type));
       const shape = { type: "patch", textContent: patch.textContent, stepTypes: patch.steps.map((step) => step.type) };
       const last = events[events.length - 1];
       if (JSON.stringify(last) !== JSON.stringify(shape)) events.push(shape);
     },
     onSteps: (steps) => {
       shown = { ...shown, steps };
+      // A case that sets `recordSteps` also keeps each settled list a sync shows, as the patches are kept.
+      if (!input.recordSteps || steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
+      const kinds = steps.map((step) => step.type);
+      if (JSON.stringify(kinds) === shownKinds) return;
+      shownKinds = JSON.stringify(kinds);
+      events.push({ type: "steps", stepTypes: kinds });
     },
     onOutOfContext: (outOfContext, info) => {
       events.push({ type: "outOfContext", value: outOfContext });
