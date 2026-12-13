@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentHost } from "../../agent/agentLoop";
+import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
 import type { ToolAnnotations } from "../../agent/permissions";
 import type { ToolSpec } from "../../tools/registry";
 import type { AppSettings, Message, SearchStep } from "../../types";
@@ -25,6 +25,8 @@ interface FixtureTool {
   abortOnCall?: boolean;
   /** Offered and run only where the app's own `request_outside_sandbox` is. */
   hiddenWithoutSandbox?: boolean;
+  /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
+  step?: string;
 }
 
 interface FixtureCall {
@@ -39,7 +41,8 @@ interface FixturePass {
   toolCalls?: FixtureCall[];
   finishReason?: string;
   counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
-  error?: string;
+  /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
+  error?: string | Json;
   abortAfterChunks?: number;
   /** The engine refuses a request with a grammar; the pass is served to the retry without one. */
   refuseGrammar?: boolean;
@@ -64,17 +67,19 @@ function passEvents(pass: FixturePass): unknown[] {
   const events: unknown[] = [];
   for (const piece of pass.thinking ?? []) events.push({ choices: [{ delta: { reasoning_content: piece }, finish_reason: null }] });
   for (const piece of pass.content ?? []) events.push({ choices: [{ delta: { content: piece }, finish_reason: null }] });
-  if (pass.error !== undefined) {
-    events.push({ error: { message: pass.error } });
-    return events;
-  }
-  const counts = pass.counts ?? {};
   const calls = pass.toolCalls ?? [];
   const deltas = calls.map((call, index) => ({
     index,
     ...(call.id === undefined ? {} : { id: call.id }),
     function: { name: call.name, arguments: JSON.stringify(call.arguments) },
   }));
+  // A failing pass's calls are still arriving when the error comes.
+  if (pass.error !== undefined) {
+    if (calls.length > 0) events.push({ choices: [{ delta: { tool_calls: deltas }, finish_reason: null }] });
+    events.push({ error: typeof pass.error === "string" ? { message: pass.error } : pass.error });
+    return events;
+  }
+  const counts = pass.counts ?? {};
   events.push({
     choices: [{ delta: calls.length > 0 ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
     usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
@@ -83,26 +88,31 @@ function passEvents(pass: FixturePass): unknown[] {
   return events;
 }
 
-/** Serves a pass event by event. A stop lands after `abortAfterChunks` events and ends the body as the fetch abort would. */
-function passBody(pass: FixturePass, stop: () => void): ReadableStream<Uint8Array> {
+/** Serves a pass event by event. A stop lands after `abortAfterChunks` events and ends the body as the fetch abort would.
+ * `onServe` runs as each event is handed over, and nothing is read ahead, so a chunk clock moves when the loop reads. */
+function passBody(pass: FixturePass, stop: () => void, onServe: () => void): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const events = [...passEvents(pass), "[DONE]"];
   let served = 0;
-  return new ReadableStream<Uint8Array>({
-    pull(controller) {
-      if (pass.abortAfterChunks !== undefined && served === pass.abortAfterChunks) {
-        stop();
-        controller.error(new DOMException("The user aborted a request.", "AbortError"));
-        return;
-      }
-      if (served >= events.length) {
-        controller.close();
-        return;
-      }
-      const event = events[served++];
-      controller.enqueue(encoder.encode(`data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`));
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (pass.abortAfterChunks !== undefined && served === pass.abortAfterChunks) {
+          stop();
+          controller.error(new DOMException("The user aborted a request.", "AbortError"));
+          return;
+        }
+        if (served >= events.length) {
+          controller.close();
+          return;
+        }
+        const event = events[served++];
+        if (typeof event !== "string") onServe();
+        controller.enqueue(encoder.encode(`data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`));
+      },
     },
-  });
+    new CountQueuingStrategy({ highWaterMark: 0 }),
+  );
 }
 
 /** A call as both loops send it: the id when there is one, the name and the parsed arguments. */
@@ -180,6 +190,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   // `NO_SANDBOX` is read from the browser when the app loads, so a case on a Mac says so before anything is imported.
   if (input.mac) vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh)" });
   const { runAgentTurn } = await import("../../agent/agentLoop");
+  const { runWithQuietRetry } = await import("../../agent/retry");
   const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
 
@@ -210,9 +221,14 @@ export async function driveTurn(input: Json): Promise<Json> {
 
   vi.spyOn(Date.prototype, "toLocaleDateString").mockReturnValue(String(input.date));
   vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(String(input.now));
-  // Every read moves past the 50 ms stream throttle, as the Rust driver's clock does.
+  // Every read moves past the 50 ms stream throttle, as the Rust driver's clock does. With `streamMs` time moves only
+  // as the model serves a chunk, so a case can place a failure inside or past the throttle.
+  const streamMs = input.streamMs as number | undefined;
   let clock = 1000;
-  vi.spyOn(performance, "now").mockImplementation(() => (clock += 60));
+  vi.spyOn(performance, "now").mockImplementation(() => (streamMs === undefined ? (clock += 60) : clock));
+  const served = () => {
+    if (streamMs !== undefined) clock += streamMs;
+  };
 
   const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
   vi.stubGlobal("window", {
@@ -260,7 +276,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     if (pass.refuseGrammar && typeof body.grammar === "string") return new Response("failed to parse grammar", { status: 400 });
     passIndex += 1;
     if (pass.overflow !== undefined) return new Response(pass.overflow, { status: 400 });
-    return new Response(passBody(pass, () => controller.abort()), { status: 200 });
+    return new Response(passBody(pass, () => controller.abort(), served), { status: 200 });
   });
 
   // The app's own rule for when a request to leave the sandbox is there, read from its spec; its tools leave again.
@@ -281,9 +297,10 @@ export async function driveTurn(input: Json): Promise<Json> {
       usage: tool.usage,
       annotations: tool.annotations ?? {},
       ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
-      run: async (args) => {
+      run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
+        if (tool.step) context.pushStep({ id: `${tool.name}-step`, type: tool.step as SearchStep["type"], content: tool.name, isComplete: true });
         if (tool.abortOnCall) controller.abort();
         const output = outputs.shift();
         if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);
@@ -293,16 +310,21 @@ export async function driveTurn(input: Json): Promise<Json> {
     registerTool(spec);
   }
 
+  // What the reply shows, as the task manager's message holds it, for the quiet retry's "wrote anything".
+  let shown: AgentPatch = { content: "", textContent: "", steps: [] };
   const host: AgentHost = {
     t: (key) => key,
     onPatch: (patch) => {
+      shown = patch;
       // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
       if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       const shape = { type: "patch", textContent: patch.textContent, stepTypes: patch.steps.map((step) => step.type) };
       const last = events[events.length - 1];
       if (JSON.stringify(last) !== JSON.stringify(shape)) events.push(shape);
     },
-    onSteps: () => {},
+    onSteps: (steps) => {
+      shown = { ...shown, steps };
+    },
     onOutOfContext: (outOfContext, info) => {
       events.push({ type: "outOfContext", value: outOfContext });
       outOfContextInfo = info ?? null;
@@ -348,8 +370,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const environment = { webMode: "on", codeExecution: false, libraryReady: false, hasSkills: false, ...((input.environment ?? {}) as Json) };
   if (input.abortBeforeStart) controller.abort();
 
-  try {
-    const result = await runAgentTurn(
+  const turn = () =>
+    runAgentTurn(
       {
         model,
         settings,
@@ -362,6 +384,22 @@ export async function driveTurn(input: Json): Promise<Json> {
       },
       host,
     );
+  // Under the quiet retry a case also pins what the reply showed last, which is what a failed turn leaves on screen.
+  const shownShape = () => (input.quietRetry ? { shown: { textContent: shown.textContent, steps: shown.steps.map(stepShape) } } : {});
+  try {
+    // The waits are logged, not slept, as the Rust driver logs them.
+    const result = input.quietRetry
+      ? await runWithQuietRetry(turn, {
+          signal: controller.signal,
+          wroteAnything: () =>
+            Boolean(shown.content.trim() || shown.textContent.trim() || shown.steps.some((step) => step.type !== "loading" && step.type !== "thinking")),
+          showSteps: (steps) => host.onPatch({ content: "", textContent: "", steps }),
+          text: host.t,
+          wait: async (ms) => {
+            events.push({ type: "wait", ms });
+          },
+        })
+      : await turn();
     return {
       outcome: "ok",
       requests,
@@ -380,9 +418,10 @@ export async function driveTurn(input: Json): Promise<Json> {
         ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
       }),
       events,
+      ...shownShape(),
     };
   } catch (error) {
-    return { outcome: "error", error: error instanceof Error ? error.message : String(error), requests, events };
+    return { outcome: "error", error: error instanceof Error ? error.message : String(error), requests, events, ...shownShape() };
   }
 }
 

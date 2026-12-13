@@ -1,3 +1,7 @@
+import type { SearchStep, TurnErrorKind } from "../types";
+import { generateId } from "../utils";
+import { classifyTurnError, isTransient } from "./turnHistory";
+
 export const MAX_RETRIES = 5;
 
 /** A reply that failed in a way another try can fix, such as a dropped connection or an engine still starting. */
@@ -64,6 +68,46 @@ export async function withRetries<T>(run: () => Promise<T>, options: RetryOption
       const wait = backoffMs(attempt);
       onRetry?.(attempt, retries, wait, error);
       await sleep(wait, signal);
+    }
+  }
+}
+
+/** Quiet retries of an engine or network failure, before anything was written. */
+export const QUIET_RETRIES = 2;
+export const RETRY_BACKOFF_MS = 1500;
+
+export interface QuietRetryHooks {
+  signal: AbortSignal;
+  /** Whether the failed try showed anything; trying again would show it twice, or run its tool twice. */
+  wroteAnything: () => boolean;
+  /** Puts the retry notice on the reply, or takes it off again with an empty list. */
+  showSteps: (steps: SearchStep[]) => void;
+  text: (key: string) => string;
+  wait: (ms: number) => Promise<void>;
+  onRetry?: (kind: TurnErrorKind, attempt: number) => void;
+}
+
+/** Runs a turn, and runs it again up to `QUIET_RETRIES` times after an engine, network or rate-limit failure that
+ * came before anything was written. */
+export async function runWithQuietRetry<T>(run: () => Promise<T>, hooks: QuietRetryHooks): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error: unknown) {
+      const kind = error instanceof Error && error.name !== "AbortError" ? classifyTurnError(error.message) : null;
+      if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || hooks.signal.aborted || hooks.wroteAnything()) throw error;
+
+      hooks.onRetry?.(kind, attempt);
+      hooks.showSteps([
+        {
+          id: generateId(),
+          type: "loading",
+          content: hooks.text("turnRetrying").replace("{n}", String(attempt)).replace("{max}", String(QUIET_RETRIES)),
+          isComplete: false,
+        },
+      ]);
+      await hooks.wait(RETRY_BACKOFF_MS * attempt);
+      hooks.showSteps([]);
     }
   }
 }

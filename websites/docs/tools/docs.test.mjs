@@ -121,9 +121,14 @@ test("the error reference keeps every id a released app links to, in every langu
 
 test("every error the app links to has an entry on the error reference", (t) => {
   const source = join(docs, "..", "..", "app", "src", "ai", "engineErrors.ts");
-  if (!existsSync(source)) return t.skip(`no ${source}`);
+  const table = join(docs, "..", "..", "shared", "errors", "engine.json");
+  if (!existsSync(source) || !existsSync(table)) return t.skip(`no ${source} or ${table}`);
   const text = read(source);
-  const slugs = new Set([...text.matchAll(/slug:\s*"([a-z-]+)"|withArticle\([^;]*?,\s*"([a-z-]+)",\s*language/g)].map((m) => m[1] ?? m[2]));
+  const { byText, byKind } = JSON.parse(read(table));
+  const slugs = new Set([
+    ...[...byText, ...Object.values(byKind)].map((entry) => entry.slug),
+    ...[...text.matchAll(/slug:\s*"([a-z-]+)"|withArticle\([^;]*?,\s*"([a-z-]+)",\s*language/g)].map((match) => match[1] ?? match[2]),
+  ]);
   assert.ok(slugs.size > 20, `${slugs.size} slugs found`);
   const ids = errorIds("en");
   for (const slug of slugs) assert.ok(ids.includes(slug), `the app links to error#${slug}, which has no entry`);

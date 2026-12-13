@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::engine::{AppEngine, LocalEngine, Served};
 use super::events::{AgentEvent, EventBody, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
-use super::model::GatewayModelClient;
+use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
 use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup};
@@ -341,6 +341,7 @@ fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
             port: no_port(),
             cancel: run.cancel.clone(),
             sampling: serde_json::Map::new(),
+            errors: ErrorText::default(),
         }),
         engine: Box::new(AppEngine {
             windows: Arc::clone(&run.windows),
@@ -362,6 +363,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             port: no_port(),
             cancel: run.cancel.clone(),
             sampling: serde_json::Map::new(),
+            errors: ErrorText::default(),
         }),
         engine: Box::new(AppEngine {
             windows: Arc::clone(&run.windows),
@@ -969,6 +971,55 @@ fn stopping_a_parent_stops_its_queued_and_running_children() {
             .resolve_approval(&write, ApprovalAnswer::Once)
     );
     assert!(!harness.folder.path().join("out.txt").exists());
+}
+
+#[test]
+fn a_childs_approval_answered_by_its_id_lets_the_child_go_on() {
+    for (answer, written) in [(ApprovalAnswer::Once, true), (ApprovalAnswer::No, false)] {
+        let harness = Harness::new();
+        let gateway = Gateway::default()
+            .with_route(
+                "Parent 1",
+                vec![
+                    spawn_call("p1", "Task one", true),
+                    text_reply("Parent done."),
+                ],
+            )
+            .with_route(
+                "Task one",
+                vec![
+                    call_reply(
+                        "w1",
+                        "write_file",
+                        &json!({"path": "out.txt", "content": "hi"}),
+                    ),
+                    text_reply("Child done."),
+                ],
+            );
+        let children = child_parts(&gateway, harness.folder.path());
+        harness.start_parent(1, &gateway, PermissionMode::Ask, children);
+        let spawn = harness.approval_for("run-1", "run_subagent");
+        assert!(
+            harness
+                .runs
+                .prompts
+                .resolve_approval(&spawn, ApprovalAnswer::Once)
+        );
+        // The window answers the child's card with the id the event carried, as for the parent's own.
+        let write = harness.approval_for("run-1", "write_file");
+        assert!(harness.runs.prompts.resolve_approval(&write, answer));
+        let result = harness.ended_run("run-1").expect("done");
+        assert_eq!(result.content.trim(), "Parent done.");
+        assert_eq!(final_card(&result).status, SubagentStatus::Done);
+        assert_eq!(
+            harness.folder.path().join("out.txt").exists(),
+            written,
+            "{answer:?}"
+        );
+        let child = tool_messages(&gateway.bodies_for("Task one")[1]);
+        assert_eq!(child[0].contains("Created"), written, "{child:?}");
+        harness.assert_settled();
+    }
 }
 
 #[test]

@@ -181,6 +181,7 @@ describe("the app's agent loop behind agentRuntime", () => {
     });
     expect((payload.messages as { content: string }[]).at(-1)?.content).toBe("hi");
     expect((payload.strings as Record<string, string>).approvalNeeded).toBe("approvalNeeded");
+    expect(payload.errorPage).toBe("https://docs.draggy.org/error");
   });
 
   it("answers an approval, a question and a research plan back to the Rust turn", async () => {
