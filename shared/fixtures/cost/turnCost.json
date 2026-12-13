@@ -5,12 +5,30 @@
     "version": 1,
     "generatedAt": "2026-12-01T06:00:00.000Z",
     "providers": {
-      "openai": { "gpt-5": { "inputPerM": 1.25, "outputPerM": 10, "cacheReadPerM": 0.125 } },
+      "openai": {
+        "gpt-5": { "inputPerM": 1.25, "outputPerM": 10, "cacheReadPerM": 0.125 },
+        "gpt-5-tiered": { "inputPerM": 1.0, "outputPerM": 2.0, "tiers": [{ "aboveInputTokens": 100000.0, "inputPerM": 3.0, "outputPerM": 4.0, "cacheReadPerM": null }, { "aboveInputTokens": "300000", "inputPerM": "5" }] }
+      },
       "anthropic": { "claude-sonnet-4-5": { "inputPerM": 3, "outputPerM": 15, "cacheReadPerM": 0.3, "cacheWritePerM": 3.75 } },
       "gemini": { "gemini-2.5-pro": { "inputPerM": 1.25, "outputPerM": 10, "tiers": [{ "aboveInputTokens": 200000, "inputPerM": 2.5, "outputPerM": 15 }] } }
     }
   },
   "cases": [
+    {
+      "name": "a refreshed table's float tier size is read as a number: below it the base rates apply",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 50000, "responseTokens": 1000, "passUsage": [{ "input": 50000, "cacheRead": 0, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 50000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 52000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a refreshed table's float tier size is read as a number: past it the tier rates apply",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 150000, "responseTokens": 1000, "passUsage": [{ "input": 150000, "cacheRead": 0, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 150000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 454000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a tier size and a rate written as text are read as numbers, and a rate the tier lacks falls back",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 350000, "responseTokens": 1000, "passUsage": [{ "input": 350000, "cacheRead": 0, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 350000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 1752000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
     {
       "name": "a built-in model is local with no provider",
       "input": { "op": "costFields", "model": "gguf:qwen3-8b-q4_k_m.gguf", "promptTokens": 1200, "responseTokens": 300, "instance": null },

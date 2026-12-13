@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use draggy_diagnostics::Diagnostics;
+use draggy_providers::cost::PriceTable as CostTable;
 use serde_json::Value;
 
 /// A table with fewer prices than this is a broken download, not a price list.
@@ -81,6 +82,8 @@ pub fn read_table(file: &Path) -> Option<Value> {
 struct State {
     current: Option<Arc<Value>>,
     origin: &'static str,
+    /// The table in use as turns price from it, with the copy it was read from.
+    priced: Option<(Arc<Value>, Option<Arc<CostTable>>)>,
 }
 
 /// The loader. The table is read once and again only after `reload()`, so pricing a turn never touches the disk.
@@ -104,6 +107,7 @@ impl PriceTable {
             state: Mutex::new(State {
                 current: None,
                 origin: "none",
+                priced: None,
             }),
         }
     }
@@ -142,6 +146,35 @@ impl PriceTable {
         state.current = current.clone();
         state.origin = origin;
         current
+    }
+
+    /// The table in use as the "core" runtime prices from it, read once per load. One that does not read is logged
+    /// once and prices nothing, as no table does on "web".
+    pub fn priced(&self) -> Option<Arc<CostTable>> {
+        let loaded = self.get()?;
+        let mut state = self.state();
+        if let Some((source, priced)) = &state.priced
+            && Arc::ptr_eq(source, &loaded)
+        {
+            return priced.clone();
+        }
+        let priced = match serde_json::from_value::<CostTable>((*loaded).clone()) {
+            Ok(table) => Some(Arc::new(table)),
+            Err(error) => {
+                if let Some(log) = &self.log {
+                    let data =
+                        serde_json::json!({ "error": error.to_string(), "origin": state.origin });
+                    log.warn(
+                        "pricing",
+                        "the price table does not read; turns are priced as unknown",
+                        Some(data),
+                    );
+                }
+                None
+            }
+        };
+        state.priced = Some((loaded, priced.clone()));
+        priced
     }
 
     /// Where the table in use came from: "live", "bundled" or "none".
@@ -318,6 +351,58 @@ mod tests {
 
         loader.reload();
         assert_eq!(loader.get().expect("table")["generatedAt"], "live");
+    }
+
+    /// What the refresher writes: `build_table` over LiteLLM's list, a tiered model among plain ones, as text.
+    fn refreshed_file(dir: &Path) {
+        let mut litellm = serde_json::Map::new();
+        for i in 0..MIN_PRICES {
+            let plain = json!({ "litellm_provider": "openai", "mode": "chat", "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6 });
+            litellm.insert(format!("model-{i}"), plain);
+        }
+        let tiered = json!({ "litellm_provider": "gemini", "mode": "chat", "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6, "input_cost_per_token_above_200k_tokens": 3e-6 });
+        litellm.insert("gemini/tiered".to_owned(), tiered);
+        let table =
+            super::super::build::build_table(&Value::Object(litellm), &json!({ "data": [] }), 0);
+        fs::write(dir.join(LIVE_FILE), table.to_string()).expect("write");
+    }
+
+    #[test]
+    fn a_refreshed_table_reads_as_turns_price_from_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        refreshed_file(dir.path());
+        let text = fs::read_to_string(dir.path().join(LIVE_FILE)).expect("read");
+        assert!(
+            text.contains("\"aboveInputTokens\":200000.0"),
+            "the refresher writes a float size"
+        );
+        let loader = PriceTable::new(
+            Some(dir.path().to_path_buf()),
+            dir.path().join("none.json"),
+            None,
+        );
+        assert_eq!(loader.origin(), "none");
+        let priced = loader.priced().expect("the refreshed table reads");
+        assert_eq!(loader.origin(), "live");
+        let tiered = priced.lookup("gemini", "tiered").expect("priced");
+        assert_eq!(tiered.tiers[0].above_input_tokens, 200_000.0);
+        assert_eq!(tiered.tiers[0].input_per_m, Some(3.0));
+    }
+
+    #[test]
+    fn a_table_is_read_once_per_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        refreshed_file(dir.path());
+        let loader = PriceTable::new(
+            Some(dir.path().to_path_buf()),
+            dir.path().join("none.json"),
+            None,
+        );
+        let first = loader.priced().expect("read");
+        assert!(Arc::ptr_eq(&first, &loader.priced().expect("again")));
+        loader.reload();
+        assert!(!Arc::ptr_eq(&first, &loader.priced().expect("reloaded")));
     }
 
     #[test]

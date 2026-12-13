@@ -1,7 +1,7 @@
 //! Handlers for the pricing channels. The table and rates live in the app data folder. The network is touched only
 //! by the refresher: on the schedule when the setting is on, or when the user asks for an update.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_web::http::ReqwestClient;
@@ -58,21 +58,9 @@ fn pricing(app: &AppHandle) -> Result<&'static Pricing, String> {
     Ok(PRICING.get_or_init(|| Pricing { table, refresher }))
 }
 
-/// The table turns are priced from: the loader's, read again after each refresh. A table that does not read as one
-/// prices nothing, as the window's pricer does with no table.
+/// The table turns are priced from: the loader's, read again after each refresh.
 pub(crate) fn price_table(app: &AppHandle) -> Option<Arc<draggy_providers::cost::PriceTable>> {
-    static PARSED: Mutex<Option<(Arc<Value>, Arc<draggy_providers::cost::PriceTable>)>> =
-        Mutex::new(None);
-    let loaded = pricing(app).ok()?.table.get()?;
-    let mut parsed = PARSED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((source, table)) = parsed.as_ref()
-        && Arc::ptr_eq(source, &loaded)
-    {
-        return Some(Arc::clone(table));
-    }
-    let table = Arc::new(serde_json::from_value((*loaded).clone()).ok()?);
-    *parsed = Some((loaded, Arc::clone(&table)));
-    Some(table)
+    pricing(app).ok()?.table.priced()
 }
 
 pub(super) fn now_ms() -> i64 {

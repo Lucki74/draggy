@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use crate::types::TokenUsage;
 
@@ -20,15 +21,16 @@ pub struct PriceEntry {
     pub cache_read_per_m: Option<f64>,
     pub cache_write_per_m: Option<f64>,
     pub reasoning_per_m: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_tiers")]
     pub tiers: Vec<PriceTier>,
 }
 
 /// Rates that replace the base ones for the whole request once its prompt passes `above_input_tokens`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// The app's loader never checks tiers and its refresher writes `200000.0`, so a tier reads as `cost.ts` uses one:
+/// each field through JavaScript's number rules, and a null or missing rate is no rate (a missing size is NaN).
+#[derive(Debug, Clone, PartialEq)]
 pub struct PriceTier {
-    pub above_input_tokens: u64,
+    pub above_input_tokens: f64,
     pub input_per_m: Option<f64>,
     pub output_per_m: Option<f64>,
     pub cache_read_per_m: Option<f64>,
@@ -36,10 +38,65 @@ pub struct PriceTier {
     pub reasoning_per_m: Option<f64>,
 }
 
+impl PriceTier {
+    fn read(tier: &Value) -> Self {
+        let rate = |key: &str| match tier.get(key) {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(js_number(value)),
+        };
+        Self {
+            above_input_tokens: tier.get("aboveInputTokens").map_or(f64::NAN, js_number),
+            input_per_m: rate("inputPerM"),
+            output_per_m: rate("outputPerM"),
+            cache_read_per_m: rate("cacheReadPerM"),
+            cache_write_per_m: rate("cacheWritePerM"),
+            reasoning_per_m: rate("reasoningPerM"),
+        }
+    }
+}
+
+/// `Number(value)` for the shapes a price file can hold; arrays, objects and hex or word strings are not numbers.
+fn js_number(value: &Value) -> f64 {
+    match value {
+        Value::Null => 0.0,
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::String(text) => match text.trim() {
+            "" => 0.0,
+            "Infinity" | "+Infinity" => f64::INFINITY,
+            "-Infinity" => f64::NEG_INFINITY,
+            // Rust also reads "inf" and "nan", which JavaScript does not.
+            text if text
+                .bytes()
+                .any(|byte| byte.is_ascii_alphabetic() && byte != b'e' && byte != b'E') =>
+            {
+                f64::NAN
+            }
+            text => text.parse().unwrap_or(f64::NAN),
+        },
+        Value::Array(_) | Value::Object(_) => f64::NAN,
+    }
+}
+
+/// `price.tiers ?? []`: anything but a list is no tiers.
+fn read_tiers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<PriceTier>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Array(tiers) => tiers.iter().map(PriceTier::read).collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// The table's date, kept only when it is text as the refresher writes it.
+fn read_date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(deserializer)?
+        .as_str()
+        .map(str::to_owned))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceTable {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_date")]
     pub generated_at: Option<String>,
     pub providers: HashMap<String, HashMap<String, PriceEntry>>,
 }
@@ -158,7 +215,7 @@ fn rates_for(price: &PriceEntry, prompt_tokens: u64) -> Rates {
     let mut tier: Option<&PriceTier> = None;
     for candidate in &price.tiers {
         let higher = tier.is_none_or(|t| candidate.above_input_tokens > t.above_input_tokens);
-        if prompt_tokens > candidate.above_input_tokens && higher {
+        if prompt_tokens as f64 > candidate.above_input_tokens && higher {
             tier = Some(candidate);
         }
     }
@@ -212,8 +269,10 @@ pub fn cost_of(usage: &TokenUsage, price: Option<&PriceEntry>) -> Cost {
     let total = parts.input + parts.cache_read + parts.cache_write + parts.output + parts.reasoning;
     // Six decimals first, as toFixed(6) does: float noise must not tip a half micro-dollar the wrong way.
     let fixed: f64 = format!("{total:.6}").parse().unwrap_or(total);
+    // A rate that is not a number makes JavaScript's figure NaN, which is saved as no figure.
+    let derived = fixed.is_finite().then(|| whole(fixed));
     Cost {
-        micros: Some(reported.unwrap_or_else(|| whole(fixed))),
+        micros: reported.or(derived),
         parts: Some(parts),
         source: if reported.is_some() {
             CostSource::Reported
