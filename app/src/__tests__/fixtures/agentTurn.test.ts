@@ -203,6 +203,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const engine = (input.engine ?? {}) as FixtureEngine;
   let loaded = engine.loaded ?? fixedContext ?? 4096;
   const windowDetails = Boolean(input.windowDetails);
+  const spentDetails = Boolean(input.spentDetails);
   const capabilities = capabilitiesOf(profile);
   const passes = (input.passes ?? []) as FixturePass[];
   const repairs = [...((input.repairs ?? []) as string[])];
@@ -416,6 +417,8 @@ export async function driveTurn(input: Json): Promise<Json> {
         approvals,
         grants,
         ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
+        // What the turn spent, which its statistics row and the budget count.
+        ...(spentDetails ? { spent: result.metrics ? { promptTokens: result.metrics.promptTokens, responseTokens: result.metrics.responseTokens } : null } : {}),
       }),
       events,
       ...shownShape(),
