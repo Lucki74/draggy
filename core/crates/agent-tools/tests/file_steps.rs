@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::files::FilesGroup;
-use draggy_agent_tools::{FileChannels, TextLookup, ToolGroup, WorkspaceContext};
+use draggy_agent_tools::{EnglishText, FileChannels, TextLookup, ToolGroup, WorkspaceContext};
 use serde_json::{Map, Value, json};
 
 const ROOT: &str = "/project";
@@ -110,5 +110,27 @@ fn file_steps_read_as_the_shared_fixture_says() {
             "{}",
             case["name"]
         );
+    }
+}
+
+#[test]
+fn file_steps_read_in_the_app_s_english_without_the_app() {
+    let translations = include_str!("../../../../app/src/translations.ts");
+    for key in [
+        "readingFile",
+        "readFile",
+        "savingFile",
+        "wroteFile",
+        "createdFile",
+    ] {
+        let english = translations
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix(&format!("{key}: \""))?
+                    .strip_suffix("\",")
+            })
+            .unwrap_or_else(|| panic!("no English for {key}"));
+        assert_eq!(EnglishText.text(key), english, "{key}");
     }
 }
