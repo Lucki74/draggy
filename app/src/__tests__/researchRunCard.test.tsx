@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import ResearchRunCard from "../chat/ResearchRunCard";
@@ -147,6 +147,20 @@ describe("Stop", () => {
 
     await waitFor(() => expect(block().researchRun?.gathering).toBe(false));
     expect(research.runs.get("run9")?.status).toBe("writing");
+  });
+});
+
+describe("a run the Rust runtime's turn holds", () => {
+  it("redraws from the push for its run before the turn writes the step again", async () => {
+    let push: ((update: { runId: string; status: string; run: ResearchRunView }) => void) | undefined;
+    window.draggy = { research: { onRunUpdated: (callback: typeof push) => ((push = callback), () => (push = undefined)) } } as never;
+    onTestFinished(() => void delete (window as { draggy?: unknown }).draggy);
+    render(<ResearchRunCard step={runStep()} t={t} />);
+    expect(screen.getByRole("button", { name: "researchRunStop" })).toBeTruthy();
+    push?.({ runId: "other", status: "writing", run: view({ id: "other", gathering: false }) });
+    expect(screen.getByRole("button", { name: "researchRunStop" })).toBeTruthy();
+    push?.({ runId: "run1", status: "writing", run: view({ gathering: false }) });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "researchRunStop" })).toBeNull());
   });
 });
 
