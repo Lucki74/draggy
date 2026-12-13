@@ -1011,6 +1011,51 @@ fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
     }
 }
 
+/// `use_skill` in skills.ts shows its row before it reads the skill, as every other tool row is shown.
+#[test]
+fn use_skill_shows_its_row_before_it_reads_the_skill() {
+    struct Shelf(Rc<Cell<usize>>);
+    impl draggy_agent::skills::SkillSource for Shelf {
+        fn lookup(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> draggy_agent::skills::SkillLookup {
+            self.0.set(self.0.get() + 1);
+            draggy_agent::skills::SkillLookup::Missing { error: None }
+        }
+    }
+    let looked = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&looked);
+    let mut shown: Vec<(usize, Vec<SearchStep>)> = Vec::new();
+    let mut show = |steps: &mut Vec<SearchStep>| shown.push((seen.get(), steps.clone()));
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids::default(), CancelSignal::new());
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: Some(&mut show),
+    };
+    draggy_agent::skills::use_skill(
+        &mut ctx,
+        &mut Shelf(looked),
+        "default",
+        "review",
+        None,
+        &|key| key.to_owned(),
+    );
+    let before_the_read = shown.iter().any(|(reads, steps)| {
+        *reads == 0
+            && steps
+                .iter()
+                .any(|step| step.kind == "skill" && step.is_complete == Some(false))
+    });
+    assert!(before_the_read, "{shown:?}");
+}
+
 #[test]
 fn native_tool_calling_counts_each_tool_the_turn_reached_for() {
     let mut h = Harness::new(FakeModel::with_passes(vec![

@@ -120,6 +120,7 @@ pub fn use_skill(
         is_complete: Some(false),
         ..SearchStep::default()
     });
+    ctx.show_steps();
 
     match source.lookup(workspace_id, id, file) {
         SkillLookup::Missing { error } => {
