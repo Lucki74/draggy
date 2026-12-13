@@ -10,12 +10,23 @@ import { isSubagentRunning, messageSubagent, pendingSubagentMessages, subscribeS
 import { copyText } from "../utils";
 import { logSwallow } from "../logger";
 import { subagentMessages } from "./subagentMessages";
-import type { SearchStep } from "../types";
+import type { ApprovalAnswer, SearchStep } from "../types";
 
 const ignore = () => undefined;
 
-/** A child run's whole conversation in the chat's own components. The user can message it while it runs; otherwise it is read only. */
-export function SubagentChat({ step, onClose, t }: { step: SearchStep; onClose: () => void; t: (key: string) => string }) {
+/** A child run's whole conversation in the chat's own components. The user can message it and answer its approvals
+ * while it runs; otherwise it is read only. */
+export function SubagentChat({
+  step,
+  onClose,
+  onApproval,
+  t,
+}: {
+  step: SearchStep;
+  onClose: () => void;
+  onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
+  t: (key: string) => string;
+}) {
   const settings = useContext(TurnSettingsContext) ?? defaultSettings;
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState<number | null>(null);
@@ -70,6 +81,7 @@ export function SubagentChat({ step, onClose, t }: { step: SearchStep; onClose: 
             copiedIndex={copied}
             copyToClipboard={copy}
             settings={settings}
+            onApproval={onApproval}
             totalVersions={1}
             currentVersionIndex={0}
             t={t}

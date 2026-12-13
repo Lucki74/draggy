@@ -534,7 +534,7 @@ export function AssistantTurn({
         onClose={() => setPreviewFile(null)}
       />
       {steps.filter((step) => step.id === viewedSubagent).map((step) => (
-        <SubagentChat key={step.id} step={step} onClose={() => setViewedSubagent(null)} t={t} />
+        <SubagentChat key={step.id} step={step} onClose={() => setViewedSubagent(null)} onApproval={onApproval} t={t} />
       ))}
     </OpenSubagentContext.Provider>
     </TurnSettingsContext.Provider>
