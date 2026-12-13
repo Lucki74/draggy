@@ -5,12 +5,13 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use draggy_agent::agent_loop::TurnRequest;
+use draggy_agent::agent_loop::{ToolContext, TurnRequest};
 use draggy_agent::auto_continue::OutOfContextInfo;
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
+use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
 
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
@@ -128,6 +129,29 @@ impl Clock for HandClock {
 struct TestLaunch {
     gateway: Gateway,
     root: PathBuf,
+    /// Gives the turn a `run_command` that only counts its runs.
+    commands: Option<Arc<AtomicUsize>>,
+}
+
+/// A `run_command` that never runs anything, so a test sees whether a command started.
+struct CountedCommands {
+    specs: Vec<ToolSpec>,
+    ran: Arc<AtomicUsize>,
+}
+
+impl ToolGroup for CountedCommands {
+    fn group(&self) -> &'static str {
+        "shell"
+    }
+
+    fn specs(&self) -> &[ToolSpec] {
+        &self.specs
+    }
+
+    fn run(&mut self, _: &str, _: &Value, _: &mut ToolContext<'_>, _: &dyn TextLookup) -> String {
+        self.ran.fetch_add(1, Ordering::SeqCst);
+        "TOOL RESULT (run_command): ran".to_owned()
+    }
 }
 
 impl Launch for TestLaunch {
@@ -142,8 +166,19 @@ impl Launch for TestLaunch {
         request.seed = start.seed;
         let inner = build(&self.gateway, &self.root, false);
         let steering = start.steering;
+        let commands = self.commands.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
+            if let Some(ran) = commands {
+                let specs = parse_specs(
+                    &json!([{"type": "function", "function": {"name": "run_command", "description": "Runs a command.",
+                        "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}},
+                        "annotations": {"readOnly": false, "destructive": true, "idempotent": false, "openWorld": true, "sandboxed": false, "executes": true}}])
+                    .to_string(),
+                );
+                parts.tools =
+                    Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
+            }
             parts.host = Box::new(AppTurnHost {
                 text: AppText::default(),
                 unattended: false,
@@ -192,6 +227,20 @@ impl Harness {
 
     /// `ask` replaces the scripted window with the one that asks through the outbox.
     fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
+        Self::assemble(answers, ask, None)
+    }
+
+    /// A harness whose turns have a `run_command` that counts its runs, and that count.
+    fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
+        let ran = Arc::new(AtomicUsize::new(0));
+        (Self::assemble(answers, None, Some(Arc::clone(&ran))), ran)
+    }
+
+    fn assemble(
+        answers: Vec<Answer>,
+        ask: Option<Duration>,
+        commands: Option<Arc<AtomicUsize>>,
+    ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
         let kept = Arc::new(Kept::default());
@@ -214,6 +263,7 @@ impl Harness {
             &gateway,
             folder.path(),
             &clock,
+            commands,
         );
         let harness = Self {
             clock,
@@ -238,7 +288,7 @@ impl Harness {
         root: &std::path::Path,
     ) -> Arc<ChatTurns> {
         let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
-        Self::open_with(storage, runs, kept, port, gateway, root, &clock)
+        Self::open_with(storage, runs, kept, port, gateway, root, &clock, None)
     }
 
     fn open_with(
@@ -249,6 +299,7 @@ impl Harness {
         gateway: &Gateway,
         root: &std::path::Path,
         clock: &Arc<HandClock>,
+        commands: Option<Arc<AtomicUsize>>,
     ) -> Arc<ChatTurns> {
         ChatTurns::new(
             Some(Arc::clone(storage)),
@@ -258,6 +309,7 @@ impl Harness {
             Arc::new(TestLaunch {
                 gateway: gateway.clone(),
                 root: root.to_path_buf(),
+                commands,
             }),
             // A replaced run always gets long enough to let go, however slow the machine.
             Timing {
@@ -1593,6 +1645,54 @@ fn a_whole_chat_write_waits_its_turn_behind_the_owner_and_never_lands_on_a_held_
     harness.ended(1);
     assert_eq!(write(CHAT)["success"], json!(false));
     assert_eq!(harness.stored().expect("stored").messages.len(), 2);
+}
+
+#[test]
+fn a_stop_or_a_delete_while_the_turn_waits_to_hear_where_commands_run_ends_the_wait_and_runs_nothing()
+ {
+    for delete in [false, true] {
+        let (harness, ran) = Harness::with_commands(vec![
+            call_reply("c1", "run_command", &json!({"command": "make"})),
+            text_reply("Done."),
+        ]);
+        harness.send("Build it");
+        // Nobody answers, so the turn would wait out the window's limit without the stop.
+        harness.until("the turn asks where commands run", |harness| {
+            harness
+                .kept
+                .agent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event.body, EventBody::Sandbox { .. }))
+        });
+        let asked = Instant::now();
+        if delete {
+            crate::ipc::agent_tasks::deleting(
+                Some(&harness.turns),
+                |session| session.id == CHAT,
+                || harness.storage.delete_chat(CHAT),
+            )
+            .expect("deleted");
+        } else {
+            harness.run(TaskCommand::Stop {
+                chat_id: CHAT.to_owned(),
+            });
+        }
+        harness.settled();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "the wait ran on after the stop"
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "delete {delete}");
+        assert_eq!(
+            harness.gateway.bodies().len(),
+            1,
+            "the model was asked again"
+        );
+        assert!(harness.runs.prompts().is_empty());
+        assert!(harness.turns.snapshot().running.is_empty());
+    }
 }
 
 #[test]
