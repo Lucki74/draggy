@@ -359,6 +359,12 @@ pub enum TurnPatch {
         info: Option<OutOfContextInfo>,
     },
     Plan(Value),
+    /// A quiet line in the chat, such as a hook that failed, written as a user message the person sees.
+    Notice {
+        id: String,
+        notice: String,
+        content: String,
+    },
 }
 
 /// A turn that is over, as the window hears it: a turn that was not stopped tells it the chat finished.
@@ -744,6 +750,21 @@ impl TaskManager {
                 session.out_of_context_info = info;
             }
             TurnPatch::Plan(items) => session.plan = Some(items),
+            TurnPatch::Notice {
+                id,
+                notice,
+                content,
+            } => {
+                let mut extra = Map::new();
+                extra.insert("notice".to_owned(), Value::String(notice));
+                session.messages.push(Message {
+                    id,
+                    role: "user".to_owned(),
+                    content,
+                    extra,
+                    ..Message::default()
+                });
+            }
             TurnPatch::Reply {
                 content,
                 text_content,
