@@ -250,7 +250,7 @@ ${result.notice}` : "";
 }
 
 /** YOLO and an approved request run outside the sandbox; every other mode runs in it. */
-function sandboxOptions(mode: string | undefined, where: CommandSandbox | undefined, outside: boolean) {
+export function sandboxOptions(mode: string | undefined, where: CommandSandbox | undefined, outside: boolean) {
   // Only a turn with no answer yet about the sandbox falls back to Auto mode's old place, this computer.
   if (outside || where === "host" || where === "mac" || (where === undefined && mode === "auto")) return { outsideSandbox: true as const };
   return { sandbox: true as const };

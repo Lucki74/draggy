@@ -1,4 +1,5 @@
-//! Questions a turn puts to the user while its worker thread waits: tool approvals, `ask_user` and research plans.
+//! Questions a turn puts to the window while its worker thread waits: tool approvals, `ask_user`, research plans and
+//! where commands run.
 //! The window answers through `resolve_*`; stopping the run answers every open question with nothing.
 
 use std::collections::HashMap;
@@ -7,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ApprovalAnswer;
+use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_research::types::ResearchPlan;
 use serde::{Deserialize, Serialize};
@@ -50,6 +52,7 @@ enum Answer {
     Approval(ApprovalAnswer),
     Reply(Option<UserReply>),
     Plan(Option<ResearchPlan>),
+    Place(Option<CommandSandbox>),
 }
 
 struct Waiting {
@@ -138,6 +141,25 @@ impl PromptBroker {
             Answer::Plan(plan) => plan,
             _ => None,
         }
+    }
+
+    /// Waits for the window to say where commands run, once it has done what `show` asked of the sandbox. `None`
+    /// when the run was stopped.
+    pub fn sandbox(
+        &self,
+        run_id: &str,
+        id: &str,
+        cancel: &CancelSignal,
+        show: impl FnOnce(),
+    ) -> Option<Option<CommandSandbox>> {
+        match self.ask(run_id, id, cancel, show)? {
+            Answer::Place(place) => Some(place),
+            _ => None,
+        }
+    }
+
+    pub fn resolve_sandbox(&self, id: &str, place: Option<CommandSandbox>) -> bool {
+        self.resolve(id, Answer::Place(place))
     }
 
     pub fn resolve_approval(&self, id: &str, answer: ApprovalAnswer) -> bool {

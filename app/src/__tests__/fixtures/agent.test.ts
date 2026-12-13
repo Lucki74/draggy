@@ -35,6 +35,8 @@ import {
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
+import { sandboxOptions } from "../../tools/commands";
+import type { CommandSandbox } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
 import type { PromptMode } from "../../prompts";
 import type { ProjectMemory } from "../../project/memory";
@@ -209,6 +211,8 @@ function runPermissions(input: Fixture): unknown {
       return commandReadOnly((input.command ?? null) as string | null, (input.shell as string | undefined) ?? "bash");
     case "modeNote":
       return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
+    case "runsOnHost":
+      return "outsideSandbox" in sandboxOptions(input.mode as string, (input.place ?? undefined) as CommandSandbox | undefined, input.outside === true);
     default:
       throw new Error(`unknown permissions op ${input.op}`);
   }

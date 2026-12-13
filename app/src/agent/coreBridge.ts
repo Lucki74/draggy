@@ -9,7 +9,7 @@ import type { ProjectMemory } from "../project/memory";
 import { loadSkills } from "../skills/skills";
 import { translations } from "../translations";
 import { editedPlan, planText } from "../research/session";
-import type { ToolEnvironment } from "../tools/registry";
+import type { CommandSandbox, ToolEnvironment } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
 import type { PlanItem } from "../plan/plan";
 import type { ProviderState } from "../ai/providers";
@@ -33,6 +33,7 @@ export type CoreEventBody =
   | { type: "approval"; id: string; tool: string; target: string | null; reason: string }
   | { type: "question"; id: string; question: UserQuestion }
   | { type: "researchPlan"; id: string; plan: ResearchPlan }
+  | { type: "sandbox"; id: string; ask: "place" | "settled" | "setUp" }
   | { type: "subagentState"; stepId: string; active: boolean; pending: string[] }
   | { type: "childMetrics"; metrics: GenerationMetrics }
   | { type: "childRun"; model: string; active: boolean }
@@ -137,7 +138,7 @@ export async function runCoreAgentTurn(request: AgentRequest, host: AgentHost): 
         } else if (event.type === "failed") {
           reject(new Error(event.message));
         } else {
-          deliver(event, host, api, opened);
+          deliver(event, host, api, opened, request.environment.commandSandbox);
         }
       });
       unsubscribe = subscription;
@@ -168,7 +169,7 @@ interface Opened {
 type CoreAgentApi = NonNullable<NonNullable<Window["draggy"]>["agent"]>;
 
 /** Hands an event of the running turn to the host. A question is answered back to Rust once the user answers it. */
-function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, opened: Opened) {
+function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, opened: Opened, turnPlace: CommandSandbox | undefined) {
   const sent = swallowed("agent", "an answer to a turn that ended is dropped");
   switch (event.type) {
     case "patch":
@@ -196,8 +197,16 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, open
       const asked: Promise<ApprovalAnswer> =
         host.requestApproval?.({ id: event.id, tool: event.tool, target: event.target, reason: event.reason }) ?? Promise.resolve("no");
       void asked.then((answer) =>
-        api.approve({ approvalId: event.id, kind: "tool", answer: coreAnswer(answer) }).catch(sent),
+        api.approve({ approvalId: event.id, kind: "tool", answer }).catch(sent),
       );
+      return;
+    }
+    case "sandbox": {
+      // The web loop's own reads: wait for a setup or start one, then say where commands run now.
+      const done = event.ask === "settled" ? host.sandboxSettled?.() : event.ask === "setUp" ? host.setUpSandbox?.() : undefined;
+      void Promise.resolve(done)
+        .then(() => (host.commandPlace ? host.commandPlace() : turnPlace))
+        .then((place) => api.sandbox({ requestId: event.id, place: place ?? null }).catch(sent));
       return;
     }
     case "question":
@@ -241,10 +250,6 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, open
 }
 
 /** The Rust loop has no sandbox setup on the card yet, so that answer refuses the call. */
-function coreAnswer(answer: ApprovalAnswer): Exclude<ApprovalAnswer, "sandbox"> {
-  return answer === "sandbox" ? "no" : answer;
-}
-
 function approvedPlan(reply: UserReply | null, drafted: ResearchPlan): ResearchPlan | null {
   return reply?.choices.includes(APPROVE) ? editedPlan(reply.text, drafted) : null;
 }

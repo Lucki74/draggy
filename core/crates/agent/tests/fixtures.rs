@@ -9,6 +9,7 @@ use draggy_agent::auto_continue::{OutOfContextInfo, auto_continue_window};
 use draggy_agent::command_rules::{
     command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
 };
+use draggy_agent::commands::runs_on_host;
 use draggy_agent::context_fit::{
     LearnedRatios, fit_wire, keep_tool_results, read_overflow, shrink_text,
 };
@@ -355,6 +356,11 @@ fn permissions(input: &Value) -> Value {
         "modeNote" => json!(mode_change_note(
             input["previous"].as_str(),
             input["current"].as_str().unwrap_or_default()
+        )),
+        "runsOnHost" => json!(runs_on_host(
+            mode(&input["mode"]),
+            serde_json::from_value::<CommandSandbox>(input["place"].clone()).ok(),
+            input["outside"] == true
         )),
         other => panic!("unknown permissions op {other}"),
     }

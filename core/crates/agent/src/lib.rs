@@ -7,6 +7,7 @@ pub mod auto_continue;
 pub mod auto_memory;
 pub mod budget;
 pub mod command_rules;
+pub mod commands;
 pub mod compaction;
 pub mod context_breakdown;
 pub mod context_fit;

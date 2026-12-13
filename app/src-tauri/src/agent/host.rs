@@ -6,17 +6,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use draggy_agent::agent_loop::{
-    ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, GenerationMetrics, IdSource, MessageRefs,
-    PlanItem, TurnHost,
+    ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
+    MessageRefs, PlanItem, TurnHost,
 };
 use draggy_agent::permissions::Grant;
+use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::skills::FsSkillSource;
 use draggy_agent_tools::{EnglishText, TextLookup};
 use sha2::{Digest, Sha256};
 
-use super::events::{EventBody, EventEmitter};
+use super::events::{EventBody, EventEmitter, SandboxAsk};
 use super::prompts::PromptBroker;
 
 /// The user's language: the words the window sent, English for the rest.
@@ -42,6 +43,47 @@ pub struct AppTurnHost {
     pub cancel: CancelSignal,
     /// The plan as the model last wrote it.
     pub plan: Option<Vec<PlanItem>>,
+    pub places: WindowPlaces,
+}
+
+/// The window's `commandPlace`, `sandboxSettled` and `setUpSandbox`, which own the sandbox's state and its setup.
+pub struct WindowPlaces {
+    pub prompts: Arc<PromptBroker>,
+    pub events: EventEmitter,
+    /// The run whose stop ends a wait.
+    pub run_id: String,
+    pub cancel: CancelSignal,
+    pub asked: u64,
+}
+
+impl WindowPlaces {
+    fn ask(&mut self, ask: SandboxAsk) -> Option<CommandSandbox> {
+        self.asked += 1;
+        let id = format!("{}-sandbox-{}", self.events.run_id, self.asked);
+        let events = &self.events;
+        self.prompts
+            .sandbox(&self.run_id, &id, &self.cancel, || {
+                events.emit(EventBody::Sandbox {
+                    id: id.clone(),
+                    ask,
+                });
+            })
+            .flatten()
+    }
+}
+
+impl CommandPlaces for WindowPlaces {
+    fn place(&mut self) -> Option<CommandSandbox> {
+        self.ask(SandboxAsk::Place)
+    }
+
+    fn settled(&mut self) {
+        self.ask(SandboxAsk::Settled);
+    }
+
+    fn set_up(&mut self) {
+        self.ask(SandboxAsk::SetUp);
+    }
 }
 
 impl TurnHost for AppTurnHost {
@@ -80,6 +122,10 @@ impl TurnHost for AppTurnHost {
         self.events.emit(EventBody::ChildMetrics {
             metrics: metrics.clone(),
         });
+    }
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        Some(&mut self.places)
     }
 }
 

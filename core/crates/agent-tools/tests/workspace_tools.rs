@@ -540,7 +540,7 @@ fn a_background_command_is_read_waited_for_listed_and_stopped() {
     let typed = turn.call(&mut registry, "task_input", json!({"task_id": "t1"}));
     assert!(typed.contains("Give text or a key"), "{typed}");
 
-    assert_eq!(turn.steps.len(), 2, "{:?}", turn.steps);
+    assert_eq!(turn.steps.len(), 3, "{:?}", turn.steps);
     assert!(
         turn.steps
             .iter()
@@ -551,7 +551,7 @@ fn a_background_command_is_read_waited_for_listed_and_stopped() {
         .iter()
         .map(|step| step.extra.get("taskId"))
         .collect();
-    assert_eq!(about, [None, Some(&json!("t1"))]);
+    assert_eq!(about, [Some(&json!("t1")), None, Some(&json!("t1"))]);
     assert_eq!(
         drained(&failed),
         [false, false, false, false, false, false, true, true]

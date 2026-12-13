@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::engine::{AppEngine, LocalEngine, Served};
 use super::events::{AgentEvent, EventBody, KeptEvents};
-use super::host::{AppMessageRefs, AppText, AppTurnHost};
+use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::GatewayModelClient;
 use super::prompts::UserReply;
 use super::subagent::{BuildChild, ChildParts, Children};
@@ -378,6 +378,13 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             events: run.events.clone(),
             cancel: run.cancel.clone(),
             plan: None,
+            places: WindowPlaces {
+                prompts: Arc::clone(&run.prompts),
+                events: run.events.clone(),
+                run_id: run.run_id.clone(),
+                cancel: run.cancel.clone(),
+                asked: 0,
+            },
         }),
         refs: Box::new(AppMessageRefs),
         children: Some(Children {

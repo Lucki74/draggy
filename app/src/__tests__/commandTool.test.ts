@@ -3,6 +3,7 @@ import { registerCommandTools } from "../tools/commands";
 import { availableTools, resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { CommandResult, SearchStep } from "../types";
+import commandSteps from "../../../shared/fixtures/tools/command-steps.json";
 
 /** The command tool: Code only, in the conversation's own project, reported as it went, and stopped
  * with the turn. */
@@ -236,5 +237,31 @@ describe("running one", () => {
 
     expect(result).toContain("bash is not installed");
     expect(steps[0].type).toBe("error");
+  });
+});
+
+/** A command's step and result as `shared/fixtures/tools/command-steps.json` pins them; app/src-tauri/src/agent/commands.rs
+ * runs the same cases through the Rust command tools. */
+export async function driveCommand(input: { tool: string; args: Record<string, unknown>; place: string; mode: string; reply: unknown }) {
+  stubCommands(async () => input.reply as CommandResult);
+  const { context, steps } = harness();
+  const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"] };
+  const text = await runTool(input.tool, input.args, { ...context, permissionMode: input.mode as never, environment }, environment);
+  return {
+    steps: steps.map((step) => ({
+      type: step.type,
+      content: step.content,
+      isComplete: step.isComplete,
+      ...(step.failed ? { failed: true } : {}),
+      ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
+      ...(step.taskId ? { taskId: step.taskId } : {}),
+    })),
+    text: String(text),
+  };
+}
+
+describe("command steps shared with the Rust tools", () => {
+  it.each(commandSteps.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
+    expect(await driveCommand(entry.input)).toEqual(entry.expected);
   });
 });

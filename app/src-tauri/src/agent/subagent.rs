@@ -7,9 +7,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{
-    AgentResult, ApprovalAnswer, ApprovalRequest, Engine, GenerationMetrics, MessageRefs,
-    ModelClient, ModelProfile, PlanItem, Ports, TailNotes, ToolAccess, TurnError, TurnEvent,
-    TurnHost, TurnObserver, TurnRequest, run_turn,
+    AgentResult, ApprovalAnswer, ApprovalRequest, CommandPlaces, Engine, GenerationMetrics,
+    MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes, ToolAccess, TurnError,
+    TurnEvent, TurnHost, TurnObserver, TurnRequest, run_turn,
 };
 use draggy_agent::permissions::Grant;
 use draggy_agent::resume::SearchStep;
@@ -23,7 +23,7 @@ use draggy_agent_tools::{TextLookup, ToolRegistry};
 
 use super::RunContext;
 use super::events::{EventBody, EventEmitter};
-use super::host::{AppClock, AppIdSource, AppText};
+use super::host::{AppClock, AppIdSource, AppText, WindowPlaces};
 use super::prompts::PromptBroker;
 use super::tools::listed;
 
@@ -433,6 +433,13 @@ impl ChildThread {
                 cancel: spec.cancel.clone(),
                 subagents: Arc::clone(&self.subagents),
                 step_id: spec.step_id.clone(),
+                places: WindowPlaces {
+                    prompts: Arc::clone(&self.run.prompts),
+                    events: self.run.events.clone(),
+                    run_id: self.run.run_id.clone(),
+                    cancel: spec.cancel.clone(),
+                    asked: 0,
+                },
             },
             ids: AppIdSource {
                 prefix: self.id_prefix.clone(),
@@ -550,6 +557,8 @@ struct ChildTurnHost {
     cancel: CancelSignal,
     subagents: Arc<SubagentRegistry>,
     step_id: String,
+    /// The parent's window, so a child's commands go where the parent's do.
+    places: WindowPlaces,
 }
 
 impl TurnHost for ChildTurnHost {
@@ -579,6 +588,10 @@ impl TurnHost for ChildTurnHost {
 
     fn take_steering(&mut self) -> Vec<String> {
         self.subagents.take_messages(&self.step_id)
+    }
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        Some(&mut self.places)
     }
 }
 
