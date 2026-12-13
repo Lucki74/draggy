@@ -97,11 +97,14 @@ pub struct RunningSpend {
     pub cost_micros: f64,
 }
 
-/// A configured provider, as the guard needs it: `kind` "cloud" is billed, "account" and "local" never are.
+/// A configured provider, as the guard and the pricer need it: `kind` "cloud" is billed, "account" and "local" never are.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInstance {
     pub id: String,
+    /// The provider it is, such as "openai", "custom" or a login like "chatgpt"; prices are looked up under it.
+    #[serde(default, rename = "type")]
+    pub r#type: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -301,10 +304,11 @@ pub fn dollars(micros: f64) -> String {
     text
 }
 
-/// The provider instance of a `@instance/model` name; None for the built-in engine. Only the first slash splits.
-fn instance_of(model: &str) -> Option<&str> {
+/// The instance and model ids of a `@instance/model` name, as `parseRef` splits it; None for the built-in engine.
+/// Only the first slash splits, since a model id may hold one.
+pub(crate) fn remote_ref(model: &str) -> Option<(&str, &str)> {
     let rest = model.strip_prefix('@')?;
-    Some(rest.split_once('/').map_or(rest, |(instance, _)| instance))
+    Some(rest.split_once('/').unwrap_or((rest, "")))
 }
 
 /// What the host read for one budget check: the rows saved since the month began, the configured providers, the
@@ -327,7 +331,7 @@ pub fn budget_stop(
     if !budgets.is_some_and(|budgets| budgets.enabled) {
         return None;
     }
-    let instance_id = instance_of(model)?;
+    let (instance_id, _) = remote_ref(model)?;
     let instance = sources.instances.iter().find(|item| item.id == instance_id);
     if instance.and_then(|item| item.kind.as_deref()) != Some("cloud") {
         return None;
@@ -335,7 +339,7 @@ pub fn budget_stop(
 
     // The turn under way as the rows it will be saved as, so every limit counts it the way it counts saved turns.
     let unsaved = running.iter().filter_map(|spend| {
-        let provider = instance_of(&spend.model)?;
+        let (provider, _) = remote_ref(&spend.model)?;
         (spend.cost_micros > 0.0).then(|| SpendRow {
             recorded_at: sources.now,
             provider_id: Some(provider.to_string()),

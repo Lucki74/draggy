@@ -37,7 +37,10 @@ pub struct PriceTier {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PriceTable {
+    #[serde(default)]
+    pub generated_at: Option<String>,
     pub providers: HashMap<String, HashMap<String, PriceEntry>>,
 }
 
