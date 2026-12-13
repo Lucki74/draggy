@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { memoryChannel } from "./helpers/memoryChannel";
 import {
   GROUP_BUDGET_CHARS,
   LEGACY_PROJECT_FILE,
@@ -133,11 +134,8 @@ describe("loading and migration", () => {
       draggy: {
         db: {
           get: async (key: string) => ({ success: true, value: rows.get(key) ?? null }),
-          set: async (key: string, value: string) => {
-            rows.set(key, value);
-            return { success: true };
-          },
         },
+        memory: memoryChannel(rows),
         files: {
           read: async (_workspace: string, path: string) => {
             fileReads.push(path);

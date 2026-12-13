@@ -186,6 +186,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       stats: () => ipc.invoke("db:stats"),
     },
 
+    memory: {
+      change: (request) => ipc.invoke("memory:change", request),
+    },
+
     files: {
       list: (workspaceId, path) => ipc.invoke("fs:list", workspaceId, path),
       read: (workspaceId, path) => ipc.invoke("fs:read", workspaceId, path),

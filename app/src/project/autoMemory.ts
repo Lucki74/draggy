@@ -271,11 +271,28 @@ async function readRow(key: string): Promise<string | null | undefined> {
   return result?.success ? (result.value ?? null) : undefined;
 }
 
-async function writeRow(key: string, memories: Memory[]): Promise<boolean> {
-  const set = window.draggy?.db?.set;
-  if (typeof set !== "function") return false;
-  const result = await set(key, JSON.stringify(memories)).catch(swallowed("project", "the main process already logged this call"));
-  return Boolean(result?.success);
+/** A write to one scope: a change, or build 19's notes for a scope with no row yet. */
+export type MemoryWrite = { change: MemoryChange } | { seed: Memory[] };
+
+/** What the app answers a write with: the list the scope now holds, or why the change was not made. */
+export interface MemoryReply {
+  success: boolean;
+  memories?: Memory[];
+  refusal?: MemoryRefusal;
+  error?: string;
+}
+
+/** One write through the app's serializer for the scope, the one a turn's save_memory uses too. */
+async function writeMemories(scope: MemoryScope, workspaceId: string | undefined, write: MemoryWrite): Promise<MemoryReply | null> {
+  const change = window.draggy?.memory?.change;
+  if (typeof change !== "function") return null;
+  return change({ scope, workspaceId, write }).catch(swallowed("project", "the main process already logged this call", null));
+}
+
+/** Carries build 19's notes into a scope that has no row yet, and gives the list the scope then holds. */
+async function seed(scope: MemoryScope, workspaceId: string | undefined, legacy: Memory[]): Promise<Memory[]> {
+  const reply = await writeMemories(scope, workspaceId, { seed: legacy });
+  return reply?.success && reply.memories ? reply.memories : legacy;
 }
 
 /** The user's memories. The first read copies build 19's notes over; the old key stays as it was. */
@@ -284,8 +301,7 @@ export async function loadUserMemories(): Promise<Memory[]> {
   const stored = parseStored(raw);
   if (stored) return stored;
   const legacy = fromLegacyNotes(readLegacy(LEGACY_USER_KEY) ?? "");
-  if (raw === null && legacy.length) await writeRow(USER_MEMORY_DB_KEY, legacy);
-  return legacy;
+  return raw === null && legacy.length ? seed("user", undefined, legacy) : legacy;
 }
 
 /** A project's memories. Build 19's notes file is read once, and only for a folder the user had
@@ -300,19 +316,14 @@ export async function loadProjectMemories(workspaceId: string): Promise<Memory[]
     ?.read(workspaceId, LEGACY_PROJECT_FILE)
     .catch(swallowed("project", "the main process already logged this call"));
   const legacy = file?.success ? fromLegacyNotes(file.text ?? "") : [];
-  if (legacy.length) await writeRow(key, legacy);
-  return legacy;
-}
-
-export function saveMemories(scope: MemoryScope, workspaceId: string | undefined, memories: Memory[]): Promise<boolean> {
-  return writeRow(scope === "user" ? USER_MEMORY_DB_KEY : projectMemoryDbKey(workspaceId as string), memories);
+  return legacy.length ? seed("project", workspaceId, legacy) : legacy;
 }
 
 export function loadMemories(scope: MemoryScope, workspaceId: string | undefined): Promise<Memory[]> {
   return scope === "user" ? loadUserMemories() : loadProjectMemories(workspaceId as string);
 }
 
-/** Runs memory writes one at a time per scope, so the model and the Memory tab cannot lose each other's edit. */
+/** Runs this window's memory calls one at a time per scope, in the order they were made. */
 const queues = new Map<string, Promise<unknown>>();
 export function serialized<T>(key: string, job: () => Promise<T>): Promise<T> {
   const next = (queues.get(key) ?? Promise.resolve()).then(job, job);
@@ -320,7 +331,8 @@ export function serialized<T>(key: string, job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Reads, changes and writes one scope inside its queue. */
+/** Changes one scope through the app's serializer, after the read that carries build 19's notes over. A list the
+ * app cannot read is never written over: the change is not saved. */
 export function changeMemories(
   scope: MemoryScope,
   workspaceId: string | undefined,
@@ -328,10 +340,10 @@ export function changeMemories(
 ): Promise<{ memories: Memory[]; refusal?: MemoryRefusal; saved: boolean }> {
   return serialized(scope === "user" ? "user" : `project:${workspaceId}`, async () => {
     const current = await loadMemories(scope, workspaceId);
-    const next = applyChange(current, change, scope);
-    if (next.refusal) return { memories: current, refusal: next.refusal, saved: false };
-    const saved = await saveMemories(scope, workspaceId, next.memories);
-    return { memories: saved ? next.memories : current, saved };
+    const reply = await writeMemories(scope, workspaceId, { change });
+    if (reply?.refusal) return { memories: reply.memories ?? current, refusal: reply.refusal, saved: false };
+    if (reply?.success && reply.memories) return { memories: reply.memories, saved: true };
+    return { memories: current, saved: false };
   });
 }
 

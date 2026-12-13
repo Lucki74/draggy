@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_TOOLS } from "../tools/memory";
 import { USER_MEMORY_DB_KEY, projectMemoryDbKey, serialized, type Memory } from "../project/autoMemory";
+import { memoryChannel } from "./helpers/memoryChannel";
 
 const tool = MEMORY_TOOLS[0];
 const rows = new Map<string, string>();
@@ -28,11 +29,8 @@ beforeEach(() => {
     draggy: {
       db: {
         get: async (key: string) => ({ success: true, value: rows.get(key) ?? null }),
-        set: async (key: string, value: string) => {
-          rows.set(key, value);
-          return { success: true };
-        },
       },
+        memory: memoryChannel(rows),
     },
   });
 });
