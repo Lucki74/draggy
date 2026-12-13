@@ -3,7 +3,7 @@ import { titleFromContent } from "../utils";
 import { logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../logger";
 import { measureTurn } from "./agentLoop";
 import type { ContextMeasurement } from "./agentLoop";
-import { approvedPlan, coreAnswer } from "./coreBridge";
+import { answerSandbox, approvedPlan } from "./coreBridge";
 import type { CoreAgentEvent } from "./coreBridge";
 import { turnSetup } from "./coreSetup";
 import type { CoreChatContext, CoreFoldStart, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
@@ -18,6 +18,7 @@ import { withChildCosts } from "../stats/pricing";
 import type { GenerationMetrics } from "../llama";
 import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage, TurnCost } from "../types";
+import type { CommandSandbox } from "../tools/registry";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
 const PLACE_WAIT_MS = 5000;
@@ -53,6 +54,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   const asked = new Map<string, AbortController>();
   /** Research plans waiting for the user, answered as a plan rather than a reply. */
   const drafted = new Map<string, ResearchPlan>();
+  /** The mode and place each chat's last turn started with, which its commands are placed by, as on "web". */
+  const turnPlaces = new Map<string, { yolo: boolean; place: CommandSandbox | undefined }>();
   /** Cards of children that still take input, by the run that opened them. */
   const opened = new Map<string, Set<string>>();
   /** What children on other models spent in each run, priced, for the figure on that run's reply. */
@@ -145,6 +148,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         ])
       : undefined;
     const environment = host.commandPlace ? { ...base, commandSandbox: place } : base;
+    turnPlaces.set(chatId, { yolo, place: environment.commandSandbox });
     host.onTurnStart?.();
     return turnSetup({
       model,
@@ -286,6 +290,13 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       case "researchPlan":
         drafted.set(event.id, event.plan);
         return;
+      case "sandbox": {
+        // After a reload the turn's mode is unknown here, so its commands are placed as an Ask chat's, never wider.
+        const turn = turnPlaces.get(event.chatId) ?? { yolo: false, place: undefined };
+        const read = host.commandPlace;
+        answerSandbox(api, event, { commandPlace: read && (() => read(turn.yolo)), sandboxSettled: host.sandboxSettled, setUpSandbox: host.setUpSandbox }, turn.place);
+        return;
+      }
       case "subagentState": {
         const { stepId } = event;
         opened.set(event.runId, (opened.get(event.runId) ?? new Set()).add(stepId));
@@ -400,7 +411,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       forward({ type: "chatContext", chatId, context: context ? serialContext(context) : null });
     },
     answerApproval: (approvalId, choice) =>
-      void api.approve({ approvalId, kind: "tool", answer: coreAnswer(choice) }).catch(swallowed("agent", "an answer to a turn that ended is dropped")),
+      void api.approve({ approvalId, kind: "tool", answer: choice }).catch(swallowed("agent", "an answer to a turn that ended is dropped")),
     answerQuestion: (questionId, reply) => {
       const plan = drafted.get(questionId);
       drafted.delete(questionId);

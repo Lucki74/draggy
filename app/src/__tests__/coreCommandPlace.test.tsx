@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { AppSettings, ChatSession, MessageVersion, PermissionMode } from "../types";
 import { defaultSettings } from "../app/settings";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
@@ -23,6 +23,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopRuns?.();
+  stopRuns = undefined;
   cleanup();
   clearFakeDraggyApi();
   localStorage.clear();
@@ -30,7 +32,7 @@ afterEach(() => {
 
 function renderRuns(mode: PermissionMode) {
   const sessions = new Map<string, ChatSession>([["chat-1", { id: "chat-1", title: "chat-1", messages: [], updatedAt: 0, isGenerating: false }]]);
-  const { result } = renderHook(() =>
+  const { result, unmount } = renderHook(() =>
     useAgentRuns({
       model: "qwen3:8b",
       settings: { ...defaultSettings, agentRuntime: "core" } as AppSettings,
@@ -53,9 +55,26 @@ function renderRuns(mode: PermissionMode) {
         messages[messages.length - 1] = { ...messages[messages.length - 1], ...patch };
         sessions.set(chatId, { ...session, messages });
       },
+      // The window loaded on "core": Rust writes the chats.
+      core: { applyStored: () => {}, applyTurnPatch: () => {}, onSaveFailed: () => {}, onNotRead: () => {} },
     }),
   );
+  stopRuns = unmount;
   return result;
+}
+
+let stopRuns: (() => void) | undefined;
+
+/** What Rust's task manager does for a turn: asks for its setup, then where commands run before a command. */
+async function askPlace(chatId: string, hasContext = false): Promise<unknown> {
+  const answered = () => fake.agentCalls.filter((call) => call.channel === "hostReply").length;
+  const before = answered();
+  act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: `setup-${chatId}`, chatId, model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext, measuredKey: "" }));
+  await vi.waitFor(() => expect(answered()).toBe(before + 1));
+  const id = `run-${chatId}-sandbox-1`;
+  act(() => fake.agentEvents.emit({ runId: `run-${chatId}`, chatId, type: "sandbox", id, ask: "place" }));
+  await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "sandbox" && call.payload.requestId === id)).toBe(true));
+  return fake.agentCalls.find((call) => call.channel === "sandbox" && call.payload.requestId === id)!.payload;
 }
 
 describe("a Rust turn's question about where commands run", () => {
@@ -68,15 +87,16 @@ describe("a Rust turn's question about where commands run", () => {
       await refreshSandbox();
       const runs = renderRuns(mode);
       runs.current.send("chat-1", "Run the check.");
-      await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "run")).toBe(true));
-      const runId = String(fake.agentCalls.find((call) => call.channel === "run")!.payload.runId);
-
-      fake.agentEvents.emit({ runId, chatId: "chat-1", type: "sandbox", id: `${runId}-sandbox-1`, ask: "place" });
-      await vi.waitFor(() =>
-        expect(fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload)).toEqual([
-          { requestId: `${runId}-sandbox-1`, place },
-        ]),
-      );
+      expect(await askPlace("chat-1")).toEqual({ requestId: "run-chat-1-sandbox-1", place });
     });
   }
+
+  it("is answered from the asking chat's own mode, not the one on screen", async () => {
+    await refreshSandbox();
+    const runs = renderRuns("ask");
+    // A compare column or a routine keeps its own mode while another chat is on screen.
+    act(() => runs.current.setChatContext("chat-2", { permission: { mode: "auto", grants: [] } }));
+    expect(await askPlace("chat-2", true)).toEqual({ requestId: "run-chat-2-sandbox-1", place: "host" });
+    expect(await askPlace("chat-1")).toEqual({ requestId: "run-chat-1-sandbox-1", place: "vm" });
+  });
 });

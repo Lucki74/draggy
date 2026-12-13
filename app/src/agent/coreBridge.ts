@@ -1,11 +1,13 @@
-import type { OutOfContextInfo } from "./agentLoop";
+import type { AgentHost, OutOfContextInfo } from "./agentLoop";
 import type { LiveTurn } from "./liveTurn";
 import type { GenerationMetrics } from "../llama";
 import { editedPlan } from "../research/session";
+import { swallowed } from "../logger";
+import type { CommandSandbox } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
 import type { PlanItem } from "../plan/plan";
 import type { ProviderState } from "../ai/providers";
-import type { ApprovalAnswer, SearchStep, UserQuestion, UserReply } from "../types";
+import type { SearchStep, UserQuestion, UserReply } from "../types";
 
 /** `AgentEvent` of `src-tauri/src/agent/events.rs`: one event of a turn the app runs, named by its run and chat. A
  * write into the chat carries the chat's revision after it and the reply it wrote into. */
@@ -49,9 +51,28 @@ export interface CoreTurnResult {
 /** The card's approve choice, as `start_research` reads it. */
 export const APPROVE = "approve";
 
-/** The Rust loop has no sandbox setup on the card yet, so that answer refuses the call. */
-export function coreAnswer(answer: ApprovalAnswer): Exclude<ApprovalAnswer, "sandbox"> {
-  return answer === "sandbox" ? "no" : answer;
+type CoreAgentApi = NonNullable<NonNullable<Window["draggy"]>["agent"]>;
+
+/** Answers Rust's `sandbox` request with the web loop's own reads: wait for a setup or start one, then say where
+ * commands run now. `turnPlace` is the turn's place when there is nothing to read. */
+export function answerSandbox(
+  api: CoreAgentApi,
+  event: Extract<CoreEventBody, { type: "sandbox" }>,
+  host: Pick<AgentHost, "commandPlace" | "sandboxSettled" | "setUpSandbox">,
+  turnPlace: CommandSandbox | undefined,
+) {
+  const done = event.ask === "settled" ? host.sandboxSettled?.() : event.ask === "setUp" ? host.setUpSandbox?.() : undefined;
+  const failed = swallowed("agent", "a sandbox read that failed is answered as no answer");
+  void Promise.resolve(done)
+    .then(() => (host.commandPlace ? host.commandPlace() : turnPlace))
+    .then(
+      (place) => api.sandbox({ requestId: event.id, place: place ?? null }),
+      (error: unknown) => {
+        failed(error);
+        return api.sandbox({ requestId: event.id, place: null, failed: true });
+      },
+    )
+    .catch(swallowed("agent", "an answer to a turn that ended is dropped"));
 }
 
 export function approvedPlan(reply: UserReply | null, drafted: ResearchPlan): ResearchPlan | null {

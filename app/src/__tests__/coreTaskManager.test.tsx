@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import type { CoreAgentEvent } from "../agent/coreBridge";
+import type { CoreAgentEvent, CoreEventBody } from "../agent/coreBridge";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { CoreSessionWriter } from "../agent/coreTaskManager";
 import type { TaskHost, TaskManager } from "../agent/taskManager";
@@ -275,6 +275,47 @@ describe("createCoreTaskManager", () => {
     ]);
   });
 
+  it("reads where commands run for the Rust turn, after a setup it waits on or starts, and passes the card's setup on", async () => {
+    // The first read is the turn's own setup.
+    const places: string[] = ["notSetUp", "notSetUp", "settingUp", "vm"];
+    const done: string[] = [];
+    const { manager } = await started({
+      commandPlace: async () => places.shift() as never,
+      sandboxSettled: async () => void done.push("settled"),
+      setUpSandbox: async () => void done.push("setUp"),
+    });
+    act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" }));
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    const answered = () => fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload);
+    const emit = (event: CoreEventBody) => act(() => fake.agentEvents.emit({ ...event, runId: "run-1", chatId: "chat-1" } as CoreAgentEvent));
+
+    emit({ type: "sandbox", id: "x1", ask: "place" });
+    await vi.waitFor(() => expect(answered()).toEqual([{ requestId: "x1", place: "notSetUp" }]));
+    manager.answerApproval("a1", "sandbox");
+    await vi.waitFor(() => expect(fake.agentCalls.find((call) => call.channel === "approve")?.payload).toEqual({ approvalId: "a1", kind: "tool", answer: "sandbox" }));
+    emit({ type: "sandbox", id: "x2", ask: "setUp" });
+    await vi.waitFor(() => expect(answered()).toHaveLength(2));
+    emit({ type: "sandbox", id: "x3", ask: "settled" });
+    await vi.waitFor(() => expect(answered()).toHaveLength(3));
+    expect(done).toEqual(["setUp", "settled"]);
+    expect(answered().slice(1)).toEqual([
+      { requestId: "x2", place: "settingUp" },
+      { requestId: "x3", place: "vm" },
+    ]);
+  });
+
+  it("answers a sandbox read that failed as no answer, so the Rust turn does not wait out its limit", async () => {
+    await started({
+      sandboxSettled: async () => {
+        throw new Error("setup state unreadable");
+      },
+    });
+    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "sandbox", id: "x1", ask: "settled" } as CoreAgentEvent));
+    await vi.waitFor(() =>
+      expect(fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload)).toEqual([{ requestId: "x1", place: null, failed: true }]),
+    );
+  });
+
   it("leaves a failed turn's quiet retry to Rust: the window sends nothing again and runs no turn of its own", async () => {
     const { manager } = await started();
     manager.send("chat-1", "hi");
@@ -358,7 +399,7 @@ describe("createCoreTaskManager", () => {
     manager.answerQuestion("p1", null);
     await vi.waitFor(() => expect(fake.agentCalls.filter((call) => call.channel === "approve" || call.channel === "answer")).toHaveLength(3));
     expect(fake.agentCalls.filter((call) => call.channel !== "task").map((call) => [call.channel, call.payload])).toEqual([
-      ["approve", { approvalId: "a1", kind: "tool", answer: "no" }],
+      ["approve", { approvalId: "a1", kind: "tool", answer: "sandbox" }],
       ["answer", { questionId: "q1", reply: { choices: ["A"], text: "" } }],
       ["approve", { approvalId: "p1", kind: "research", plan: null }],
     ]);
