@@ -2,6 +2,7 @@
 //! `shared/fixtures/tools/file-steps.json` pins them for both runtimes.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::task_manager::CancelSignal;
@@ -28,20 +29,53 @@ impl TextLookup for Keys {
     }
 }
 
-/// Answers every call with the case's reply.
-struct Replying(Value);
+/// Answers every call with the case's reply, and keeps what it was asked.
+struct Replying {
+    reply: Value,
+    asked: Mutex<Value>,
+}
+
+impl Replying {
+    fn answer(&self, request: Value) -> Value {
+        *self.asked.lock().expect("asked") = request;
+        self.reply.clone()
+    }
+}
 
 impl FileChannels for Replying {
-    fn read(&self, _: &str) -> Value {
-        self.0.clone()
+    fn read(&self, target: &str) -> Value {
+        self.answer(json!({"path": target}))
     }
 
-    fn write(&self, _: &str, _: &str) -> Value {
-        self.0.clone()
+    fn write(&self, target: &str, contents: &str) -> Value {
+        self.answer(json!({"path": target, "contents": contents}))
     }
 
-    fn edit(&self, _: &str, _: &str, _: &str, _: i64) -> Value {
-        self.0.clone()
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: f64) -> Value {
+        // A whole count reads as the integer JavaScript sends.
+        let expected = if expected.fract() == 0.0 {
+            json!(expected as i64)
+        } else {
+            json!(expected)
+        };
+        self.answer(json!({"path": target, "find": find, "replace": replace, "expected": expected}))
+    }
+}
+
+/// The channel the case's reply answers from, shared with the test that reads what it was asked.
+struct Shared(std::sync::Arc<Replying>);
+
+impl FileChannels for Shared {
+    fn read(&self, target: &str) -> Value {
+        self.0.read(target)
+    }
+
+    fn write(&self, target: &str, contents: &str) -> Value {
+        self.0.write(target, contents)
+    }
+
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: f64) -> Value {
+        self.0.edit(target, find, replace, expected)
     }
 }
 
@@ -73,12 +107,15 @@ fn file_steps_read_as_the_shared_fixture_says() {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     for case in fixture["cases"].as_array().expect("cases") {
         let input = &case["input"];
-        let reply = with(&input["reply"], "{root}", ROOT);
+        let channel = std::sync::Arc::new(Replying {
+            reply: with(&input["reply"], "{root}", ROOT),
+            asked: Mutex::new(Value::Null),
+        });
         let mut group = FilesGroup::new(WorkspaceContext::new(
             PathBuf::from(ROOT),
             runtime.handle().clone(),
         ))
-        .with_channels(Box::new(Replying(reply)));
+        .with_channels(Box::new(Shared(std::sync::Arc::clone(&channel))));
         let mut steps = Vec::new();
         let mut ids = Ids(0);
         let cancel = CancelSignal::new();
@@ -104,8 +141,13 @@ fn file_steps_read_as_the_shared_fixture_says() {
                 Value::Object(kept)
             })
             .collect();
+        let request = channel.asked.lock().expect("asked").clone();
         assert_eq!(
-            with(&json!({ "steps": shown, "text": text }), ROOT, "{root}"),
+            with(
+                &json!({ "request": request, "steps": shown, "text": text }),
+                ROOT,
+                "{root}"
+            ),
             case["expected"],
             "{}",
             case["name"]

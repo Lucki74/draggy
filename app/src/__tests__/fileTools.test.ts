@@ -325,11 +325,21 @@ const ROOT = "/project";
 
 /** A file tool's step and result for the main process's answer, as `shared/fixtures/tools/file-steps.json` pins them;
  * core/crates/agent-tools/tests/file_steps.rs runs the same cases through the Rust file tools. */
-export async function driveFileStep(input: { tool: string; args: Record<string, string>; reply: unknown }) {
+export async function driveFileStep(input: { tool: string; args: Record<string, unknown>; reply: unknown }) {
   const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
-  stubFiles({ read: reply, write: reply, edit: reply });
+  const calls = stubFiles({ read: reply, write: reply, edit: reply });
   const { context, steps } = harness();
   const text = await runTool(input.tool, input.args, context, WITH_FOLDER);
+  // What the tool asked the main process, without the workspace and chat it always sends.
+  const [call] = calls;
+  const asked = call?.args ?? [];
+  const request = !call
+    ? null
+    : call.method === "read"
+      ? { path: asked[1] }
+      : call.method === "write"
+        ? { path: asked[1], contents: asked[2] }
+        : { path: asked[1], find: asked[2], replace: asked[3], expected: asked[4] };
   const shown = steps.map((step) =>
     Object.fromEntries(
       Object.entries({
@@ -348,7 +358,7 @@ export async function driveFileStep(input: { tool: string; args: Record<string, 
       }).filter(([, value]) => value !== undefined),
     ),
   );
-  return JSON.parse(JSON.stringify({ steps: shown, text }).replaceAll(ROOT, "{root}"));
+  return JSON.parse(JSON.stringify({ request, steps: shown, text }).replaceAll(ROOT, "{root}"));
 }
 
 describe("file steps shared with the Rust tools", () => {

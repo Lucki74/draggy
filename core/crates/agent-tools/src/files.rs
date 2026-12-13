@@ -12,10 +12,10 @@ use draggy_tools::files::{ContentKind, FileOps, apply_edit};
 use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES};
 use serde_json::{Value, json};
 
-use crate::patch_step;
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
-use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, strip_verbatim, text};
+use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, strip_verbatim};
+use crate::{js, patch_step};
 
 /// The workspace id the file tools file everything under. A headless host has one folder, so one id.
 const WORKSPACE: &str = "cli";
@@ -34,7 +34,8 @@ pub trait EditorFiles: Send + Sync {
 pub trait FileChannels: Send + Sync {
     fn read(&self, target: &str) -> Value;
     fn write(&self, target: &str, contents: &str) -> Value;
-    fn edit(&self, target: &str, find: &str, replace: &str, expected: i64) -> Value;
+    /// `expected` is the count as the window sends it, `Number(expected) || 1`; the channel reads it as `fs:edit` does.
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: f64) -> Value;
 }
 
 /// The folders a workspace id may reach: always the one project folder.
@@ -121,8 +122,8 @@ impl FilesGroup {
         ctx: &mut ToolContext<'_>,
         lookup: &dyn TextLookup,
     ) -> Result<String, String> {
-        let target = text(args, "path");
-        let name = name_of(target);
+        let target = js::string(args.get("path"));
+        let name = name_of(&target);
         let id = ctx.new_id();
         ctx.steps.push(SearchStep {
             id: Some(id.clone()),
@@ -132,7 +133,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
-        match self.read_text(target) {
+        match self.read_text(&target) {
             Ok((path, contents)) => {
                 patch_step(ctx.steps, &id, |step| {
                     step.is_complete = Some(true);
@@ -179,9 +180,9 @@ impl FilesGroup {
         ctx: &mut ToolContext<'_>,
         lookup: &dyn TextLookup,
     ) -> Result<String, String> {
-        let target = text(args, "path");
-        let contents = text(args, "content");
-        let name = name_of(target);
+        let target = js::string(args.get("path"));
+        let contents = js::string_or_empty(args.get("content"));
+        let name = name_of(&target);
         let id = ctx.new_id();
         ctx.steps.push(SearchStep {
             id: Some(id.clone()),
@@ -189,10 +190,10 @@ impl FilesGroup {
             content: Some(format!("{} **{name}**...", lookup.text("savingFile"))),
             is_complete: Some(false),
             filename: Some(name.to_owned()),
-            file_content: Some(contents.to_owned()),
+            file_content: Some(contents.clone()),
             ..SearchStep::default()
         });
-        match self.write_text(target, contents) {
+        match self.write_text(&target, &contents) {
             Ok(saved) => {
                 let said = if saved.created {
                     "createdFile"
@@ -261,8 +262,8 @@ impl FilesGroup {
         ctx: &mut ToolContext<'_>,
         lookup: &dyn TextLookup,
     ) -> Result<String, String> {
-        let target = text(args, "path");
-        let name = name_of(target);
+        let target = js::string(args.get("path"));
+        let name = name_of(&target);
         let id = ctx.new_id();
         ctx.steps.push(SearchStep {
             id: Some(id.clone()),
@@ -272,7 +273,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
-        match self.edit_text(target, args) {
+        match self.edit_text(&target, args) {
             Ok(changed) => {
                 patch_step(ctx.steps, &id, |step| {
                     step.is_complete = Some(true);
@@ -302,17 +303,11 @@ impl FilesGroup {
     }
 
     fn edit_text(&self, target: &str, args: &Value) -> Result<Changed, String> {
-        let find = text(args, "find");
-        let replace = text(args, "replace");
-        let expected = args
-            .get("expected")
-            .and_then(|value| {
-                value
-                    .as_i64()
-                    .or_else(|| value.as_str()?.trim().parse().ok())
-            })
-            .filter(|count| *count != 0)
-            .unwrap_or(1);
+        let find = &js::string(args.get("find"));
+        let replace = &js::string_or_empty(args.get("replace"));
+        let expected = Some(js::number(args.get("expected")))
+            .filter(|count| *count != 0.0 && !count.is_nan())
+            .unwrap_or(1.0);
         if let Some(channels) = &self.channels {
             let edited = answered(channels.edit(target, find, replace, expected))?;
             return Ok(Changed {
@@ -326,8 +321,8 @@ impl FilesGroup {
         if let Some(editor) = self.editor(|editor| editor.can_read() && editor.can_write()) {
             let path = self.workspace.resolve(target, true, "edit")?;
             let before = editor_text(editor, &path)?;
-            let applied =
-                apply_edit(&before, find, replace, expected).map_err(|error| error.to_string())?;
+            let applied = apply_edit(&before, find, replace, expected as i64)
+                .map_err(|error| error.to_string())?;
             editor.write(&path, &applied.next)?;
             return Ok(Changed {
                 path,
@@ -339,7 +334,7 @@ impl FilesGroup {
         }
         let edited = self
             .files
-            .edit(WORKSPACE, target, find, replace, expected, None)
+            .edit(WORKSPACE, target, find, replace, expected as i64, None)
             .map_err(|error| error.to_string())?;
         Ok(Changed {
             path: edited.path,
@@ -367,6 +362,9 @@ struct Changed {
     after: String,
 }
 
+/// What `files.ts` says when the channel gave no reason.
+const NO_BRIDGE: &str = "The file tools are not available in this build.";
+
 /// A channel's answer, or its error as `files.ts` reads it.
 fn answered(answer: Value) -> Result<Value, String> {
     if answer["success"] == true {
@@ -375,7 +373,7 @@ fn answered(answer: Value) -> Result<Value, String> {
     Err(answer["error"]
         .as_str()
         .filter(|error| !error.is_empty())
-        .unwrap_or("The file tools are not available in this build.")
+        .unwrap_or(NO_BRIDGE)
         .to_owned())
 }
 
@@ -400,7 +398,10 @@ fn failed_step(steps: &mut [SearchStep], id: &str, reason: &str, content: Option
     patch_step(steps, id, |step| {
         step.kind = "error".to_owned();
         step.is_complete = Some(true);
-        step.extra.insert("reason".to_owned(), json!(reason));
+        // With no answer to give a reason, `files.ts` leaves it unset.
+        if reason != NO_BRIDGE {
+            step.extra.insert("reason".to_owned(), json!(reason));
+        }
         if let Some(content) = content {
             step.content = Some(content);
         }

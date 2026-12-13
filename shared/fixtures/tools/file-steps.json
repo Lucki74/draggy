@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
+  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Expected: the request the tool sends (path as given, contents, find, replace, expected, without the workspace and chat), the step and the text. fromApp: false marks a reply the main process never gives, which only the runtimes check. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
   "cases": [
     {
       "name": "a read names the file and counts its lines",
@@ -682,6 +682,131 @@
         ],
         "text": "TOOL RESULT (edit_file): There is no missing.txt."
       }
+    },
+    {
+      "name": "an edit counted as 2.0 replaces both",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0",
+          "expected": 2.0
+        },
+        "file": "one two",
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "an edit counted as the text 2 replaces both",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0",
+          "expected": "2"
+        },
+        "file": "one two",
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "an edit counted as 0 expects one",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0",
+          "expected": 0
+        },
+        "file": "one two",
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "an edit counted as -1",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0",
+          "expected": -1
+        },
+        "file": "one two",
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "an edit counted as 2.5 replaces both",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0",
+          "expected": 2.5
+        },
+        "file": "one two",
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "a write of an object writes what JavaScript prints for it",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "object.txt",
+          "content": {
+            "a": 1
+          }
+        },
+        "file": null,
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "a read of a path given as a number",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": 7
+        },
+        "file": null,
+        "reply": null,
+        "disk": null
+      },
+      "expected": null
+    },
+    {
+      "name": "a refusal with no reason leaves the step's reason unset",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "notes.txt"
+        },
+        "file": null,
+        "reply": {
+          "success": false
+        },
+        "disk": null,
+        "fromApp": false
+      },
+      "expected": null
     }
   ]
 }

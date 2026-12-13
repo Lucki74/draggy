@@ -300,17 +300,22 @@ fn log_outcome(app: &AppHandle, op: &str, outcome: &Value) {
 
 /// Tells the canvas a file changed.
 pub(crate) fn announce(app: &AppHandle, workspace: &str, outcome: &Value) {
-    if outcome.get("success") != Some(&Value::Bool(true)) {
-        return;
+    if let Some(payload) = changed_event(workspace, outcome) {
+        crate::ipc::emit(app, "file-changed", payload);
     }
-    let Some(path) = outcome.get("path").and_then(Value::as_str) else {
-        return;
-    };
+}
+
+/// The `file-changed` payload for an operation's outcome, when it changed a file.
+fn changed_event(workspace: &str, outcome: &Value) -> Option<Value> {
+    if outcome.get("success") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let path = outcome.get("path").and_then(Value::as_str)?;
     let mut payload = json!({ "workspaceId": workspace, "path": path });
     if let Some(from) = outcome.get("from").and_then(Value::as_str) {
         payload["from"] = json!(from);
     }
-    crate::ipc::emit(app, "file-changed", payload);
+    Some(payload)
 }
 
 /// The renderer's `String(value || "")`: falsy becomes empty, anything else is its text.
@@ -692,27 +697,83 @@ fn write_now(
 /// change events of `fs:read`, `fs:write` and `fs:edit`, without the trip through the window.
 pub(crate) struct ChatFiles {
     services: Result<Arc<Services>, String>,
-    app: Option<AppHandle>,
+    news: Box<dyn FileNews>,
     workspace: String,
     chat: String,
+}
+
+/// Where the file channels' log lines and events go: the app's, or a test's record of them.
+pub(crate) trait FileNews: Send + Sync {
+    fn logged(&self, op: &str, outcome: &Value);
+    fn emit(&self, event: &str, payload: Value);
+}
+
+impl FileNews for AppHandle {
+    fn logged(&self, op: &str, outcome: &Value) {
+        log_outcome(self, op, outcome);
+    }
+
+    fn emit(&self, event: &str, payload: Value) {
+        crate::ipc::emit(self, event, payload);
+    }
+}
+
+/// Tells no one.
+#[cfg(test)]
+pub(crate) struct Quiet;
+
+#[cfg(test)]
+impl FileNews for Quiet {
+    fn logged(&self, _: &str, _: &Value) {}
+    fn emit(&self, _: &str, _: Value) {}
+}
+
+/// `value` with every path under one of `roots` written from {root}, with `/` between its parts. A root counts only
+/// where a separator follows it or it is the whole string, so a longer folder name is left alone.
+#[cfg(test)]
+pub(crate) fn rooted(value: &Value, roots: &[PathBuf]) -> Value {
+    match value {
+        Value::String(text) => {
+            let mut shown = text.clone();
+            for root in roots.iter().map(|root| root.display().to_string()) {
+                for separator in ['/', '\\'] {
+                    shown = shown.replace(&format!("{root}{separator}"), "{root}/");
+                }
+                if shown == root {
+                    shown = "{root}".to_owned();
+                }
+            }
+            if shown == *text {
+                return value.clone();
+            }
+            Value::String(shown.replace('\\', "/"))
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|item| rooted(item, roots)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), rooted(item, roots)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 impl ChatFiles {
     pub(crate) fn new(app: &AppHandle, workspace: &str, chat: &str) -> Self {
         Self {
             services: services(),
-            app: Some(app.clone()),
+            news: Box::new(app.clone()),
             workspace: workspace.to_owned(),
             chat: chat.to_owned(),
         }
     }
 
-    /// Over a data folder of its own, with no window to tell.
+    /// Over a data folder of its own, telling `news`.
     #[cfg(test)]
-    pub(crate) fn at(data: &Path, workspace: &str, chat: &str) -> Self {
+    pub(crate) fn at(data: &Path, workspace: &str, chat: &str, news: Box<dyn FileNews>) -> Self {
         Self {
             services: build(data.to_path_buf()).map(Arc::new),
-            app: None,
+            news,
             workspace: workspace.to_owned(),
             chat: chat.to_owned(),
         }
@@ -727,11 +788,11 @@ impl ChatFiles {
             Ok(services) => answer(work(services)),
             Err(error) => fail(error.clone()),
         };
-        if let Some(app) = &self.app {
-            log_outcome(app, op, &outcome);
-            if op != "read" {
-                announce(app, &self.workspace, &outcome);
-            }
+        self.news.logged(op, &outcome);
+        if op != "read"
+            && let Some(payload) = changed_event(&self.workspace, &outcome)
+        {
+            self.news.emit("file-changed", payload);
         }
         outcome
     }
@@ -756,7 +817,7 @@ impl draggy_agent_tools::FileChannels for ChatFiles {
         })
     }
 
-    fn edit(&self, target: &str, find: &str, replace: &str, expected: i64) -> Value {
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: f64) -> Value {
         self.answer("edit", |services| {
             edit_now(
                 services,
@@ -764,7 +825,7 @@ impl draggy_agent_tools::FileChannels for ChatFiles {
                 target,
                 find,
                 replace,
-                expected,
+                count_arg(Some(&json!(expected))),
                 Some(&self.chat),
             )
         })
@@ -1877,24 +1938,6 @@ mod tool_files_tests {
         }
     }
 
-    /// Every string with the chat's folder written as {root} and `/` between parts, as the fixture keeps paths.
-    fn rooted(value: &Value, root: &str) -> Value {
-        match value {
-            Value::String(text) if text.contains(root) => {
-                Value::String(text.replace(root, "{root}").replace('\\', "/"))
-            }
-            Value::Array(items) => {
-                Value::Array(items.iter().map(|item| rooted(item, root)).collect())
-            }
-            Value::Object(map) => Value::Object(
-                map.iter()
-                    .map(|(key, item)| (key.clone(), rooted(item, root)))
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
-    }
-
     /// A data folder with chat c1's folder in it, and `file` at `path` there. Returns the data folder and the chat's.
     fn chat_folder(path: &str, file: &Value) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -1920,12 +1963,17 @@ mod tool_files_tests {
         let mut got = Vec::new();
         for case in fixture["cases"].as_array().unwrap() {
             let input = &case["input"];
+            // A reply the main process never gives is for the runtimes alone.
+            if input["fromApp"] == false {
+                continue;
+            }
             let args = &input["args"];
-            let path = args["path"].as_str().unwrap();
-            let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+            let request = &case["expected"]["request"];
+            let path = request["path"].as_str().unwrap();
+            let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
             let tool = input["tool"].as_str().unwrap();
             let (asked, asked_root) = chat_folder(path, &input["file"]);
-            let files = ChatFiles::at(asked.path(), "chat:c1", "c1");
+            let files = ChatFiles::at(asked.path(), "chat:c1", "c1", Box::new(Quiet));
             let reply = match tool {
                 "read_file" => files.read(path),
                 "write_file" => files.write(path, &text("content")),
@@ -1933,14 +1981,19 @@ mod tool_files_tests {
                     path,
                     &text("find"),
                     &text("replace"),
-                    count_arg(args.get("expected")),
+                    request["expected"].as_f64().unwrap(),
                 ),
             };
-            let reply = rooted(&reply, &asked_root.display().to_string());
+            let reply = rooted(&reply, &[asked_root]);
             // The same call through the tool, on a fresh copy of the folder.
             let (dir, root) = chat_folder(path, &input["file"]);
             let mut group = FilesGroup::new(WorkspaceContext::new(root.clone(), runtime.clone()))
-                .with_channels(Box::new(ChatFiles::at(dir.path(), "chat:c1", "c1")));
+                .with_channels(Box::new(ChatFiles::at(
+                    dir.path(),
+                    "chat:c1",
+                    "c1",
+                    Box::new(Quiet),
+                )));
             let mut steps = Vec::new();
             let mut ids = Ids(0);
             let cancel = CancelSignal::new();
@@ -1967,12 +2020,11 @@ mod tool_files_tests {
                     )
                 })
                 .collect();
-            let root = root.display().to_string();
             got.push(json!({
                 "reply": reply,
                 "disk": disk,
-                "steps": rooted(&json!(shown), &root),
-                "text": rooted(&json!(said), &root),
+                "steps": rooted(&json!(shown), std::slice::from_ref(&root)),
+                "text": rooted(&json!(said), &[root]),
             }));
             wanted.push(json!({
                 "reply": input["reply"],

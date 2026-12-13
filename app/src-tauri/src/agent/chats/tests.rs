@@ -11,7 +11,6 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
-use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::{
     TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
@@ -22,9 +21,10 @@ use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
     Answer, Gateway, MODEL, build, call_reply, text_delta, text_reply, turn_request,
 };
+use super::super::tools::{ToolSetup, files_group};
 use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
 use super::*;
-use crate::ipc::files::{ChatFiles, chat_dir};
+use crate::ipc::files::{ChatFiles, Quiet, chat_dir};
 use crate::storage::checkpoints::{RecycleBin, Store};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -183,14 +183,15 @@ impl Launch for TestLaunch {
                 let folder = data.join("chats").join(&run.chat_id);
                 std::fs::create_dir_all(&folder).expect("the chat's folder");
                 let runtime = tauri::async_runtime::handle().inner().clone();
-                let workspace = format!("chat:{}", run.chat_id);
-                let channels = ChatFiles::at(data, &workspace, &run.chat_id);
-                parts.tools = Box::new(
-                    ToolRegistry::new().with_group(
-                        FilesGroup::new(WorkspaceContext::new(folder, runtime))
-                            .with_channels(Box::new(channels)),
-                    ),
-                );
+                let setup = ToolSetup {
+                    workspace_id: format!("chat:{}", run.chat_id),
+                    ..ToolSetup::default()
+                };
+                let workspace = WorkspaceContext::new(folder, runtime);
+                let files = files_group(workspace, &setup, run, |workspace, chat| {
+                    ChatFiles::at(data, workspace, chat, Box::new(Quiet))
+                });
+                parts.tools = Box::new(ToolRegistry::new().with_group(files));
             }
             if let Some(ran) = commands {
                 let specs = parse_specs(

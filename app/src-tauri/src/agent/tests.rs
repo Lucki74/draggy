@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use draggy_agent::agent_loop::{ApprovalAnswer, ModelProfile, Permission, ToolAccess, TurnRequest};
+use draggy_agent::agent_loop::{
+    ApprovalAnswer, IdSource, ModelProfile, Permission, ToolAccess, TurnRequest,
+};
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::prompts::{
@@ -19,7 +21,7 @@ use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::workspace::strip_verbatim;
-use draggy_agent_tools::{ToolRegistry, WorkspaceContext};
+use draggy_agent_tools::{ToolGroup, ToolRegistry, WorkspaceContext};
 use draggy_providers::http::TransportError;
 use serde_json::{Value, json};
 
@@ -29,9 +31,10 @@ use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
 use super::subagent::{BuildChild, ChildParts, Children};
-use super::tools::{AskUserGroup, SubagentSpecGroup};
+use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
+use crate::ipc::files::{ChatFiles, FileNews, rooted};
 
 pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
@@ -1189,29 +1192,6 @@ fn subagent_cards(steps: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Every string with a path under one of `roots` written from {root}, with `/` between its parts.
-fn rooted(value: &Value, roots: &[PathBuf]) -> Value {
-    match value {
-        Value::String(text) => {
-            let found = roots
-                .iter()
-                .map(|root| root.display().to_string())
-                .find(|root| text.starts_with(root.as_str()));
-            Value::String(found.map_or_else(
-                || text.clone(),
-                |root| format!("{{root}}{}", &text[root.len()..]).replace('\\', "/"),
-            ))
-        }
-        Value::Array(items) => Value::Array(items.iter().map(|item| rooted(item, roots)).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| (key.clone(), rooted(item, roots)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
 /// The subagent cards in `steps`, each with only its settled steps among `lasting`.
 fn settled_cards(steps: &Value, lasting: &[Value]) -> Vec<Value> {
     let mut cards = subagent_cards(steps);
@@ -1314,6 +1294,116 @@ fn a_subagent_life_reads_as_the_window_expects() {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
     assert_eq!(saved, recording);
+}
+
+/// What the file channels told the window: their log lines and their events.
+#[derive(Default)]
+struct Heard {
+    logged: Mutex<Vec<String>>,
+    events: Mutex<Vec<(String, Value)>>,
+}
+
+struct Hears(Arc<Heard>);
+
+struct ToolIds(usize);
+
+impl IdSource for ToolIds {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id-{}", self.0)
+    }
+}
+
+impl FileNews for Hears {
+    fn logged(&self, op: &str, _: &Value) {
+        self.0.logged.lock().unwrap().push(op.to_owned());
+    }
+
+    fn emit(&self, event: &str, payload: Value) {
+        self.0
+            .events
+            .lock()
+            .unwrap()
+            .push((event.to_owned(), payload));
+    }
+}
+
+#[test]
+fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let mut run = test_context();
+    run.run_id = "run-7".to_owned();
+    run.chat_id = "chat-7".to_owned();
+    let setup = ToolSetup {
+        workspace_id: "chat:chat-7".to_owned(),
+        ..ToolSetup::default()
+    };
+    let folder = data.path().join("chats").join("chat-7");
+    std::fs::create_dir_all(&folder).expect("the chat's folder");
+    let folder = strip_verbatim(std::fs::canonicalize(&folder).expect("the folder"));
+    let heard = Arc::new(Heard::default());
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let mut group = files_group(
+        WorkspaceContext::new(folder.clone(), runtime),
+        &setup,
+        &run,
+        |workspace, chat| {
+            ChatFiles::at(
+                data.path(),
+                workspace,
+                chat,
+                Box::new(Hears(Arc::clone(&heard))),
+            )
+        },
+    );
+    let mut steps = Vec::new();
+    let mut ids = ToolIds(0);
+    let cancel = CancelSignal::new();
+    for (tool, args) in [
+        (
+            "write_file",
+            json!({"path": "notes.txt", "content": "one two"}),
+        ),
+        (
+            "edit_file",
+            json!({"path": "notes.txt", "find": "two", "replace": "three"}),
+        ),
+    ] {
+        let mut ctx = draggy_agent::agent_loop::ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        group.run_outcome(tool, &args, &mut ctx, &AppText::default());
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("notes.txt")).expect("the file"),
+        "one three"
+    );
+
+    let file = folder.join("notes.txt").display().to_string();
+    let changed = json!({"workspaceId": "chat:chat-7", "path": file});
+    let events = heard.events.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        vec![
+            ("file-changed".to_owned(), changed.clone()),
+            ("file-changed".to_owned(), changed)
+        ]
+    );
+    assert_eq!(*heard.logged.lock().unwrap(), ["write", "edit"]);
+    let storage = draggy_storage::Storage::open(data.path()).expect("storage");
+    let rows = storage
+        .list_checkpoints("chat:chat-7", 0)
+        .expect("checkpoints");
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.chat_id.as_deref() == Some("chat-7")),
+        "{rows:?}"
+    );
 }
 
 #[test]

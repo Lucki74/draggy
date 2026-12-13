@@ -175,9 +175,11 @@ fn registry_for(
     }
     if let Some(root) = &setup.project_root {
         let workspace = WorkspaceContext::new(root.clone(), runtime);
-        let files = ChatFiles::new(app, &setup.workspace_id, &run.chat_id);
+        let files = files_group(workspace.clone(), setup, run, |workspace, chat| {
+            ChatFiles::new(app, workspace, chat)
+        });
         registry = registry
-            .with_group(FilesGroup::new(workspace.clone()).with_channels(Box::new(files)))
+            .with_group(files)
             .with_group(GitGroup::new(workspace));
     }
     let output = media::Output::of(
@@ -331,6 +333,16 @@ impl ToolGroup for SubagentSpecGroup {
 pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource {
     let (roots, switches) = crate::ipc::skills::agent_roots(app, project);
     FsSkillSource::new(roots, switches)
+}
+
+/// A turn's file tools, acting through the app's file channels for the turn's workspace and chat.
+pub(super) fn files_group(
+    workspace: WorkspaceContext,
+    setup: &ToolSetup,
+    run: &RunContext,
+    files: impl FnOnce(&str, &str) -> ChatFiles,
+) -> FilesGroup {
+    FilesGroup::new(workspace).with_channels(Box::new(files(&setup.workspace_id, &run.chat_id)))
 }
 
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.
