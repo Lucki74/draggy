@@ -943,14 +943,14 @@ fn native_tool_calling_records_a_step_for_the_tool_it_ran() {
 /// the throttles and the turn's own durations run on the steady clock, so nothing stalls or goes negative there.
 #[test]
 fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
-    let mut h = Harness::new(FakeModel::with_passes(vec![
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
         native_call("slow", json!({})),
         native_call("slow", json!({})),
         reply(&["done"]),
     ]));
-    let shift = Rc::clone(&h.clock.wall_shift);
+    let shift = Rc::clone(&harness.clock.wall_shift);
     let jumps = Cell::new(0);
-    h.tools.bodies.insert(
+    harness.tools.bodies.insert(
         "slow".to_string(),
         Box::new(move |_args, ctx| {
             let id = ctx.new_id();
@@ -969,7 +969,7 @@ fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
             "TOOL RESULT (slow): done".to_string()
         }),
     );
-    let result = run_ok(&mut h, &native_request(vec![user("q")]));
+    let result = run_ok(&mut harness, &native_request(vec![user("q")]));
 
     let rows: Vec<(f64, f64)> = result
         .steps
@@ -989,14 +989,14 @@ fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
     assert!(near(rows[1].0 - rows[0].0, -hour), "{rows:?}");
     assert!(near(rows[1].1, hour), "{rows:?}");
     assert_eq!(result.text_content, "done");
-    let shown = h
+    let shown = harness
         .observer
         .last_patch()
         .expect("a patch")
         .text_content
         .clone();
     assert_eq!(shown, "done");
-    for metrics in metrics_events(&h.observer) {
+    for metrics in metrics_events(&harness.observer) {
         let durations = [
             metrics.prompt_ms,
             metrics.response_ms,
