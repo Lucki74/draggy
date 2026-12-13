@@ -10,7 +10,7 @@ impl TaskManager {
         if self.folds.contains_key(chat_id) {
             return CompactGate::InFlight;
         }
-        if self.view.model.is_none() {
+        if self.view.model.as_deref().is_none_or(str::is_empty) {
             return CompactGate::Nothing;
         }
         match self.sessions.get(chat_id) {
