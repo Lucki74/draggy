@@ -101,6 +101,8 @@ pub struct Panes {
     /// The tabs whose user-input listener is installed.
     #[cfg(windows)]
     watched: Mutex<HashSet<String>>,
+    /// The tabs sent to an address. Without CDP a tab with no address yet is empty only if it was never sent anywhere.
+    sent: Mutex<HashSet<String>>,
 }
 
 impl Panes {
@@ -125,6 +127,7 @@ impl Panes {
             halted_until: Mutex::default(),
             #[cfg(windows)]
             watched: Mutex::default(),
+            sent: Mutex::default(),
         }
     }
 
@@ -439,6 +442,7 @@ fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
         locked(&panes.watched).remove(gone.label());
     }
     locked(&panes.traces).remove(gone.label());
+    locked(&panes.sent).remove(gone.label());
     let _ = gone.close();
     apply_layout(&panes);
     true
@@ -453,6 +457,7 @@ fn close_agent_tabs(app: &AppHandle) {
         locked(&panes.dialogs).remove(webview.label());
         locked(&panes.watched).remove(webview.label());
         locked(&panes.traces).remove(webview.label());
+        locked(&panes.sent).remove(webview.label());
         let _ = webview.close();
     }
     apply_layout(&panes);
@@ -597,7 +602,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
             emit_bar_state(
                 &watcher,
                 &webview,
-                bar_state(payload.url().as_str(), loading, None),
+                bar_state(payload.url().as_str(), "", loading, None, [true, true]),
             );
             let app = watcher.clone();
             tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
@@ -839,6 +844,7 @@ fn truthy(value: &Value) -> bool {
 
 #[cfg(windows)]
 async fn load(webview: &Webview, url: &Url) -> Value {
+    locked(&webview.state::<Panes>().sent).insert(webview.label().to_owned());
     let cdp = WebView2Cdp::new(webview.clone());
     // Our own navigations skip the frame request event, so the scriptlets are set here.
     install_pre_script(&cdp, webview.label(), url.as_str()).await;
@@ -849,6 +855,7 @@ async fn load(webview: &Webview, url: &Url) -> Value {
 /// handler set in `create_tab` reports back to the bar.
 #[cfg(not(windows))]
 async fn load(webview: &Webview, url: &Url) -> Value {
+    locked(&webview.state::<Panes>().sent).insert(webview.label().to_owned());
     match webview.navigate(url.clone()) {
         Ok(()) => json!({ "ok": true, "title": "", "url": url.as_str() }),
         Err(error) => pages::failure("navigation_failed", Some(&error.to_string())),
@@ -2732,19 +2739,35 @@ async fn pane_tab(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn broadcast_state(app: &AppHandle, webview: &Webview) {
     let Some(cdp) = cdp_of(webview) else {
         // No CDP: the address the pane is on, and the page-load handler fills in the rest.
-        if let Ok(url) = webview.url() {
-            emit_bar_state(app, webview, bar_state(url.as_str(), false, None));
+        let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
+        let sent = locked(&app.state::<Panes>().sent).contains(webview.label());
+        if let Some(state) = plain_state(&url, sent) {
+            emit_bar_state(app, webview, state);
         }
         return;
     };
     let script = "({ url: location.href, title: document.title || '', loading: document.readyState !== 'complete' })";
-    let Ok(mut state) = pages::evaluate(&cdp, script).await else {
+    let Ok(page) = pages::evaluate(&cdp, script).await else {
         return;
     };
-    state["canGoBack"] = json!(can_go_back(&cdp).await);
-    state["canGoForward"] = json!(pages::can_go_forward(&cdp).await);
-    state["adblock"] = json!(crate::browser::adblock::enabled());
+    let history = [can_go_back(&cdp).await, pages::can_go_forward(&cdp).await];
+    let state = bar_state(
+        page["url"].as_str().unwrap_or_default(),
+        page["title"].as_str().unwrap_or_default(),
+        page["loading"].as_bool().unwrap_or_default(),
+        None,
+        history,
+    );
     emit_bar_state(app, webview, state);
+}
+
+/// The bar's state from the address a tab without CDP gives. A tab sent to its first page may have no address yet,
+/// and says nothing rather than flash empty.
+fn plain_state(url: &str, sent: bool) -> Option<Value> {
+    if url.is_empty() && sent {
+        return None;
+    }
+    Some(bar_state(url, "", false, None, [true, true]))
 }
 
 /// Shows a navigation's loading or failed state before the page itself reports back.
@@ -2755,31 +2778,30 @@ async fn emit_load_state(
     loading: bool,
     error: Option<&str>,
 ) {
-    let Some(cdp) = cdp_of(webview) else {
-        emit_bar_state(app, webview, bar_state(url, loading, error));
-        return;
+    let history = match cdp_of(webview) {
+        Some(cdp) => [can_go_back(&cdp).await, pages::can_go_forward(&cdp).await],
+        None => [true, true],
     };
-    let state = json!({
-        "url": url,
-        "title": "",
-        "loading": loading,
-        "error": error,
-        "canGoBack": can_go_back(&cdp).await,
-        "canGoForward": pages::can_go_forward(&cdp).await,
-        "adblock": crate::browser::adblock::enabled(),
-    });
-    emit_bar_state(app, webview, state);
+    emit_bar_state(app, webview, bar_state(url, "", loading, error, history));
 }
 
-/// The bar's state where no CDP can say more. Back and forward stay on, as the page's history is unknown.
-fn bar_state(url: &str, loading: bool, error: Option<&str>) -> Value {
+/// The bar's state. Without CDP the history is unknown, so back and forward stay on. A blank address is a tab with
+/// no page: no address and no history.
+fn bar_state(
+    url: &str,
+    title: &str,
+    loading: bool,
+    error: Option<&str>,
+    history: [bool; 2],
+) -> Value {
+    let blank = url.is_empty() || url == BLANK;
     json!({
-        "url": url,
-        "title": "",
+        "url": if blank { "" } else { url },
+        "title": title,
         "loading": loading,
         "error": error,
-        "canGoBack": true,
-        "canGoForward": true,
+        "canGoBack": history[0] && !blank,
+        "canGoForward": history[1] && !blank,
         "adblock": crate::browser::adblock::enabled(),
     })
 }
@@ -2968,6 +2990,58 @@ mod tests {
 
     use super::*;
     use crate::browser::cdp::fake::FakeCdp;
+
+    /// The bar's address and its back and forward buttons for one state.
+    fn shown(state: &Value) -> (&str, bool, bool, bool) {
+        (
+            state["url"].as_str().unwrap_or("missing"),
+            state["canGoBack"].as_bool().unwrap_or(true),
+            state["canGoForward"].as_bool().unwrap_or(true),
+            state["loading"].as_bool().unwrap_or(true),
+        )
+    }
+
+    #[test]
+    fn a_tab_with_no_page_shows_no_address_and_no_history() {
+        for blank in ["", BLANK] {
+            assert_eq!(
+                shown(&bar_state(blank, "", false, None, [true, true])),
+                ("", false, false, false)
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_keeps_its_address_and_history_while_it_loads_and_after() {
+        let url = "https://example.com/a";
+        assert_eq!(
+            shown(&bar_state(url, "", true, None, [true, false])),
+            (url, true, false, true)
+        );
+        assert_eq!(
+            shown(&bar_state(url, "A", false, None, [false, true])),
+            (url, false, true, false)
+        );
+    }
+
+    #[test]
+    fn a_tab_without_cdp_reports_empty_only_until_it_is_sent_to_a_page() {
+        assert_eq!(
+            plain_state("", false).as_ref().map(shown),
+            Some(("", false, false, false))
+        );
+        assert_eq!(
+            plain_state(BLANK, true).as_ref().map(shown),
+            Some(("", false, false, false))
+        );
+        // Sent to its first page, a tab with no address yet keeps the bar on the load it showed.
+        assert_eq!(plain_state("", true), None);
+        let url = "https://example.com/";
+        assert_eq!(
+            plain_state(url, true).as_ref().map(shown),
+            Some((url, true, true, false))
+        );
+    }
 
     #[test]
     fn a_numbered_element_gives_its_click_point() {
