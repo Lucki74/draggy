@@ -28,6 +28,7 @@ it("sends a Rust turn the person's strings and the error page in their language"
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
     getWorkspaceId: () => "default",
     getPermission: () => ({ mode: "ask" as const, grants: [] }),
+    onGrant: vi.fn(),
     getSession: () => undefined,
     addSession: vi.fn(),
     updateSession: vi.fn(),
