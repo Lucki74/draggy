@@ -1,11 +1,15 @@
 //! The spend cap: `budgetGuard` cases through `draggy_agent::budget`. A case's `utcOffsetMinutes` sets the zone
 //! the day and month start in, as the TypeScript driver sets `TZ`.
 
+use draggy_agent::agent_loop::GenerationMetrics;
+use draggy_agent::budget::ProviderInstance;
 use draggy_agent::budget::{
     BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO, BudgetPeriod, BudgetSettings, BudgetSources,
     BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop, check_budget,
     dollars, spend_since,
 };
+use draggy_agent::pricing::running_spend;
+use draggy_providers::cost::PriceTable;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -54,6 +58,35 @@ pub fn drive(input: &Value) -> Value {
         }
         // The writer takes no locale, so a case's `systemLocale` has nothing to reach on this side.
         "dollars" => json!(dollars(input["micros"].as_f64().unwrap_or(f64::NAN))),
+        // The per-pass check as the host composes it: the turn's spend priced, then the budget with that counted.
+        "passStop" => {
+            let instances: Vec<ProviderInstance> = field(input, "instances");
+            let table: Option<PriceTable> = field(input, "table");
+            let spent: Vec<GenerationMetrics> = input["spent"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    let mut metrics =
+                        serde_json::to_value(GenerationMetrics::default()).unwrap_or_default();
+                    if let (Value::Object(all), Value::Object(given)) = (&mut metrics, entry) {
+                        all.extend(given.clone());
+                    }
+                    serde_json::from_value(metrics)
+                        .unwrap_or_else(|error| panic!("bad spent: {error}"))
+                })
+                .collect();
+            let turn_model = input["turnModel"].as_str().unwrap_or_default();
+            let running = running_spend(turn_model, &spent, &instances, table.as_ref());
+            let sources = BudgetSources {
+                rows: &rows,
+                instances: &instances,
+                now,
+                starts,
+            };
+            let sending = input["sending"].as_str().unwrap_or_default();
+            json!(budget_stop(sending, budgets.as_ref(), &running, &sources))
+        }
         "budgetStop" => {
             let running: Vec<RunningSpend> = field(input, "running");
             let instances = field::<Vec<_>>(input, "instances");

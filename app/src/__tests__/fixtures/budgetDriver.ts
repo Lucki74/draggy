@@ -2,7 +2,10 @@
 // fixed-offset zone so local midnight is the same on every machine; core/crates/agent/src/budget.rs takes that offset.
 import { budgetMessage, checkBudget, dollars, periodStart, spendSince, BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO } from "../../stats/budget";
 import type { BudgetPeriod, BudgetStatus } from "../../stats/budget";
-import { budgetStop } from "../../stats/budgetGuard";
+import { budgetStop, runningSpend } from "../../stats/budgetGuard";
+import { createTurnPricer } from "../../stats/pricing";
+import type { PriceTable } from "../../stats/cost";
+import type { GenerationMetrics } from "../../llama";
 import type { RunningSpend } from "../../stats/budgetGuard";
 import type { BudgetSettings, MetricRow, ProviderInstance } from "../../types";
 
@@ -44,6 +47,10 @@ async function inSystemLocale<T>(locale: string | undefined, run: () => Promise<
   }
 }
 
+function sources(input: Json, rows: MetricRow[], now: number) {
+  return { rows: async () => rows, instances: async () => (input.instances ?? []) as ProviderInstance[], now: () => now };
+}
+
 export async function budgetCase(input: Json): Promise<unknown> {
   const rows = (input.rows ?? []) as MetricRow[];
   const budgets = (input.budgets ?? undefined) as BudgetSettings | undefined;
@@ -64,11 +71,16 @@ export async function budgetCase(input: Json): Promise<unknown> {
       case "dollars":
         return dollars(input.micros as number);
       case "budgetStop":
-        return budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], {
-          rows: async () => rows,
+        return budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], sources(input, rows, now));
+      case "passStop": {
+        // The per-pass check as the task manager composes it: the turn pricer, then the budget with that counted.
+        const pricer = createTurnPricer({
+          table: async () => (input.table ?? null) as PriceTable | null,
           instances: async () => (input.instances ?? []) as ProviderInstance[],
-          now: () => now,
         });
+        const running = await runningSpend(input.turnModel as string, input.spent as GenerationMetrics[], pricer.price);
+        return budgetStop(input.sending as string, budgets, running, sources(input, rows, now));
+      }
       default:
         throw new Error(`no budget case for ${JSON.stringify(input)}`);
     }

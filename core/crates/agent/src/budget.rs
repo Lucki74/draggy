@@ -320,6 +320,19 @@ pub struct BudgetSources<'a> {
     pub starts: PeriodStarts,
 }
 
+/// The provider a send through `model` bills, or None for the built-in engine, a local provider and an account login,
+/// which no budget ever stops.
+pub fn billed_instance<'a>(
+    model: &str,
+    instances: &'a [ProviderInstance],
+) -> Option<&'a ProviderInstance> {
+    let (instance_id, _) = remote_ref(model)?;
+    instances
+        .iter()
+        .find(|item| item.id == instance_id)
+        .filter(|item| item.kind.as_deref() == Some("cloud"))
+}
+
 /// The words to show when a send through `model` must stop, or None when it may go ahead. Local models and account
 /// logins are never stopped. `running` is what the turn under way has spent and not saved, each on its own provider.
 pub fn budget_stop(
@@ -331,11 +344,8 @@ pub fn budget_stop(
     if !budgets.is_some_and(|budgets| budgets.enabled) {
         return None;
     }
-    let (instance_id, _) = remote_ref(model)?;
-    let instance = sources.instances.iter().find(|item| item.id == instance_id);
-    if instance.and_then(|item| item.kind.as_deref()) != Some("cloud") {
-        return None;
-    }
+    let instance = billed_instance(model, sources.instances)?;
+    let instance_id = instance.id.as_str();
 
     // The turn under way as the rows it will be saved as, so every limit counts it the way it counts saved turns.
     let unsaved = running.iter().filter_map(|spend| {
@@ -352,7 +362,7 @@ pub fn budget_stop(
     if status.state != BudgetState::Blocked {
         return None;
     }
-    let label = instance.and_then(|item| item.label.as_deref());
+    let label = instance.label.as_deref();
     Some(budget_message(&status, &dollars, label))
 }
 

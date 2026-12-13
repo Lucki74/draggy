@@ -5,7 +5,8 @@ use draggy_providers::cost::{CostSource, PriceTable, cost_of_passes};
 use draggy_providers::types::{TokenUsage, UsageSource};
 use serde::{Deserialize, Serialize};
 
-use crate::budget::{ProviderInstance, remote_ref};
+use crate::agent_loop::GenerationMetrics;
+use crate::budget::{ProviderInstance, RunningSpend, remote_ref};
 
 /// Who pays: `billed` is an API key, `account` is a plan (value shown, nothing charged), `local` costs nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +146,59 @@ pub fn cost_fields(
         fields.price_updated_at = table.and_then(|table| table.generated_at.clone());
     }
     fields
+}
+
+/// `createTurnPricer().price`: `cost_fields` with the instance the model names looked up among `instances`.
+pub fn turn_cost(
+    model: &str,
+    prompt_tokens: f64,
+    response_tokens: f64,
+    pass_usage: &[TokenUsage],
+    instances: &[ProviderInstance],
+    table: Option<&PriceTable>,
+) -> TurnCost {
+    let instance =
+        remote_ref(model).and_then(|(id, _)| instances.iter().find(|instance| instance.id == id));
+    cost_fields(
+        model,
+        prompt_tokens,
+        response_tokens,
+        pass_usage,
+        instance,
+        table,
+    )
+}
+
+/// What a turn has spent so far as the per-pass check counts it, as `runningSpend` in `budgetGuard.ts`: each entry
+/// priced on its own model, `turn_model` for one with none, and an unknown price counting nothing.
+pub fn running_spend(
+    turn_model: &str,
+    spent: &[GenerationMetrics],
+    instances: &[ProviderInstance],
+    table: Option<&PriceTable>,
+) -> Vec<RunningSpend> {
+    spent
+        .iter()
+        .map(|metrics| {
+            let model = if metrics.model.is_empty() {
+                turn_model
+            } else {
+                &metrics.model
+            };
+            let cost = turn_cost(
+                model,
+                metrics.prompt_tokens,
+                metrics.response_tokens,
+                &metrics.pass_usage,
+                instances,
+                table,
+            );
+            RunningSpend {
+                model: model.to_string(),
+                cost_micros: cost.cost_micros.map_or(0.0, |micros| micros as f64),
+            }
+        })
+        .collect()
 }
 
 fn is_priced(cost: &TurnCost) -> bool {

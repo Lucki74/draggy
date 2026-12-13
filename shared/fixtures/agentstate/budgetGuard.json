@@ -2006,6 +2006,708 @@
         "now": 1773543600000
       },
       "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "a pass under the cap lets the turn go on",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 500,
+            "responseTokens": 100,
+            "passUsage": [
+              {
+                "input": 500,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a pass that reaches the cap exactly stops the next one",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 800,
+            "responseTokens": 100,
+            "passUsage": [
+              {
+                "input": 800,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.00 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a pass over the cap stops the next one",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 200,
+            "responseTokens": 0,
+            "passUsage": [
+              {
+                "input": 200,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 0,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.01 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a child's passes count with its parent's, each priced on its own model",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/cheap",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000,
+            "responseTokens": 500,
+            "passUsage": [
+              {
+                "input": 1000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 500,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          },
+          {
+            "model": "@openai/pricey",
+            "promptTokens": 900,
+            "responseTokens": 50,
+            "passUsage": [
+              {
+                "input": 900,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 50,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.00 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a pass on a model with no price counts nothing",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/unknown",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000000,
+            "responseTokens": 1000000,
+            "passUsage": [
+              {
+                "input": 1000000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 1000000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a custom server's pass counts nothing",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@custom/model",
+        "turnModel": "@custom/model",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000000,
+            "responseTokens": 1000000,
+            "passUsage": [
+              {
+                "input": 1000000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 1000000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a pass with no token split is priced from its counts",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 950000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 400,
+            "responseTokens": 100
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.01 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a local model's passes never stop it",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@lan/model",
+        "turnModel": "@lan/model",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 100000,
+            "responseTokens": 100000,
+            "passUsage": [
+              {
+                "input": 100000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "no table prices nothing, so no pass stops",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": null,
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 100000,
+            "responseTokens": 100000,
+            "passUsage": [
+              {
+                "input": 100000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
     }
   ]
 }
