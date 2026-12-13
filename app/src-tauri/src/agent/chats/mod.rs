@@ -13,7 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use draggy_agent::agent_loop::AgentResult;
 use draggy_agent::settle::settle_session;
 use draggy_agent::task_manager::{
-    ChatSession, QueuedMessage, TaskManager, Turn, TurnOutcome, TurnPatch, measured_for,
+    CancelSignal, ChatSession, QueuedMessage, TaskManager, Turn, TurnOutcome, TurnPatch,
+    measured_for,
 };
 use draggy_storage::{ChatMetaPatch, Storage, StoredQueueItem, TurnStateSave};
 use serde_json::{Value, json};
@@ -51,6 +52,7 @@ struct Live {
 struct FoldMark {
     reply_id: Option<String>,
     started: bool,
+    signal: CancelSignal,
 }
 
 /// The run a finished turn ran as and the reply it wrote, which its figures belong to.

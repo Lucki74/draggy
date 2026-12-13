@@ -299,6 +299,11 @@ impl CancelSignal {
         self.0.aborted.store(true, Ordering::SeqCst);
     }
 
+    /// Whether both are the same signal rather than two alike.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn is_aborted(&self) -> bool {
         let mut node = Some(&self.0);
         while let Some(current) = node {

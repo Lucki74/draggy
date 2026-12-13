@@ -1,7 +1,5 @@
 //! The bookkeeping of folds: whether one may start, the signal that stops it, and the marker under the reply.
 
-use std::sync::Arc;
-
 use super::{CancelSignal, CompactGate, FoldMarker, FoldRun, TaskManager, mark_fold};
 use crate::compaction::CompactionState;
 
@@ -46,7 +44,7 @@ impl TaskManager {
         let current = self
             .folds
             .get(chat_id)
-            .is_some_and(|fold| Arc::ptr_eq(&fold.signal.0, &signal.0));
+            .is_some_and(|fold| fold.signal.is(signal));
         if current {
             self.folds.remove(chat_id);
         }

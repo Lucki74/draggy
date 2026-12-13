@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use draggy_agent::agent_loop::TurnRequest;
 use draggy_agent::auto_continue::OutOfContextInfo;
@@ -59,6 +59,9 @@ struct Scripted {
     fold_gate: Mutex<Option<Arc<AtomicBool>>>,
     /// Holds each setup until the test sets it, or the turn is stopped.
     setup_gate: Mutex<Option<Arc<AtomicBool>>>,
+    /// Holds each fold's answer, in turn, until the test sets its flag, even past a stop.
+    fold_ends: Mutex<VecDeque<Arc<AtomicBool>>>,
+    folds_asked: AtomicUsize,
 }
 
 /// Waits for `gate`, or for `cancel`; false when stopped.
@@ -95,8 +98,17 @@ impl TurnWindow for Scripted {
         _request: &FoldAsk,
         cancel: &CancelSignal,
     ) -> Result<Option<FoldDone>, WindowError> {
+        let end = {
+            let mut ends = self.fold_ends.lock().unwrap();
+            self.folds_asked.fetch_add(1, Ordering::SeqCst);
+            ends.pop_front()
+        };
         let gate = self.fold_gate.lock().unwrap().clone();
         if !wait_for(gate.as_deref(), cancel) {
+            return Err(WindowError::Stopped);
+        }
+        wait_for(end.as_deref(), &CancelSignal::new());
+        if cancel.is_aborted() {
             return Err(WindowError::Stopped);
         }
         Ok(self.fold.lock().unwrap().clone())
@@ -1771,6 +1783,108 @@ fn a_fold_never_holds_up_the_chat_and_stop_ends_it() {
     assert_eq!(harness.folded(), CompactOutcome::Failed);
     assert_eq!(marker(&harness), None);
     assert!(harness.stored().expect("stored").compaction.is_none());
+}
+
+#[test]
+fn a_stopped_fold_that_ends_after_the_next_compact_leaves_the_new_one_alone() {
+    let harness = Harness::new(Vec::new());
+    let messages: Vec<Message> = (0..4)
+        .map(|index| Message {
+            id: format!("m{index}"),
+            role: if index % 2 == 0 { "user" } else { "assistant" }.to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let notes = CompactionState {
+        through_index: 2,
+        summary: "Earlier, they said hello.".to_owned(),
+        updated_at: 1.0,
+    };
+    *harness.window.fold.lock().unwrap() = Some(FoldDone {
+        compaction: notes.clone(),
+        tokens: 40,
+    });
+    let (first, second) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness
+        .window
+        .fold_ends
+        .lock()
+        .unwrap()
+        .extend([Arc::clone(&first), Arc::clone(&second)]);
+    let asked = |count: usize| {
+        harness.until("the window was asked to fold", |harness| {
+            harness.window.folds_asked.load(Ordering::SeqCst) == count
+        });
+    };
+    // Each fold's thread holds the owner until its end is written; the count says when the first is done.
+    let held = Arc::strong_count(&harness.turns);
+    let compact = || {
+        harness.run(TaskCommand::Compact {
+            chat_id: CHAT.to_owned(),
+        })
+    };
+    let fold_started = |tokens: i64| {
+        harness.run(TaskCommand::FoldStarted {
+            chat_id: CHAT.to_owned(),
+            tokens,
+        });
+    };
+    assert_eq!(compact(), json!("folding"));
+    asked(1);
+    fold_started(30);
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    assert_eq!(compact(), json!("folding"));
+    asked(2);
+    let marker = |harness: &Harness| {
+        harness.stored().expect("stored").messages[3]
+            .fold
+            .map(|fold| fold.status)
+    };
+    assert_eq!(
+        marker(&harness),
+        None,
+        "the stopped fold's marker went with it"
+    );
+    first.store(true, Ordering::SeqCst);
+    harness.until("the stopped fold ended", |harness| {
+        Arc::strong_count(&harness.turns) == held + 1
+    });
+    fold_started(40);
+    second.store(true, Ordering::SeqCst);
+    assert_eq!(harness.folded(), CompactOutcome::Done);
+    let folded: Vec<CompactOutcome> = harness
+        .tasks()
+        .iter()
+        .filter_map(|event| match event {
+            TasksEvent::Folded { outcome, .. } => Some(*outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        folded,
+        [CompactOutcome::Done],
+        "the window heard only the fold it waits on"
+    );
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.compaction, Some(notes));
+    let marker = stored.messages[3]
+        .fold
+        .expect("marker under the last reply");
+    assert_eq!((marker.status, marker.tokens), (FoldStatus::Done, 40));
 }
 
 #[test]

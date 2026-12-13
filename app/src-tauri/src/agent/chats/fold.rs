@@ -61,13 +61,23 @@ impl ChatTurns {
             .session(chat_id)
             .and_then(|session| last_reply_id(&session.messages))
             .map(str::to_owned);
-        state.folds.insert(
+        let replaced = state.folds.insert(
             chat_id.to_owned(),
             FoldMark {
                 reply_id,
                 started: false,
+                signal: signal.clone(),
             },
         );
+        // A stopped fold whose thread has not ended yet can only fail, so its marker goes now.
+        if let Some(FoldMark {
+            started: true,
+            reply_id: Some(reply_id),
+            ..
+        }) = replaced
+        {
+            state.manager.mark_fold(chat_id, &reply_id, None);
+        }
         let me = self.me.clone();
         let ask = FoldAsk {
             chat_id: chat_id.to_owned(),
@@ -106,6 +116,14 @@ impl ChatTurns {
         signal: &CancelSignal,
         answer: Result<Option<FoldDone>, WindowError>,
     ) {
+        // A stopped fold that ends after the next one began leaves that one's mark and the window's wait to it.
+        if !state
+            .folds
+            .get(chat_id)
+            .is_some_and(|mark| mark.signal.is(signal))
+        {
+            return;
+        }
         let mark = state.folds.remove(chat_id);
         let reply_id = mark.as_ref().and_then(|mark| mark.reply_id.clone());
         let started = mark.is_some_and(|mark| mark.started);
