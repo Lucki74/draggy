@@ -859,17 +859,40 @@ fn a_parked_agent_message_is_refused_when_its_turn_comes() {
         !harness.runs.is_running("chat-2"),
         "the second local chat waits in line"
     );
+    // A follow-up behind the waiting message is queued with its agent.
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Review again".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: Some(json!({ "id": "reviewer", "permissions": "ask" })),
+        title: String::new(),
+    });
+    let queued = harness.turns.snapshot().queues["chat-2"][0].clone();
+    assert!(queued.agent.is_some());
     go.store(true, Ordering::SeqCst);
     harness.ended(2);
-    let parked = harness
-        .storage
-        .load_chat("chat-2")
-        .expect("read")
-        .expect("stored");
-    let parked = session_of(&parked).expect("session");
-    let reply = parked.messages.last().expect("reply");
+    let refusal = |harness: &Harness| {
+        let chat = harness
+            .storage
+            .load_chat("chat-2")
+            .expect("read")
+            .expect("stored");
+        let chat = session_of(&chat).expect("session");
+        chat.messages.last().and_then(|reply| reply.error.clone())
+    };
     assert_eq!(
-        reply.error.as_deref(),
+        refusal(&harness).as_deref(),
+        Some("Agents run in the web runtime for now.")
+    );
+    // The queue waits after a failed reply; sending the item now runs it as queued, agent included.
+    harness.run(TaskCommand::SendQueuedNow {
+        chat_id: "chat-2".to_owned(),
+        id: queued.id,
+    });
+    harness.ended(3);
+    assert_eq!(
+        refusal(&harness).as_deref(),
         Some("Agents run in the web runtime for now.")
     );
     let asked: Vec<String> = harness
