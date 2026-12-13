@@ -1346,3 +1346,53 @@ fn whole_turns_match_the_typescript_loop() {
         failures.join("\n")
     );
 }
+
+/// A shared command case's input, for the Rust-only cases below.
+fn command_case(name: &str) -> Value {
+    draggy_testkit::cases(AREA, "commands.json")
+        .into_iter()
+        .find(|case| case["name"] == name)
+        .unwrap_or_else(|| panic!("no command case {name:?}"))["input"]
+        .clone()
+}
+
+#[test]
+fn typing_into_a_task_keeps_the_earlier_behaviour() {
+    let typed = |sandbox: &str, mode: &str| {
+        let mut input =
+            command_case("a project whose sandbox failed asks before every command even in Turbo");
+        input["environment"]["commandSandbox"] = json!(sandbox);
+        input["permission"]["mode"] = json!(mode);
+        input["tools"] = json!([{
+            "name": "task_input",
+            "description": "Type into a background task.",
+            "parameters": {"task_id": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["task_id"],
+            "annotations": {"executes": true, "destructive": true, "openWorld": true},
+            "outputs": ["TOOL RESULT (task_input): Sent.", "TOOL RESULT (task_input): Sent."]
+        }]);
+        input["passes"][0]["toolCalls"] = json!([
+            {"id": "call_0", "name": "task_input", "arguments": {"task_id": "t1", "text": "y"}},
+            {"id": "call_1", "name": "task_input", "arguments": {"task_id": "t1", "text": "rm -rf build"}}
+        ]);
+        input["approvals"] = json!(["once", "once"]);
+        let result = drive(&input).0["result"].clone();
+        let targets: Vec<Value> = result["approvals"]
+            .as_array()
+            .expect("approvals")
+            .iter()
+            .map(|approval| approval["target"].clone())
+            .collect();
+        assert_eq!(result["toolRuns"].as_array().map(Vec::len), Some(2));
+        assert_eq!(result["grants"], json!([]));
+        targets
+    };
+    let both = vec![json!("y"), json!("rm -rf build")];
+    // Without a sandbox each text is asked about, even in Turbo, and shown on the card.
+    assert_eq!(typed("failed", "turbo"), both);
+    assert_eq!(typed("mac", "acceptEdits"), both);
+    // Outside Turbo a y is asked about like any other text.
+    assert_eq!(typed("vm", "ask"), both);
+    assert_eq!(typed("vm", "turbo"), Vec::<Value>::new());
+    assert_eq!(typed("notSetUp", "auto"), Vec::<Value>::new());
+}

@@ -8,6 +8,7 @@ use crate::prompts::CommandSandbox;
 pub const RUN_COMMAND: &str = "run_command";
 pub const REQUEST_OUTSIDE_SANDBOX: &str = "request_outside_sandbox";
 pub const TASK_INPUT: &str = "task_input";
+pub const RUN_AS_ADMIN: &str = "run_as_admin";
 
 /// `sandboxOptions` in commands.ts: whether a command of a turn that started at `place` runs on this computer.
 /// `outside` is a call that asked to leave the sandbox and was allowed to.
@@ -67,19 +68,6 @@ pub fn input_for(args: &Value) -> Option<String> {
     }
 }
 
-/// `isHarmlessInput` in tasks.ts: y, n, yes or no sent with Enter, or a known key. Anything else typed into a task is
-/// a command in all but name.
-pub fn is_harmless_input(args: &Value) -> bool {
-    let typed = typed(args).trim().to_lowercase();
-    if !typed.is_empty() {
-        return matches!(typed.as_str(), "y" | "n" | "yes" | "no")
-            && args.get("enter") != Some(&Value::Bool(false));
-    }
-    args.get("key")
-        .and_then(Value::as_str)
-        .is_some_and(|name| key(name).is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -103,14 +91,5 @@ mod tests {
         );
         assert_eq!(input_for(&json!({"key": "f13"})), None);
         assert_eq!(input_for(&json!({})), None);
-    }
-
-    #[test]
-    fn only_yes_no_and_keys_are_harmless() {
-        assert!(is_harmless_input(&json!({"text": " Yes "})));
-        assert!(is_harmless_input(&json!({"key": "esc"})));
-        assert!(!is_harmless_input(&json!({"text": "y", "enter": false})));
-        assert!(!is_harmless_input(&json!({"text": "rm -rf ."})));
-        assert!(!is_harmless_input(&json!({"key": "f13"})));
     }
 }

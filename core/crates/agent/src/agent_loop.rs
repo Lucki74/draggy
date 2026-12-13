@@ -11,9 +11,7 @@ use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
 use crate::auto_continue::OutOfContextInfo;
-use crate::commands::{
-    REQUEST_OUTSIDE_SANDBOX, RUN_COMMAND, TASK_INPUT, input_for, is_harmless_input,
-};
+use crate::commands::{REQUEST_OUTSIDE_SANDBOX, RUN_AS_ADMIN, RUN_COMMAND, TASK_INPUT, input_for};
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
 use crate::context_fit::{
@@ -3391,14 +3389,10 @@ impl<'a> Turn<'a> {
         let mut annotations = self.ports.tools.annotations(name);
         // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
         annotations.outside_sandbox |= place == Some(CommandSandbox::Mac) && name == RUN_COMMAND;
-        // Typing into a task is a command in all but name: the user is asked about the text itself.
-        let typing = name == TASK_INPUT;
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
         let declared = declared_args(&self.prepared.definitions, name, args);
-        let target = if typing {
-            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
-        } else if annotations.executes {
+        let target = if annotations.executes {
             target_from_args(&json!({ "command": declared.get("command") }))
         } else {
             target_from_args(&declared)
@@ -3406,9 +3400,7 @@ impl<'a> Turn<'a> {
         // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
         let named = args.get("shell").and_then(|value| value.as_str());
         let sandboxed = !annotations.outside_sandbox && self.mode != PermissionMode::Auto;
-        let shell = if typing {
-            None
-        } else if name == "run_as_admin" {
+        let shell = if name == RUN_AS_ADMIN {
             Some("cmd")
         } else {
             named.or(sandboxed.then_some("bash"))
@@ -3429,31 +3421,43 @@ impl<'a> Turn<'a> {
             };
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
+        // Typing into a task keeps the earlier behaviour; the card shows the text.
+        let typing = name == TASK_INPUT;
+        let typing_here = typing
+            && self.mode != PermissionMode::Auto
+            && matches!(
+                self.command_sandbox,
+                Some(
+                    CommandSandbox::NotSetUp
+                        | CommandSandbox::Failed
+                        | CommandSandbox::Unavailable
+                        | CommandSandbox::Mac
+                )
+            );
         // A host whose every command is asked about, as an editor's outside its sandbox.
-        let host_fallback = host_fallback || (self.host_commands && annotations.executes);
-        let verdict = if typing && is_harmless_input(args) {
-            Verdict {
-                decision: Decision::Allow,
-                reason: "An answer to a prompt.".to_string(),
-            }
-        } else {
-            decide(&PermissionQuery {
-                mode: self.mode,
-                tool: name,
-                annotations,
-                target: target.as_deref(),
-                grants: &self.grants,
-                shell,
-                rules: &self.rules,
-                paths: &paths,
-                host_fallback,
-            })
-        };
+        let host_fallback =
+            host_fallback || typing_here || (self.host_commands && annotations.executes);
+        let verdict = decide(&PermissionQuery {
+            mode: self.mode,
+            tool: name,
+            annotations,
+            target: target.as_deref(),
+            grants: &self.grants,
+            shell,
+            rules: &self.rules,
+            paths: &paths,
+            host_fallback,
+        });
         // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
         let remembered = if typing || host_fallback {
             Vec::new()
         } else {
             grants_for(name, target.as_deref(), annotations, shell)
+        };
+        let target = if typing {
+            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
+        } else {
+            target
         };
         Checked {
             verdict,
