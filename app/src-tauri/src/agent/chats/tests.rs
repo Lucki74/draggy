@@ -818,18 +818,15 @@ fn the_window_answer_reaches_the_waiting_setup_and_a_new_window_ends_the_wait() 
 fn a_save_waits_for_its_first_change_and_later_ones_do_not_push_it_back() {
     let mut due = SaveDue::default();
     let start = Instant::now();
-    due.mark(CHAT, start);
-    due.mark(CHAT, start + Duration::from_millis(500));
-    assert!(
-        due.take_due(start + Duration::from_millis(699), SAVE_DELAY)
-            .is_empty()
-    );
+    due.mark(CHAT, start + SAVE_DELAY);
+    due.mark(CHAT, start + Duration::from_millis(500) + SAVE_DELAY);
+    assert!(due.take_due(start + Duration::from_millis(699)).is_empty());
     assert_eq!(
-        due.next_in(start + Duration::from_millis(600), SAVE_DELAY),
+        due.next_in(start + Duration::from_millis(600)),
         Some(Duration::from_millis(100))
     );
-    assert_eq!(due.take_due(start + SAVE_DELAY, SAVE_DELAY), [CHAT]);
-    assert_eq!(due.next_in(start + SAVE_DELAY, SAVE_DELAY), None);
+    assert_eq!(due.take_due(start + SAVE_DELAY), [CHAT]);
+    assert_eq!(due.next_in(start + SAVE_DELAY), None);
 }
 
 #[test]
@@ -1666,6 +1663,58 @@ fn a_failed_save_stays_due_and_lands_at_the_quit() {
             .as_deref(),
         Some("Done.")
     );
+}
+
+#[test]
+fn a_failed_save_is_tried_again_by_the_clock_not_at_every_command() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let db = rusqlite::Connection::open(harness.folder.path().join("data").join("draggy.db"))
+        .expect("raw open");
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON chats BEGIN SELECT RAISE(ABORT, 'disk busy'); END;",
+    )
+    .expect("trigger");
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    for _ in 0..3 {
+        harness.run(TaskCommand::Stop {
+            chat_id: CHAT.to_owned(),
+        });
+    }
+    let notices = |harness: &Harness| {
+        harness
+            .tasks()
+            .iter()
+            .filter(|event| matches!(event, TasksEvent::SaveFailed { .. }))
+            .count()
+    };
+    assert_eq!(notices(&harness), 1, "said once for the run of failures");
+    db.execute_batch("DROP TRIGGER refuse;").expect("dropped");
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    let reply = |harness: &Harness| {
+        harness.stored().expect("stored").messages[1]
+            .text_content
+            .clone()
+    };
+    assert_eq!(
+        reply(&harness),
+        None,
+        "a command does not try again before its time"
+    );
+    harness.advance(SAVE_RETRY);
+    harness.until("the save is tried again", |harness| {
+        reply(harness).as_deref() == Some("Done.")
+    });
+    assert_eq!(notices(&harness), 1);
+    harness.turns.flush();
 }
 
 #[test]

@@ -37,6 +37,8 @@ pub use window::{AskWindow, REPLY_WAIT, WindowError};
 const UNWIND_WAIT: Duration = Duration::from_secs(3);
 /// A chat a turn is writing is saved within this long of its first unsaved change, as the window saves.
 const SAVE_DELAY: Duration = Duration::from_millis(700);
+/// A chat whose save failed is tried again this long after, not at every commit: a locked database waits 5 s a try.
+const SAVE_RETRY: Duration = Duration::from_secs(5);
 /// How finely a wait looks for a stop.
 const SLICE: Duration = Duration::from_millis(50);
 
@@ -62,25 +64,34 @@ struct Finished {
     message_id: Option<String>,
 }
 
-/// Chats a turn wrote since their last save, by the time of the first unsaved change.
+/// Chats with a save waiting, by when it is due: a turn's writes, or a save that failed.
 #[derive(Debug, Default)]
 pub(crate) struct SaveDue(BTreeMap<String, Instant>);
 
 impl SaveDue {
     /// A later change never pushes the save back, or a streaming reply would wait until it ends.
-    pub(crate) fn mark(&mut self, chat_id: &str, now: Instant) {
-        self.0.entry(chat_id.to_owned()).or_insert(now);
+    pub(crate) fn mark(&mut self, chat_id: &str, at: Instant) {
+        self.0.entry(chat_id.to_owned()).or_insert(at);
+    }
+
+    /// When a failed save is tried again, in place of any earlier time.
+    pub(crate) fn retry(&mut self, chat_id: &str, at: Instant) {
+        self.0.insert(chat_id.to_owned(), at);
+    }
+
+    fn waiting(&self, chat_id: &str, now: Instant) -> bool {
+        self.0.get(chat_id).is_some_and(|at| *at > now)
     }
 
     pub(crate) fn clear(&mut self, chat_id: &str) {
         self.0.remove(chat_id);
     }
 
-    pub(crate) fn take_due(&mut self, now: Instant, delay: Duration) -> Vec<String> {
+    pub(crate) fn take_due(&mut self, now: Instant) -> Vec<String> {
         let due: Vec<String> = self
             .0
             .iter()
-            .filter(|(_, first)| now.saturating_duration_since(**first) >= delay)
+            .filter(|(_, at)| **at <= now)
             .map(|(chat_id, _)| chat_id.clone())
             .collect();
         for chat_id in &due {
@@ -89,10 +100,10 @@ impl SaveDue {
         due
     }
 
-    pub(crate) fn next_in(&self, now: Instant, delay: Duration) -> Option<Duration> {
+    pub(crate) fn next_in(&self, now: Instant) -> Option<Duration> {
         self.0
             .values()
-            .map(|first| (*first + delay).saturating_duration_since(now))
+            .map(|at| at.saturating_duration_since(now))
             .min()
     }
 }
@@ -699,14 +710,17 @@ impl ChatTurns {
             })
             .cloned()
             .collect();
+        let now = self.timing.clock.now();
         for session in changed {
             let queue = queue_writes.remove(&session.id);
             let shown = state.saved.get(&session.id) != Some(&session);
-            let queue_left = self.save_chat(state, &session, queue);
-            if let Some(queue) = queue_left {
+            if Self::retry_waits(state, &session.id, now) {
+                if queue.is_some() {
+                    state.unsaved_queues.insert(session.id.clone());
+                }
+            } else if let Some(queue) = self.save_chat(state, &session, queue) {
                 queue_writes.insert(session.id.clone(), queue);
             }
-            state.due.clear(&session.id);
             if shown {
                 event_for(&mut events, &session.id).session = Some(session.clone());
             }
@@ -724,14 +738,17 @@ impl ChatTurns {
             let Some(storage) = &self.storage else {
                 continue;
             };
+            if Self::retry_waits(state, &chat_id, now) {
+                continue;
+            }
             let stored: Vec<StoredQueueItem> = queue.iter().map(stored_item).collect();
             match storage.save_queue(&chat_id, &stored) {
                 Ok(()) => {
                     state.unsaved_queues.remove(&chat_id);
                 }
                 Err(error) => {
+                    self.save_failed(state, &chat_id, &error.to_string());
                     state.unsaved_queues.insert(chat_id.clone());
-                    self.save_failed(&chat_id, &error.to_string());
                 }
             }
         }
@@ -753,6 +770,7 @@ impl ChatTurns {
         let carried = prior.is_some().then_some(queue.as_deref()).flatten();
         match self.store(session, prior, carried) {
             Ok(()) => {
+                state.due.clear(&session.id);
                 state.unsaved.remove(&session.id);
                 if carried.is_some() {
                     state.unsaved_queues.remove(&session.id);
@@ -760,8 +778,8 @@ impl ChatTurns {
                 }
             }
             Err(reason) => {
-                self.save_failed(&session.id, &reason);
                 let before = prior.cloned();
+                self.save_failed(state, &session.id, &reason);
                 state.unsaved.entry(session.id.clone()).or_insert(before);
                 if carried.is_some() {
                     state.unsaved_queues.insert(session.id.clone());
@@ -812,7 +830,19 @@ impl ChatTurns {
             .map_err(|error| error.to_string())
     }
 
-    fn save_failed(&self, chat_id: &str, reason: &str) {
+    /// Whether a chat whose save failed waits for its next try. The quit's flush always tries.
+    fn retry_waits(state: &State, chat_id: &str, now: Instant) -> bool {
+        let failing = state.unsaved.contains_key(chat_id) || state.unsaved_queues.contains(chat_id);
+        failing && !state.closing && state.due.waiting(chat_id, now)
+    }
+
+    /// Sets the next try, and says so once for each run of failures.
+    fn save_failed(&self, state: &mut State, chat_id: &str, reason: &str) {
+        let retry = self.timing.clock.now() + SAVE_RETRY;
+        state.due.retry(chat_id, retry);
+        if state.unsaved.contains_key(chat_id) || state.unsaved_queues.contains(chat_id) {
+            return;
+        }
         tracing::error!(target: "agent.chats", chat_id, reason, "chat not saved");
         self.outbox.tasks(&TasksEvent::SaveFailed {
             chat_id: chat_id.to_owned(),
@@ -828,7 +858,7 @@ impl ChatTurns {
             return false;
         }
         let now = self.timing.clock.now();
-        for chat_id in state.due.take_due(now, self.timing.save) {
+        for chat_id in state.due.take_due(now) {
             let Some(session) = state.manager.session(&chat_id).cloned() else {
                 continue;
             };
@@ -839,7 +869,7 @@ impl ChatTurns {
             self.save_chat(&mut state, &session, None);
             state.saved.insert(chat_id, session);
         }
-        let wait = state.due.next_in(now, self.timing.save);
+        let wait = state.due.next_in(now);
         let _ = self
             .changed
             .wait_timeout(state, wait.unwrap_or(Duration::from_secs(1)))
@@ -1084,7 +1114,8 @@ impl ChatTurns {
         let mut sent = event.clone();
         if let Some(patch) = patch {
             state.manager.patch_turn(&turn, patch, now_ms());
-            state.due.mark(&turn.chat_id, self.timing.clock.now());
+            let at = self.timing.clock.now() + self.timing.save;
+            state.due.mark(&turn.chat_id, at);
             sent.revision = Some(state.bump(&turn.chat_id));
             sent.message_id = turn.message_id.clone();
             self.changed.notify_all();
