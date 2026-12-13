@@ -16,6 +16,7 @@ use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
     effort_from_legacy, local_budget, next_effort,
 };
+use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
 use draggy_agent::json::canonical;
 use draggy_agent::parallel_calls::{
@@ -85,6 +86,7 @@ fn run(file: &str, input: &Value) -> Value {
             json!(auto_continue_window(cut.as_ref(), input["next"].as_i64()))
         }
         "retry.json" => retry(input),
+        "engineFailure.json" => engine_failure(input),
         "prompts.json" => prompts(input),
         "promptProfile.json" => profile(input),
         "effort.json" => effort_rules(input),
@@ -790,4 +792,20 @@ fn retry(input: &Value) -> Value {
         }
         other => panic!("unknown retry op {other}"),
     }
+}
+
+/// The case carries the strings the message needs, which the TypeScript runner checks against its translations.
+fn engine_failure(input: &Value) -> Value {
+    let strings = &input["strings"];
+    let lookup = |key: &str| {
+        strings[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("the case has no string for {key}"))
+            .to_owned()
+    };
+    json!(gateway_failure(
+        &input["error"],
+        &lookup,
+        field(input, "page")
+    ))
 }

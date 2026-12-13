@@ -47,6 +47,9 @@ import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOver
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
 import { classifyTurnError, isTransient } from "../../agent/turnHistory";
+import { engineFailure, errorPage } from "../../ai/engineErrors";
+import { failureOf, type GatewayError } from "../../ai/llamaStream";
+import { translate } from "../../i18n";
 import type { OutOfContextInfo } from "../../agent/agentLoop";
 import type { ToolDefinition } from "../../tools/registry";
 import type { Message, PermissionRule, TurnErrorKind } from "../../types";
@@ -413,8 +416,24 @@ function runRetry(input: Fixture): unknown {
   }
 }
 
+/** The Rust port is handed the page and the strings, so each is checked against what the window would send. */
+function runEngineFailure(input: Fixture): unknown {
+  const language = text(input, "language");
+  expect(text(input, "page")).toBe(errorPage(language));
+  for (const [key, value] of Object.entries(input.strings as Record<string, string>)) expect(value).toBe(translate(language, key));
+  vi.stubGlobal("document", { documentElement: { lang: language } });
+  try {
+    const error = input.error as string | GatewayError;
+    return engineFailure(failureOf(typeof error === "string" ? { message: error } : error), { markdown: true });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
 function run(file: string, input: Fixture): unknown {
   switch (file) {
+    case "engineFailure":
+      return runEngineFailure(input);
     case "contextFit":
       return runContextFit(input);
     case "toolGrammar":

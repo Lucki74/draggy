@@ -34,7 +34,7 @@ use tauri::AppHandle;
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
 use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering};
-use model::GatewayModelClient;
+use model::{ErrorText, GatewayModelClient};
 use prompts::PromptBroker;
 use subagent::{AppSubagentHost, ChildParts, Children, SlotPool, SubagentRegistry};
 use tools::ToolSetup;
@@ -76,6 +76,8 @@ pub struct HostOptions {
     pub tools: ToolSetup,
     /// The words of the user's language, by key.
     pub text: AppText,
+    /// The docs' error page in the user's language.
+    pub error_page: String,
     /// Sampling settings sent with each request, such as `temperature`.
     pub sampling: Map<String, Value>,
     /// The chat's plan as the window holds it.
@@ -105,6 +107,10 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 port: Arc::clone(&port),
                 cancel: run.cancel.clone(),
                 sampling: options.sampling,
+                errors: ErrorText {
+                    text: options.text.clone(),
+                    page: options.error_page.clone(),
+                },
             }),
             engine: Box::new(AppEngine {
                 windows: Arc::clone(&run.windows),
@@ -141,6 +147,10 @@ fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
     let setup = options.tools.clone();
     let text = options.text.clone();
     let sampling = options.sampling.clone();
+    let errors = ErrorText {
+        text: options.text.clone(),
+        page: options.error_page.clone(),
+    };
     Arc::new(move |run: &RunContext| {
         let serve = crate::chat_gateway::production_serve(app.clone());
         let port = crate::chat_gateway::engine_port(app.clone());
@@ -150,6 +160,7 @@ fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
                 port: Arc::clone(&port),
                 cancel: run.cancel.clone(),
                 sampling: sampling.clone(),
+                errors: errors.clone(),
             }),
             engine: Box::new(AppEngine {
                 windows: Arc::clone(&run.windows),

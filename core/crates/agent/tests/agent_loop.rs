@@ -1654,6 +1654,8 @@ fn a_model_that_writes_its_tool_calls_as_text_gets_the_same_placement() {
 #[test]
 fn what_was_written_is_kept_when_the_user_stops_the_reply() {
     let mut h = Harness::new(FakeModel::default());
+    // Text shows once the 50 ms throttle after the first chunk has passed, so each read steps past it.
+    h.clock = StepClock::new(60.0);
     h.model.passes.push_back(Pass {
         chunks: vec![
             Ok(text("Half a thought")),
@@ -4527,6 +4529,8 @@ fn a_stop_hook_sends_the_model_back_at_most_three_times_and_keeps_each_draft() {
         reply(&["Draft three."]),
         reply(&["Final."]),
     ]));
+    // A draft is kept once it was shown, 50 ms after its first chunk, so each read steps past that.
+    harness.clock = StepClock::new(60.0);
     for _ in 0..4 {
         harness
             .host

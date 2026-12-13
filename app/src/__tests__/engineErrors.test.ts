@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { articleUrl, engineFailure, engineUnreachable } from "../ai/engineErrors";
+import { engineFailure, engineUnreachable, errorPage } from "../ai/engineErrors";
 import { failureOf } from "../ai/llamaStream";
 import { languages, translations } from "../translations";
 
@@ -218,12 +218,12 @@ describe("in another language", () => {
     speak("xx");
 
     expect(engineFailure("Loading model")).toContain("The model is still loading");
-    expect(articleUrl("out-of-memory", "xx")).toBe("https://docs.draggy.org/error#out-of-memory");
+    expect(errorPage("xx")).toBe("https://docs.draggy.org/error");
   });
 
   it("gives English the address without a language folder, as the site does", () => {
-    expect(articleUrl("out-of-memory", "en")).toBe("https://docs.draggy.org/error#out-of-memory");
-    expect(articleUrl("out-of-memory", "es")).toBe("https://docs.draggy.org/es/error#out-of-memory");
+    expect(errorPage("en")).toBe("https://docs.draggy.org/error");
+    expect(errorPage("es")).toBe("https://docs.draggy.org/es/error");
   });
 });
 

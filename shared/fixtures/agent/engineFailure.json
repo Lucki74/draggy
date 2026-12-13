@@ -1,0 +1,322 @@
+{
+  "area": "agent",
+  "description": "A model stream's error as the reader sees it: engineFailure(failureOf(error), { markdown: true }) in engineErrors.ts and llamaStream.ts, gateway_failure in engine_errors.rs. Each case carries the strings the Rust port is handed.",
+  "cases": [
+    {
+      "name": "the gateway's cut stream (en)",
+      "input": {
+        "language": "en",
+        "page": "https://docs.draggy.org/error",
+        "strings": {
+          "providerUnreachable": "{provider} could not be reached, or the connection dropped before the reply finished. Check the connection, or that the server is running.",
+          "providerFallbackName": "The provider",
+          "engineErrorLink": "More about this error"
+        },
+        "error": {
+          "kind": "provider-unreachable",
+          "message": "The stream closed before the reply finished."
+        }
+      },
+      "expected": "The provider could not be reached, or the connection dropped before the reply finished. Check the connection, or that the server is running. [More about this error](https://docs.draggy.org/error#provider-unreachable)"
+    },
+    {
+      "name": "a provider's rate limit names the provider (en)",
+      "input": {
+        "language": "en",
+        "page": "https://docs.draggy.org/error",
+        "strings": {
+          "providerRateLimited": "{provider} is limiting requests right now. Wait a moment, then send the message again.",
+          "providerFallbackName": "The provider",
+          "engineErrorLink": "More about this error"
+        },
+        "error": {
+          "kind": "provider-rate-limited",
+          "message": "Too many requests",
+          "status": 429,
+          "provider": "OpenRouter"
+        }
+      },
+      "expected": "OpenRouter is limiting requests right now. Wait a moment, then send the message again. [More about this error](https://docs.draggy.org/error#provider-rate-limited)"
+    },
+    {
+      "name": "a kind the app does not know keeps the provider's words (en)",
+      "input": {
+        "language": "en",
+        "page": "https://docs.draggy.org/error",
+        "strings": {
+          "engineUnknownProblem": "The model engine reported a problem: {text}",
+          "engineErrorLink": "More about this error"
+        },
+        "error": {
+          "kind": "provider-surprise",
+          "message": "Bad gateway",
+          "providerMessage": "upstream said no"
+        }
+      },
+      "expected": "The model engine reported a problem: upstream said no [More about this error](https://docs.draggy.org/error#unknown-engine-error)"
+    },
+    {
+      "name": "llama-server's words for a known cause (en)",
+      "input": {
+        "language": "en",
+        "page": "https://docs.draggy.org/error",
+        "strings": {
+          "engineOutOfMemory": "There is not enough memory to run this model at this size. Choose a smaller model or a smaller context, or close other programs that use the graphics card.",
+          "engineErrorLink": "More about this error"
+        },
+        "error": "CUDA error: out of memory"
+      },
+      "expected": "There is not enough memory to run this model at this size. Choose a smaller model or a smaller context, or close other programs that use the graphics card. [More about this error](https://docs.draggy.org/error#out-of-memory)"
+    },
+    {
+      "name": "llama-server's words for an unknown cause (en)",
+      "input": {
+        "language": "en",
+        "page": "https://docs.draggy.org/error",
+        "strings": {
+          "engineUnknownProblem": "The model engine reported a problem: {text}",
+          "engineErrorLink": "More about this error"
+        },
+        "error": "the socket went quiet"
+      },
+      "expected": "The model engine reported a problem: the socket went quiet [More about this error](https://docs.draggy.org/error#unknown-engine-error)"
+    },
+    {
+      "name": "the gateway's cut stream (fr)",
+      "input": {
+        "language": "fr",
+        "page": "https://docs.draggy.org/fr/error",
+        "strings": {
+          "providerUnreachable": "{provider} est injoignable, ou la connexion a été coupée avant la fin de la réponse. Vérifiez la connexion, ou que le serveur est bien lancé.",
+          "providerFallbackName": "Le fournisseur",
+          "engineErrorLink": "En savoir plus sur cette erreur"
+        },
+        "error": {
+          "kind": "provider-unreachable",
+          "message": "The stream closed before the reply finished."
+        }
+      },
+      "expected": "Le fournisseur est injoignable, ou la connexion a été coupée avant la fin de la réponse. Vérifiez la connexion, ou que le serveur est bien lancé. [En savoir plus sur cette erreur](https://docs.draggy.org/fr/error#provider-unreachable)"
+    },
+    {
+      "name": "a provider's rate limit names the provider (fr)",
+      "input": {
+        "language": "fr",
+        "page": "https://docs.draggy.org/fr/error",
+        "strings": {
+          "providerRateLimited": "{provider} limite les requêtes en ce moment. Patientez un instant, puis renvoyez le message.",
+          "providerFallbackName": "Le fournisseur",
+          "engineErrorLink": "En savoir plus sur cette erreur"
+        },
+        "error": {
+          "kind": "provider-rate-limited",
+          "message": "Too many requests",
+          "status": 429,
+          "provider": "OpenRouter"
+        }
+      },
+      "expected": "OpenRouter limite les requêtes en ce moment. Patientez un instant, puis renvoyez le message. [En savoir plus sur cette erreur](https://docs.draggy.org/fr/error#provider-rate-limited)"
+    },
+    {
+      "name": "a kind the app does not know keeps the provider's words (fr)",
+      "input": {
+        "language": "fr",
+        "page": "https://docs.draggy.org/fr/error",
+        "strings": {
+          "engineUnknownProblem": "Le moteur de modèles a signalé un problème : {text}",
+          "engineErrorLink": "En savoir plus sur cette erreur"
+        },
+        "error": {
+          "kind": "provider-surprise",
+          "message": "Bad gateway",
+          "providerMessage": "upstream said no"
+        }
+      },
+      "expected": "Le moteur de modèles a signalé un problème : upstream said no [En savoir plus sur cette erreur](https://docs.draggy.org/fr/error#unknown-engine-error)"
+    },
+    {
+      "name": "llama-server's words for a known cause (fr)",
+      "input": {
+        "language": "fr",
+        "page": "https://docs.draggy.org/fr/error",
+        "strings": {
+          "engineOutOfMemory": "Il n'y a pas assez de mémoire pour faire tourner ce modèle à cette taille. Choisissez un modèle ou un contexte plus petit, ou fermez les autres programmes qui utilisent la carte graphique.",
+          "engineErrorLink": "En savoir plus sur cette erreur"
+        },
+        "error": "CUDA error: out of memory"
+      },
+      "expected": "Il n'y a pas assez de mémoire pour faire tourner ce modèle à cette taille. Choisissez un modèle ou un contexte plus petit, ou fermez les autres programmes qui utilisent la carte graphique. [En savoir plus sur cette erreur](https://docs.draggy.org/fr/error#out-of-memory)"
+    },
+    {
+      "name": "llama-server's words for an unknown cause (fr)",
+      "input": {
+        "language": "fr",
+        "page": "https://docs.draggy.org/fr/error",
+        "strings": {
+          "engineUnknownProblem": "Le moteur de modèles a signalé un problème : {text}",
+          "engineErrorLink": "En savoir plus sur cette erreur"
+        },
+        "error": "the socket went quiet"
+      },
+      "expected": "Le moteur de modèles a signalé un problème : the socket went quiet [En savoir plus sur cette erreur](https://docs.draggy.org/fr/error#unknown-engine-error)"
+    },
+    {
+      "name": "the gateway's cut stream (es)",
+      "input": {
+        "language": "es",
+        "page": "https://docs.draggy.org/es/error",
+        "strings": {
+          "providerUnreachable": "{provider} no está accesible, o la conexión se cortó antes de terminar la respuesta. Comprueba la conexión, o que el servidor esté en marcha.",
+          "providerFallbackName": "El proveedor",
+          "engineErrorLink": "Más información sobre este error"
+        },
+        "error": {
+          "kind": "provider-unreachable",
+          "message": "The stream closed before the reply finished."
+        }
+      },
+      "expected": "El proveedor no está accesible, o la conexión se cortó antes de terminar la respuesta. Comprueba la conexión, o que el servidor esté en marcha. [Más información sobre este error](https://docs.draggy.org/es/error#provider-unreachable)"
+    },
+    {
+      "name": "a provider's rate limit names the provider (es)",
+      "input": {
+        "language": "es",
+        "page": "https://docs.draggy.org/es/error",
+        "strings": {
+          "providerRateLimited": "{provider} está limitando las solicitudes ahora mismo. Espera un momento y vuelve a enviar el mensaje.",
+          "providerFallbackName": "El proveedor",
+          "engineErrorLink": "Más información sobre este error"
+        },
+        "error": {
+          "kind": "provider-rate-limited",
+          "message": "Too many requests",
+          "status": 429,
+          "provider": "OpenRouter"
+        }
+      },
+      "expected": "OpenRouter está limitando las solicitudes ahora mismo. Espera un momento y vuelve a enviar el mensaje. [Más información sobre este error](https://docs.draggy.org/es/error#provider-rate-limited)"
+    },
+    {
+      "name": "a kind the app does not know keeps the provider's words (es)",
+      "input": {
+        "language": "es",
+        "page": "https://docs.draggy.org/es/error",
+        "strings": {
+          "engineUnknownProblem": "El motor de modelos informó de un problema: {text}",
+          "engineErrorLink": "Más información sobre este error"
+        },
+        "error": {
+          "kind": "provider-surprise",
+          "message": "Bad gateway",
+          "providerMessage": "upstream said no"
+        }
+      },
+      "expected": "El motor de modelos informó de un problema: upstream said no [Más información sobre este error](https://docs.draggy.org/es/error#unknown-engine-error)"
+    },
+    {
+      "name": "llama-server's words for a known cause (es)",
+      "input": {
+        "language": "es",
+        "page": "https://docs.draggy.org/es/error",
+        "strings": {
+          "engineOutOfMemory": "No hay memoria suficiente para ejecutar este modelo con este tamaño. Elige un modelo o un contexto más pequeño, o cierra otros programas que usen la tarjeta gráfica.",
+          "engineErrorLink": "Más información sobre este error"
+        },
+        "error": "CUDA error: out of memory"
+      },
+      "expected": "No hay memoria suficiente para ejecutar este modelo con este tamaño. Elige un modelo o un contexto más pequeño, o cierra otros programas que usen la tarjeta gráfica. [Más información sobre este error](https://docs.draggy.org/es/error#out-of-memory)"
+    },
+    {
+      "name": "llama-server's words for an unknown cause (es)",
+      "input": {
+        "language": "es",
+        "page": "https://docs.draggy.org/es/error",
+        "strings": {
+          "engineUnknownProblem": "El motor de modelos informó de un problema: {text}",
+          "engineErrorLink": "Más información sobre este error"
+        },
+        "error": "the socket went quiet"
+      },
+      "expected": "El motor de modelos informó de un problema: the socket went quiet [Más información sobre este error](https://docs.draggy.org/es/error#unknown-engine-error)"
+    },
+    {
+      "name": "the gateway's cut stream (ru)",
+      "input": {
+        "language": "ru",
+        "page": "https://docs.draggy.org/ru/error",
+        "strings": {
+          "providerUnreachable": "Не удалось связаться с провайдером {provider}, или соединение оборвалось до конца ответа. Проверьте соединение или работу сервера.",
+          "providerFallbackName": "Провайдер",
+          "engineErrorLink": "Подробнее об этой ошибке"
+        },
+        "error": {
+          "kind": "provider-unreachable",
+          "message": "The stream closed before the reply finished."
+        }
+      },
+      "expected": "Не удалось связаться с провайдером Провайдер, или соединение оборвалось до конца ответа. Проверьте соединение или работу сервера. [Подробнее об этой ошибке](https://docs.draggy.org/ru/error#provider-unreachable)"
+    },
+    {
+      "name": "a provider's rate limit names the provider (ru)",
+      "input": {
+        "language": "ru",
+        "page": "https://docs.draggy.org/ru/error",
+        "strings": {
+          "providerRateLimited": "Провайдер {provider} сейчас ограничивает запросы. Подождите немного и отправьте сообщение снова.",
+          "providerFallbackName": "Провайдер",
+          "engineErrorLink": "Подробнее об этой ошибке"
+        },
+        "error": {
+          "kind": "provider-rate-limited",
+          "message": "Too many requests",
+          "status": 429,
+          "provider": "OpenRouter"
+        }
+      },
+      "expected": "Провайдер OpenRouter сейчас ограничивает запросы. Подождите немного и отправьте сообщение снова. [Подробнее об этой ошибке](https://docs.draggy.org/ru/error#provider-rate-limited)"
+    },
+    {
+      "name": "a kind the app does not know keeps the provider's words (ru)",
+      "input": {
+        "language": "ru",
+        "page": "https://docs.draggy.org/ru/error",
+        "strings": {
+          "engineUnknownProblem": "Движок модели сообщил о проблеме: {text}",
+          "engineErrorLink": "Подробнее об этой ошибке"
+        },
+        "error": {
+          "kind": "provider-surprise",
+          "message": "Bad gateway",
+          "providerMessage": "upstream said no"
+        }
+      },
+      "expected": "Движок модели сообщил о проблеме: upstream said no [Подробнее об этой ошибке](https://docs.draggy.org/ru/error#unknown-engine-error)"
+    },
+    {
+      "name": "llama-server's words for a known cause (ru)",
+      "input": {
+        "language": "ru",
+        "page": "https://docs.draggy.org/ru/error",
+        "strings": {
+          "engineOutOfMemory": "Не хватает памяти, чтобы запустить модель такого размера. Выберите модель меньшего размера или меньший контекст либо закройте другие программы, которые используют видеокарту.",
+          "engineErrorLink": "Подробнее об этой ошибке"
+        },
+        "error": "CUDA error: out of memory"
+      },
+      "expected": "Не хватает памяти, чтобы запустить модель такого размера. Выберите модель меньшего размера или меньший контекст либо закройте другие программы, которые используют видеокарту. [Подробнее об этой ошибке](https://docs.draggy.org/ru/error#out-of-memory)"
+    },
+    {
+      "name": "llama-server's words for an unknown cause (ru)",
+      "input": {
+        "language": "ru",
+        "page": "https://docs.draggy.org/ru/error",
+        "strings": {
+          "engineUnknownProblem": "Движок модели сообщил о проблеме: {text}",
+          "engineErrorLink": "Подробнее об этой ошибке"
+        },
+        "error": "the socket went quiet"
+      },
+      "expected": "Движок модели сообщил о проблеме: the socket went quiet [Подробнее об этой ошибке](https://docs.draggy.org/ru/error#unknown-engine-error)"
+    }
+  ]
+}

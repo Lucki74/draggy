@@ -64,6 +64,9 @@ pub(crate) struct TurnSetup {
     /// The words of the user's language, by key.
     #[serde(default)]
     strings: HashMap<String, String>,
+    /// The docs' error page in the user's language.
+    #[serde(default)]
+    error_page: String,
     date: String,
     now: String,
     /// The probe of each subagent tier model other than `model`, by name.
@@ -387,6 +390,7 @@ impl TurnSetup {
             options: HostOptions {
                 tools,
                 text: AppText(Arc::new(self.strings)),
+                error_page: self.error_page,
                 sampling: Map::new(),
                 plan: basis.plan,
                 tier_profiles,
