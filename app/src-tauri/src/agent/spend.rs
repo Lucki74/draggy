@@ -44,6 +44,16 @@ pub struct TurnSpend {
     children: Mutex<Vec<TurnCost>>,
 }
 
+impl std::fmt::Debug for TurnSpend {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TurnSpend")
+            .field("model", &self.start.model)
+            .field("overridden", &self.start.overridden)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TurnSpend {
     pub fn new(start: SpendStart, storage: Option<Arc<Storage>>, prices: Arc<dyn Prices>) -> Self {
         Self {

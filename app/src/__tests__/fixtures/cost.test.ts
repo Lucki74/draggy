@@ -55,9 +55,9 @@ describe("turn cost fixtures", () => {
     table: PriceTable;
     cases: { name: string; input: TurnCostInput; expected: unknown }[];
   };
-  for (const c of file.cases) {
-    it(c.name, () => {
-      expect(priceCase(c.input, file.table)).toEqual(c.expected);
+  for (const fixture of file.cases) {
+    it(fixture.name, () => {
+      expect(priceCase(fixture.input, file.table)).toEqual(fixture.expected);
     });
   }
 });

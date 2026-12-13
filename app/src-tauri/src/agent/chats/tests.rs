@@ -1131,6 +1131,17 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
             turn: replaced,
             children: Vec::new(),
             stopping: false,
+            spend: Arc::new(TurnSpend::new(
+                SpendStart {
+                    chat_id: CHAT.to_owned(),
+                    workspace_id: "ws".to_owned(),
+                    model: MODEL.to_owned(),
+                    budgets: None,
+                    overridden: false,
+                },
+                None,
+                Arc::new(budget::TestMoney::default()),
+            )),
         },
     );
     harness.turns.run_event(&AgentEvent {
@@ -1229,7 +1240,7 @@ fn a_child_on_a_local_model_holds_the_engine_until_it_gives_its_slot_back() {
 }
 
 #[test]
-fn a_price_and_a_dismissed_notice_land_on_the_chat() {
+fn a_dismissed_notice_leaves_the_chat() {
     let harness = Harness::new(Vec::new());
     let mut notice = Message {
         id: "n1".to_owned(),
@@ -1252,21 +1263,13 @@ fn a_price_and_a_dismissed_notice_land_on_the_chat() {
             ..ChatSession::default()
         }),
     });
-    harness.run(TaskCommand::ReplyCost {
-        chat_id: CHAT.to_owned(),
-        message_id: "r1".to_owned(),
-        cost: json!({ "costMicros": 12 }),
-    });
     harness.run(TaskCommand::DismissNotice {
         chat_id: CHAT.to_owned(),
         message_id: "n1".to_owned(),
     });
     let stored = harness.stored().expect("stored");
     assert_eq!(stored.messages.len(), 1);
-    assert_eq!(
-        stored.messages[0].metrics,
-        Some(json!({ "model": MODEL, "cost": { "costMicros": 12 } }))
-    );
+    assert_eq!(stored.messages[0].metrics, Some(json!({ "model": MODEL })));
 }
 
 #[test]
