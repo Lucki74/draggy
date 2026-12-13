@@ -32,6 +32,16 @@ impl TextLookup for AppText {
     }
 }
 
+/// Where a running turn reads the notes the user added since its last pass.
+#[derive(Clone)]
+pub struct Steering(pub Arc<dyn Fn() -> Vec<String> + Send + Sync>);
+
+impl std::fmt::Debug for Steering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Steering")
+    }
+}
+
 /// The person driving the turn, reached through the window.
 pub struct AppTurnHost {
     pub text: AppText,
@@ -42,6 +52,7 @@ pub struct AppTurnHost {
     pub cancel: CancelSignal,
     /// The plan as the model last wrote it.
     pub plan: Option<Vec<PlanItem>>,
+    pub steering: Option<Steering>,
 }
 
 impl TurnHost for AppTurnHost {
@@ -74,6 +85,12 @@ impl TurnHost for AppTurnHost {
         self.events.emit(EventBody::Plan {
             items: items.to_vec(),
         });
+    }
+
+    fn take_steering(&mut self) -> Vec<String> {
+        self.steering
+            .as_ref()
+            .map_or_else(Vec::new, |steering| (steering.0)())
     }
 
     fn on_child_metrics(&mut self, metrics: &GenerationMetrics) {

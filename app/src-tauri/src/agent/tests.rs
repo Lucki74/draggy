@@ -30,7 +30,7 @@ use super::tools::{AskUserGroup, SubagentSpecGroup};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
 
-const MODEL: &str = "@scripted/model";
+pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
 
 /// One answer of the scripted gateway.
@@ -252,7 +252,7 @@ fn test_context() -> RunContext {
     }
 }
 
-fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
+pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
@@ -315,7 +315,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
 }
 
 /// The run's real parts over the scripted gateway. `browser` marks the run as one that drove the browser.
-fn build(gateway: &Gateway, root: &Path, browser: bool) -> BuildParts {
+pub(super) fn build(gateway: &Gateway, root: &Path, browser: bool) -> BuildParts {
     build_with(gateway, root, browser, child_parts(gateway, root))
 }
 
@@ -376,6 +376,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             events: run.events.clone(),
             cancel: run.cancel.clone(),
             plan: None,
+            steering: None,
         }),
         refs: Box::new(AppMessageRefs),
         children: Some(Children {

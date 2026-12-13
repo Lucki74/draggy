@@ -1,0 +1,310 @@
+//! What the window and Rust say to each other about core-runtime chats, and the ports a later change moves to Rust.
+
+use std::collections::BTreeMap;
+
+use draggy_agent::agent_loop::{PlanItem, TurnRequest};
+use draggy_agent::auto_continue::OutOfContextInfo;
+use draggy_agent::compaction::CompactionState;
+use draggy_agent::task_manager::{
+    Attachment, CancelSignal, ChatContext, ChatSession, HostView, Message, MetricRow,
+    QueuedMessage, Seed,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::super::BuildParts;
+use super::super::events::AgentEvent;
+use super::super::host::Steering;
+use super::WindowError;
+
+/// What the window hears: whole chats and queues on `chats:state`, turn bookkeeping on `agent:tasks`, and the live
+/// events of each turn on `agent:event`.
+pub trait Outbox: Send + Sync {
+    fn chat_state(&self, event: &ChatStateEvent);
+    fn tasks(&self, event: &TasksEvent);
+    fn agent(&self, event: &AgentEvent);
+}
+
+/// Where the parts of a turn that still live in the window come from. A later change builds them in Rust.
+pub trait TurnWindow: Send + Sync {
+    /// The turn's setup: the model's probe, the environment, the permission, memory, skills and strings.
+    fn setup(&self, request: &SetupRequest, cancel: &CancelSignal) -> Result<Value, WindowError>;
+    /// The window a reply cut at `cut` would grow to, or None when it cannot grow.
+    fn next_window(&self, model: &str, cut: &OutOfContextInfo) -> Option<i64>;
+    /// Folds the chat's older conversation into notes. None when there was nothing to fold.
+    fn fold(
+        &self,
+        request: &FoldAsk,
+        cancel: &CancelSignal,
+    ) -> Result<Option<FoldDone>, WindowError>;
+    /// A window mounted, so what an earlier one was asked will not be answered.
+    fn attached(&self) {}
+}
+
+/// Builds a turn's request and parts from the window's setup and what Rust holds of the chat.
+pub trait Launch: Send + Sync {
+    fn prepare(&self, setup: Value, start: TurnStart) -> Result<(TurnRequest, BuildParts), String>;
+}
+
+/// What a turn starts from on the Rust side.
+pub struct TurnStart {
+    pub run_id: String,
+    pub chat_id: String,
+    pub messages: Vec<Message>,
+    pub is_continuation: bool,
+    pub seed: Option<Seed>,
+    pub compaction: Option<CompactionState>,
+    pub plan: Option<Vec<PlanItem>>,
+    pub steering: Steering,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupRequest {
+    pub chat_id: String,
+    pub model: String,
+    pub is_retry: bool,
+    pub is_continuation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_research_run_id: Option<String>,
+    pub over_budget: bool,
+    /// The cut a continuation grows from, so the window loads the next size before it builds the setup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grow_from: Option<OutOfContextInfo>,
+    /// What a measurement of exactly these messages was keyed by, so the window can hand it on.
+    pub measured_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldAsk {
+    pub chat_id: String,
+    pub manual: bool,
+}
+
+/// A fold the window finished: the notes and how many tokens they replaced.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldDone {
+    pub compaction: CompactionState,
+    pub tokens: i64,
+}
+
+/// A chat whose state Rust changed: the whole chat, its queue, its unread notes, or any of them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStateEvent {
+    pub chat_id: String,
+    pub revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<ChatSession>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Vec<QueuedMessage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steers: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TasksEvent {
+    Running {
+        chats: Vec<String>,
+    },
+    /// A turn is over. `idle` when nothing runs or waits for the engine any more.
+    Ended {
+        chat_id: String,
+        aborted: bool,
+        failed: bool,
+        idle: bool,
+    },
+    /// A finished turn's figures, for the window to price, record and show on the reply.
+    Metrics {
+        chat_id: String,
+        message_id: Option<String>,
+        aborted: bool,
+        row: MetricRow,
+    },
+    SaveFailed {
+        chat_id: String,
+        reason: String,
+    },
+    SetupRequest {
+        request_id: String,
+        #[serde(flatten)]
+        request: SetupRequest,
+    },
+    WindowRequest {
+        request_id: String,
+        model: String,
+        cut: OutOfContextInfo,
+    },
+    FoldRequest {
+        request_id: String,
+        #[serde(flatten)]
+        request: FoldAsk,
+    },
+    /// A request the window no longer needs to answer.
+    Cancel {
+        request_id: String,
+    },
+}
+
+/// How a fold the person asked for went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompactOutcome {
+    Done,
+    Nothing,
+    Busy,
+    Failed,
+}
+
+/// One call of the window's `TaskManager`, as `agent:task` carries it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TaskCommand {
+    /// The window mounted: what runs and waits, and requests an earlier window never answered fail.
+    Attach,
+    Configure {
+        view: HostView,
+    },
+    ChatContext {
+        chat_id: String,
+        context: Option<ChatContext>,
+        /// The context lasts for one turn, as a routine's or a compare column's does.
+        #[serde(default)]
+        ends_with_turn: bool,
+    },
+    Send {
+        chat_id: String,
+        content: String,
+        attachments: Option<Vec<Attachment>>,
+        typed_text: Option<String>,
+        agent: Option<Value>,
+        #[serde(default)]
+        title: String,
+    },
+    SendNow {
+        chat_id: String,
+        content: String,
+        attachments: Option<Vec<Attachment>>,
+        typed_text: Option<String>,
+        agent: Option<Value>,
+        #[serde(default)]
+        title: String,
+    },
+    Enqueue {
+        chat_id: String,
+        content: String,
+        attachments: Option<Vec<Attachment>>,
+        #[serde(default)]
+        title: String,
+    },
+    Steer {
+        chat_id: String,
+        content: String,
+        #[serde(default)]
+        title: String,
+    },
+    Unsteer {
+        chat_id: String,
+        index: usize,
+    },
+    EditQueued {
+        chat_id: String,
+        id: String,
+        content: String,
+    },
+    RemoveQueued {
+        chat_id: String,
+        id: String,
+    },
+    MoveQueued {
+        chat_id: String,
+        id: String,
+        offset: i64,
+    },
+    SendQueuedNow {
+        chat_id: String,
+        id: String,
+    },
+    Stop {
+        chat_id: String,
+    },
+    Forget {
+        chat_id: String,
+    },
+    StopAll,
+    Regenerate {
+        chat_id: String,
+        index: Option<usize>,
+    },
+    EditMessage {
+        chat_id: String,
+        index: usize,
+        content: String,
+    },
+    SwitchVersion {
+        chat_id: String,
+        index: usize,
+        version: usize,
+    },
+    RewindTo {
+        chat_id: String,
+        index: usize,
+    },
+    Continue {
+        chat_id: String,
+    },
+    DismissOutOfContext {
+        chat_id: String,
+    },
+    ResumeResearch {
+        chat_id: String,
+        run_id: String,
+        content: String,
+        #[serde(default)]
+        title: String,
+    },
+    Compact {
+        chat_id: String,
+    },
+    /// A chat the window made whole: a new, forked, imported or compare chat.
+    Create {
+        session: Box<ChatSession>,
+    },
+    /// A message written outside any turn, as Talk mode keeps a spoken one.
+    Append {
+        chat_id: String,
+        message: Box<Message>,
+        #[serde(default)]
+        title: String,
+    },
+    FoldStarted {
+        chat_id: String,
+        tokens: i64,
+    },
+    /// What the window priced a finished reply at, with its children on other models.
+    ReplyCost {
+        chat_id: String,
+        message_id: String,
+        cost: Value,
+    },
+}
+
+/// What runs and waits, for a window that mounts while turns go on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSnapshot {
+    pub running: Vec<String>,
+    pub queues: BTreeMap<String, Vec<QueuedMessage>>,
+    pub steers: BTreeMap<String, Vec<String>>,
+}

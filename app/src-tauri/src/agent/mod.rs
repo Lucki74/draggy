@@ -2,6 +2,7 @@
 //! on the model, the user and the tools; `Runs` starts, tracks and stops them.
 
 pub mod browser;
+pub mod chats;
 pub mod commands;
 pub mod engine;
 pub mod events;
@@ -15,7 +16,7 @@ pub mod tools;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ use tauri::AppHandle;
 
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
-use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost};
+use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering};
 use model::GatewayModelClient;
 use prompts::PromptBroker;
 use subagent::{AppSubagentHost, ChildParts, Children, SlotPool, SubagentRegistry};
@@ -81,6 +82,8 @@ pub struct HostOptions {
     pub plan: Option<Vec<PlanItem>>,
     /// The window's probe of each subagent tier model other than the turn's, by name.
     pub tier_profiles: HashMap<String, ModelProfile>,
+    /// Where the notes the user adds while the turn runs are read from.
+    pub steering: Option<Steering>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -124,6 +127,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 events: run.events.clone(),
                 cancel: run.cancel.clone(),
                 plan: options.plan,
+                steering: options.steering,
             }),
             refs: Box::new(AppMessageRefs),
             children: Some(children),
@@ -200,6 +204,17 @@ impl BrowserHooks for AppBrowser {
     }
 }
 
+/// Called on the run's thread once the turn is over, before its last event goes out.
+pub type OnEnd = Box<dyn FnOnce(Result<AgentResult, String>) + Send>;
+
+/// What a run reports to, besides the app's own event sink: set by the owner of the chat's turns.
+pub struct RunHooks {
+    pub sink: Arc<dyn EventSink>,
+    /// Stops the run along with the turn its owner keeps, so one stop reaches both.
+    pub cancel: CancelSignal,
+    pub on_end: OnEnd,
+}
+
 /// Every turn the app is running.
 pub struct Runs {
     prompts: Arc<PromptBroker>,
@@ -209,6 +224,8 @@ pub struct Runs {
     windows: Arc<Mutex<Windows>>,
     browser: Box<dyn BrowserHooks>,
     tables: Mutex<Tables>,
+    /// Told whenever a run ends, for a turn waiting for its chat's last one to let go.
+    released: Condvar,
 }
 
 impl Runs {
@@ -221,6 +238,7 @@ impl Runs {
             windows: Arc::default(),
             browser,
             tables: Mutex::default(),
+            released: Condvar::new(),
         }
     }
 
@@ -256,22 +274,63 @@ impl Runs {
         request: TurnRequest,
         build: BuildParts,
     ) -> Result<JoinHandle<()>, String> {
+        self.start_with(run_id, chat_id, request, build, None)
+    }
+
+    /// Waits up to `within` for the chat's run to end, as a new turn lets the one it replaced go first. False when
+    /// it is still there, or `cancel` stopped the wait.
+    pub fn wait_released(&self, chat_id: &str, within: Duration, cancel: &CancelSignal) -> bool {
+        let deadline = Instant::now() + within;
+        let mut tables = self.tables();
+        while tables.chats.contains_key(chat_id) && !cancel.is_aborted() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            // In slices, so a stop of the waiting turn is seen.
+            tables = self
+                .released
+                .wait_timeout(tables, left.min(PAUSE_SLICE))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        !tables.chats.contains_key(chat_id)
+    }
+
+    /// `start`, reporting to `hooks`. A chat's run that was stopped and is still unwinding does not hold up the next.
+    pub fn start_with(
+        self: &Arc<Self>,
+        run_id: &str,
+        chat_id: &str,
+        request: TurnRequest,
+        build: BuildParts,
+        hooks: Option<RunHooks>,
+    ) -> Result<JoinHandle<()>, String> {
+        let (sink, cancel, on_end) = match hooks {
+            Some(hooks) => (hooks.sink, hooks.cancel, Some(hooks.on_end)),
+            None => (Arc::clone(&self.sink), CancelSignal::new(), None),
+        };
         let context = RunContext {
             run_id: run_id.to_owned(),
             chat_id: chat_id.to_owned(),
-            cancel: CancelSignal::new(),
+            cancel,
             prompts: Arc::clone(&self.prompts),
             events: EventEmitter {
                 run_id: run_id.to_owned(),
                 chat_id: chat_id.to_owned(),
-                sink: Arc::clone(&self.sink),
+                sink,
             },
             windows: Arc::clone(&self.windows),
             browser_used: Arc::default(),
         };
         {
             let mut tables = self.tables();
-            if tables.runs.contains_key(run_id) || tables.chats.contains_key(chat_id) {
+            let busy = tables
+                .chats
+                .get(chat_id)
+                .and_then(|run| tables.runs.get(run))
+                .is_some_and(|active| !active.cancel.is_aborted());
+            if tables.runs.contains_key(run_id) || busy {
                 return Err(format!("A turn is already running for chat {chat_id}."));
             }
             tables.runs.insert(
@@ -287,7 +346,7 @@ impl Runs {
         let runs = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             .name(format!("agent-turn-{run_id}"))
-            .spawn(move || runs.run(&context, &request, build));
+            .spawn(move || runs.run(&context, &request, build, on_end));
         spawned.map_err(|error| {
             self.finish(run_id);
             format!("The turn could not start: {error}")
@@ -296,23 +355,32 @@ impl Runs {
 
     /// Runs one turn on the calling thread and reports how it ended. A turn that panics still ends, so its chat is
     /// never left looking busy.
-    fn run(&self, context: &RunContext, request: &TurnRequest, build: BuildParts) {
+    fn run(
+        &self,
+        context: &RunContext,
+        request: &TurnRequest,
+        build: BuildParts,
+        on_end: Option<OnEnd>,
+    ) {
         let outcome =
             std::panic::catch_unwind(AssertUnwindSafe(|| self.turn(context, request, build)));
         if context.browser_used.load(Ordering::SeqCst) {
             self.browser.release();
         }
         self.finish(&context.run_id);
-        context.events.emit(match outcome {
-            Ok(Ok(result)) => EventBody::Done {
+        let ended = match outcome {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err("The turn stopped on an internal error.".to_owned()),
+        };
+        if let Some(on_end) = on_end {
+            on_end(ended.clone());
+        }
+        context.events.emit(match ended {
+            Ok(result) => EventBody::Done {
                 result: Box::new(result.into()),
             },
-            Ok(Err(error)) => EventBody::Failed {
-                message: error.to_string(),
-            },
-            Err(_) => EventBody::Failed {
-                message: "The turn stopped on an internal error.".to_owned(),
-            },
+            Err(message) => EventBody::Failed { message },
         });
     }
 
@@ -376,6 +444,7 @@ impl Runs {
             tables.chats.remove(&active.chat_id);
         }
         drop(tables);
+        self.released.notify_all();
         self.prompts.cancel_for(run_id);
         self.subagents
             .stop_for_parent(run_id, &self.slots, &self.prompts);

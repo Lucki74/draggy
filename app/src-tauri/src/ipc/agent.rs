@@ -395,6 +395,7 @@ impl RunTurnPayload {
                 sampling: Map::new(),
                 plan: self.plan,
                 tier_profiles,
+                steering: None,
             },
         })
     }

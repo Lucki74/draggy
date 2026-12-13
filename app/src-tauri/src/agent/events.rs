@@ -30,6 +30,12 @@ pub struct AgentEvent {
     pub chat_id: String,
     #[serde(flatten)]
     pub body: EventBody,
+    /// The chat's write count after this event, for a turn whose chat Rust owns; the window drops older ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// The reply the turn writes into, for the same turns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -230,6 +236,8 @@ impl EventEmitter {
             run_id: self.run_id.clone(),
             chat_id: self.chat_id.clone(),
             body,
+            revision: None,
+            message_id: None,
         });
     }
 }
@@ -341,6 +349,8 @@ mod tests {
                     ..AgentResult::default()
                 })),
             },
+            revision: None,
+            message_id: None,
         };
         let done = serde_json::to_value(&done).expect("json");
         assert_eq!(done["type"], "done");
