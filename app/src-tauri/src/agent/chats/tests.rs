@@ -188,14 +188,9 @@ impl Launch for TestLaunch {
                     chat_folder: true,
                     ..ToolSetup::default()
                 };
-                let chats = data.join("chats");
-                let files = files_group(
-                    &setup,
-                    &run.chat_id,
-                    &runtime,
-                    |chat| chat_dir(&chats, chat),
-                    |workspace, chat| ChatFiles::at(data, workspace, chat, Box::new(Quiet)),
-                )
+                let files = files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+                    ChatFiles::at(data, workspace, chat, Box::new(Quiet))
+                })
                 .expect("the chat folder's file tools");
                 parts.tools = Box::new(ToolRegistry::new().with_group(files));
             }

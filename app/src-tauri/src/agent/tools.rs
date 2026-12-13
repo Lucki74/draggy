@@ -173,14 +173,9 @@ fn registry_for(
             setup.vision,
         ));
     }
-    let chat_dir = |chat: &str| state.storage.chat_dir(chat);
-    if let Some(files) = files_group(
-        setup,
-        &run.chat_id,
-        &runtime,
-        chat_dir,
-        |workspace, chat| ChatFiles::new(app, workspace, chat),
-    ) {
+    if let Some(files) = files_group(setup, &run.chat_id, &runtime, |workspace, chat| {
+        ChatFiles::new(app, workspace, chat)
+    }) {
         registry = registry.with_group(files);
     }
     if let Some(root) = &setup.project_root {
@@ -342,26 +337,24 @@ pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource 
     FsSkillSource::new(roots, switches)
 }
 
-/// A turn's file tools, acting through the app's file channels as `workspaceOf` in files.ts names the place: the
-/// project under its workspace, or a chat without one in its own folder, `chat:<id>`. None where the window offers none.
+/// A turn's file tools, acting through the app's file channels where `workspaceOf` in files.ts puts them: a chat's own
+/// folder, `chat:<id>`, first, else the project under its workspace. None where the window offers none.
 pub(crate) fn files_group(
     setup: &ToolSetup,
     chat: &str,
     runtime: &tokio::runtime::Handle,
-    chat_dir: impl FnOnce(&str) -> Option<PathBuf>,
     files: impl FnOnce(&str, &str) -> ChatFiles,
 ) -> Option<FilesGroup> {
-    if let Some(root) = &setup.project_root {
-        let group = FilesGroup::new(WorkspaceContext::new(root.clone(), runtime.clone()));
-        return Some(group.with_channels(Box::new(files(&setup.workspace_id, chat))));
+    if setup.chat_folder {
+        let channels = files(&format!("chat:{chat}"), chat);
+        // Rooted where the channels write; there is no project there, so no folder rules either.
+        let group = FilesGroup::new(WorkspaceContext::new(channels.folder()?, runtime.clone()))
+            .without_folder_rules();
+        return Some(group.with_channels(Box::new(channels)));
     }
-    if !setup.chat_folder {
-        return None;
-    }
-    // There is no project there, so no folder rules either.
-    let group = FilesGroup::new(WorkspaceContext::new(chat_dir(chat)?, runtime.clone()))
-        .without_folder_rules();
-    Some(group.with_channels(Box::new(files(&format!("chat:{chat}"), chat))))
+    let root = setup.project_root.as_ref()?;
+    let group = FilesGroup::new(WorkspaceContext::new(root.clone(), runtime.clone()));
+    Some(group.with_channels(Box::new(files(&setup.workspace_id, chat))))
 }
 
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.

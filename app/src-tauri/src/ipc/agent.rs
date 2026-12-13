@@ -1217,14 +1217,13 @@ mod tests {
     fn the_file_tools_act_where_the_web_loop_s_do() {
         use draggy_agent_tools::ToolGroup;
 
-        use crate::ipc::files::{ChatFiles, Quiet, chat_dir};
+        use crate::ipc::files::{ChatFiles, Quiet};
 
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../shared/fixtures/tools/file-tools-place.json"
         ))
         .unwrap();
         let data = tempfile::tempdir().unwrap();
-        let chats = data.path().join("chats");
         let runtime = tauri::async_runtime::handle().inner().clone();
         for case in fixture["cases"].as_array().unwrap() {
             let input = &case["input"];
@@ -1238,7 +1237,6 @@ mod tests {
                 &turn.options.tools,
                 &turn.chat_id,
                 &runtime,
-                |chat| chat_dir(&chats, chat),
                 |place, chat| {
                     workspace = json!(place);
                     ChatFiles::at(data.path(), place, chat, Box::new(Quiet))

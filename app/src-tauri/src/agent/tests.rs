@@ -34,7 +34,7 @@ use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
-use crate::ipc::files::{ChatFiles, FileNews, Quiet, chat_dir, rooted};
+use crate::ipc::files::{ChatFiles, FileNews, Quiet, rooted};
 
 pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
@@ -1363,14 +1363,9 @@ fn a_subagent_s_write_reads_as_the_window_expects() {
             ..ToolSetup::default()
         };
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let chats = files_data.join("chats");
-        let files = files_group(
-            &setup,
-            &run.chat_id,
-            &runtime,
-            |chat| chat_dir(&chats, chat),
-            |workspace, chat| ChatFiles::at(&files_data, workspace, chat, Box::new(Quiet)),
-        )
+        let files = files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+            ChatFiles::at(&files_data, workspace, chat, Box::new(Quiet))
+        })
         .expect("the chat folder's file tools");
         ToolRegistry::new().with_group(files)
     });
@@ -1455,20 +1450,14 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
     let folder = strip_verbatim(std::fs::canonicalize(&folder).expect("the folder"));
     let heard = Arc::new(Heard::default());
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let mut group = files_group(
-        &setup,
-        &run.chat_id,
-        &runtime,
-        |chat| chat_dir(&data.path().join("chats"), chat),
-        |workspace, chat| {
-            ChatFiles::at(
-                data.path(),
-                workspace,
-                chat,
-                Box::new(Hears(Arc::clone(&heard))),
-            )
-        },
-    )
+    let mut group = files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+        ChatFiles::at(
+            data.path(),
+            workspace,
+            chat,
+            Box::new(Hears(Arc::clone(&heard))),
+        )
+    })
     .expect("the chat folder's file tools");
     let mut steps = Vec::new();
     let mut ids = ToolIds(0);
