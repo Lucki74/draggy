@@ -1,0 +1,655 @@
+{
+  "area": "agentturn",
+  "description": "Whole turns under the quiet retry whose model stream is cut: before, inside and past the 50 ms text throttle, during a tool call's arguments and after a tool ran",
+  "cases": [
+    {
+      "name": "a stream that closes before its first chunk is tried again and the retry's reply stands",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "passes": [
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "loading"
+            ]
+          },
+          {
+            "type": "wait",
+            "ms": 1500
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ],
+        "shown": {
+          "textContent": "Paris.",
+          "steps": []
+        }
+      }
+    },
+    {
+      "name": "text cut inside the first 50 ms was never shown, so the turn is tried again without it",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "streamMs": 10,
+        "passes": [
+          {
+            "content": [
+              "The capital ",
+              "of France is "
+            ],
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          },
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "loading"
+            ]
+          },
+          {
+            "type": "wait",
+            "ms": 1500
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ],
+        "shown": {
+          "textContent": "Paris.",
+          "steps": []
+        }
+      }
+    },
+    {
+      "name": "text cut after it was shown is not tried again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "streamMs": 60,
+        "passes": [
+          {
+            "content": [
+              "The capital ",
+              "of France is "
+            ],
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "events": [],
+        "shown": {
+          "textContent": "",
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": false
+            },
+            {
+              "type": "text",
+              "content": "The capital of France is",
+              "isComplete": false
+            }
+          ]
+        },
+        "errorContains": "error#provider-unreachable"
+      }
+    },
+    {
+      "name": "a cut while a tool call's arguments arrive is not tried again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "streamMs": 0,
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ],
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "events": [],
+        "shown": {
+          "textContent": "",
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true
+            },
+            {
+              "type": "tool_call",
+              "content": "",
+              "isComplete": false
+            }
+          ]
+        },
+        "errorContains": "error#provider-unreachable"
+      }
+    },
+    {
+      "name": "a cut after a tool ran is not tried again and keeps the tool's output",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ],
+            "step": "search"
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ]
+          },
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          }
+        ],
+        "shown": {
+          "textContent": "",
+          "steps": [
+            {
+              "type": "search",
+              "content": "search_web",
+              "isComplete": true
+            },
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": false
+            }
+          ]
+        },
+        "errorContains": "error#provider-unreachable"
+      }
+    },
+    {
+      "name": "a stream cut before anything is written on every try gives up after three requests",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "passes": [
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          },
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          },
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "loading"
+            ]
+          },
+          {
+            "type": "wait",
+            "ms": 1500
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "loading"
+            ]
+          },
+          {
+            "type": "wait",
+            "ms": 3000
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          }
+        ],
+        "shown": {
+          "textContent": "",
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": false
+            }
+          ]
+        },
+        "errorContains": "error#provider-unreachable"
+      }
+    }
+  ]
+}
