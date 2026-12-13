@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { translations } from "../translations";
+import { GLYPHS } from "../ui/icons/glyphs.generated";
 
 /** The Settings row for the agent's Chrome for Testing: what agreeing to it says, and what Remove leaves behind. */
 
@@ -105,6 +106,16 @@ describe("the agent browser row in Settings", () => {
     expect(screen.getByText(english("agentBrowserNoSandboxDetail"))).toBeTruthy();
     expect(screen.queryByText(english("browserSetupTitle"))).toBeNull();
     expect(driver.install).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("names the refusal in the address bar and the tab's icon, installed: %s", async (installed) => {
+    status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed };
+    await renderRow(true);
+    const tab = screen.getByRole("tab", { name: english("browserSetupTab") });
+    expect(tab.querySelector("path")?.getAttribute("d")).toBe(GLYPHS.warning.regular[0]);
+    await act(async () => fireEvent.click(tab));
+    expect(screen.getByLabelText(english("browserAddress")).textContent).toBe(english("agentBrowserNoSandboxTitle"));
+    expect(screen.queryByText(english("browserSetupAddress"))).toBeNull();
   });
 
   it("lets the user remove a copy whose launch found no sandbox", async () => {

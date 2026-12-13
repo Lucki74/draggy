@@ -23,11 +23,11 @@ interface BrowserBarProps {
   onState?: (state: BrowserState) => void;
   /** The agent's page while the pane shows it: the address is read-only and history waits for Take over. */
   agent?: BrowserAgentState;
-  /** The pane shows the agent's Chrome for Testing setup, so there is no page to steer. */
-  setup?: boolean;
+  /** The pane shows the agent browser's setup, so there is no page to steer: what to say in place of the address. */
+  setup?: string;
 }
 
-export default function BrowserBar({ t, embedded = false, onState, agent, setup = false }: BrowserBarProps) {
+export default function BrowserBar({ t, embedded = false, onState, agent, setup }: BrowserBarProps) {
   const [state, setState] = useState<BrowserState>(EMPTY_BROWSER_STATE);
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
@@ -93,7 +93,7 @@ export default function BrowserBar({ t, embedded = false, onState, agent, setup 
           aria-label={t("browserAddress")}
           className="mx-1 flex h-7 min-w-0 flex-1 items-center rounded-pill bg-surface-base px-2.5 text-[0.8125rem] text-text-tertiary shadow-[inset_0_0_0_1px_var(--rule-control)]"
         >
-          <span className="truncate">{t("browserSetupAddress")}</span>
+          <span className="truncate">{setup}</span>
         </div>
         {menu([adblockItem])}
       </div>

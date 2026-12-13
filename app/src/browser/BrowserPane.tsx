@@ -172,9 +172,10 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         showSetup={showSetupTab}
         viewingSetup={showSetup}
         installingSetup={installing}
+        setupUnavailable={blocked !== null}
         onSelectSetup={() => setPaneView("setup")}
       />
-      <BrowserBar t={t} embedded onState={setPage} agent={showAgent ? agent : undefined} setup={showSetup} />
+      <BrowserBar t={t} embedded onState={setPage} agent={showAgent ? agent : undefined} setup={showSetup ? t(blocked ? "agentBrowserNoSandboxTitle" : "browserSetupAddress") : undefined} />
       {showAgent && <AgentControlBar t={t} agent={agent} />}
       {!showAgent && !showSetup && page.loading && (
         <div role="progressbar" aria-label={t("browserLoading")} className="h-0.5 w-full animate-pulse bg-accent-ink" />
