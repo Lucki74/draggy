@@ -1,4 +1,5 @@
 import type { AgentTurn } from "../chat/agentPolicy";
+import type { CompactOutcome } from "./taskManager";
 import type { OutOfContextInfo } from "./agentLoop";
 import type { Attachment, ChatSession, CompactionState, Message, MetricRow, PermissionMode, QueuedMessage } from "../types";
 
@@ -37,7 +38,7 @@ export type CoreTaskCommand =
   | ({ type: "sendNow" } & Send)
   | ({ type: "enqueue"; content: string; attachments?: Attachment[]; title: string } & Chat)
   | ({ type: "steer"; content: string; title: string } & Chat)
-  | ({ type: "unsteer"; index: number } & Chat)
+  | ({ type: "unsteer"; note: string } & Chat)
   | ({ type: "editQueued"; id: string; content: string } & Chat)
   | ({ type: "removeQueued"; id: string } & Chat)
   | ({ type: "moveQueued"; id: string; offset: number } & Chat)
@@ -59,6 +60,9 @@ export type CoreTaskCommand =
   | ({ type: "dismissNotice"; messageId: string } & Chat)
   | ({ type: "replyCost"; messageId: string; cost: unknown } & Chat);
 
+/** What `compact` answers at once: nothing to fold, not while the chat runs, or folding until `folded` says how. */
+export type CoreFoldStart = "nothing" | "busy" | "folding";
+
 /** What runs and waits, as `attach` answers it. */
 export interface CoreTaskSnapshot {
   running: string[];
@@ -74,6 +78,8 @@ export interface CoreSetupRequest {
   isContinuation: boolean;
   resumeResearchRunId?: string;
   overBudget: boolean;
+  /** Rust holds a context of the chat's own (a compare column, a routine, a Telegram chat). */
+  hasContext: boolean;
   growFrom?: OutOfContextInfo;
   measuredKey: string;
 }
@@ -88,8 +94,9 @@ export interface CoreFoldDone {
 export type CoreTasksEvent =
   | { type: "running"; chats: string[] }
   | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; idle: boolean }
-  | { type: "metrics"; chatId: string; messageId: string | null; aborted: boolean; row: MetricRow & { passUsage?: unknown[] } }
+  | { type: "metrics"; chatId: string; runId: string | null; messageId: string | null; aborted: boolean; row: MetricRow & { passUsage?: unknown[] } }
   | { type: "saveFailed"; chatId: string; reason: string }
+  | { type: "folded"; chatId: string; outcome: CompactOutcome }
   | ({ type: "setupRequest"; requestId: string } & CoreSetupRequest)
   | { type: "windowRequest"; requestId: string; model: string; cut: OutOfContextInfo }
   | { type: "foldRequest"; requestId: string; chatId: string; manual: boolean }

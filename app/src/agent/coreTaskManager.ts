@@ -6,7 +6,7 @@ import type { ContextMeasurement } from "./agentLoop";
 import { approvedPlan, coreAnswer } from "./coreBridge";
 import type { CoreAgentEvent } from "./coreBridge";
 import { turnSetup } from "./coreSetup";
-import type { CoreChatContext, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
+import type { CoreChatContext, CoreFoldStart, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
 import { setLiveTurn } from "./liveTurn";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
@@ -32,6 +32,8 @@ export interface CoreSessionWriter {
   applyTurnPatch: (event: CoreAgentEvent) => void;
   /** A chat Rust could not save, said once like any other failed save. */
   onSaveFailed: (reason: string) => void;
+  /** A chat Rust could not read, so it did nothing in it. */
+  onNotRead: (reason: string) => void;
 }
 
 const measuredFor = (model: string, messages: Message[]) => {
@@ -53,8 +55,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   const drafted = new Map<string, ResearchPlan>();
   /** Cards of children that still take input, by the run that opened them. */
   const opened = new Map<string, Set<string>>();
-  /** What children on other models spent in each chat's running turn, priced, for the reply's figure. */
+  /** What children on other models spent in each run, priced, for the figure on that run's reply. */
   const childCosts = new Map<string, Promise<TurnCost | undefined>[]>();
+  /** Manual folds waiting to hear how they went, by chat. */
+  const folding = new Map<string, ((outcome: CompactOutcome) => void)[]>();
   let sentView = "";
 
   let running: string[] = [];
@@ -85,6 +89,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   const call = (command: CoreTaskCommand): Promise<unknown> =>
     inChatOrder("chatId" in command ? command.chatId : "", () => api.task(command)).then((answer) => {
       if (!answer.success) logRendererEvent("chat", "WARN", "task refused", { type: command.type, reason: answer.error ?? "" });
+      if (answer.notRead) sessions.onNotRead(answer.error ?? "");
       return answer.value;
     });
   const send = (command: CoreTaskCommand) => void call(command).catch(swallowed("chat", "the main process already logged this call"));
@@ -119,6 +124,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   async function setup(request: CoreSetupRequest, signal: AbortSignal) {
     const { chatId, model } = request;
     const context = contexts.get(chatId);
+    // A reload lost the chat's own permission and environment; running on the screen's could widen what it may do.
+    if (request.hasContext && !context) throw new Error(host.t("chatContextLost"));
     const permission = context?.permission ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
@@ -185,9 +192,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
 
   /** Prices a finished turn and its children, records the row, and has Rust put the price on the reply. */
   async function priced(event: Extract<CoreTasksEvent, { type: "metrics" }>) {
-    const { row, chatId, messageId } = event;
-    const children = childCosts.get(chatId) ?? [];
-    childCosts.delete(chatId);
+    const { row, chatId, runId, messageId } = event;
+    const children = (runId && childCosts.get(runId)) || [];
+    if (runId) childCosts.delete(runId);
     const { passUsage, ...recorded } = row;
     const spent = { promptTokens: row.promptTokens, responseTokens: row.responseTokens, passUsage } as GenerationMetrics;
     const cost = host.priceTurn ? await host.priceTurn(row.model, spent).catch(swallowed("chat", "the turn is kept without a price")) : undefined;
@@ -197,9 +204,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     if (shown && messageId) send({ type: "replyCost", chatId, messageId, cost: shown });
   }
 
-  function childSpent(chatId: string, child: GenerationMetrics) {
+  function childSpent(runId: string, chatId: string, child: GenerationMetrics) {
     const price = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
-    childCosts.set(chatId, [...(childCosts.get(chatId) ?? []), price]);
+    childCosts.set(runId, [...(childCosts.get(runId) ?? []), price]);
     // Its tool calls already count in the parent's row, and its time is inside the parent's task.
     void price.then((cost) =>
       host.recordMetrics?.({
@@ -237,6 +244,12 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       case "saveFailed":
         sessions.onSaveFailed(event.reason);
         return;
+      case "folded": {
+        const waiting = folding.get(event.chatId) ?? [];
+        folding.delete(event.chatId);
+        for (const resolve of waiting) resolve(event.outcome);
+        return;
+      }
       case "setupRequest":
         answer(event.requestId, (signal) => setup(event, signal));
         return;
@@ -283,10 +296,12 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         return;
       }
       case "childMetrics":
-        childSpent(event.chatId, event.metrics);
+        childSpent(event.runId, event.chatId, event.metrics);
         return;
       case "done":
       case "failed":
+        // A failed run records no row of its own, so its children's prices go nowhere.
+        if (event.type === "failed") childCosts.delete(event.runId);
         // A run that failed or was cut off sends no last word for its children, so their cards stop taking input here.
         clearRemoteSubagents(opened.get(event.runId) ?? []);
         opened.delete(event.runId);
@@ -295,37 +310,57 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     }
   }
 
-  api.onTasks(onTasks);
-  api.onEvent(onEvent);
   // The skill card reports that it is done (saved, discarded or dismissed), and the offer leaves the chat.
-  window.addEventListener(SKILL_DRAFT_DONE_EVENT, (event) => {
+  const onSkillDone = (event: Event) => {
     const { chatId, messageId } = (event as CustomEvent<{ chatId: string; messageId: string }>).detail;
     send({ type: "dismissNotice", chatId, messageId });
-  });
-  window.draggy?.chats?.onState((event) => {
-    if (event.queue) setQueue(event.chatId, event.queue);
-    if (event.steers) setSteers(event.chatId, event.steers);
-    sessions.applyStored(event);
-  });
+  };
+  let attached = false;
 
-  // Queues the web runtime kept in this browser go to Rust once, before it reads its own; localStorage stays as it is.
-  void importWebQueues()
-    .then(() => call({ type: "attach" }))
-    .then((snapshot) => {
-      const known = snapshot as CoreTaskSnapshot | undefined;
-      if (!known) return;
-      queues = known.queues;
-      steers = known.steers;
-      setRunning(known.running);
-      for (const listener of [...queueListeners]) listener();
-      for (const listener of [...steerListeners]) listener();
-    })
-    .catch(swallowed("chat", "the window starts with nothing running"));
-  configure(initialHost);
+  /** Listens to Rust until the returned stop, and attaches once: a manager React made and threw away stays silent. */
+  function start() {
+    const stops = [
+      api.onTasks(onTasks),
+      api.onEvent(onEvent),
+      window.draggy!.chats.onState((event) => {
+        if (event.queue) setQueue(event.chatId, event.queue);
+        if (event.steers) setSteers(event.chatId, event.steers);
+        sessions.applyStored(event);
+      }),
+    ];
+    window.addEventListener(SKILL_DRAFT_DONE_EVENT, onSkillDone);
+    if (!attached) {
+      attached = true;
+      // Queues the web runtime kept in this browser go to Rust once; localStorage stays as it is.
+      void importWebQueues()
+        .then(() => call({ type: "attach" }))
+        .then((snapshot) => {
+          const known = snapshot as CoreTaskSnapshot | undefined;
+          if (!known) return;
+          queues = known.queues;
+          steers = known.steers;
+          setRunning(known.running);
+          for (const listener of [...queueListeners]) listener();
+          for (const listener of [...steerListeners]) listener();
+        })
+        .catch(swallowed("chat", "the window starts with nothing running"));
+    }
+    return () => {
+      for (const stop of stops) stop();
+      window.removeEventListener(SKILL_DRAFT_DONE_EVENT, onSkillDone);
+    };
+  }
 
   const forward = (command: CoreTaskCommand) => send(command);
 
+  /** A history change Rust may still refuse: the answer is Rust's, so the caller can say why nothing changed. */
+  async function rewrite(command: Extract<CoreTaskCommand, { type: "editMessage" | "rewindTo" }>) {
+    if (busy(command.chatId)) return false;
+    return Boolean(await call(command).catch(swallowed("chat", "the main process already logged this call", false)));
+  }
+
   return {
+    start,
     configure,
     // Turns start in Rust; nothing in the window calls this.
     run: async () => {},
@@ -340,7 +375,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       const notes = steers[chatId] ?? [];
       if (index < 0 || index >= notes.length) return false;
       setSteers(chatId, notes.filter((_, at) => at !== index));
-      forward({ type: "unsteer", chatId, index });
+      // By its words: a note Rust's turn read meanwhile shifts the others, so an index could name a different one.
+      forward({ type: "unsteer", chatId, note: notes[index] });
       return true;
     },
     editQueued: (chatId, id, content) => forward({ type: "editQueued", chatId, id, content }),
@@ -351,17 +387,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     forget: (chatId) => forward({ type: "forget", chatId }),
     stopAll: () => forward({ type: "stopAll" }),
     regenerate: (chatId, index) => forward({ type: "regenerate", chatId, index }),
-    // Refused while the chat runs or waits in the engine line, as Rust decides; the caller needs the answer now.
-    editMessage: (chatId, index, content) => {
-      if (busy(chatId)) return false;
-      forward({ type: "editMessage", chatId, index, content });
-      return true;
-    },
-    rewindTo: (chatId, index) => {
-      if (busy(chatId)) return false;
-      forward({ type: "rewindTo", chatId, index });
-      return true;
-    },
+    // Refused while the chat runs or waits in the engine line, as Rust decides.
+    editMessage: (chatId, index, content) => rewrite({ type: "editMessage", chatId, index, content }),
+    rewindTo: (chatId, index) => rewrite({ type: "rewindTo", chatId, index }),
     switchVersion: (chatId, index, version) => forward({ type: "switchVersion", chatId, index, version }),
     continueGeneration: (chatId) => forward({ type: "continue", chatId }),
     resumeResearch: (chatId, runId, content) => forward({ type: "resumeResearch", chatId, runId, content, title: titleFor(content) }),
@@ -381,7 +409,18 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         : api.answer({ questionId, reply });
       void answered.catch(swallowed("agent", "an answer to a turn that ended is dropped"));
     },
-    compact: async (chatId) => ((await call({ type: "compact", chatId })) as CompactOutcome | undefined) ?? "failed",
+    compact: async (chatId) => {
+      // Rust answers at once and `folded` says how it went, so the chat's next commands, Stop among them, never wait.
+      let heard: (outcome: CompactOutcome) => void = () => {};
+      const done = new Promise<CompactOutcome>((resolve) => (heard = resolve));
+      folding.set(chatId, [...(folding.get(chatId) ?? []), heard]);
+      const started = (await call({ type: "compact", chatId }).catch(swallowed("chat", "the main process already logged this call"))) as CoreFoldStart | undefined;
+      if (started === "folding") return done;
+      const left = (folding.get(chatId) ?? []).filter((waiting) => waiting !== heard);
+      if (left.length > 0) folding.set(chatId, left);
+      else folding.delete(chatId);
+      return started ?? "failed";
+    },
     measure: async (chatId, draft, attachments, options) => {
       const model = host.getModel();
       const session = host.getSession(chatId);
@@ -465,6 +504,11 @@ async function importWebQueues() {
 }
 
 const chains = new Map<string, Promise<unknown>>();
+
+/** Resolves once every write the window has sent to Rust has been answered. */
+export async function chatWritesSettled(): Promise<void> {
+  await Promise.all([...chains.values()]);
+}
 
 /** Runs `step` after the last write the window sent for `chatId`, so Rust sees a chat's commands and field writes
  * in the order they were made. */

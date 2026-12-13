@@ -443,7 +443,7 @@ export default function AppShell({
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
     core: coreRuntime
-      ? { applyStored: store.applyStored, applyTurnPatch: store.applyTurnPatch, onSaveFailed: store.noteSaveFailed }
+      ? { applyStored: store.applyStored, applyTurnPatch: store.applyTurnPatch, onSaveFailed: store.noteSaveFailed, onNotRead: store.noteNotRead }
       : undefined,
   });
   const runWorkspaces = useMemo(
@@ -1438,8 +1438,8 @@ export default function AppShell({
             t={t}
             busy={() => Boolean(store.getSession(rewind.chatId)?.isGenerating)}
             onClose={() => setRewind(null)}
-            onRewound={(cutAt) => {
-              const cut = rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit);
+            onRewound={async (cutAt) => {
+              const cut = await (rewind.edit === undefined ? runs.rewindTo(rewind.chatId, cutAt) : runs.editMessage(rewind.chatId, cutAt, rewind.edit));
               if (cut) setRewind(null);
               return cut;
             }}

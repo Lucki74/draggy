@@ -154,15 +154,16 @@ export interface TaskManager {
   ) => Promise<void>;
   send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   regenerate: (chatId: string, index?: number) => void;
-  /** Rewords the user message at `messageIndex` and sends it. False while a turn runs or waits. */
-  editMessage: (chatId: string, messageIndex: number, content: string) => boolean;
+  /** Rewords the user message at `messageIndex` and sends it. False while a turn runs or waits; the core runtime
+   * answers once Rust has. */
+  editMessage: (chatId: string, messageIndex: number, content: string) => boolean | Promise<boolean>;
   switchVersion: (
     chatId: string,
     messageIndex: number,
     versionIndex: number,
   ) => void;
   /** Cuts the chat at the user message at `messageIndex` as `rewindCut` lays it out. False while a turn runs or waits. */
-  rewindTo: (chatId: string, messageIndex: number) => boolean;
+  rewindTo: (chatId: string, messageIndex: number) => boolean | Promise<boolean>;
   continueGeneration: (chatId: string) => void;
   /** A turn that carries on an interrupted research run from its saved state, with `content` as the user's line. */
   resumeResearch: (chatId: string, runId: string, content: string) => void;
@@ -175,6 +176,8 @@ export interface TaskManager {
   answerQuestion: (questionId: string, reply: UserReply | null) => void;
   /** Folds the older conversation into notes now, rather than waiting for the limit. */
   compact: (chatId: string) => Promise<CompactOutcome>;
+  /** Starts listening to the main process, for a manager that does; the returned function stops. */
+  start?: () => () => void;
   /** Asks the model how many tokens the next turn would take, draft included. Null when that
    * cannot be asked without cost; `allowLoad` lets it load the model, as typing does. */
   measure: (

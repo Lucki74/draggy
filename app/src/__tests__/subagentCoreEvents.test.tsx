@@ -36,7 +36,11 @@ beforeEach(() => {
   fake = installFakeDraggyApi();
 });
 
+let stopListening: (() => void) | undefined;
+
 afterEach(() => {
+  stopListening?.();
+  stopListening = undefined;
   cleanup();
   clearFakeDraggyApi();
 });
@@ -76,13 +80,15 @@ function startTurn() {
     t: translate,
   } satisfies TaskHost;
   // Rust writes the reply and sends each write with the chat's revision; the store shows its steps.
-  createCoreTaskManager(host, {
+  const manager = createCoreTaskManager(host, {
     applyStored: vi.fn(),
     applyTurnPatch: (event) => {
       if (event.type === "patch" || event.type === "steps") store.set(event.steps);
     },
     onSaveFailed: vi.fn(),
+    onNotRead: vi.fn(),
   });
+  stopListening = manager.start!();
 
   function Card() {
     const steps = useSyncExternalStore(store.subscribe, store.get);

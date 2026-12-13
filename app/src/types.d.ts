@@ -1919,7 +1919,8 @@ declare global {
         messageSubagent: (payload: { stepId: string; text: string }) => Promise<{ success: boolean; queued?: boolean; error?: string }>;
         onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => (() => void) & { ready?: Promise<void> };
         /** One call of the task manager Rust runs under the "core" runtime. */
-        task: (command: import("./agent/coreTasks").CoreTaskCommand) => Promise<{ success: boolean; value?: unknown; error?: string }>;
+        /** `notRead` when the chat could not be read from storage, so Rust did nothing in it. */
+        task: (command: import("./agent/coreTasks").CoreTaskCommand) => Promise<{ success: boolean; value?: unknown; error?: string; notRead?: boolean }>;
         /** The window's answer to what a turn asked of it on `agent:tasks`. */
         hostReply: (reply: { requestId: string; value?: unknown; error?: string }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         onTasks: (callback: (event: import("./agent/coreTasks").CoreTasksEvent) => void) => (() => void) & { ready?: Promise<void> };

@@ -148,6 +148,9 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
   // Which manager runs the chats is decided once, when the window loads.
   const [manager] = useState<TaskManager>(() => (input.core ? createCoreTaskManager(host, input.core) : createTaskManager(host)));
 
+  // In an effect, so a manager StrictMode makes twice and throws one away never listens: one window, one manager.
+  useEffect(() => manager.start?.(), [manager]);
+
   useEffect(() => {
     manager.configure(host);
   });

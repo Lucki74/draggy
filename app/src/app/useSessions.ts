@@ -13,13 +13,13 @@ import {
 } from "../storage";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
-import { inChatOrder } from "../agent/coreTaskManager";
+import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
 import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { ChatStateEvent } from "../types";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
   values: Record<string, string>;
 }
 
@@ -56,6 +56,8 @@ export interface SessionStore {
   applyTurnPatch: (event: CoreAgentEvent) => void;
   /** A save that failed elsewhere, said once like the window's own. */
   noteSaveFailed: (reason: string) => void;
+  /** A chat Rust could not read, so it did nothing in it; said every time. */
+  noteNotRead: (reason: string) => void;
 }
 
 /** The fields the window sets on a chat Rust owns, saved one by one; Rust writes the transcript. */
@@ -156,6 +158,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }));
   }, [warnOnce]);
   const noteSaveFailed = useCallback((reason: string) => warnOnce({ key: "chatNotSaved", values: { reason } }), [warnOnce]);
+  const noteNotRead = useCallback((reason: string) => setChatStorageProblem({ key: "chatNotRead", values: { reason } }), []);
 
   /** Under "core": a new chat goes to Rust whole, and a change to one goes field by field. */
   const persistCore = useCallback(
@@ -181,7 +184,8 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   );
 
   useEffect(() => {
-    const flush = () => flushSessionSaves(sessionsRef.current);
+    // Under "core" only Rust writes a transcript, so the window waits for its own field writes and saves no chat.
+    const flush = core ? chatWritesSettled : () => flushSessionSaves(sessionsRef.current);
     const onUnload = () => void flush();
 
     // Main waits for this before it closes storage; beforeunload alone is not waited for.
@@ -191,7 +195,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       stopQuit?.();
       window.removeEventListener("beforeunload", onUnload);
     };
-  }, []);
+  }, [core]);
 
   const getSession = useCallback(
     (chatId: string) => sessionsRef.current.find((s) => s.id === chatId),
@@ -305,7 +309,8 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
     setSessions(sessionsRef.current);
-    deleteStoredSession(chatId)
+    // Under "core" the delete follows the chat's commands to Rust, so a create or a turn sent before cannot land after.
+    (core ? inChatOrder(chatId, () => deleteStoredSession(chatId)) : deleteStoredSession(chatId))
       .catch((error: unknown) => {
         // The chat is still on disk and would come back on the next launch, so it comes back now instead.
         swallowed("app", "the chat stays listed when its file could not be removed")(error);
@@ -313,7 +318,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
         sessionsRef.current = [removed, ...sessionsRef.current];
         setSessions(sessionsRef.current);
       });
-  }, []);
+  }, [core]);
 
   const clearSessions = useCallback(() => {
     for (const session of sessionsRef.current) forgetChatTasks(session.id);
@@ -364,5 +369,6 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     applyStored,
     applyTurnPatch,
     noteSaveFailed,
+    noteNotRead,
   };
 }

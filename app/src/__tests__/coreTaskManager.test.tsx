@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { CoreTaskCommand } from "../agent/coreTasks";
@@ -50,6 +51,7 @@ const { useAgentRuns } = await import("../app/useAgentRuns");
 const { useSessions } = await import("../app/useSessions");
 
 let fake: FakeApi;
+const stops: (() => void)[] = [];
 
 beforeEach(() => {
   fake = installFakeDraggyApi();
@@ -57,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop();
   cleanup();
   clearFakeDraggyApi();
 });
@@ -89,7 +92,7 @@ function createHost(overrides: Partial<TaskHost> = {}) {
 function writer(): CoreSessionWriter & { stored: ChatStateEvent[]; patches: CoreAgentEvent[] } {
   const stored: ChatStateEvent[] = [];
   const patches: CoreAgentEvent[] = [];
-  return { stored, patches, applyStored: (event) => stored.push(event), applyTurnPatch: (event) => patches.push(event), onSaveFailed: vi.fn() };
+  return { stored, patches, applyStored: (event) => stored.push(event), applyTurnPatch: (event) => patches.push(event), onSaveFailed: vi.fn(), onNotRead: vi.fn() };
 }
 
 const tasks = () => fake.agentCalls.filter((call) => call.channel === "task").map((call) => call.payload as unknown as CoreTaskCommand);
@@ -100,6 +103,8 @@ async function started(overrides: Partial<TaskHost> = {}) {
   const { host, sessions } = createHost(overrides);
   const store = writer();
   const manager = createCoreTaskManager(host, store);
+  stops.push(manager.start?.() ?? (() => {}));
+  manager.configure(host);
   await vi.waitFor(() => expect(commands("attach")).toHaveLength(1));
   return { manager, host, sessions, store };
 }
@@ -151,14 +156,25 @@ describe("createCoreTaskManager", () => {
     const { manager, sessions } = await started();
     act(() => fake.agentTasks.emit({ type: "running", chats: ["chat-1"] }));
     expect(manager.isRunning("chat-1")).toBe(true);
-    expect(manager.editMessage("chat-1", 0, "x")).toBe(false);
-    expect(manager.rewindTo("chat-1", 0)).toBe(false);
+    expect(await manager.editMessage("chat-1", 0, "x")).toBe(false);
+    expect(await manager.rewindTo("chat-1", 0)).toBe(false);
     act(() => fake.agentTasks.emit({ type: "running", chats: [] }));
     sessions.set("chat-1", session("chat-1", { isGenerating: true }));
-    expect(manager.editMessage("chat-1", 0, "x")).toBe(false);
+    expect(await manager.editMessage("chat-1", 0, "x")).toBe(false);
     sessions.set("chat-1", session("chat-1"));
-    expect(manager.rewindTo("chat-1", 0)).toBe(true);
+    fake.taskValue = (command) => command.type === "rewindTo";
+    expect(await manager.rewindTo("chat-1", 0)).toBe(true);
     expect(commands("editMessage")).toEqual([]);
+  });
+
+  it("says a history change did not happen when Rust refuses it, as the web runtime says it", async () => {
+    const { manager } = await started();
+    // A queued turn started in Rust between the window's look and Rust's: the window's mirror still says idle.
+    fake.taskValue = () => false;
+    expect(await manager.rewindTo("chat-1", 0)).toBe(false);
+    expect(await manager.editMessage("chat-1", 0, "Reworded")).toBe(false);
+    expect(commands("rewindTo")).toHaveLength(1);
+    expect(commands("editMessage")).toHaveLength(1);
   });
 
   it("keeps the queue and the unread notes Rust sends, and takes a note back from that mirror", async () => {
@@ -171,7 +187,15 @@ describe("createCoreTaskManager", () => {
     expect(store.stored.map((event) => event.revision)).toEqual([3]);
     expect(manager.unsteer("chat-1", 0)).toBe(true);
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
-    await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", index: 0 }]));
+    await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "Use 9090" }]));
+  });
+
+  it("takes a note back by its words, so a note the turn read meanwhile cannot shift it", async () => {
+    const { manager } = await started();
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, steers: ["first", "second"] }));
+    // Rust's turn read "first" while the window still shows both; the person takes back "second", at index 1.
+    expect(manager.unsteer("chat-1", 1)).toBe(true);
+    await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "second" }]));
   });
 
   it("answers a setup request with the setup, and a budget stop as refused", async () => {
@@ -179,7 +203,7 @@ describe("createCoreTaskManager", () => {
     const turnStart = vi.fn();
     await started({ checkBudget: async () => budget, onTurnStart: turnStart });
     const ask = (requestId: string, overBudget: boolean) =>
-      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, overBudget, measuredKey: "" }));
+      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, overBudget, hasContext: false, measuredKey: "" }));
     ask("s1", false);
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
     expect(replies()[0]).toEqual({ requestId: "s1", value: { model: "@cloud/a", workspaceId: "default", unattended: false } });
@@ -194,6 +218,23 @@ describe("createCoreTaskManager", () => {
     expect(replies()[2]).toMatchObject({ requestId: "s3", value: { model: "@cloud/a" } });
   });
 
+  it("refuses the setup of a chat Rust keeps a context for when the window lost it, instead of using the screen's", async () => {
+    const turnStart = vi.fn();
+    const { manager } = await started({ onTurnStart: turnStart, getPermission: () => ({ mode: "auto" as const, grants: [] }) });
+    const ask = (requestId: string) =>
+      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: true, overBudget: false, hasContext: true, measuredKey: "" }));
+    // After a reload: Rust still holds the compare column's plan-mode context, the window does not.
+    ask("s1");
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(replies()[0]).toEqual({ requestId: "s1", error: "chatContextLost" });
+    expect(turnStart).not.toHaveBeenCalled();
+    // Once the window holds the context again, the setup goes ahead with it.
+    manager.setChatContext("chat-1", { permission: { mode: "plan", grants: [] } });
+    ask("s2");
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    expect(replies()[1]).toMatchObject({ requestId: "s2", value: { model: "@cloud/a" } });
+  });
+
   it("answers how far a cut reply can grow, and grows the window before a continuation's setup", async () => {
     await started();
     const cut = { loaded: 8192, modelMax: 32768, used: 9000, canGrow: true };
@@ -205,7 +246,7 @@ describe("createCoreTaskManager", () => {
       { requestId: "w2", value: null },
     ]);
     act(() =>
-      fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, overBudget: false, growFrom: cut, measuredKey: "" }),
+      fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, overBudget: false, hasContext: false, growFrom: cut, measuredKey: "" }),
     );
     await vi.waitFor(() => expect(replies()).toHaveLength(3));
     expect(ladder.grown).toEqual([["@local/a", 32768, 8192]]);
@@ -241,11 +282,48 @@ describe("createCoreTaskManager", () => {
     const child = { model: "@cloud/b", promptTokens: 5, responseTokens: 1, responseMs: 1, loadMs: 0, totalMs: 1, promptMs: 0, tokensPerSecond: 1, timeToFirstTokenMs: null, contextWindow: 0, gpuPercent: null };
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "childMetrics", metrics: child } as CoreAgentEvent));
     const row = { recordedAt: 1, workspaceId: "default", chatId: "chat-1", model: "@cloud/a", promptTokens: 100, responseTokens: 10, responseMs: 5, firstTokenMs: 1, loadMs: 0, taskMs: 9, loops: 1, tools: {}, aborted: false };
-    act(() => fake.agentTasks.emit({ type: "metrics", chatId: "chat-1", messageId: "r1", aborted: false, row }));
+    act(() => fake.agentTasks.emit({ type: "metrics", chatId: "chat-1", runId: "run-1", messageId: "r1", aborted: false, row }));
     await vi.waitFor(() => expect(commands("replyCost")).toHaveLength(1));
     expect(commands("replyCost")[0]).toEqual({ type: "replyCost", chatId: "chat-1", messageId: "r1", cost: withChildCosts(priced, [priced]) });
     expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/a", chatId: "chat-1", costMicros: 10 }));
     expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/b", taskMs: 0 }));
+  });
+
+  it("puts a child's price on the reply of its own run only", async () => {
+    const priced = { providerId: "p", kind: "billed" as const, costMicros: 10 };
+    await started({ priceTurn: async () => priced as never });
+    const child = { model: "@cloud/b", promptTokens: 5, responseTokens: 1, responseMs: 1, loadMs: 0, totalMs: 1, promptMs: 0, tokensPerSecond: 1, timeToFirstTokenMs: null, contextWindow: 0, gpuPercent: null };
+    const row = { recordedAt: 1, workspaceId: "default", chatId: "chat-1", model: "@cloud/a", promptTokens: 100, responseTokens: 10, responseMs: 5, firstTokenMs: 1, loadMs: 0, taskMs: 9, loops: 1, tools: {}, aborted: false };
+    // run-1 spawned a child and then failed, so it records no row; run-2 is the chat's next turn.
+    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "childMetrics", metrics: child } as CoreAgentEvent));
+    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "failed", message: "x" } as CoreAgentEvent));
+    act(() => fake.agentTasks.emit({ type: "metrics", chatId: "chat-1", runId: "run-2", messageId: "r2", aborted: false, row }));
+    await vi.waitFor(() => expect(commands("replyCost")).toHaveLength(1));
+    expect(commands("replyCost")[0]).toMatchObject({ messageId: "r2", cost: withChildCosts(priced, []) });
+  });
+
+  it("says when Rust could not read a chat, so a send that did nothing is not silent", async () => {
+    const { manager, store } = await started();
+    (window.draggy!.agent as unknown as { task: unknown }).task = async () => ({ success: false, error: "database disk image is malformed", notRead: true });
+    manager.send("chat-1", "Hello");
+    await vi.waitFor(() => expect(store.onNotRead).toHaveBeenCalledWith("database disk image is malformed"));
+  });
+
+  it("folds without holding the chat's later commands, shows the marker, and lets Stop end it", async () => {
+    const { manager } = await started();
+    fake.taskValue = (command) => (command.type === "compact" ? "folding" : null);
+    let outcome: string | undefined;
+    void manager.compact("chat-1").then((done) => (outcome = done));
+    await vi.waitFor(() => expect(commands("compact")).toHaveLength(1));
+    manager.stop("chat-1");
+    manager.send("chat-1", "Meanwhile");
+    await vi.waitFor(() => expect(commands("send")).toHaveLength(1));
+    expect(commands("stop")).toHaveLength(1);
+    expect(outcome).toBeUndefined();
+    act(() => fake.agentTasks.emit({ type: "folded", chatId: "chat-1", outcome: "failed" }));
+    await vi.waitFor(() => expect(outcome).toBe("failed"));
+    fake.taskValue = (command) => (command.type === "compact" ? "nothing" : null);
+    expect(await manager.compact("chat-1")).toBe("nothing");
   });
 
   it("answers approvals, questions and research plans straight to the Rust turn", async () => {
@@ -309,6 +387,16 @@ describe("useAgentRuns", () => {
     expect(result.current.appendMessage).toBeUndefined();
   });
 
+  it("listens with one manager under StrictMode, as one window has one", async () => {
+    const store = writer();
+    renderHook(() => useAgentRuns(input(store)), { wrapper: StrictMode });
+    await vi.waitFor(() => expect(commands("attach")).toHaveLength(1));
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, queue: [] }));
+    expect(store.stored).toHaveLength(1);
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, idle: true }));
+    expect(commands("attach")).toHaveLength(1);
+  });
+
   it("runs the core manager when the window loaded on core", async () => {
     const turns = web.turns;
     const { result } = renderHook(() => useAgentRuns(input(writer())));
@@ -360,6 +448,42 @@ describe("useSessions on core", () => {
     act(() => hook.result.current.addSession(session("chat-2")));
     await vi.waitFor(() => expect(commands("create")).toHaveLength(1));
     expect(saveChat).not.toHaveBeenCalled();
+  });
+
+  it("saves no chat when the window reloads or the app quits, so Rust's last save stands", async () => {
+    let quit: (() => Promise<void>) | undefined;
+    Object.assign(window.draggy as object, { onBeforeQuit: (flush: () => Promise<void>) => ((quit = flush), () => {}) });
+    const { hook, saveChat } = storeWith([session("chat-1")]);
+    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    act(() => hook.result.current.applyStored({ chatId: "chat-1", revision: 1, session: session("chat-1", { messages: [{ id: "m1", role: "user", content: "Hello" }] }) }));
+    act(() => hook.result.current.updateSession("chat-1", (chat) => ({ ...chat, title: "Renamed" })));
+    window.dispatchEvent(new Event("beforeunload"));
+    await quit?.();
+    expect(quit).toBeDefined();
+    // The rename made just before the quit has been answered before main closes the database.
+    expect(fake.chatCalls).toEqual([{ channel: "patchMeta", args: ["chat-1", { title: "Renamed" }] }]);
+    expect(saveChat).not.toHaveBeenCalled();
+  });
+
+  it("deletes a chat only after the commands sent for it, so a create still on its way cannot bring it back", async () => {
+    const order: string[] = [];
+    const { hook } = storeWith([]);
+    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    let created: () => void = () => {};
+    const api = window.draggy as unknown as { agent: { task: unknown }; db: Record<string, unknown> };
+    api.agent.task = (command: CoreTaskCommand) => {
+      order.push(command.type);
+      return command.type === "create" ? new Promise((resolve) => (created = () => resolve({ success: true }))) : Promise.resolve({ success: true });
+    };
+    api.db.deleteChat = async () => {
+      order.push("delete");
+      return { success: true };
+    };
+    act(() => hook.result.current.addSession(session("chat-2")));
+    act(() => hook.result.current.deleteSession("chat-2"));
+    await vi.waitFor(() => expect(order).toEqual(["create"]));
+    created();
+    await vi.waitFor(() => expect(order).toEqual(["create", "delete"]));
   });
 });
 
