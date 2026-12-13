@@ -1976,7 +1976,7 @@ mod tool_files_tests {
             let files = ChatFiles::at(asked.path(), "chat:c1", "c1", Box::new(Quiet));
             let reply = match tool {
                 "read_file" => files.read(path),
-                "write_file" => files.write(path, &text("content")),
+                "write_file" => files.write(path, &text("contents")),
                 _ => files.edit(
                     path,
                     &text("find"),
