@@ -112,6 +112,8 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const sessionsRef = useRef(sessions);
   /** The revision of each chat Rust last sent, so an older write that arrives late is dropped. */
   const revisions = useRef(new Map<string, number>());
+  /** Chats taken off the list here, which a late write of Rust's must not bring back. */
+  const deletedIds = useRef(new Set<string>());
 
   useEffect(() => {
     let cancelled = false;
@@ -198,6 +200,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const addSession = useCallback((session: ChatSession) => {
     // Visible to getSession at once: a run started in the same tick must find the chat.
+    deletedIds.current.delete(session.id);
     if (!sessionsRef.current.some((s) => s.id === session.id)) {
       sessionsRef.current = [session, ...sessionsRef.current];
       if (core) persistCore(undefined, session);
@@ -235,6 +238,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     (event: ChatStateEvent) => {
       if (!event.session || !fresh(event.chatId, event.revision)) return;
       const shown = sessionsRef.current.find((chat) => chat.id === event.chatId);
+      if (!shown && deletedIds.current.has(event.chatId)) return;
       const next = withWindowFields(event.session, shown);
       sessionsRef.current = shown ? sessionsRef.current.map((chat) => (chat.id === event.chatId ? next : chat)) : [next, ...sessionsRef.current];
       setSessions(sessionsRef.current);
@@ -297,6 +301,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const deleteSession = useCallback((chatId: string) => {
     forgetChatTasks(chatId);
+    deletedIds.current.add(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
     setSessions(sessionsRef.current);

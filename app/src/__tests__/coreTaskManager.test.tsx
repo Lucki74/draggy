@@ -338,6 +338,11 @@ describe("useSessions on core", () => {
     act(() => hook.result.current.applyTurnPatch({ runId: "run-1", chatId: "chat-1", type: "patch", content: "Hi", textContent: "Hi", steps: [], revision: 6, messageId: "r1" }));
     act(() => hook.result.current.applyTurnPatch({ runId: "run-1", chatId: "chat-1", type: "patch", content: "Stale", textContent: "Stale", steps: [], revision: 4, messageId: "r1" }));
     expect(hook.result.current.getSession("chat-1")?.messages[0].content).toBe("Hi");
+    // A write Rust sent before it heard of a delete does not bring the chat back.
+    Object.assign((window.draggy as unknown as { db: Record<string, unknown> }).db, { deleteChat: async () => ({ success: true }) });
+    act(() => hook.result.current.deleteSession("chat-1"));
+    act(() => hook.result.current.applyStored({ chatId: "chat-1", revision: 7, session: session("chat-1") }));
+    expect(hook.result.current.getSession("chat-1")).toBeUndefined();
     expect(saveChat).not.toHaveBeenCalled();
   });
 
