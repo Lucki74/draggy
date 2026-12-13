@@ -119,6 +119,7 @@ struct Harness {
     storage: Arc<Storage>,
     kept: Arc<Kept>,
     window: Arc<Scripted>,
+    gateway: Gateway,
     folder: tempfile::TempDir,
 }
 
@@ -155,13 +156,15 @@ impl Harness {
             Some(within) => Arc::new(AskWindow::new(Arc::clone(&kept) as Arc<dyn Outbox>, within)),
             None => Arc::clone(&window) as Arc<dyn TurnWindow>,
         };
-        let turns = Self::open(&storage, &runs, &kept, port, answers, folder.path());
+        let gateway = Gateway::new(answers);
+        let turns = Self::open(&storage, &runs, &kept, port, &gateway, folder.path());
         let harness = Self {
             turns,
             runs,
             storage,
             kept,
             window,
+            gateway,
             folder,
         };
         harness.configure();
@@ -173,7 +176,7 @@ impl Harness {
         runs: &Arc<Runs>,
         kept: &Arc<Kept>,
         port: Arc<dyn TurnWindow>,
-        answers: Vec<Answer>,
+        gateway: &Gateway,
         root: &std::path::Path,
     ) -> Arc<ChatTurns> {
         ChatTurns::new(
@@ -182,7 +185,7 @@ impl Harness {
             Arc::clone(kept) as Arc<dyn Outbox>,
             port,
             Arc::new(TestLaunch {
-                gateway: Gateway::new(answers),
+                gateway: gateway.clone(),
                 root: root.to_path_buf(),
             }),
             Timing::default(),
@@ -264,6 +267,9 @@ impl Harness {
 
     /// The model was asked and the reply shows its first step.
     fn streaming(&self) {
+        self.until("the model was asked", |harness| {
+            !harness.gateway.bodies().is_empty()
+        });
         self.until("the reply shows a step", |harness| {
             harness.kept.agent.lock().unwrap().iter().any(|event| {
                 matches!(event.body, EventBody::Steps { .. }) && event.revision.is_some()
@@ -368,8 +374,15 @@ fn a_rename_during_a_turn_survives_its_save() {
     assert_eq!(stored.messages[1].text_content.as_deref(), Some("Done."));
     // The window is sent the chat as Rust holds it, which must not put the old title back.
     let states = harness.kept.states.lock().unwrap().clone();
-    let shown = states.iter().rev().find_map(|state| state.session.clone()).expect("a chat state");
-    assert_eq!((shown.title.as_str(), shown.extra.get("pinned")), ("Renamed", Some(&json!(true))));
+    let shown = states
+        .iter()
+        .rev()
+        .find_map(|state| state.session.clone())
+        .expect("a chat state");
+    assert_eq!(
+        (shown.title.as_str(), shown.extra.get("pinned")),
+        ("Renamed", Some(&json!(true)))
+    );
 }
 
 #[test]
@@ -392,7 +405,7 @@ fn a_queue_survives_a_reopen() {
         &harness.runs,
         &harness.kept,
         Arc::clone(&harness.window) as Arc<dyn TurnWindow>,
-        Vec::new(),
+        &Gateway::default(),
         harness.folder.path(),
     );
     let queued = reopened.snapshot().queues;
@@ -873,7 +886,10 @@ fn a_parked_agent_message_is_refused_when_its_turn_comes() {
 #[test]
 fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
     let go = Arc::new(AtomicBool::new(false));
-    let harness = Harness::new(vec![Answer::After(Arc::clone(&go), Box::new(text_reply("Done.")))]);
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
     harness.send("Hello");
     harness.running();
     let replaced = Turn {
@@ -907,7 +923,13 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
         revision: None,
         message_id: None,
     });
-    let heard = harness.kept.agent.lock().unwrap().iter().any(|event| event.run_id == "run-replaced");
+    let heard = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| event.run_id == "run-replaced");
     assert!(!heard, "the window never hears a replaced turn's writes");
     harness.turns.lock().live.remove("run-replaced");
     go.store(true, Ordering::SeqCst);
