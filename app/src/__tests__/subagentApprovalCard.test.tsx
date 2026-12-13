@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { CoreAgentEvent, CoreEventBody } from "../agent/coreBridge";
 import { createTaskManager, type TaskHost, type TaskManager } from "../agent/taskManager";
+import { createCoreTaskManager } from "../agent/coreTaskManager";
 import type { AppSettings, ApprovalAnswer, ChatSession, MessageVersion, SearchStep } from "../types";
 import AssistantTurn from "../chat/AssistantTurn";
 import { forgetContextSize, forgetModelInfo } from "../llama";
@@ -23,6 +24,7 @@ const translate = (key: string) => key;
 let fake: FakeApi;
 /** The chat's task manager, stopped after each test so a child left waiting does not hold the subagent slot. */
 let manager: TaskManager | null = null;
+let stopListening: (() => void) | undefined;
 
 beforeEach(() => {
   fake = installFakeDraggyApi();
@@ -37,12 +39,15 @@ afterEach(async () => {
   manager?.stopAll();
   await vi.waitFor(() => expect(manager?.running() ?? []).toEqual([]));
   manager = null;
+  stopListening?.();
+  stopListening = undefined;
   cleanup();
   clearFakeDraggyApi();
   vi.unstubAllGlobals();
 });
 
-/** A chat the real task manager runs, with its last reply drawn by the chat's own turn component. */
+/** A chat the real task manager of each runtime runs, with its last reply drawn by the chat's own turn component.
+ * Under "core" Rust writes the chat, so the window shows each write as it arrives. */
 function startChat(agentRuntime: "web" | "core") {
   const sessions = new Map<string, ChatSession>();
   const listeners = new Set<() => void>();
@@ -76,7 +81,7 @@ function startChat(agentRuntime: "web" | "core") {
     t: translate,
   };
   sessions.set("chat-1", { id: "chat-1", title: "chat-1", messages: [], updatedAt: 0, isGenerating: false });
-  const chat = createTaskManager(host);
+  const chat = agentRuntime === "web" ? createTaskManager(host) : coreManager(host, sessions, changed);
   manager = chat;
 
   function Reply() {
@@ -114,6 +119,27 @@ function startChat(agentRuntime: "web" | "core") {
   render(<Reply />);
   chat.send("chat-1", "Build the project");
   return { sessions };
+}
+
+function coreManager(host: TaskHost, sessions: Map<string, ChatSession>, changed: () => void) {
+  const chat = createCoreTaskManager(host, {
+    applyStored: (event) => {
+      if (event.session) sessions.set(event.chatId, event.session);
+      changed();
+    },
+    applyTurnPatch: (event) => {
+      const session = sessions.get(event.chatId);
+      if (!session || (event.type !== "steps" && event.type !== "patch")) return;
+      const messages = session.messages.map((message) => (message.id === event.messageId ? { ...message, steps: event.steps } : message));
+      sessions.set(event.chatId, { ...session, messages });
+      changed();
+    },
+    onSaveFailed: () => undefined,
+    onNotRead: () => undefined,
+  });
+  stopListening = chat.start?.();
+  chat.configure(host);
+  return chat;
 }
 
 /** Opens the child's own view from its row and answers the card waiting there, by click or by its number key. */
@@ -218,11 +244,15 @@ describe("a subagent's approval card under the core runtime", () => {
     ["no", "key"],
   ] as const)("answers %s by %s from the child's view, and the answer reaches the Rust turn under the child's id", async (answer, by) => {
     startChat("core");
-    await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "run")).toBe(true));
-    const runId = String(fake.agentCalls.find((call) => call.channel === "run")!.payload.runId);
-    const emit = (event: CoreEventBody) => act(() => fake.agentEvents.emit({ ...event, runId, chatId: "chat-1" } as CoreAgentEvent));
+    await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+    // Rust's task manager writes the person's message and the reply it runs, then each write of the turn.
+    const reply = { id: "r1", role: "assistant" as const, content: "" };
+    const stored = { id: "chat-1", title: "chat-1", messages: [{ id: "u1", role: "user" as const, content: "Build the project" }, reply], updatedAt: 0, isGenerating: true };
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: stored }));
+    const emit = (event: CoreEventBody, revision?: number) =>
+      act(() => fake.agentEvents.emit({ ...event, runId: "run-1", chatId: "chat-1", ...(revision ? { revision, messageId: reply.id } : {}) } as CoreAgentEvent));
     // Rust shows the child's card on the parent's step, then asks under the child's own step id.
-    emit(card);
+    emit(card, 2);
     emit({ type: "approval", id: APPROVAL, tool: "run_command", target: "make build", reason: "It runs a command." } as CoreEventBody);
     await answerInChildView(answer, by);
     await vi.waitFor(() => expect(fake.agentCalls.filter((call) => call.channel === "approve").map((call) => call.payload)).toEqual([{ approvalId: APPROVAL, kind: "tool", answer }]));
