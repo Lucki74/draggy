@@ -901,8 +901,12 @@ impl ChatTurns {
             return self.end(&turn, TurnOutcome::Failed(refused));
         }
         if !self.wait_for_view(&turn) {
-            let silent = self.text("windowDidNotAnswer");
-            return self.end(&turn, TurnOutcome::Failed(silent));
+            let outcome = if turn.signal.is_aborted() {
+                TurnOutcome::Aborted
+            } else {
+                TurnOutcome::Failed(self.text("windowDidNotAnswer"))
+            };
+            return self.end(&turn, outcome);
         }
         let (has_context, spend) = {
             let state = self.lock();
