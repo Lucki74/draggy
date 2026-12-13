@@ -2508,13 +2508,13 @@ impl<'a> Turn<'a> {
             self.turn_state = Some(state);
         }
 
+        // A stopped pass still spent, so it is counted first, as `agentLoop.ts` counts it after catching the abort.
+        self.account_for_pass(pass);
         if self.ports.cancel.is_aborted() {
             // The stop came mid-stream: keep what was written as the reply, or the saved turn is blank.
             self.stop_mid_pass(pass);
             return Ok(());
         }
-
-        self.account_for_pass(pass);
 
         // A pass the window cut off is done again in a bigger or a fitted window, not ended for the turn.
         if self.out_of_context
