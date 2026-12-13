@@ -51,7 +51,6 @@ import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import { uiText } from "../i18n";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -968,7 +967,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "AbortError") {
         failed = true;
-        const errorMessage = err.message || uiText("errorFallback");
+        const errorMessage = err.message || host.t("errorFallback");
         const errorKind = classifyTurnError(errorMessage);
         failedKind = errorKind;
         logRendererError("chat", "turn failed", err, { chatId, model, kind: errorKind, shown: "failed assistant message" }, correlationId);
