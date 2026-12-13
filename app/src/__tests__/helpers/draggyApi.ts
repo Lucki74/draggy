@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { ChatStateEvent } from "../../types";
+import type { BrowserDriverStatus, ChatStateEvent } from "../../types";
 import type { CoreAgentEvent } from "../../agent/coreBridge";
 
 /** A stand-in for the preload bridge. Component tests need the whole surface to exist, and only
@@ -35,6 +35,8 @@ export interface FakeApi {
   bootOpen: Channel<string>;
   /** Main asking the renderer to show the Browser pane. */
   browserPaneOpen: Channel<void>;
+  /** A browser driver status main found without being asked. */
+  browserDriverStatus: Channel<BrowserDriverStatus>;
   /** The engine and model downloads' shared progress channel. */
   ggufProgress: Channel<Record<string, unknown>>;
   /** Chats whose stored state changed outside the window. */
@@ -80,6 +82,7 @@ export function installFakeDraggyApi(): FakeApi {
   const mcp = new Channel<Record<string, unknown>>();
   const bootOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
+  const browserDriverStatus = new Channel<BrowserDriverStatus>();
   const ggufProgress = new Channel<Record<string, unknown>>();
   const chatState = new Channel<ChatStateEvent>();
   const agentEvents = new Channel<CoreAgentEvent>();
@@ -88,6 +91,7 @@ export function installFakeDraggyApi(): FakeApi {
     mcp,
     bootOpen,
     browserPaneOpen,
+    browserDriverStatus,
     ggufProgress,
     chatState,
     paneCalls: [],
@@ -154,7 +158,6 @@ export function installFakeDraggyApi(): FakeApi {
       call: async () => ({}),
       onState: mcp.subscribe,
     },
-    browserAvailable: async () => ({ available: true }),
     // Windows' WebView2, so the settings row stays hidden unless a test says otherwise.
     browserDriver: {
       status: async () => ({ state: "ready", engine: "webview2", version: null }),
@@ -162,6 +165,7 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       remove: async () => ({ success: true }),
       onProgress: () => () => {},
+      onStatus: browserDriverStatus.subscribe,
     },
     createFile: async (filename: string, content: string) => {
       fake.created.push({ filename, content });

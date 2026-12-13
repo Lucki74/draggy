@@ -810,7 +810,7 @@ fn turn_request(
             command_sandbox: Some(command_place(in_vm, cfg!(target_os = "macos"))),
             sandbox_network: in_vm && options.network,
             sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
-            browser_not_set_up: false,
+            browser_absence: None,
         },
         tools: offered.iter().map(|spec| spec.definition.clone()).collect(),
         prompt_tools: Vec::new(),

@@ -1462,6 +1462,7 @@ dependencies = [
  "draggy-web",
  "futures-util",
  "getrandom 0.3.4",
+ "libc",
  "notify",
  "objc2-foundation",
  "objc2-web-kit",

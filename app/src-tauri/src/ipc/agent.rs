@@ -2,7 +2,7 @@
 //! the turn does comes back on `agent:event`. The window must be the main one; `ipc_invoke` refuses any other.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -14,7 +14,8 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
-    CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
+    BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
+    PromptSettings, WebMode,
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, Surface};
@@ -33,6 +34,7 @@ use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
 use crate::agent::{HostOptions, app_parts, media};
+use crate::browser::chrome_install::{ChromeInstaller, DriverStatus, Unavailable};
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:run" => run);
@@ -247,7 +249,7 @@ struct Turn {
 
 impl RunTurnPayload {
     /// The turn, without its tools: the registry that lists them needs the app.
-    fn into_turn(self, browser_awaits_setup: bool) -> Result<Turn, String> {
+    fn into_turn(self, browser_absence: Option<BrowserAbsence>) -> Result<Turn, String> {
         if self.chat_id.trim().is_empty() {
             return Err("A turn needs a chat.".to_owned());
         }
@@ -344,7 +346,7 @@ impl RunTurnPayload {
                 command_sandbox: sandbox.map(command_sandbox),
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
-                browser_not_set_up: web && browser_awaits_setup,
+                browser_absence: browser_absence.filter(|_| web),
             },
             tools: Vec::new(),
             prompt_tools: Vec::new(),
@@ -510,9 +512,27 @@ fn refused(error: String) -> Value {
     json!({ "success": false, "error": error })
 }
 
+/// What the model hears about a browser it cannot use. An Intel Mac, with no build at all, hears nothing.
+fn browser_absence(status: &DriverStatus) -> Option<BrowserAbsence> {
+    match status {
+        DriverStatus::Missing(_) | DriverStatus::Installing(_) => Some(BrowserAbsence::NotSetUp),
+        DriverStatus::Unavailable(Unavailable::Sandbox { .. }) => Some(BrowserAbsence::Unavailable),
+        DriverStatus::Ready { .. } | DriverStatus::Unavailable(Unavailable::Arch) => None,
+    }
+}
+
+/// What the model hears this turn, after probing the sandbox again so a system fixed since the last turn shows.
+async fn turn_browser_absence(
+    installer: &ChromeInstaller,
+    data_dir: &Path,
+) -> Option<BrowserAbsence> {
+    browser_absence(&installer.checked_status(data_dir).await)
+}
+
 async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let awaits_setup = crate::ipc::browser::driver_awaits_setup(&app);
-    let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(awaits_setup)) {
+    let (installer, data_dir) = crate::ipc::browser::driver_parts(&app);
+    let absence = turn_browser_absence(&installer, &data_dir).await;
+    let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(absence)) {
         Ok(turn) => turn,
         Err(error) => return Ok(refused(error)),
     };
@@ -677,6 +697,8 @@ mod tests {
     use draggy_agent::task_manager::CancelSignal;
 
     use super::*;
+    use crate::browser::chrome_install::Setup;
+    use crate::browser::chrome_sandbox::Blocked;
 
     fn turn_json() -> Value {
         json!({
@@ -712,29 +734,76 @@ mod tests {
     }
 
     fn read_turn(value: Value) -> Result<Turn, String> {
-        payload::<RunTurnPayload>(vec![value]).and_then(|turn| turn.into_turn(false))
+        payload::<RunTurnPayload>(vec![value]).and_then(|turn| turn.into_turn(None))
     }
 
     #[test]
-    fn a_turn_with_the_web_hears_that_the_browser_awaits_setup() {
-        let awaiting = |value: Value| {
+    fn a_turn_with_the_web_hears_why_the_browser_is_missing() {
+        let heard = |value: Value, absence| {
             payload::<RunTurnPayload>(vec![value])
-                .and_then(|turn| turn.into_turn(true))
+                .and_then(|turn| turn.into_turn(absence))
                 .expect("turn")
                 .request
                 .environment
-                .browser_not_set_up
+                .browser_absence
         };
-        assert!(awaiting(turn_json()));
-        let mut value = turn_json();
-        value["settings"]["webMode"] = json!("off");
-        assert!(!awaiting(value));
-        assert!(
-            !read_turn(turn_json())
-                .expect("turn")
-                .request
-                .environment
-                .browser_not_set_up
+        for absence in [BrowserAbsence::NotSetUp, BrowserAbsence::Unavailable] {
+            assert_eq!(heard(turn_json(), Some(absence)), Some(absence));
+            let mut value = turn_json();
+            value["settings"]["webMode"] = json!("off");
+            assert_eq!(heard(value, Some(absence)), None);
+        }
+        assert_eq!(heard(turn_json(), None), None);
+    }
+
+    #[tokio::test]
+    async fn each_turn_probes_the_sandbox_while_chrome_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let installer = ChromeInstaller::default();
+        if !matches!(installer.status(dir.path()), DriverStatus::Missing(_)) {
+            return;
+        }
+        turn_browser_absence(&installer, dir.path()).await;
+        assert_eq!(installer.probes_run(), 1);
+    }
+
+    #[test]
+    fn the_browser_status_decides_what_the_model_hears() {
+        let setup = Setup {
+            version: "1".to_owned(),
+            bytes: 2,
+            disk_bytes: 3,
+            platform: "linux64".to_owned(),
+            sha256: "ab".to_owned(),
+            folder: PathBuf::from("/data"),
+        };
+        let blocked = Unavailable::Sandbox {
+            cause: Blocked::AppArmor,
+            installed: true,
+        };
+        let ready = DriverStatus::Ready {
+            engine: "chrome-for-testing",
+            version: None,
+        };
+        let heard: Vec<_> = [
+            DriverStatus::Missing(setup.clone()),
+            DriverStatus::Installing(setup),
+            DriverStatus::Unavailable(blocked),
+            DriverStatus::Unavailable(Unavailable::Arch),
+            ready,
+        ]
+        .iter()
+        .map(browser_absence)
+        .collect();
+        assert_eq!(
+            heard,
+            [
+                Some(BrowserAbsence::NotSetUp),
+                Some(BrowserAbsence::NotSetUp),
+                Some(BrowserAbsence::Unavailable),
+                None,
+                None
+            ]
         );
     }
 

@@ -16,6 +16,8 @@ interface BrowserTabStripProps {
   showSetup?: boolean;
   viewingSetup?: boolean;
   installingSetup?: boolean;
+  /** Chrome's sandbox cannot start here, so the tab leads to why rather than to a download. */
+  setupUnavailable?: boolean;
   onSelectSetup?: () => void;
 }
 
@@ -36,6 +38,7 @@ export default function BrowserTabStrip({
   showSetup = false,
   viewingSetup = false,
   installingSetup = false,
+  setupUnavailable = false,
   onSelectSetup = () => {},
 }: BrowserTabStripProps) {
   const needsYou = agent.mode === "needs_user";
@@ -100,7 +103,7 @@ export default function BrowserTabStrip({
             }`}
           >
             <Icon
-              name={installingSetup ? "circle-notch" : "download-simple"}
+              name={installingSetup ? "circle-notch" : setupUnavailable ? "warning" : "download-simple"}
               size={11}
               className={`flex-shrink-0 ${installingSetup ? "animate-spin" : ""}`}
             />
