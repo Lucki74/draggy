@@ -1204,6 +1204,42 @@ describe("recording a finished turn for the statistics page", () => {
     expect(reply).toMatchObject({ role: "assistant", failed: true, errorKind: "budget", error: words });
   });
 
+  it("words the stop between tool passes in the app's language, while the loop reads it in English", async () => {
+    const { sessions, host } = createHost();
+    const recorded: MetricRow[] = [];
+    host.getModel = () => "@openai/gpt-4o";
+    host.recordMetrics = (row) => recorded.push(row);
+    // Each pass of 1000 tokens in and 500 out costs $0.0075, on top of $9.99 the day already spent.
+    const table: PriceTable = { version: 1, generatedAt: "2026-10-01T00:00:00.000Z", providers: { openai: { "gpt-4o": { inputPerM: 2.5, outputPerM: 10 } } } };
+    const instances = [{ id: "openai", type: "openai", kind: "cloud" }] as ProviderInstance[];
+    host.priceTurn = createTurnPricer({ table: async () => table, instances: async () => instances }).price;
+    const budgets = { enabled: true, global: { dailyMicros: 10_000_000, monthlyMicros: null }, providers: {} };
+    const earlier = [{ recordedAt: Date.now(), model: "@openai/gpt-4o", providerId: "openai", kind: "billed", costMicros: 9_990_000 }] as MetricRow[];
+    const sources = { rows: async () => [...earlier, ...recorded], instances: async () => instances, now: () => Date.now(), locale: "en-US" };
+    host.checkBudget = (model, running) => budgetVerdict(model, budgets, running, sources);
+    host.t = (key) => translate("fr", key);
+    seed(sessions, "a");
+
+    const manager = createTaskManager(host);
+    manager.send("a", "hello");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+
+    const pass = { input: 1000, cacheRead: 0, cacheWrite: 0, output: 500, reasoning: 0, source: "reported" as const };
+    const spent = (passes: number) => ({ ...measured().metrics!, model: "@openai/gpt-4o", passUsage: Array.from({ length: passes }, () => pass) });
+    expect(await pending[0].host.passBudget?.("@openai/gpt-4o", [spent(1)])).toBeNull();
+    const words = await pending[0].host.passBudget?.("@openai/gpt-4o", [spent(2)]);
+    expect(words).toBe("Budget reached: $10.01 of $10.00 daily limit spent.");
+
+    pending[0].resolve(measured({ metrics: spent(2), budgetStop: words! }));
+    await vi.waitFor(() => expect(sessions.get("a")?.isGenerating).toBe(false));
+
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ kind: "billed", costMicros: 15_000 });
+    expect(recorded[0].aborted).toBe(false);
+    const reply = sessions.get("a")?.messages.at(-1);
+    expect(reply).toMatchObject({ role: "assistant", failed: true, errorKind: "budget", error: "Limite quotidienne atteinte : $10.01 dépensés sur $10.00." });
+  });
+
   it("lets a turn the user carried on over budget run all its passes", async () => {
     const { sessions, host } = createHost();
     host.priceTurn = async () => ({ providerId: "openai", kind: "billed", costMicros: 1, costSource: "table" });

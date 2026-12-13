@@ -302,10 +302,10 @@ pub fn budget_message(
 /// Micro-dollars as en-US dollars in every locale: "$1,234.50". The shortest decimal rounds half up to cents, as
 /// `Intl.NumberFormat("en-US")` does in `budget.ts`; the two part only past about $72 trillion.
 pub fn dollars(micros: f64) -> String {
-    let amount = micros / 1e6;
-    if !(amount > 0.0 && amount.is_finite()) {
+    if !(micros > 0.0 && micros.is_finite()) {
         return "$0.00".to_string();
     }
+    let amount = micros / 1e6;
     // Under a cent, decided before any rounding, so 0.009 is not shown as a whole cent.
     if micros < 10_000.0 {
         return "<$0.01".to_string();

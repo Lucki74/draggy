@@ -1,5 +1,6 @@
 {
   "area": "budgetGuard",
+  "description": "The spend cap's rules. In a `budgetFailure` case the window draws the headline from the reply's kind in both runtimes, so only the TypeScript side checks it against the app's words; Rust hands back the case's own.",
   "cases": [
     {
       "name": "the warning share and the error prefix",
@@ -3330,6 +3331,14 @@
       "expected": "$1,234,567.89"
     },
     {
+      "name": "en-US dollars: the smallest positive amount a double holds is above zero",
+      "input": {
+        "op": "dollars",
+        "micros": 5e-324
+      },
+      "expected": "<$0.01"
+    },
+    {
       "name": "a failed reply's two lines in fr on a fr-FR system: daily",
       "input": {
         "op": "budgetFailure",
@@ -3520,6 +3529,56 @@
       }
     },
     {
+      "name": "a provider's name is filled in as written, slots and dollar signs and all",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "{limit} $& {spent}"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte pour {limit} $& {spent} : $2.00 dépensés sur $2.00."
+      }
+    },
+    {
       "name": "a failed reply's two lines in es on a es-ES system: daily",
       "input": {
         "op": "budgetFailure",
@@ -3553,15 +3612,15 @@
         "now": 1773543600000,
         "strings": {
           "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-          "budgetReachedDaily": "Se alcanzó tu límite diario: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthly": "Se alcanzó tu límite mensual: llevas gastados {spent} de {limit}.",
-          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: llevas gastados {spent} de {limit}."
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
         }
       },
       "expected": {
         "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-        "sentence": "Se alcanzó tu límite diario: llevas gastados $1,234.50 de $0.05."
+        "sentence": "Se alcanzó tu límite diario: has gastado $1,234.50 de $0.05."
       }
     },
     {
@@ -3598,15 +3657,15 @@
         "now": 1773543600000,
         "strings": {
           "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-          "budgetReachedDaily": "Se alcanzó tu límite diario: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthly": "Se alcanzó tu límite mensual: llevas gastados {spent} de {limit}.",
-          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: llevas gastados {spent} de {limit}."
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
         }
       },
       "expected": {
         "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-        "sentence": "Se alcanzó tu límite mensual: llevas gastados $1,234.50 de $0.05."
+        "sentence": "Se alcanzó tu límite mensual: has gastado $1,234.50 de $0.05."
       }
     },
     {
@@ -3648,15 +3707,15 @@
         "now": 1773543600000,
         "strings": {
           "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-          "budgetReachedDaily": "Se alcanzó tu límite diario: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthly": "Se alcanzó tu límite mensual: llevas gastados {spent} de {limit}.",
-          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: llevas gastados {spent} de {limit}."
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
         }
       },
       "expected": {
         "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-        "sentence": "Se alcanzó tu límite diario para OpenAI: llevas gastados <$0.01 de <$0.01."
+        "sentence": "Se alcanzó tu límite diario para OpenAI: has gastado <$0.01 de <$0.01."
       }
     },
     {
@@ -3698,15 +3757,15 @@
         "now": 1773543600000,
         "strings": {
           "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-          "budgetReachedDaily": "Se alcanzó tu límite diario: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthly": "Se alcanzó tu límite mensual: llevas gastados {spent} de {limit}.",
-          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: llevas gastados {spent} de {limit}.",
-          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: llevas gastados {spent} de {limit}."
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
         }
       },
       "expected": {
         "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
-        "sentence": "Se alcanzó tu límite mensual para OpenAI: llevas gastados $2.00 de $2.00."
+        "sentence": "Se alcanzó tu límite mensual para OpenAI: has gastado $2.00 de $2.00."
       }
     },
     {
