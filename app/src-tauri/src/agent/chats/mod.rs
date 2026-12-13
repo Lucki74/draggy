@@ -131,6 +131,8 @@ struct State {
     finished: BTreeMap<String, Finished>,
     /// Set by the quit flush: nothing is written or started after it.
     closing: bool,
+    /// The window has sent its view, budgets included, at least once.
+    configured: bool,
 }
 
 impl State {
@@ -223,6 +225,7 @@ impl ChatTurns {
                 folds: BTreeMap::new(),
                 finished: BTreeMap::new(),
                 closing: false,
+                configured: false,
             }),
             changed: Condvar::new(),
             storage,
@@ -270,6 +273,9 @@ impl ChatTurns {
                 })
             }
             TaskCommand::Configure { view } => {
+                state.configured = true;
+                self.changed.notify_all();
+                let manager = &mut state.manager;
                 manager.configure(view, now, &mut ids);
                 Value::Null
             }
@@ -894,6 +900,10 @@ impl ChatTurns {
             let refused = self.text("agentNeedsWebRuntime");
             return self.end(&turn, TurnOutcome::Failed(refused));
         }
+        if !self.wait_for_view(&turn) {
+            let silent = self.text("windowDidNotAnswer");
+            return self.end(&turn, TurnOutcome::Failed(silent));
+        }
         let (has_context, spend) = {
             let state = self.lock();
             let view = state.manager.view();
@@ -919,7 +929,13 @@ impl ChatTurns {
         if turn.options.over_budget {
             tracing::info!(target: "agent.chats", chat_id = %turn.chat_id, model = %turn.model, "budget overridden");
         } else if let Some(stop) = spend.check(&turn.model, &[]) {
-            return self.end(&turn, TurnOutcome::Failed(stop));
+            // As on "web", a stop during the check wins over what it found.
+            let outcome = if turn.signal.is_aborted() {
+                TurnOutcome::Aborted
+            } else {
+                TurnOutcome::Failed(stop)
+            };
+            return self.end(&turn, outcome);
         }
         let request = SetupRequest {
             chat_id: turn.chat_id.clone(),
@@ -1001,6 +1017,24 @@ impl ChatTurns {
             drop(state);
             self.end(&turn, TurnOutcome::Failed(message));
         }
+    }
+
+    /// Waits for the window's first view, which holds the budgets; a turn checked without it would run with no limit.
+    /// False when the window stays silent for as long as it may take to answer.
+    fn wait_for_view(&self, turn: &Turn) -> bool {
+        let started = Instant::now();
+        let mut state = self.lock();
+        while !state.configured {
+            if turn.signal.is_aborted() || state.closing || started.elapsed() >= REPLY_WAIT {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, SLICE)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
     }
 
     /// Writes how a turn ended and starts what comes next.
