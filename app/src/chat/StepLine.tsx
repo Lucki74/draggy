@@ -6,6 +6,8 @@ interface StepLineProps {
   mono?: boolean;
   /** One quiet note on how it went, shown once the step is done. */
   meta?: string;
+  /** Why the step failed, shown in red in place of the note. */
+  reason?: string;
   failed?: boolean;
   active: boolean;
   open: boolean;
@@ -21,7 +23,7 @@ interface StepLineProps {
 }
 
 /** One step as one line: the verb, what it acted on, how it went, and a caret that opens the rest. */
-export function StepLine({ verb, target, mono, meta, failed, active, open, onToggle, time, actions, details, hoverCaret, t }: StepLineProps) {
+export function StepLine({ verb, target, mono, meta, reason, failed, active, open, onToggle, time, actions, details, hoverCaret, t }: StepLineProps) {
   return (
     <div className={`step-rise${open ? " step-open" : ""}${hoverCaret ? " caret-on-hover" : ""}`}>
       <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
@@ -42,6 +44,8 @@ export function StepLine({ verb, target, mono, meta, failed, active, open, onTog
             </span>
           )}
           {meta && !active && <span className={`flex-none text-[0.75rem] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
+          {/* The target truncates first. A reason never shrinks below its own width or half the row, and wraps past that, a long path included. */}
+          {reason && !active && <span className="max-w-[50%] flex-none wrap-anywhere text-[0.75rem] text-danger">{reason}</span>}
           {onToggle && (
             // One line tall and centred in it, so the caret sits on the text whether the row is open or wrapped.
             <span className="step-caret box-content flex h-[1lh] flex-none items-center text-text-tertiary">
