@@ -479,8 +479,37 @@ impl TaskManager {
         self.sessions.insert(session.id.clone(), session);
     }
 
+    /// Lets go of a chat that was deleted, so nothing writes it back.
+    pub fn drop_session(&mut self, chat_id: &str) {
+        self.sessions.remove(chat_id);
+    }
+
+    /// Puts what the window priced a finished reply at beside its other figures.
+    pub fn set_reply_cost(&mut self, chat_id: &str, message_id: &str, cost: Value) {
+        let Some(message) = self
+            .sessions
+            .get_mut(chat_id)
+            .and_then(|session| reply_of(session, Some(message_id)))
+        else {
+            return;
+        };
+        if let Some(Value::Object(metrics)) = &mut message.metrics {
+            metrics.insert("cost".to_string(), cost);
+        }
+    }
+
     pub fn session(&self, chat_id: &str) -> Option<&ChatSession> {
         self.sessions.get(chat_id)
+    }
+
+    /// For the fields the person sets, which the window changes beside the manager.
+    pub fn session_mut(&mut self, chat_id: &str) -> Option<&mut ChatSession> {
+        self.sessions.get_mut(chat_id)
+    }
+
+    /// Whether a chat waits in the engine line.
+    pub fn engine_line_waits(&self) -> bool {
+        self.line.has_waiting()
     }
 
     pub fn sessions(&self) -> &BTreeMap<String, ChatSession> {
@@ -691,7 +720,7 @@ impl TaskManager {
     }
 
     /// Whether `turn` is the chat's newest, the only one whose writes land.
-    fn is_latest(&self, turn: &Turn) -> bool {
+    pub fn is_latest(&self, turn: &Turn) -> bool {
         self.latest.get(&turn.chat_id) == Some(&turn.generation)
     }
 

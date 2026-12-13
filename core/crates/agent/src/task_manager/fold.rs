@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::{CancelSignal, CompactGate, FoldMarker, FoldRun, TaskManager, mark_fold};
+use crate::compaction::CompactionState;
 
 impl TaskManager {
     /// Whether a fold may start for a chat now, and what the caller should do instead when it may not.
@@ -58,6 +59,15 @@ impl TaskManager {
         }
         if let Some(session) = self.sessions.get_mut(chat_id) {
             mark_fold(&mut session.messages, message_id, fold);
+        }
+    }
+
+    /// Keeps a fold's notes, unless the conversation went back past what they cover while the fold ran.
+    pub fn write_fold(&mut self, chat_id: &str, compaction: CompactionState) {
+        if let Some(session) = self.sessions.get_mut(chat_id)
+            && session.messages.len() >= compaction.through_index
+        {
+            session.compaction = Some(compaction);
         }
     }
 }
