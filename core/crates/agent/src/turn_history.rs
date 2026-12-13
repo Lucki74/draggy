@@ -38,7 +38,7 @@ fn typed<T: DeserializeOwned>(value: Value, fallback: impl FnOnce() -> T) -> T {
     })
 }
 
-fn truthy(value: Option<&Value>) -> bool {
+pub(crate) fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
@@ -174,6 +174,60 @@ pub fn shown_message(message: &Message) -> Message {
     typed(Value::Object(shown_fields(&fields_of(message))), || {
         message.clone()
     })
+}
+
+/// Carrying on a reply needs the version on screen to be the newest, since that is where it writes.
+pub fn promote_shown(message: &Message) -> Message {
+    let fields = fields_of(message);
+    let slot = slot_of(&fields);
+    let mut versions = versions_of(&fields);
+    let Some(Value::Object(mut shown)) = versions.get(slot).cloned() else {
+        return message.clone();
+    };
+    let mut own = own_version(&fields);
+    own.insert("tail".into(), Value::Array(messages_of(fields.get("tail"))));
+    versions[slot] = Value::Object(own);
+    shown.remove("tail");
+    shown.remove("attachments");
+
+    let mut promoted = fields;
+    promoted.extend(shown);
+    promoted.insert("currentVersionIndex".into(), Value::from(versions.len()));
+    promoted.insert("versions".into(), Value::Array(versions));
+    promoted.remove("tail");
+    typed(Value::Object(promoted), || message.clone())
+}
+
+const FAILED_REPLY: &str = "[This reply failed before any text was written.]";
+
+/// What the model is shown of the conversation: the versions on screen, failures without their error text, and
+/// notes added mid-turn. Indexes are kept, since compaction counts by them.
+pub fn model_history(messages: &[Message]) -> Vec<Message> {
+    messages
+        .iter()
+        .map(|original| {
+            let mut message = shown_message(original);
+            if message.role != "assistant" {
+                return message;
+            }
+            for step in message.steps.iter().flatten() {
+                let note = step.content.as_deref().map(trim_js).unwrap_or_default();
+                if step.kind == "steer" && !note.is_empty() {
+                    message.content += &format!("\n\n[The user added during this reply: {note}]");
+                }
+            }
+            // Older failures kept the error itself in `content`, with no visible text beside it.
+            if message.failed == Some(true)
+                && message
+                    .text_content
+                    .as_deref()
+                    .is_none_or(|text| trim_js(text).is_empty())
+            {
+                message.content = FAILED_REPLY.to_string();
+            }
+            message
+        })
+        .collect()
 }
 
 /// Puts the conversation after a message into the slot on screen, so it comes back with it.

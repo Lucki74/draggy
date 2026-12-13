@@ -1,0 +1,1289 @@
+{
+  "area": "settle",
+  "cases": [
+    {
+      "name": "a spinning reply comes back interrupted",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "half",
+              "textContent": "half",
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "done",
+                  "isComplete": true
+                },
+                {
+                  "id": "s2",
+                  "type": "search",
+                  "content": "still going",
+                  "isComplete": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "half",
+            "textContent": "half",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "done",
+                "isComplete": true
+              },
+              {
+                "id": "s2",
+                "type": "search",
+                "content": "still going",
+                "isComplete": true
+              }
+            ],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a blank reply comes back interrupted",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "",
+              "steps": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "",
+            "steps": [],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a finished reply is left as it is",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "done",
+              "textContent": "done",
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "done",
+                  "isComplete": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "done",
+            "textContent": "done",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "done",
+                "isComplete": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stopped or failed reply is not marked interrupted",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r0",
+              "role": "assistant",
+              "content": "",
+              "stopped": true,
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": false
+                }
+              ]
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "again"
+            },
+            {
+              "id": "r2",
+              "role": "assistant",
+              "content": "",
+              "failed": true,
+              "error": "fetch failed",
+              "errorKind": "network",
+              "steps": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r0",
+            "role": "assistant",
+            "content": "",
+            "stopped": true,
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": false
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "id": "r2",
+            "role": "assistant",
+            "content": "",
+            "failed": true,
+            "error": "fetch failed",
+            "errorKind": "network",
+            "steps": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "an open question is closed",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "asking",
+              "textContent": "asking",
+              "steps": [
+                {
+                  "id": "q1",
+                  "type": "question",
+                  "content": "",
+                  "isComplete": false,
+                  "question": {
+                    "text": "Which one?"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "asking",
+            "textContent": "asking",
+            "steps": [
+              {
+                "id": "q1",
+                "type": "question",
+                "content": "",
+                "isComplete": true,
+                "question": {
+                  "text": "Which one?"
+                },
+                "reply": "cancelled"
+              }
+            ],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "an open approval is refused",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "checking",
+              "textContent": "checking",
+              "steps": [
+                {
+                  "id": "p1",
+                  "type": "approval",
+                  "content": "",
+                  "isComplete": false,
+                  "approval": {
+                    "tool": "write_file",
+                    "target": "a.md"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "checking",
+            "textContent": "checking",
+            "steps": [
+              {
+                "id": "p1",
+                "type": "approval",
+                "content": "",
+                "isComplete": true,
+                "approval": {
+                  "tool": "write_file",
+                  "target": "a.md"
+                },
+                "answer": "no"
+              }
+            ],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a running fold marker is dropped",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r0",
+              "role": "assistant",
+              "content": "old",
+              "textContent": "old",
+              "fold": {
+                "status": "running",
+                "tokens": 10,
+                "at": 5
+              }
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "more"
+            },
+            {
+              "id": "r2",
+              "role": "assistant",
+              "content": "kept",
+              "textContent": "kept",
+              "fold": {
+                "status": "done",
+                "tokens": 9,
+                "at": 6
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r0",
+            "role": "assistant",
+            "content": "old",
+            "textContent": "old"
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "more"
+          },
+          {
+            "id": "r2",
+            "role": "assistant",
+            "content": "kept",
+            "textContent": "kept",
+            "fold": {
+              "status": "done",
+              "tokens": 9,
+              "at": 6
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unfinished image is cancelled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "drawing",
+              "textContent": "drawing",
+              "steps": [
+                {
+                  "id": "i1",
+                  "type": "image",
+                  "content": "a cat",
+                  "isComplete": false,
+                  "image": {
+                    "status": "queued",
+                    "prompt": "a cat",
+                    "queuePosition": 2
+                  }
+                },
+                {
+                  "id": "i2",
+                  "type": "image",
+                  "content": "a dog",
+                  "isComplete": true,
+                  "image": {
+                    "status": "done",
+                    "prompt": "a dog",
+                    "path": "/x.png"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "drawing",
+            "textContent": "drawing",
+            "steps": [
+              {
+                "id": "i1",
+                "type": "image",
+                "content": "a cat",
+                "isComplete": true,
+                "image": {
+                  "status": "cancelled",
+                  "prompt": "a cat"
+                }
+              },
+              {
+                "id": "i2",
+                "type": "image",
+                "content": "a dog",
+                "isComplete": true,
+                "image": {
+                  "status": "done",
+                  "prompt": "a dog",
+                  "path": "/x.png"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unfinished subagent card is settled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "delegating",
+              "textContent": "delegating",
+              "steps": [
+                {
+                  "id": "c1",
+                  "type": "subagent",
+                  "content": "child",
+                  "isComplete": false,
+                  "subagent": {
+                    "status": "running",
+                    "steps": [
+                      {
+                        "id": "c1a",
+                        "type": "search",
+                        "content": "x",
+                        "isComplete": false
+                      },
+                      {
+                        "id": "c1b",
+                        "type": "approval",
+                        "content": "",
+                        "isComplete": false,
+                        "approval": {
+                          "tool": "run_command"
+                        }
+                      },
+                      {
+                        "id": "c1c",
+                        "type": "search",
+                        "content": "y",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "delegating",
+            "textContent": "delegating",
+            "steps": [
+              {
+                "id": "c1",
+                "type": "subagent",
+                "content": "child",
+                "isComplete": true,
+                "subagent": {
+                  "status": "stopped",
+                  "steps": [
+                    {
+                      "id": "c1a",
+                      "type": "search",
+                      "content": "x",
+                      "isComplete": true
+                    },
+                    {
+                      "id": "c1b",
+                      "type": "approval",
+                      "content": "",
+                      "isComplete": true,
+                      "approval": {
+                        "tool": "run_command"
+                      },
+                      "answer": "no"
+                    },
+                    {
+                      "id": "c1c",
+                      "type": "search",
+                      "content": "y",
+                      "isComplete": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a call still being written is dropped",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "calling",
+              "textContent": "calling",
+              "steps": [
+                {
+                  "id": "t1",
+                  "type": "search",
+                  "content": "done",
+                  "isComplete": true
+                },
+                {
+                  "id": "t2",
+                  "type": "tool_call",
+                  "content": "write_file",
+                  "isComplete": false,
+                  "liveArgs": "{\"pa"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "calling",
+            "textContent": "calling",
+            "steps": [
+              {
+                "id": "t1",
+                "type": "search",
+                "content": "done",
+                "isComplete": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an older version and the conversation behind it are settled too",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "new",
+              "textContent": "new",
+              "currentVersionIndex": 1,
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "done",
+                  "isComplete": true
+                }
+              ],
+              "versions": [
+                {
+                  "content": "old",
+                  "steps": [
+                    {
+                      "id": "v1",
+                      "type": "question",
+                      "content": "",
+                      "isComplete": false,
+                      "question": {
+                        "text": "Sure?"
+                      }
+                    }
+                  ],
+                  "tail": [
+                    {
+                      "id": "u9",
+                      "role": "user",
+                      "content": "later"
+                    },
+                    {
+                      "id": "r9",
+                      "role": "assistant",
+                      "content": "x",
+                      "fold": {
+                        "status": "running",
+                        "tokens": 1,
+                        "at": 1
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "new",
+            "textContent": "new",
+            "currentVersionIndex": 1,
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "done",
+                "isComplete": true
+              }
+            ],
+            "versions": [
+              {
+                "content": "old",
+                "steps": [
+                  {
+                    "id": "v1",
+                    "type": "question",
+                    "content": "",
+                    "isComplete": true,
+                    "question": {
+                      "text": "Sure?"
+                    },
+                    "reply": "cancelled"
+                  }
+                ],
+                "tail": [
+                  {
+                    "id": "u9",
+                    "role": "user",
+                    "content": "later"
+                  },
+                  {
+                    "id": "r9",
+                    "role": "assistant",
+                    "content": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a chat with nothing running only stops generating",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": false,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "done",
+              "textContent": "done"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "done",
+            "textContent": "done"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a message's own conversation behind it is settled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go",
+              "tail": [
+                {
+                  "id": "u9",
+                  "role": "user",
+                  "content": "later"
+                },
+                {
+                  "id": "r9",
+                  "role": "assistant",
+                  "content": "x",
+                  "fold": {
+                    "status": "running",
+                    "tokens": 1,
+                    "at": 1
+                  }
+                }
+              ]
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "done",
+              "textContent": "done",
+              "steps": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go",
+            "tail": [
+              {
+                "id": "u9",
+                "role": "user",
+                "content": "later"
+              },
+              {
+                "id": "r9",
+                "role": "assistant",
+                "content": "x"
+              }
+            ]
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "done",
+            "textContent": "done",
+            "steps": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "only the last reply is marked interrupted",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "",
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": false
+                }
+              ]
+            },
+            {
+              "id": "u2",
+              "role": "user",
+              "content": "again"
+            },
+            {
+              "id": "r2",
+              "role": "assistant",
+              "content": "",
+              "steps": [
+                {
+                  "id": "s2",
+                  "type": "search",
+                  "content": "y",
+                  "isComplete": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": false
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "id": "r2",
+            "role": "assistant",
+            "content": "",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "search",
+                "content": "y",
+                "isComplete": true
+              }
+            ],
+            "interrupted": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stopped last reply keeps its spinning steps",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "half",
+              "stopped": true,
+              "steps": [
+                {
+                  "id": "s1",
+                  "type": "search",
+                  "content": "x",
+                  "isComplete": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "half",
+            "stopped": true,
+            "steps": [
+              {
+                "id": "s1",
+                "type": "search",
+                "content": "x",
+                "isComplete": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a queued subagent card is settled",
+      "input": {
+        "session": {
+          "id": "a",
+          "title": "t",
+          "workspaceId": "default",
+          "updatedAt": 1,
+          "isGenerating": true,
+          "isOutOfContext": false,
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "id": "r1",
+              "role": "assistant",
+              "content": "delegating",
+              "textContent": "delegating",
+              "steps": [
+                {
+                  "id": "c1",
+                  "type": "subagent",
+                  "content": "child",
+                  "isComplete": true,
+                  "subagent": {
+                    "status": "queued",
+                    "steps": [
+                      {
+                        "id": "c1a",
+                        "type": "search",
+                        "content": "x",
+                        "isComplete": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "a",
+        "title": "t",
+        "workspaceId": "default",
+        "updatedAt": 1,
+        "isGenerating": false,
+        "isOutOfContext": false,
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "id": "r1",
+            "role": "assistant",
+            "content": "delegating",
+            "textContent": "delegating",
+            "steps": [
+              {
+                "id": "c1",
+                "type": "subagent",
+                "content": "child",
+                "isComplete": true,
+                "subagent": {
+                  "status": "stopped",
+                  "steps": [
+                    {
+                      "id": "c1a",
+                      "type": "search",
+                      "content": "x",
+                      "isComplete": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
