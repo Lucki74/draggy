@@ -938,9 +938,8 @@ fn native_tool_calling_records_a_step_for_the_tool_it_ran() {
     assert!(result.steps.iter().any(|step| step.kind == "searching"));
 }
 
-/// The computer's clock moving an hour back, then an hour on, mid-turn, as after a sleep or a clock change. Rows start
-/// and take what `Date.now()` says, as in the web loop, which even gives a negative duration across the step back;
-/// the throttles and the turn's own durations run on the steady clock, so nothing stalls or goes negative there.
+/// The computer's clock steps an hour back, then on: rows follow it as the web loop's `Date.now()` does, while the
+/// throttles and the turn's own durations stay on the steady clock, so nothing stalls.
 #[test]
 fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
     let mut harness = Harness::new(FakeModel::with_passes(vec![
